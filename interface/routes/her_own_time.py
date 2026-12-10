@@ -311,26 +311,26 @@ def _fits_conversation(find: dict[str, Any]) -> bool:
     return bool(conversation is not None and not foreground_activity_reason() and _finding_for(find, conversation))
 
 
-async def _tell(find: dict[str, Any]) -> bool:
+async def _tell(find: dict[str, Any]) -> str | None:
     """Bring a new checked result back to the exchange that asked its question."""
     from core.conversation.said_unasked import primary_remark_delivered
     from core.runtime.service_access import resolve_orchestrator
 
     conversation = current_desk_conversation()
     if conversation is None or foreground_activity_reason():
-        return False
+        return None
     checked = _finding_for(find, conversation)
     if checked is None:
-        return False
+        return None
     try:
         current = await asyncio.to_thread(checked.matches, checked.question)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
-        return False
+        return None
     if not current or current_desk_conversation() != conversation or foreground_activity_reason():
-        return False
+        return None
     orchestrator = resolve_orchestrator()
     if orchestrator is None:
-        return False
+        return None
     words = f"I checked this after we spoke. {checked.answer}"
     remark_id = hashlib.sha256(words.encode("utf-8")).hexdigest()[:32]
     with bind_desk_conversation(conversation):
@@ -342,8 +342,8 @@ async def _tell(find: dict[str, Any]) -> bool:
     if not primary_remark_delivered(decision):
         logger.info("The checked follow-up did not reach its exchange: %s",
                     decision.get("reason") if isinstance(decision, dict) else decision)
-        return False
-    return True
+        return None
+    return decision["output_receipt_id"]
 
 
 async def _her_will_says(option: Any) -> bool:
@@ -362,13 +362,13 @@ async def _her_will_says(option: Any) -> bool:
 
 
 def somebody_spoke() -> None:
-    """Somebody spoke to her: what that says of what she told them is learned."""
+    """Register the new turn for appraisal of anything currently under way."""
     from core.agency.her_own_time import get_her_own_time
 
     try:
         get_her_own_time().somebody_spoke()
     except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
-        record_degradation(ORIGIN, exc, severity="debug", action="what somebody's answer says of what she told them was not learned")
+        record_degradation(ORIGIN, exc, severity="debug", action="the turn was not registered for activity appraisal")
 
 
 def begin_what_she_does_unasked() -> None:

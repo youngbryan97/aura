@@ -3,8 +3,8 @@
 Each thing she could do is offered by a part of her that can do it, as an act with a name and an end: a request of somebody's
 she left unmet, a thing she wants found out, a goal she set herself, something she found that somebody here would want. What
 she does of them is hers to choose (core/agency/what_she_does_next.py), and what came of it is measured where it can be seen:
-the parts of a request that are met now and were not, the pages read that had not been, the calls a goal's pass made, whether
-somebody answered what she told them.
+the parts of a request that are met now and were not, the pages read that had not been, the calls a goal's pass made, and the
+receipt for a finding delivered to its exchange.
 
 What is owed is not weighed: something she was in the middle of for somebody when she was closed is gone on with as soon as
 she is up (core/understanding/carrying_out.py). And what she was doing is kept, so the next time she is opened she knows.
@@ -25,7 +25,6 @@ from pydantic import BaseModel, Field
 
 from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.her_inquiries import KEPT, Inquiry
-from core.agency.what_she_does_next import KEPT as CHOICES_KEPT
 from core.agency.what_she_does_next import CameOf, Chosen, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
@@ -42,8 +41,6 @@ Offers = Callable[[], Iterable[Option] | Awaitable[Iterable[Option]]]
 
 #: The longest one act of hers goes on before what it came to so far is what it came to, in seconds.
 AN_ACT_S = 1800.0
-#: How long somebody has to answer what she told them before she takes it that they will not, in seconds.
-ANSWERED_WITHIN_S = 1800.0
 #: How many things she found are held to be told, and how many pages she has read are known for read.
 HELD, READ = 24, 4000
 #: How many of her thoughts on what she did are kept, and how long she is given to think of one, in seconds.
@@ -94,10 +91,9 @@ class HerOwnTime:
         self._lock = checked_lock("agency.her_own_time")
         self._journal_writer = checked_async_lock("agency.her_own_time.journal_writer")
         self._offers: dict[str, Offers] = {}
-        #: What she is doing, what she has found and not told, what she told and waits on, and the pages she has read.
+        #: What she is doing, what she has found and not told, and the pages she has read.
         self.doing: dict[str, Any] = {}
         self.found: list[dict[str, Any]] = []
-        self.told: dict[str, Any] | None = None
         self._read: dict[str, float] = {}
         #: Up to when she has read what her agents came back with (core/agency/her_agents.py).
         self.agents_read_until = 0.0
@@ -171,7 +167,6 @@ class HerOwnTime:
         try:
             if not await self.restore():
                 return None
-            await asyncio.to_thread(self.nobody_answered_in_time)
             await asyncio.to_thread(self.reads_what_her_agents_found)
             options = await self.options()
             picked = await asyncio.to_thread(self.chooser.choose, options)
@@ -347,44 +342,13 @@ class HerOwnTime:
         return len(runs)
 
     def has_told(self, find: dict[str, Any]) -> None:
-        """Something she found was told to somebody here: whether they answer is what telling it came to. What she told
-        before it, with no answer yet, was not answered.
-
-        Until 9 December 2026 the new telling took the old one's place unlearned, and whether anybody answered was
-        learned only when somebody next spoke. Silence cost telling nothing and any reply paid it, so her chooser learned
-        that telling works: 302 times from 5 to 9 December she told whoever was here what she had just done."""
+        """Retire a finding after its delivery to the conversation is confirmed."""
         with self._lock:
             self.found = [f for f in self.found if f is not find]
-            choices = self.chooser.choices(1)
-            before, self.told = self.told, {"at": time.time(), "about": find.get("about"),
-                                            "choice": choices[-1].at if choices else 0.0}
-        if before is not None:
-            self._telling_came_to(before, answered=False)
 
     def somebody_spoke(self) -> None:
-        """Somebody spoke to her: where she had told them something a little before, they answered it."""
+        """Register an interruption for appraisal of ongoing activity."""
         self._spoken_to += 1
-        with self._lock:
-            told, self.told = self.told, None
-        if told is not None:
-            self._telling_came_to(told, answered=time.time() - float(told["at"]) <= ANSWERED_WITHIN_S)
-
-    def nobody_answered_in_time(self) -> None:
-        """What she told somebody, once the time to answer it has gone by with no answer, was not answered."""
-        with self._lock:
-            told = self.told
-            if told is None or time.time() - float(told["at"]) <= ANSWERED_WITHIN_S:
-                return
-            self.told = None
-        self._telling_came_to(told, answered=False)
-
-    def _telling_came_to(self, told: dict[str, Any], *, answered: bool) -> None:
-        # Among every choice kept: until 9 December 2026 only the last 40, three or four hours of hers, so somebody who
-        # spoke later than that taught telling nothing. None of the 53 tellings kept on 8 and 9 December was learned from.
-        for chosen in self.chooser.choices(CHOICES_KEPT):
-            if chosen.at == told["choice"]:
-                self.chooser.learn(chosen, CameOf(got=1.0 if answered else 0.0, worth=0.5 if answered else -0.3,
-                                                  what="they answered" if answered else "nobody answered"), cost_s=30.0)
 
     def begin_inquiry(self, key: str) -> bool:
         """Reserve an inquiry across own time and the task engine."""
@@ -453,7 +417,6 @@ class HerOwnTime:
             inquiries = {str(key): Inquiry.of(row) for key, row in dict(kept.get("inquiries") or {}).items()}
             thoughts = list(kept.get("thoughts") or [])
             agents_read_until = float(kept.get("agents_read_until") or 0.0)
-            told = kept.get("told") if isinstance(kept.get("told"), dict) else None
             doing = dict(kept.get("doing") or {})
             before = dict(kept.get("before") or {})
             if doing:
@@ -469,7 +432,6 @@ class HerOwnTime:
             self.inquiries = {**{key: one for key, one in inquiries.items() if one is not None}, **self.inquiries}
             self.thoughts = [*thoughts, *self.thoughts][-THOUGHTS:]
             self.agents_read_until = max(self.agents_read_until, agents_read_until)
-            self.told = self.told or told
             self.before = self.before or before
             self._loaded = True
         return True
@@ -488,7 +450,7 @@ class HerOwnTime:
             with self._lock:
                 kept = {"at": time.time(), "doing": self.doing.copy(), "before": self.before.copy(),
                         "found": self.found.copy(), "read": self._read.copy(), "thoughts": self.thoughts.copy(),
-                        "agents_read_until": self.agents_read_until, "told": dict(self.told) if self.told else None,
+                        "agents_read_until": self.agents_read_until,
                         "inquiries": {of: one.kept() for of, one in self.inquiries.items()}}
             governed("ensure_directory", self._where().parent, source="agency.her_own_time")
             governed("write_text", self._where(), json.dumps(kept, ensure_ascii=False), source="agency.her_own_time")

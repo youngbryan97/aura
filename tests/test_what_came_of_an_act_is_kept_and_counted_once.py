@@ -7,7 +7,6 @@ kept only among the last 400 choices of every sort, where a change to one sort i
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import numpy as np
@@ -108,21 +107,22 @@ def test_what_puts_an_act_down_says_nothing_and_does_not_undo_what_came_of_it(tm
     assert hers.learn(rest, CameOf(got=0.5)) is not None and [done.kind for done in hers.outcomes()] == ["tell"]
 
 
-def test_somebody_who_answers_what_she_told_them_makes_it_one_act(tmp_path):
+def test_old_pending_social_reward_does_not_attribute_new_speech_after_restart(tmp_path):
+    import asyncio
+
     from core.agency.her_own_time import HerOwnTime
 
-    from core.runtime.lockdep import checked_lock
-
-    hers = HerOwnTime.__new__(HerOwnTime)
-    hers._lock = checked_lock("agency.her_own_time")
-    hers.chooser, chosen = WhatSheDoesNext(tmp_path / "x.json"), _chosen(1.0, "tell")
-    hers.chooser._choices.append(chosen)
-    hers.chooser.learn(chosen, CameOf(got=0.5, worth=0.5, seconds=62.0))
-    hers.told, hers._spoken_to = {"at": time.time(), "about": "a thing", "choice": 1.0}, 0
+    chooser, chosen = WhatSheDoesNext(tmp_path / "x.json"), _chosen(1.0, "tell")
+    chooser._choices.append(chosen)
+    chooser.learn(chosen, CameOf(got=0.5, worth=0.5, seconds=62.0))
+    journal = tmp_path / "own-time.json"
+    journal.write_text(json.dumps({"told": {"at": 1.0, "about": "a thing", "choice": 1.0}}), encoding="utf-8")
+    hers = HerOwnTime(chooser, journal)
+    assert asyncio.run(hers.restore())
     hers.somebody_spoke()
     hers.somebody_spoke()
     kept = hers.chooser.outcomes()
-    assert [(done.got, done.seconds) for done in kept] == [(1.0, 62.0)] and hers.chooser._done == 1
+    assert [(done.got, done.seconds) for done in kept] == [(0.5, 62.0)] and hers.chooser._done == 1
 
 
 def test_each_sort_is_kept_on_its_own_and_past_the_choices_that_are(tmp_path, monkeypatch):

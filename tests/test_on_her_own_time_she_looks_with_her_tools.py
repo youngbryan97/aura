@@ -209,7 +209,8 @@ async def test_unsolicited_chat_returns_new_checked_evidence_to_the_exchange_tha
     hers.found = [result, reflection, {**result, "about": "unrelated"}]
     (option,) = things_to_tell(hers, _tell, lambda: 1.0, fits=her_own_time._fits_conversation)
     assert option.does is not None
-    assert (await option.does()).got == 0.5
+    outcome = await option.does()
+    assert outcome.got == 0.5 and outcome.evidence == ("kept",)
     assert delivered == ["I checked this after we spoke. Three sides."]
     assert reflection in hers.found and result not in hers.found
 

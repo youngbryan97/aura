@@ -320,7 +320,7 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
 
 
 def things_to_tell(
-    hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[bool]], here: Callable[[], float],
+    hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[str | None]], here: Callable[[], float],
     *, fits: Callable[[dict[str, Any]], bool] | None = None,
 ) -> list[Option]:
     """Offer findings that can reach the audience on the current subject."""
@@ -334,12 +334,11 @@ def things_to_tell(
             continue
 
         async def does(find: dict[str, Any] = find) -> CameOf:
-            said = await tell(find)
-            if not said:
+            receipt = await tell(find)
+            if not isinstance(receipt, str) or not receipt:
                 return CameOf(put_down=True, what="it was not a moment to say it")
             hers.has_told(find)
-            # Whether it was worth saying is for whoever heard it: what came of it so far is that it was said.
-            return CameOf(got=0.5, what=f"told them about {find['about']}")
+            return CameOf(got=0.5, what=f"delivered the checked finding about {find['about']}", evidence=(receipt,))
 
         age = time.time() - float(find.get("at") or 0.0)
         said = f"tell them what she found about {find['about']}"
@@ -788,7 +787,7 @@ async def _nothing_reads(_goal: str) -> str:
 
 
 def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[None]], looks: LooksInto,
-                       tell: Callable[[dict[str, Any]], Awaitable[bool]], here: Callable[[], float], asks: Asks = _nothing_reads,
+                       tell: Callable[[dict[str, Any]], Awaitable[str | None]], here: Callable[[], float], asks: Asks = _nothing_reads,
                        make: Callable[[Any], Awaitable[None]] | None = None,
                        fits: Callable[[dict[str, Any]], bool] | None = None) -> HerOwnTime:
     """Give her own time the work its carriers can take up."""
