@@ -906,6 +906,10 @@ def _where_she_has_come(run: _Run, moves: WhatMoves, hers: WhichIsHers, say: Any
     she had not been in is getting somewhere, and how far she has come is said each new view along."""
     if not moves.view_over or moves.view_moved_at != at:
         return
+    if run.way_through is not None:
+        run.way_through.view_changed()
+        run.barred.clear()
+        run.stuck = run.making_for = None
     tall, wide = moves.shape
     if run.world.saw(moves.view_moved, moves.view_over, tall, wide, hers.thing(moves)):
         line = run.world.said()

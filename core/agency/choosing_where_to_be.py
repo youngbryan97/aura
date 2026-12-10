@@ -779,7 +779,7 @@ class _Choosing:
                 gx, gy = step
         # A key that runs her straight into a wall she knows is no choice at all.
         walled = set()
-        if through is not None and through.walls:
+        if through is not None and through.obstructions:
             size = (float(mine.w), float(mine.h))
             walled = {key for key, way in self.ways.items()
                       if through.ahead_is_a_wall(float(mine.x), float(mine.y), way, size)}

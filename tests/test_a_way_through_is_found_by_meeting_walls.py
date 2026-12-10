@@ -163,3 +163,21 @@ def test_raster_inference_updates_without_overwriting_a_contact_observation():
     planner.new_screen()
     assert not planner.obstructions
     assert not planner.wall_colours
+
+
+def test_a_measured_view_change_retires_screen_geometry_and_routes():
+    from core.agency.playing_as_it_happens import _where_she_has_come
+
+    planner = AWayThrough(cell=10, walls={(1, 1)}, wall_colours=[(250, 250, 250)], floor=True)
+    assert planner._shortest((0, 0), (2, 2), 3, 3)
+    run = SimpleNamespace(way_through=planner, barred={(2, 0)}, stuck=object(), making_for=object(),
+                          world=SimpleNamespace(saw=lambda *_: False))
+    moves = SimpleNamespace(view_over=2, view_moved_at=1., view_moved=object(), shape=(30, 30))
+    hers = SimpleNamespace(thing=lambda _: None)
+    _where_she_has_come(run, moves, hers, None, 2.)
+    assert planner.obstructions and run.barred
+    _where_she_has_come(run, moves, hers, None, 1.)
+    assert not planner.obstructions and not run.barred
+    assert run.stuck is None and run.making_for is None
+    assert planner.floor and planner.wall_colours
+    assert planner._shortest((0, 0), (2, 2), 3, 3) == [(1, 1), (2, 2)]

@@ -59,8 +59,12 @@ class AWayThrough:
         return self._drawn_cells.union(self.walls, self._object_cells)
 
     def new_screen(self) -> None:
-        self.walls.clear()
         self.wall_colours.clear()
+        self.view_changed()
+
+    def view_changed(self) -> None:
+        """Retire screen-space geometry after a measured change of viewport."""
+        self.walls.clear()
         self._drawn_cells = frozenset()
         self._object_cells = frozenset()
         self._field = None
