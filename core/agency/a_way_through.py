@@ -15,14 +15,19 @@ from __future__ import annotations
 
 import heapq
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.cognition.incremental_routes import IncrementalRoutes
 from core.cognition.swept_boxes import SweptBoxes
 
 __all__ = ["AWayThrough", "goes_every_way"]
 
 Cell = tuple[int, int]
+_DIAGONAL = math.sqrt(2.0)
+_STEPS = tuple((dx, dy, _DIAGONAL if dx and dy else 1.0)
+               for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy)
 
 
 @dataclass
@@ -42,10 +47,18 @@ class AWayThrough:
     _path: list = field(default_factory=list, repr=False)
     _path_walls: frozenset[Cell] = field(default_factory=frozenset)
 
+    _route: IncrementalRoutes[Cell] | None = field(default=None, init=False, repr=False, compare=False)
+    _route_shape: tuple[int, int, float] | None = field(default=None, init=False, repr=False, compare=False)
+    _route_path: tuple[Cell, tuple[Cell, ...]] | None = field(default=None, init=False, repr=False, compare=False)
+    _route_walls: frozenset[Cell] = field(default_factory=frozenset, init=False, repr=False, compare=False)
+
     def new_screen(self) -> None:
         self.walls.clear()
         self._field = None
         self._path.clear()
+        self._route = None
+        self._route_path = None
+        self._route_walls = frozenset()
 
     def a_floor(self, ways: dict[str, tuple[float, float]]) -> bool:
         """Whether this is a floor seen from above: once her keys have taken her every way, it stays one."""
@@ -139,10 +152,20 @@ class AWayThrough:
         return cells
 
     def stopped(self, x: float, y: float, way: tuple[float, float], size: tuple[float, float]) -> None:
-        """She was at (x, y) holding a way (dx, dy) and did not go: the cells just ahead of her that way, across her own
-        breadth, are blocked."""
+        """Add a coarse obstruction at the failed crossing.
+
+        The failed move locates an obstruction in its swept footprint. It
+        cannot establish that every cell across the footprint is occupied.
+        Record the centerline crossing for routing. Image and object evidence
+        can establish a wall extending into neighboring cells.
+        """
+        if not any(way):
+            return
         self.cell = self.cell or max(8.0, max(size))
-        self.walls |= self._ahead(x, y, way, size)
+        along = 0 if abs(way[0]) >= abs(way[1]) else 1
+        crossing = [x, y]
+        crossing[along] += math.copysign((size[along] + self.cell) / 2, way[along])
+        self.walls.add(self._at(*crossing))
 
     def next_step(self, x: float, y: float, to_x: float, to_y: float, wide: float, tall: float,
                   *, size: tuple[float, float] | None = None) -> tuple[float, float] | None:
@@ -206,19 +229,11 @@ class AWayThrough:
             cost, here = heapq.heappop(frontier)
             if cost > far.get(here, math.inf):
                 continue
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    if not dx and not dy:
-                        continue
-                    there = (here[0] + dx, here[1] + dy)
-                    if not (0 <= there[0] < columns and 0 <= there[1] < rows) or there in self.walls:
-                        continue
-                    if dx and dy and ((here[0] + dx, here[1]) in self.walls or (here[0], here[1] + dy) in self.walls):
-                        continue
-                    step = cost + (math.sqrt(2) if dx and dy else 1.0)
-                    if step < far.get(there, math.inf):
-                        far[there] = step
-                        heapq.heappush(frontier, (step, there))
+            for there, step in self._neighbors(here, columns, rows):
+                distance = cost + step
+                if distance < far.get(there, math.inf):
+                    far[there] = distance
+                    heapq.heappush(frontier, (distance, there))
         self._field = (key, far)
         return far
 
@@ -242,35 +257,54 @@ class AWayThrough:
     def _at(self, x: float, y: float) -> Cell:
         return int(x // self.cell), int(y // self.cell)
 
+    def _neighbors(self, here: Cell, columns: int, rows: int) -> Iterator[tuple[Cell, float]]:
+        x, y = here
+        for dx, dy, cost in _STEPS:
+            there = x + dx, y + dy
+            if not _within(there, columns, rows) or there in self.walls:
+                continue
+            if dx and dy and ((x + dx, y) in self.walls or (x, y + dy) in self.walls):
+                continue
+            yield there, cost
+
     def _shortest(self, start: Cell, goal: Cell, columns: int, rows: int) -> list[Cell]:
-        """The shortest way, eight ways round, over cells not walls; a corner is not cut between two walls."""
-        frontier = [(0.0, start)]
-        came: dict[Cell, Cell | None] = {start: None}
-        cost: dict[Cell, float] = {start: 0.0}
-        while frontier:
-            _, here = heapq.heappop(frontier)
-            if here == goal:
-                break
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    if not dx and not dy:
-                        continue
-                    there = (here[0] + dx, here[1] + dy)
-                    if not (0 <= there[0] < columns and 0 <= there[1] < rows) or there in self.walls:
-                        continue
-                    if dx and dy and ((here[0] + dx, here[1]) in self.walls or (here[0], here[1] + dy) in self.walls):
-                        continue
-                    step = cost[here] + (math.sqrt(2) if dx and dy else 1.0)
-                    if step < cost.get(there, math.inf):
-                        cost[there], came[there] = step, here
-                        heapq.heappush(frontier, (step + math.dist(there, goal), there))
-        if goal not in came:
+        """Repair the previous search using only edges affected by changed cells."""
+        if not _within(start, columns, rows) or not _within(goal, columns, rows) or goal in self.walls:
             return []
-        path, at = [], goal
-        while at is not None and at != start:
-            path.append(at)
-            at = came[at]
-        return path[::-1]
+        shape = columns, rows, self.cell
+        walls = frozenset(self.walls)
+
+        def adjacent(here: Cell) -> Iterator[Cell]:
+            x, y = here
+            for dx, dy, _ in _STEPS:
+                cell = x + dx, y + dy
+                if _within(cell, columns, rows):
+                    yield cell
+
+        route = self._route
+        if route is None or self._route_shape != shape or route.goal != goal:
+            route = IncrementalRoutes(goal, lambda here: self._neighbors(here, columns, rows), adjacent, _grid_distance)
+            self._route = route
+            self._route_shape = shape
+            self._route_path = None
+        elif walls != self._route_walls:
+            # Entry into a changed cell and diagonals past its corners share
+            # this same neighborhood of possible edge sources.
+            route.changed({source for cell in walls ^ self._route_walls for source in adjacent(cell)})
+            self._route_path = None
+        self._route_walls = walls
+        if self._route_path is None or self._route_path[0] != start:
+            self._route_path = start, tuple(route.path(start))
+        return list(self._route_path[1])
+
+
+def _grid_distance(a: Cell, b: Cell) -> float:
+    dx, dy = abs(a[0] - b[0]), abs(a[1] - b[1])
+    return abs(dx - dy) + _DIAGONAL * min(dx, dy)
+
+
+def _within(cell: Cell, columns: int, rows: int) -> bool:
+    return 0 <= cell[0] < columns and 0 <= cell[1] < rows
 
 
 #: How much longer than the shortest the way she keeps to may be before she takes the shorter.

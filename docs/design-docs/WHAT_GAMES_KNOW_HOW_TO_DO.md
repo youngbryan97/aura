@@ -73,7 +73,7 @@ obstacles when speed differs by direction.
 
 | Technique | She has | Verdict |
 |---|---|---|
-| A path round walls found as she meets them | `a_way_through.py` (freespace A*, replanned) | Have |
+| A path round walls found as she meets them | `a_way_through.py` | Built. Goal-rooted incremental search repairs the edges changed by newly discovered geometry |
 | Arrival times round solid things, faster some ways than others | Hulls that pass through walls (`Ranges`, `Capability`) | Built in `round_what_stops_it`. Each segment is checked against current geometry and timed by the mover's directional envelope |
 | Goals and dangers in one field | The overlay's margins, a safer place to wait | Later: needs her worths in one unit |
 | Any-angle paths | Grid waypoints | The current steering path checks the whole body along each shortcut |
@@ -115,6 +115,35 @@ F.E.A.R. planned its soldiers' actions with A* over preconditions and effects
 weighs considerations through response curves. She has her own planners and
 procedures, so none of these is taken over. Utility AI's hand-set curves are
 the arbitrary numbers her rules exclude.
+
+### Engines and games that translate to other work
+
+| Reference | Mechanism | Application in Aura |
+|---|---|---|
+| [Factorio](https://www.factorio.com/blog/post/fff-317), [D* Lite](https://publications.ri.cmu.edu/d-lite), [Anytime Dynamic A*](https://publications.ri.cmu.edu/anytime-dynamic-a-an-anytime-replanning-algorithm) | Local information survives changes to part of a graph. Anytime search also supplies a bound when stopped early. | Incremental route repair is in use. Bounded planning should preserve the best verified option and measure the remaining gap. |
+| [Death Stranding](https://gdcvault.com/play/1027144), [Detour](https://recastnav.com/group__detour.html) | Global routing can use explicit links across otherwise disconnected terrain, with local movement checked along the route. | Connect observed traversal abilities to typed preconditions and effects. A bridge, lift, jump or tool-assisted passage becomes an edge only when its requirements are met. |
+| [Guerrilla's tactical position picking](https://www.guerrilla-games.com/media/News/Files/gdce05_killzone_ai.pdf), [Ellie's buddy AI](https://www.gameaipro.com/GameAIPro2/GameAIPro2_Chapter35_Ellie_Buddy_AI_in_The_Last_of_Us.pdf) | Filter spatial options by reachability, visibility and the part of the scene that matters to the current task. | Feed measured visibility and travel times into the existing spatial choices. Each consideration can retain its own units and provenance. |
+| [Unreal StateTree](https://dev.epicgames.com/documentation/en-us/unreal-engine/overview-of-state-tree-in-unreal-engine), [F.E.A.R.](https://gdcvault.com/play/1013459/Three-States-and-a-Plan) | Interruptible execution with explicit transitions. Compose actions from preconditions and effects. | Recheck the affected conditions of an active procedure or tool chain after new observations. Keep admission and effect verification in Aura. |
+| [Valve's Left 4 Dead director](https://valvearchive.com/Presentations/AIIDE%202009/ai_systems_of_l4d_mike_booth.pdf), [Shadow of Mordor's Nemesis design](https://www.gamedeveloper.com/design/designing-i-shadow-of-mordor-i-s-nemesis-system) | State derived from witnessed events can affect pacing and which earlier encounters become relevant. | Couple observed workload to pacing and retain past outcomes with the identity of the participant, world and objective. |
+| [Stockfish](https://official-stockfish.github.io/docs/stockfish-wiki/Terminology.html), [Berkeley GAMESMAN](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2023/EECS-2023-186.html), [Rolling Stone](https://ai.dmi.unibas.ch/research/reading_group/junghanns-schaeffer-aij2001.pdf) | Iterative deepening, transposition reuse, retrograde exact solution and certified deadlocks. | Preserve completed decisions across budgets. Reuse a result or deadlock only after checking that the state, rules and resource constraints it depends on still apply. Floor is a natural verifier for finite formal cases. |
+| [OpenSpiel](https://openspiel.readthedocs.io/en/latest/algorithms.html), [AlphaZero](https://deepmind.google/blog/alphazero-shedding-new-light-on-chess-shogi-and-go/), [KataGo](https://arxiv.org/abs/1902.10565) | Separate solver families for deterministic, chance and hidden-information games. Scoped learned predictions can steer search and be evaluated against outcomes. | Use declared uncertainty and available observations to choose the computational method. Apply search estimates to exploration where appropriate. Exact claims require a check against the rules and understood assumptions. |
+| [Cooperative Pathfinding](https://ocs.aaai.org/Papers/AIIDE/2005/AIIDE05-020.pdf), [Rolling-Horizon Collision Resolution](https://arxiv.org/abs/2005.07371) | Reserve space and transitions across a bounded time window, then replan as work moves. | Use the same time-indexed coordination for grid agents and other tasks that compete for exclusive resources. Predictions about uncoordinated actors remain observations. |
+| [POMCP](https://papers.neurips.cc/paper_files/paper/2010/file/edfbe1afcf9246bb0d40eb4d8027d90f-Paper.pdf) | Branch actions on what the agent could actually observe and estimate outcomes from a simulator. | Connect the active sensing and uncertain state mechanisms to action planning. Use bounds or an explicit unresolved outcome where the evidence is too weak to act. |
+
+The route repair is over directed, nonuniform transition graphs. The grid
+adapter recomputes affected transitions and uses the same corner rule as the
+distance field. A directed workflow test verifies removal and restoration of
+prerequisites. In a separate 90 × 40 grid fixture, moving along the unchanged
+route needed zero further expansions. Discovering a wall partway along it needed
+155 expansions versus 220 for a fresh search. The completed route cost agreed
+with fresh Dijkstra searches under 180 revisions.
+
+On the existing two-wall fixture, a steering controller restricted to one key at
+a time reached the goal in 17.73 s of simulated time (previously 27.57 s). With
+visual wall evidence it still took 7.77 s. Continuous steering reached in 18.60 s
+(previously 13.57 s). That controller found the wall cells in a different order
+before seeing the opening. The grid's shortest path is conditional on its current
+map, and the contact map remains a coarse approximation.
 
 ## Sources
 
