@@ -107,12 +107,12 @@ class Body:
             raise PhysicsError("mass must be >= 0 (0 means static)")
         if self.terrain_column and (self.shape != "box" or not self.is_static or self.oriented):
             raise PhysicsError("a terrain column must be a static axis-aligned box")
-        if self.shape == "sphere" and self.radius <= 0.0:
-            raise PhysicsError("sphere radius must be positive")
+        if self.shape == "sphere" and (not math.isfinite(self.radius) or self.radius <= 0.0):
+            raise PhysicsError("sphere radius must be finite and positive")
         if self.shape == "box" and np.any(self.half_extents <= 0.0):
             raise PhysicsError("box half_extents must be positive")
-        if self.shape == "plane" and self.mass != 0.0:
-            raise PhysicsError("planes must be static (mass 0)")
+        if self.shape == "plane" and (self.mass != 0.0 or not math.isfinite(self.plane_height)):
+            raise PhysicsError("planes must be static with a finite height")
         if not 0.0 <= self.restitution <= 1.0:
             raise PhysicsError("restitution must be in [0, 1]")
         if self.friction < 0.0:
@@ -123,9 +123,12 @@ class Body:
         if self.orientation.shape != (4,):
             raise PhysicsError("orientation must be a quaternion (w, x, y, z)")
         norm = float(np.linalg.norm(self.orientation))
-        if norm <= 1e-12:
-            raise PhysicsError("orientation quaternion must be nonzero")
-        self.orientation = self.orientation / norm
+        if not math.isfinite(norm) or norm <= 1e-12:
+            raise PhysicsError("orientation quaternion must be finite and nonzero")
+        # Preserve serialized unit quaternions to working precision. Repeated
+        # normalizing at each hosted snapshot would otherwise change the pose.
+        if abs(norm - 1.0) > 4 * np.finfo(float).eps:
+            self.orientation = self.orientation / norm
         self.angular_velocity = _vec(self.angular_velocity, "angular_velocity")
 
     @property
@@ -380,22 +383,45 @@ class PhysicsWorld:
 
     # ── collision detection ────────────────────────────────────
 
+    def _candidate_pairs(self) -> list[tuple[Body, Body]]:
+        """Cull disjoint bounds before computing exact contact geometry."""
+        bodies = [self.bodies[key] for key in sorted(self.bodies)]
+        dynamic = np.fromiter((not body.is_static for body in bodies), dtype=bool, count=len(bodies))
+        if not dynamic.any():
+            return []
+        lower = np.empty((len(bodies), 3))
+        upper = np.empty_like(lower)
+        for index, body in enumerate(bodies):
+            if body.shape == "plane":
+                lower[index] = -np.inf
+                upper[index] = np.inf, np.inf, body.plane_height
+                continue
+            extent = body.radius if body.shape == "sphere" else body.half_extents
+            if body.shape == "box" and body.oriented:
+                extent = np.abs(body.rotation_matrix()) @ body.half_extents
+            lower[index] = body.position - extent
+            upper[index] = body.position + extent
+        # Include surface contacts and round the enclosing coordinates outward.
+        lower = np.nextafter(lower, -np.inf)
+        upper = np.nextafter(upper, np.inf)
+
+        indices = np.arange(len(bodies))
+        pairs = []
+        for i in np.flatnonzero(dynamic):
+            eligible = ~dynamic | (indices > i)
+            intersects = (lower <= upper[i]).all(axis=1) & (upper >= lower[i]).all(axis=1)
+            pairs.extend((int(min(i, j)), int(max(i, j))) for j in np.flatnonzero(eligible & intersects))
+        return [(bodies[i], bodies[j]) for i, j in sorted(pairs)]
+
     def _detect_contacts(self) -> list[Contact]:
         contacts: list[Contact] = []
-        keys = sorted(self.bodies)
-        for i, key_a in enumerate(keys):
-            for key_b in keys[i + 1:]:
-                a, b = self.bodies[key_a], self.bodies[key_b]
-                if a.is_static and b.is_static:
-                    continue
-                if (a.shape == "box" and a.oriented) or (
-                    b.shape == "box" and b.oriented
-                ):
-                    contacts.extend(self._oriented_pair_contacts(a, b))
-                else:
-                    contact = self._pair_contact(a, b)
-                    if contact is not None:
-                        contacts.append(contact)
+        for a, b in self._candidate_pairs():
+            if (a.shape == "box" and a.oriented) or (b.shape == "box" and b.oriented):
+                contacts.extend(self._oriented_pair_contacts(a, b))
+            else:
+                contact = self._pair_contact(a, b)
+                if contact is not None:
+                    contacts.append(contact)
         return contacts
 
     def _oriented_pair_contacts(self, a: Body, b: Body) -> list[Contact]:
@@ -761,6 +787,7 @@ class PhysicsWorld:
         return {
             "gravity": float(self.gravity[2]),
             "dt": self.dt,
+            "velocity_iterations": self.velocity_iterations,
             "tick": self.tick,
             "bodies": [self.bodies[key].to_dict() for key in sorted(self.bodies)],
             # Warm-start state is dynamical state: without it, a resumed
@@ -774,7 +801,8 @@ class PhysicsWorld:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> PhysicsWorld:
-        world = cls(gravity=float(payload["gravity"]), dt=float(payload["dt"]))
+        world = cls(gravity=float(payload["gravity"]), dt=float(payload["dt"]),
+                    velocity_iterations=int(payload.get("velocity_iterations", 8)))
         world.tick = int(payload.get("tick", 0))
         for row in payload.get("bodies", []):
             world.add_body(Body.from_dict(row))

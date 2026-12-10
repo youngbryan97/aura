@@ -725,3 +725,35 @@ def test_sphere_sweep_detects_a_thin_wall_and_resolves_the_contact():
     assert sphere.position[0] == pytest.approx(-0.11)
     assert sphere.velocity[0] == pytest.approx(0.0)
     assert world.last_contacts[0].body_a == "mover"
+
+
+def test_the_contact_broadphase_preserves_order_and_exact_world_dynamics():
+    from itertools import combinations
+
+    class AllPairsWorld(PhysicsWorld):
+        def _candidate_pairs(self):
+            bodies = [self.bodies[key] for key in sorted(self.bodies)]
+            return [(a, b) for a, b in combinations(bodies, 2) if not a.is_static or not b.is_static]
+
+    world = PhysicsWorld(velocity_iterations=5)
+    world.add_body(Body("ground", "plane", (0, 0, 9), (0, 0, 0), mass=0, plane_height=-0.2))
+    rng = np.random.default_rng(213)
+    for index in range(42):
+        shape = "sphere" if index % 4 == 0 else "box"
+        world.add_body(Body(
+            f"body-{index:02d}", shape,
+            rng.uniform((-6, -6, -0.1), (6, 6, 2.5)),
+            rng.uniform(-1.0, 1.0, size=3),
+            mass=0.0 if index % 3 else 1.0,
+            radius=float(rng.uniform(0.15, 0.8)), half_extents=rng.uniform(0.15, 0.8, size=3),
+            oriented=shape == "box" and index % 2 == 1,
+            orientation=rng.normal(size=4),
+        ))
+    oracle = AllPairsWorld.from_dict(world.to_dict())
+    assert oracle.velocity_iterations == world.velocity_iterations
+    assert oracle.to_dict() == world.to_dict()
+    assert len(world._candidate_pairs()) < len(oracle._candidate_pairs()) / 3
+    for _ in range(32):
+        world.step()
+        oracle.step()
+        assert world.to_dict() == oracle.to_dict()

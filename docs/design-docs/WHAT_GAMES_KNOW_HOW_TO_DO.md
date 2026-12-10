@@ -208,6 +208,16 @@ navigation call. A changed target or scene leaves the old plan stale with
 zero movement ticks. An accepted call still computes a fresh route and
 records what actually arrived.
 
+### Contact work scales with nearby bodies
+
+The simulator rejects disjoint enclosing bounds before running exact
+contact checks. It preserves contact order and dynamic state across
+serialization. A mixed sphere and rotated-box fixture matches the
+all-pairs solver over 32 ticks, including stored impulses. In a separate
+152-body scene, candidate pairs fell from 1,036 to 7. Both solvers found
+the same seven contacts. Median contact detection across 24 calls
+fell from 5.85 ms to 0.60 ms on the development host.
+
 ## Sources
 
 - Schaul, T. (2013). A video game description language for model-based or
