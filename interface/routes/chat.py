@@ -5269,7 +5269,6 @@ def _same_repair_prompt_class(a: str, b: str) -> bool:
 # ── Response Quality Metrics (extracted to chat_quality.py) ──
 from interface.routes.chat_quality import (  # noqa: E402
     _check_response_consistency,
-    _extract_and_register_commitments,
     _log_response_quality_metrics,
     _reply_assessment_requires_repair,
     assess_post_response_confidence,
@@ -11060,11 +11059,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 f" ({_downgrade.lane_warning})" if _downgrade.lane_warning else "",
             )
 
-        # 2. Extract new open loops (commitments/promises) made in this turn
-        if not _qualified_exact_delivery:
-            _extract_and_register_commitments(reply_text, _semantic_user_message)
-
-        # 3. Log comprehensive quality metrics
         _log_response_quality_metrics(
             user_message=_semantic_user_message,
             reply_text=reply_text,

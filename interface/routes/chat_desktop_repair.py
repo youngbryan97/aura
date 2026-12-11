@@ -25,7 +25,6 @@ from interface.routes import chat_memory_state as _chat_memory_state
 from interface.routes import chat_preflight as _chat_preflight
 from interface.routes.chat_quality import (  # noqa: E402
     _check_response_consistency,
-    _extract_and_register_commitments,
     _log_response_quality_metrics,
     _reply_assessment_requires_repair,
     assess_post_response_confidence,

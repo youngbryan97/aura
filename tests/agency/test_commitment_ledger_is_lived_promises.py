@@ -1,41 +1,8 @@
-"""The commitment ledger must hold promises she made, and nothing else.
+"""Only admitted commitments belong in the ledger.
 
-LIVE DEFECT, 2026-08-10, found by asking her to hold a deferred task: "some
-time in the next few minutes, without me asking again, write READY into
-~/Documents/aura_commitment.txt". She answered:
-
-    "I accept the commitment and I am able to act on it without further
-    prompting."
-
-Thirteen minutes later the file did not exist. Three separate faults, each of
-which alone was enough to guarantee that outcome:
-
-1. ``_extract_and_register_commitments`` called ``ce.add_commitment(...)``
-   behind ``if not hasattr(ce, "add_commitment"): return``. CommitmentEngine
-   has no such method — its API is ``commit(...)``. The guard was true on every
-   call, so the function returned immediately every time and not one commitment
-   had ever been registered from a conversation. A hasattr guard on a method
-   that exists nowhere is indistinguishable from a capability that is merely
-   switched off.
-
-2. No pattern matched acceptance. "I accept" is the commonest way to make a
-   commitment — someone else proposes it — and the regex only knew how to
-   recognise her proposing one herself.
-
-3. The persisted ledger held 501 rows: 311 swarm scaffolds beginning "You are
-   the Master Synthesizer. Review the original problem…", 189 internal prompts
-   beginning "Summarize the following sequence of internal system events…", 36
-   sandbox-error prompts, and exactly one real promise. 277 were marked broken,
-   because a prompt is never fulfilled. Those rows fed ``reliability_score`` —
-   a number she reports about her own trustworthiness — and
-   ``get_context_block()``, which injects active commitments into her prompts,
-   so scaffold preambles were being handed back to her as things she had
-   undertaken to do.
-
-Fault 3 also sets the trap that repairing fault 1 walks into: the registration
-pattern contained "we should" and "i should", harmless only while the function
-was dead. Live, every hedge in conversation becomes a promise that breaks in 24
-hours. Hence the proposal/undertaking split, tested below.
+A past runtime used reply wording to create user-facing commitments without
+connecting them to executable work. This also tests isolation of scaffold
+records from older versions.
 """
 
 from __future__ import annotations
@@ -45,7 +12,6 @@ import pytest
 from core.agency.commitment_engine import (
     CommitmentEngine,
     CommitmentStatus,
-    CommitmentType,
 )
 
 # Verbatim openings from the 501 rows on the live runtime.
@@ -156,111 +122,17 @@ def test_no_lived_evidence_reports_no_evidence_not_the_counters(
 
 # ── 3. The registration path must call a method that exists ────────────────
 
-def test_engine_has_no_add_commitment_method() -> None:
-    """Pins the fact that made the dead guard invisible for its whole life."""
-    assert hasattr(CommitmentEngine, "commit")
-    assert not hasattr(CommitmentEngine, "add_commitment")
+def test_chat_reply_processing_cannot_mint_a_commitment() -> None:
+    """The reply pipeline may read the ledger but it may not schedule from prose."""
+    import ast
+    from pathlib import Path
 
-
-def test_registration_calls_the_method_that_exists() -> None:
-    """The dead call was invisible because nothing ever ran the path.
-
-    This used to read the function's source text and look for the string
-    "ce.commit(". Source-reading proves a spelling, not a behaviour: a
-    registration that calls the right method and drops the result would
-    still pass. The test below drives the real path and watches the engine,
-    which is what the guarantee actually is — and it is the reason the
-    end-to-end test that follows exists.
-    """
-    from core.agency import commitment_engine as mod
-    from interface.routes.chat_quality import _extract_and_register_commitments
-
-    seen: list[str] = []
-
-    class _Spy:
-        def commit(self, *args, **kwargs):
-            seen.append(str(args[0]) if args else str(kwargs))
-            return None
-
-    original = mod.get_commitment_engine
-    mod.get_commitment_engine = lambda: _Spy()
-    try:
-        _extract_and_register_commitments(
-            "I will send you the report tomorrow.",
-            "can you send me the report?",
-        )
-    except (AttributeError, TypeError) as exc:  # pragma: no cover - the defect
-        raise AssertionError(f"registration called a method that is not there: {exc}") from exc
-    finally:
-        mod.get_commitment_engine = original
-
-    assert not hasattr(mod.CommitmentEngine, "add_commitment")
-
-
-def test_acceptance_of_a_proposed_commitment_registers(
-    engine: CommitmentEngine, monkeypatch
-) -> None:
-    """The live sentence, end to end through the real extraction path."""
-    from core.agency import commitment_engine as mod
-    from interface.routes.chat_quality import _extract_and_register_commitments
-
-    monkeypatch.setattr(mod, "get_commitment_engine", lambda: engine)
-
-    _extract_and_register_commitments(
-        "I accept the commitment and I am able to act on it without further prompting.",
-        "Some time in the next few minutes, without me asking again, write READY "
-        "into ~/Documents/aura_commitment.txt",
-    )
-
-    stored = list(engine._commitments.values())
-    assert len(stored) == 1
-    assert stored[0].commitment_type == CommitmentType.USER_FACING
-    assert "accept" in stored[0].description.lower()
-    # The outcome must be checkable against the request, not a restatement.
-    assert "READY" in stored[0].outcome
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "We should check the endurance log before the next restart, I think.",
-        "I should probably look at the crash directory first to be sure.",
-        "Next step is confirming the corpus row count matches the manifest.",
-    ],
-)
-def test_proposals_are_not_registered_as_promises(
-    engine: CommitmentEngine, monkeypatch, reply: str
-) -> None:
-    """A suggestion left unactioned is not a broken promise.
-
-    These three patterns were in the registration regex the entire time. They
-    were harmless only because the function was dead; repairing it would have
-    turned every hedge into a user-facing commitment that breaks in 24 hours.
-    """
-    from core.agency import commitment_engine as mod
-    from interface.routes.chat_quality import _extract_and_register_commitments
-
-    monkeypatch.setattr(mod, "get_commitment_engine", lambda: engine)
-
-    _extract_and_register_commitments(reply, "what should we do about the leak?")
-
-    assert engine._commitments == {}
-
-
-def test_restating_an_open_promise_does_not_stack_rows(
-    engine: CommitmentEngine, monkeypatch
-) -> None:
-    """Asked three times, promised once — otherwise two of three must break."""
-    from core.agency import commitment_engine as mod
-    from interface.routes.chat_quality import _extract_and_register_commitments
-
-    monkeypatch.setattr(mod, "get_commitment_engine", lambda: engine)
-
-    reply = "I'll write READY into the file and tell you when it is there."
-    for _ in range(3):
-        _extract_and_register_commitments(reply, "hold that task for me")
-
-    assert len(engine._commitments) == 1
+    routes = Path(__file__).resolve().parents[2] / "interface" / "routes"
+    for name in ("chat.py", "chat_desktop_repair.py", "chat_quality.py"):
+        tree = ast.parse((routes / name).read_text(encoding="utf-8"))
+        calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        assert not any(isinstance(func, ast.Attribute) and func.attr in {"commit", "add_commitment"}
+                       for func in calls), name
 
 
 # ── 4. What gets fed back into her prompts ─────────────────────────────────
@@ -388,20 +260,6 @@ def test_load_still_breaks_a_genuinely_overdue_promise(tmp_path, monkeypatch) ->
     assert row.status == CommitmentStatus.BROKEN
     assert engine._broken_count == 278
     assert engine.reliability_score == 0.0
-
-
-def test_a_reply_narrating_its_own_next_step_registers_nothing(engine: CommitmentEngine, monkeypatch) -> None:
-    """Live 17 October: every worked date difference opened "Let me work this out" and became a promise."""
-    from core.agency import commitment_engine as mod
-    from interface.routes.chat_quality import _extract_and_register_commitments
-
-    monkeypatch.setattr(mod, "get_commitment_engine", lambda: engine)
-    _extract_and_register_commitments(
-        "Let me work this out step by step.\n\nMarch 14, 2019 to March 14, 2022 is 1,096 days.", "how many days?"
-    )
-    assert engine._commitments == {}
-    _extract_and_register_commitments("I'll write READY into that file in a few minutes.", "write READY later")
-    assert len(engine._commitments) == 1
 
 
 def test_narration_already_on_file_is_not_counted_or_quoted_back(engine: CommitmentEngine) -> None:

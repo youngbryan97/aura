@@ -6,7 +6,7 @@ nothing was. So a reply is read for it, in her model's own states at the end of 
 classifier fitted on invented replies (heard/she_says.tsv). Measured 23 November on 26 replies kept out of the fitting,
 with a 9B of her cortex's family: 25 read as what they are; of the 142 fitted on, 97.2% out of fold.
 
-What a reply undertakes is then begun (interface/routes/chat_carrying_out.py).
+This reader is retained for evaluation. Executable work comes from admitted requests and their capabilities.
 """
 from __future__ import annotations
 
