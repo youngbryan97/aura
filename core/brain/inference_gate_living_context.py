@@ -615,20 +615,16 @@ class _BuildsTheLivingContext:
         return ForegroundDispatch(notice=the_runtimes_notice(why=detail if detail.endswith((".", "?", "!")) else detail + "."))
 
     @staticmethod
-    def _build_living_mind_context_memory_pressure(
+    async def _build_living_mind_context_memory_pressure(
         mem_monitor: Any,
         segments: Any,
         state: Any,
     ) -> None:
-        from .inference_gate import psutil
+        from core.utils.memory_monitor import AppleSiliconMemoryMonitor
 
-        memory_pressure = None
-        if mem_monitor is not None:
-            memory_pressure = getattr(mem_monitor, "pressure", None)
-        if memory_pressure is None and psutil is not None:
-            # Her body as she lives in it, which in a run is the declared host;
-            # the gate's own memory reading is the machine's.
-            memory_pressure = psutil.virtual_memory().percent
+        memory_pressure = getattr(mem_monitor, "pressure", None)
+        if mem_monitor is None:
+            memory_pressure = await asyncio.to_thread(AppleSiliconMemoryMonitor()._get_pressure_sysctl)
         # Only render fields that were actually observed. Missing hardware
         # telemetry must appear as UNAVAILABLE — fabricating 0% CPU and a
         # "stable" thermal label would present dead sensors as calm
@@ -979,7 +975,7 @@ class _BuildsTheLivingContext:
             repo = ServiceContainer.get("state_repository", default=None)
             state = getattr(repo, "_current", None) if repo is not None else None
             mem_monitor = ServiceContainer.get("memory_monitor", default=None)
-            self._build_living_mind_context_memory_pressure(mem_monitor, segments, state)
+            await self._build_living_mind_context_memory_pressure(mem_monitor, segments, state)
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             segments.omit("physiology", exc)
             _record_inference_degradation(

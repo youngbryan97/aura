@@ -40,7 +40,10 @@ class MemoryGuard:
 
     async def _watch_loop(self):
         import gc
-        
+
+        from core.utils.memory_monitor import AppleSiliconMemoryMonitor
+
+        monitor = AppleSiliconMemoryMonitor()
         base_threshold = self.threshold_percent
         adaptive_threshold = base_threshold
         self.consecutive_strikes = 0
@@ -50,9 +53,10 @@ class MemoryGuard:
 
         while self._running:
             try:
-                from core.utils.memory_monitor import AppleSiliconMemoryMonitor
-                pressure = AppleSiliconMemoryMonitor()._get_pressure_sysctl()
-                
+                pressure = await asyncio.to_thread(monitor._get_pressure_sysctl)
+                if pressure is None:
+                    await asyncio.sleep(5 if self.consecutive_strikes else 15)
+                    continue
                 # Check if we are above the ADAPTIVE threshold
                 if pressure > adaptive_threshold:
                     self.consecutive_strikes = self.consecutive_strikes + 1
@@ -69,10 +73,10 @@ class MemoryGuard:
                     # If we are above 96%, building the graph might be the final blow. Skip deep GC.
                     # v2026 FIX: Reduced to generation=1 to prevent loop stalls during boot
                     if pressure < 94:
-                        gc.collect(generation=1) 
+                        await asyncio.to_thread(gc.collect, generation=1)
                     else:
                         logger.warning("RAM > 94%: Using minimal GC to avoid stall.")
-                        gc.collect(generation=0)
+                        await asyncio.to_thread(gc.collect, generation=0)
                     
                     # 2. Adaptive Throttling: Slightly lower threshold, but don't create a death spiral
                     # v2026 FIX: Increased min adaptive threshold to 85.0 (was 80.0)

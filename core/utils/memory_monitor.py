@@ -474,7 +474,7 @@ class AppleSiliconMemoryMonitor:
         self.threshold = threshold
         self._observer = observer
         self.is_running = False
-        self._pressure = 0
+        self._pressure: int | None = None
         self._loop_task = None
         # Said when pressure crosses the threshold, again each five points it
         # climbs, and once when it falls back; not on every two-second look.
@@ -491,14 +491,15 @@ class AppleSiliconMemoryMonitor:
 
     async def stop(self) -> None:
         self.is_running = False
+        self._pressure = None
         if self._loop_task:
             self._loop_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._loop_task
 
     @property
-    def pressure(self) -> int:
-        """Returns 0-100 indicating memory pressure."""
+    def pressure(self) -> int | None:
+        """Return the last observed pressure, if the sample was readable."""
         return self._pressure
 
     async def _monitor_loop(self) -> None:
@@ -509,15 +510,18 @@ class AppleSiliconMemoryMonitor:
             try:
                 # Sample memory pressure off the event loop so watchdogs never
                 # see a shell command or psutil hiccup as a global stall.
-                self._pressure = await asyncio.to_thread(self._get_pressure_sysctl)
+                pressure = self._pressure = await asyncio.to_thread(self._get_pressure_sysctl)
+                if pressure is None:
+                    await asyncio.sleep(self.interval)
+                    continue
                 self._high_pressure.report(
-                    self._pressure >= self.threshold,
+                    pressure >= self.threshold,
                     "HIGH MEMORY PRESSURE: %s%% (Threshold: %s%%)",
-                    self._pressure,
+                    pressure,
                     self.threshold,
-                    level=float(self._pressure),
+                    level=float(pressure),
                 )
-                if self._pressure >= self.threshold:
+                if pressure >= self.threshold:
                     import time as _time
                     now = _time.monotonic()
                     # Run a generational gc once per minute when pressure is up.
@@ -529,7 +533,7 @@ class AppleSiliconMemoryMonitor:
                         last_gc_at = now
                     # Trigger VRAM purge if critical (kept on its own cooldown
                     # so we never spin-purge the GPU heap).
-                    if self._pressure > 90 and now - last_purge_at > 30.0:
+                    if pressure > 90 and now - last_purge_at > 30.0:
                         from core.managers.vram_manager import get_vram_manager
                         await asyncio.to_thread(get_vram_manager().purge)
                         last_purge_at = now
@@ -542,10 +546,10 @@ class AppleSiliconMemoryMonitor:
                 logger.error("Memory monitor error: %s", e)
                 await asyncio.sleep(5)
 
-    def _get_pressure_sysctl(self) -> int:
+    def _get_pressure_sysctl(self) -> int | None:
         """Return a safe, attributable system memory pressure sample."""
         try:
-            mem = (self._observer or get_resource_observer()).memory()
+            mem = (self._observer or get_resource_observer()).memory(include_process_tree=False)
             if not mem.available:
                 raise RuntimeError(mem.error or "memory observation unavailable")
             if mem.percent > 0.0:
@@ -553,10 +557,10 @@ class AppleSiliconMemoryMonitor:
 
             total = int(mem.total_bytes)
             available = int(mem.available_bytes)
-            if total > 0:
+            if total > 0 and 0 <= available <= total:
                 return _clamp_pressure((1.0 - (available / total)) * 100.0)
-            return 0
+            return None
         except _MEMORY_MONITOR_RECOVERABLE_ERRORS as exc:
             record_degradation("memory_monitor", exc)
             logger.debug("Memory pressure sample failed: %s", exc)
-            return 100
+            return None

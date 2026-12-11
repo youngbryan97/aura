@@ -104,7 +104,8 @@ def test_the_memory_guard_warns_on_the_first_strike_and_the_climb(
 
     monkeypatch.setattr(memory_monitor.AppleSiliconMemoryMonitor, "_get_pressure_sysctl", sample)
     # Only this module's own name for asyncio: the process's sleep is left alone.
-    monkeypatch.setattr(memory_guard, "asyncio", types.SimpleNamespace(sleep=no_wait, Task=asyncio.Task))
+    monkeypatch.setattr(memory_guard, "asyncio",
+                        types.SimpleNamespace(sleep=no_wait, to_thread=asyncio.to_thread, Task=asyncio.Task))
     monkeypatch.setattr(memory_guard, "get_runtime_service", lambda *_a, **_k: None)
     guard._running = True
     with caplog.at_level(logging.DEBUG, logger="Aura.MemoryGuard"):
