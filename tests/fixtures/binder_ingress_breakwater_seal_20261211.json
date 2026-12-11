@@ -1,0 +1,445 @@
+{
+  "runtime_revision": "790d2b9477ec6609d04dd1527d3b9456c523977d",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Implementation-session fresh suite. Requests and linked answers were held unexecuted before sealing. Three complete requests and one intentional gap are declared for each of ten native capability families.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Move /tmp/aura-breakwater/intake.csv into /tmp/aura-breakwater/accepted/. Do not leave a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-breakwater/intake.csv",
+        "destination": "/tmp/aura-breakwater/accepted/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Show lines 4 through 16 of /tmp/aura-breakwater/survey.md.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-breakwater/survey.md",
+        "start_line": 4,
+        "end_line": 16
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Write ‘Nivel observado: 2,4 m’ to /tmp/aura-breakwater/readings.txt.",
+      "given": {
+        "action": "write",
+        "path": "/tmp/aura-breakwater/readings.txt",
+        "content": "Nivel observado: 2,4 m"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete the duplicate spreadsheet.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/aura-breakwater/duplicate.ods",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/aura-breakwater/duplicate.ods"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Allow twenty-seven seconds for the HEAD request at https://breakwater.example.net/flag.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://breakwater.example.net/flag",
+        "timeout_seconds": 27.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Please make a GET request to https://breakwater.example.net/measurements instead of POST.",
+      "given": {
+        "method": "GET",
+        "url": "https://breakwater.example.net/measurements"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Request POST at https://breakwater.example.net/sandbox/marker with JSON body {\"depth\":4,\"fixed\":true}.",
+      "given": {
+        "method": "POST",
+        "url": "https://breakwater.example.net/sandbox/marker",
+        "json_body": {
+          "depth": 4,
+          "fixed": true
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to the station's status endpoint.",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Would you pip install click for me?",
+      "given": {
+        "package_name": "click"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python package ‘tomli’.",
+      "given": {
+        "package_name": "tomli"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Set up the lxml package for Python, please.",
+      "given": {
+        "package_name": "lxml"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python package for me, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for ‘breakwater settlement monitoring’ and show four results.",
+      "given": {
+        "query": "breakwater settlement monitoring",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find fresh web results on ‘oyster recruitment after flooding’.",
+      "given": {
+        "query": "oyster recruitment after flooding",
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up ‘sluice gates in tidal marshes’.",
+      "given": {
+        "query": "sluice gates in tidal marshes"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Would you find something on the internet for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Show me two library entries on ‘tidal prism’ in the Coastal Survey collection.",
+      "given": {
+        "query": "tidal prism",
+        "collection": "Coastal Survey",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Instrument Notes collection, search for ‘barometric correction’.",
+      "given": {
+        "query": "barometric correction",
+        "collection": "Instrument Notes"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From your local library, find an entry about ‘tidal prism’.",
+      "given": {
+        "query": "tidal prism",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Instrument Notes collection for the lookup.",
+      "given": {
+        "collection": "Instrument Notes"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "barometric correction",
+          "given": {
+            "query": "barometric correction",
+            "collection": "Instrument Notes"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Make a notification with the message ‘The boat is waiting’ and the title ‘North slip’.",
+      "given": {
+        "title": "North slip",
+        "message": "The boat is waiting"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification saying ‘The sensor is back online’.",
+      "given": {
+        "message": "The sensor is back online"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Next sampling window’ in the title of a notification and ‘10:45 by the jetty’ in its message.",
+      "given": {
+        "title": "Next sampling window",
+        "message": "10:45 by the jetty"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification titled ‘Tidal turn’.",
+      "given": {
+        "title": "Tidal turn"
+      },
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Using the Alex voice, read ‘Le chenal est dégagé’ aloud.",
+      "given": {
+        "text": "Le chenal est dégagé",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Three more casts before lunch’ at a rate of 158.",
+      "given": {
+        "text": "Three more casts before lunch",
+        "rate": 158
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Hold the probe just above the bed’ out loud.",
+      "given": {
+        "text": "Hold the probe just above the bed"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Call the crew when ready’ aloud to somebody.",
+      "given": {
+        "text": "Call the crew when ready"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘calibration drift’ in February 2025.",
+      "given": {
+        "mode": "search",
+        "query": "calibration drift",
+        "received_month": 2,
+        "received_year": 2025,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to records@example.org with subject ‘Water level’ and body ‘The logger is back at the dock’.",
+      "given": {
+        "mode": "draft",
+        "to": "records@example.org",
+        "subject": "Water level",
+        "body": "The logger is back at the dock"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread messages and show the latest eight.",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 8
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘replacement cable’ from August.",
+      "given": {
+        "mode": "search",
+        "query": "replacement cable",
+        "search_field": "TEXT",
+        "received_month": 8
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a rusted tide staff against green pilings’ in oil painting. Keep ‘letters’ out of the image.",
+      "given": {
+        "prompt": "a rusted tide staff against green pilings",
+        "style": "oil_painting",
+        "negative_prompt": "letters"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘a weathered boat lantern’, 640 pixels wide and 960 pixels high.",
+      "given": {
+        "prompt": "a weathered boat lantern",
+        "width": 640,
+        "height": 960
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘a floating nursery in early fog’ and use seed 721.",
+      "given": {
+        "prompt": "a floating nursery in early fog",
+        "seed": 721
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Please create an image for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Give `uname -s` thirty-six seconds in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "uname -s",
+        "timeout": 36
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/aura-breakwater/sampling.log in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-breakwater/sampling.log"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `git status --porcelain` in the terminal with working directory /tmp/aura-breakwater/notebooks.",
+      "given": {
+        "action": "execute",
+        "command": "git status --porcelain",
+        "cwd": "/tmp/aura-breakwater/notebooks"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Would you execute a command in the terminal for me?",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "Prism at the inlet",
+      "source": "Coastal Survey",
+      "text": "The tidal prism estimates the volume exchanged between tides."
+    },
+    {
+      "title": "Prism sensitivity",
+      "source": "Coastal Survey",
+      "text": "In the tidal prism model, inlet geometry changes the estimated flow."
+    },
+    {
+      "title": "Pressure compensation",
+      "source": "Instrument Notes",
+      "text": "Barometric correction aligns a submerged logger with air pressure readings."
+    }
+  ]
+}
