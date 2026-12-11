@@ -302,6 +302,56 @@ async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkey
 
 
 @pytest.mark.asyncio
+async def test_owner_ingress_reads_the_named_project_before_opening_a_model_lane(catalogue, monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    from core.cognition import evidence_relevance
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat_delivery
+
+    _, _, own, _ = catalogue
+    journal = ChatDeliveryJournal(tmp_path / "chat.sqlite3")
+    monkeypatch.setattr(chat_delivery, "get_chat_delivery_journal", lambda: journal)
+    monkeypatch.setattr("interface.auth.local_owner_principal_id", lambda: "project-probe-owner")
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *args, **kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    def measured(questions, readings):
+        return [[SimpleNamespace(measured=True, relevant="built" in reading, score=0.95)
+                 for reading in readings] for _ in questions]
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", measured)
+
+    async def no_model(*args, **kwargs):
+        pytest.fail("the named project read reached the model's request reader")
+
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", no_model)
+    body = chat.ChatRequest(message="What was Little Virtual Computer built to do?")
+    request = Request({
+        "type": "http", "method": "POST", "path": "/api/chat", "scheme": "http",
+        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+        "headers": [
+            (b"host", b"127.0.0.1:8000"), (b"origin", b"http://127.0.0.1:8000"),
+            (b"x-aura-surface", b"desktop-ui"), (b"x-idempotency-key", b"read-own-project"),
+        ],
+    })
+    response = await chat.api_chat(body, request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] == "verified_named_work_record", payload
+    assert payload["delivery_state"] == "completed"
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert "An offline simulator with a step debugger." in payload["response"]
+    assert own.stands == PARTLY
+
+
+@pytest.mark.asyncio
 async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, monkeypatch):
     from core.brain.llm.mlx_client import _bounded_surface_grounding_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody

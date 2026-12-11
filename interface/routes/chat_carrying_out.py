@@ -15,6 +15,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from fastapi.responses import JSONResponse
+
 from core.runtime.errors import record_degradation
 from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
@@ -216,6 +218,44 @@ async def read_named_work_record(said: str, *, session_id: str) -> str:
     if summary:
         _recorded(said, {"named_work": [observation.evidence(details=True)]}, request=request, read_only=True)
     return summary
+
+
+async def run_bound_work_read(said: str) -> JSONResponse | None:
+    """Answer from the owner's retained Work before reading model activations."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody, turn_work_subjects
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_preflight
+
+    scope, custody = current_shared_past_scope(), current_turn_evidence_custody()
+    if (scope is None or scope.principal_surface != "owner" or not scope.principal_id
+            or custody is None or custody.session_id != scope.session_id or not custody.admits_current_execution()):
+        return None
+
+    def asks_a_question() -> bool:
+        return bool(the_questions_put_to_her(said)) and the_acts_asked_of_her(said) == []
+
+    if not await asyncio.to_thread(asks_a_question):
+        return None
+    answer = await read_named_work_record(said, session_id=scope.session_id)
+    if not answer or len(subjects := turn_work_subjects()) != 1:
+        return None
+    status = "verified_named_work_record"
+    record_response_path(status, model_generation=False)
+    await chat_preflight._log_exchange(
+        said, answer, session_id=scope.session_id,
+        exchange_metadata={"work_subject_id": subjects[0]}, record_experience=False,
+    )
+    return JSONResponse({
+        "response": answer, "status": status, "response_confidence": "observed",
+        "live_turn_contract": {
+            "response_authority_kind": "work_record_serialization",
+            "response_authority_proven": True,
+            "semantic_completion_satisfied": True,
+            "model_generation_used": False,
+        },
+    })
 
 
 async def take_up_what_is_asked(

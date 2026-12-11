@@ -7974,6 +7974,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 return self_description
             if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:
                 return registered_result
+        try:
+            work_read = await _chat_carrying_out.run_bound_work_read(_semantic_user_message)
+        except _CHAT_RECOVERABLE_ERRORS as work_record_exc:
+            record_degradation("chat.named_work_record", work_record_exc)
+        else:
+            if work_read is not None:
+                return work_read
     if body.binding_reply_to is not None:
         return _early_chat_json_response(
             {"status": "binding_reply_unavailable", "error": "This request cannot answer a pending operation."},
