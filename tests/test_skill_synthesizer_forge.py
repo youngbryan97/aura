@@ -227,7 +227,7 @@ async def test_a_verified_gap_is_not_forged_again(synthesizer, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_gap_is_retried_and_does_not_accumulate_records(
+async def test_a_failed_gap_is_retried_only_with_new_observations_even_after_restart(
     synthesizer, monkeypatch
 ):
     forge = _RecordingForge({"ok": False, "error": "nope"})
@@ -237,9 +237,13 @@ async def test_a_failed_gap_is_retried_and_does_not_accumulate_records(
     )
     _raise_gap(synthesizer, "hard need")
     await synthesizer.synthesize_pending()
-    await synthesizer.synthesize_pending()
+    restored = SkillSynthesizer()
+    await restored.synthesize_pending()
+    assert len(forge.calls) == 1
+    restored.log_gap("hard need", "another observed failure")
+    await restored.synthesize_pending()
     assert len(forge.calls) == 2
-    assert len(synthesizer.get_synthesized_skills()) == 1
+    assert len(restored.get_synthesized_skills()) == 1
 
 
 @pytest.mark.asyncio
@@ -281,6 +285,9 @@ async def test_one_pass_does_not_forge_every_open_gap_at_once(synthesizer, monke
         _raise_gap(synthesizer, f"need number {i}")
     await synthesizer.synthesize_pending()
     assert len(forge.calls) == synth._MAX_FORGES_PER_PASS
+    await synthesizer.synthesize_pending()
+    assert len(forge.calls) == 2 * synth._MAX_FORGES_PER_PASS
+    assert len({name for name, _objective in forge.calls}) == len(forge.calls)
 
 
 # ── persistence ──────────────────────────────────────────────────────────

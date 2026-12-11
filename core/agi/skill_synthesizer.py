@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.SkillSynthesizer")
@@ -121,6 +122,7 @@ class SynthesizedSkill:
     detail: str = ""
     created_at: float = field(default_factory=lambda: time.time())
     use_count: int = 0
+    observations_seen: int = 0
 
 
 class SkillSynthesizer:
@@ -137,6 +139,7 @@ class SkillSynthesizer:
         self._gaps: list[dict] = []          # observed capability gaps
         self._synthesized: list[SynthesizedSkill] = []
         self._gap_counts: dict[str, int] = {}  # gap → frequency
+        self._forging = checked_async_lock("skill_synthesizer.forging")
         self._load()
         logger.info("SkillSynthesizer online — autonomous capability expansion ready.")
 
@@ -167,23 +170,28 @@ class SkillSynthesizer:
         """
         del orchestrator
 
-        hot_gaps = sorted(
-            (
-                (gap, count)
-                for gap, count in self._gap_counts.items()
-                if count >= GAP_FORGE_THRESHOLD
-            ),
-            key=lambda pair: pair[1],
-            reverse=True,
-        )[:_MAX_FORGES_PER_PASS]
+        async with self._forging:
+            forged = await self._forge_new_evidence()
+            await self._save_async()
+            return forged
+
+    async def _forge_new_evidence(self) -> list[SynthesizedSkill]:
+        attempted = {skill.gap: skill for skill in self._synthesized}
+        eligible = []
+        for gap, count in self._gap_counts.items():
+            previous = attempted.get(gap)
+            if count >= GAP_FORGE_THRESHOLD and (previous is None or (
+                not previous.verified and count > previous.observations_seen
+            )):
+                eligible.append((gap, count))
+        eligible.sort(key=lambda item: (-item[1], item[0]))
 
         forged: list[SynthesizedSkill] = []
-        for gap, count in hot_gaps:
-            if any(s.gap == gap and s.verified for s in self._synthesized):
-                continue
+        for gap, count in eligible[:_MAX_FORGES_PER_PASS]:
             skill = await self._forge_for_gap(gap, count)
             if skill is None:
                 continue
+            skill.observations_seen = count
             # Replace any earlier unverified attempt at the same gap rather than
             # letting failed attempts accumulate into a list of things that do
             # not exist.
@@ -192,7 +200,6 @@ class SkillSynthesizer:
             if skill.verified:
                 forged.append(skill)
 
-        await self._save_async()
         return forged
 
     def get_synthesized_skills(self) -> list[dict]:
@@ -418,7 +425,7 @@ class SkillSynthesizer:
             "synthesized": [
                 {"name": s.name, "description": s.description, "gap": s.gap,
                  "digest": s.digest, "verified": s.verified, "detail": s.detail,
-                 "use_count": s.use_count, "created_at": s.created_at}
+                 "use_count": s.use_count, "created_at": s.created_at, "observations_seen": s.observations_seen}
                 for s in self._synthesized
             ],
         }
@@ -460,6 +467,7 @@ class SkillSynthesizer:
                         detail=str(s.get("detail", "") or ""),
                         use_count=int(s.get("use_count", 0) or 0),
                         created_at=float(s.get("created_at", time.time()) or time.time()),
+                        observations_seen=int(s.get("observations_seen", 0) or 0),
                     ))
                 logger.info("SkillSynthesizer: loaded %d synthesized skills.",
                             len(self._synthesized))
