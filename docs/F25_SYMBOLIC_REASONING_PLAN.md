@@ -1022,3 +1022,31 @@ A file interval with `from` did not bind its source. The requested Python
 package was absent from the local distribution inventory. The demonstration
 that names a specific collection did not bind its missing topic as a typed
 gap because the parser treated the demonstrative as a complement marker.
+
+### Fieldbook owner-ingress assessment, 11 December 2026
+
+The [fieldbook suite](../tests/fixtures/binder_ingress_fieldbook_seal_20261211.json)
+was pushed at `12afb68fbff9c4261b806ba57fb27475e12afe7c` before the first run.
+It pinned runtime `754f6dd77e713ceb083375e8722b2614deda547f` and the parser
+assets. The suite SHA-256 is
+`07a63da21eea3ad79f8f76b30da109088d17ab84709b0a6d5736c07496d72e24`.
+The [first-run receipt](evidence/F25_BINDER_FIELDBOOK_SEALED_2026-12-11.json)
+has SHA-256 `fcff3e17dd98b367cdbe6f4553ed3e3053175b1f39146c69c0b44d9129f01ebf`.
+
+Thirty of 32 fully specified requests bound exactly. Seven of ten
+intentionally incomplete requests retained the expected typed gap.
+There were zero wrong handoffs, zero blocked network attempts, and zero
+missing generation receipts. The required typed-gap check failed. The misses
+involved a caller-benefit adjunct, a courtesy interjection, and topic and
+operation qualifiers whose grammatical attachment varied. A regression replay
+after repairing those constructions met every expectation on the same suite.
+
+The signed desktop booted at `12afb68fbff9c4261b806ba57fb27475e12afe7c`.
+The previous local-library reply was still visible after startup. Native
+turn `621fbaafc40e4658a7ed69fd02f95cb0` returned exactly lines two and three
+of a four-line file. The durable response recorded complete, authoritative
+delivery without generation. Turn outcome separately marked the read
+unconfirmed. Incomplete local inquiry `e763be759ef446bb8125af36a600df57`
+asked for its missing topic and preserved local source custody. Its notice
+offered no bound reply action, so a subsequent bare topic entered the
+ordinary conversation path and the test turn was cancelled.

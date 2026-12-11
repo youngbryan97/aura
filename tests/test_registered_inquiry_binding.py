@@ -56,6 +56,7 @@ def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path,
         ("From your local library, give", {}),
         ("Find it in the Geomorphology collection, please.", {"collection": "Geomorphology"}),
         ("Find that in the Geomorphology collection.", {"collection": "Geomorphology"}),
+        ("Could you look for that in the Geomorphology collection?", {"collection": "Geomorphology"}),
     ):
         bound, pending = bind_registered_inquiry_arguments(
             LocalReferenceSearchSkill, LocalReferenceInput, request, scope=scope,
@@ -78,10 +79,11 @@ def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path,
         "Give me two recent results from the web about ‘revised ferry timetables’.", scope=scope,
     )
     assert bound is None and "registered source" in problem
-    bound, problem = bind_registered_inquiry_arguments(
-        EnhancedWebSearchSkill, WebSearchInput, "Could you look that up on the web?", scope=scope,
-    )
-    assert bound is None and problem.missing == {"query"}
+    for question in ("Could you look that up on the web?", "Look that up on the web, please."):
+        bound, problem = bind_registered_inquiry_arguments(
+            EnhancedWebSearchSkill, WebSearchInput, question, scope=scope,
+        )
+        assert bound is None and problem.missing == {"query"}
     bound, problem = bind_registered_inquiry_arguments(
         LocalReferenceSearchSkill, LocalReferenceInput,
         "Find one entry in the Geomorphology collection on ‘glaciers carrying debris’.", scope=scope,

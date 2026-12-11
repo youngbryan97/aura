@@ -364,9 +364,16 @@ def read_located_action(
                 if (not inputs.ready or source is None or source.at != literal[2:]
                         or inputs.given.get(field) != args[field]):
                     continue
+                selectors = {
+                    rule.fixed_input for rule in _argument_metadata(info)
+                    if isinstance(rule, LiteralAction) and rule.predicate == contract.predicate
+                    and rule.fixed_input is not None and rule.fixed_input[1] == contract.operation
+                }
                 options = {}
                 for name, part in inputs.came_from.items():
-                    if name == field:
+                    if name == field or part.at is None and any(
+                        name == selector and inputs.given[name] == expected for selector, expected in selectors
+                    ):
                         continue
                     option = form.model_fields[name]
                     quantity = _covered_quantity_clause(part, option, root, written, ahead, inputs.came_from)

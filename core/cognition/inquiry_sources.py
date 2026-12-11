@@ -516,15 +516,18 @@ def _read_open_particle_topic(
     if root.tag_ != "VB" or requested_predicates(document):
         return ""
     pronouns = [word for word in root.children if word.dep_ == "nsubj" and word.pos_ == "PRON"
-                and "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")
-                and "Neut" in word.morph.get("Gender") and not tuple(word.children)
+                and ("Dem" in word.morph.get("PronType") or
+                     "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")
+                     and "Neut" in word.morph.get("Gender"))
+                and not tuple(word.children)
                 and word.i == root.i + 1]
     if len(pronouns) != 1:
         return ""
     pronoun, = pronouns
     particles = [word for word in root.children if word.dep_ == "prt" and word.i == pronoun.i + 1
-                 and (root.lemma_, word.lemma_) in contract.topic_particles and not tuple(word.children)]
-    locators = [(edge, noun) for edge in root.children if edge.dep_ == "prep" and edge.i == pronoun.i + 2
+                 and (root.lemma_, word.lemma_) in contract.topic_particles]
+    locators = [(edge, noun) for governor in (root, *particles) for edge in governor.children
+                if edge.dep_ == "prep" and edge.i == pronoun.i + 2
                 and admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
                 for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
     if len(particles) != 1 or len(locators) != 1:
@@ -576,8 +579,12 @@ def _read_open_source_topic(
                  (root.lemma_, word.lemma_) in contract.topic_particles]
     if len(particles) > 1:
         return ""
-    objects = [word for word in root.children if word.dep_ in {"dobj", "obj", "iobj", "dative"}]
-    references = [word for word in objects if word.dep_ in {"dobj", "obj"} and not tuple(word.children)
+    direct = [word for word in root.children if word.dep_ in {"dobj", "obj", "iobj", "dative"}]
+    topical = [word for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "for"
+               for word in edge.children if word.dep_ == "pobj" and tuple(edge.children) == (word,)]
+    objects = direct + topical
+    references = [word for word in objects if word.dep_ in {"dobj", "obj", "pobj"}
+                  and all(child.dep_ == "prep" for child in word.children)
                   and word.pos_ == "PRON" and ("3" in word.morph.get("Person") or
                                               "Dem" in word.morph.get("PronType"))]
     # A complement marker sometimes occupies the nominal object slot even
@@ -592,7 +599,7 @@ def _read_open_source_topic(
         return ""
 
     locators = [
-        (edge, noun) for governor in (root, *particles) for edge in governor.children if edge.dep_ == "prep"
+        (edge, noun) for governor in (root, *particles, *references) for edge in governor.children if edge.dep_ == "prep"
         and (admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
              or delivery and edge.lemma_ == "from" and edge.right_edge.i < root.i)
         for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
@@ -601,6 +608,7 @@ def _read_open_source_topic(
         return ""
     (locator, noun), = locators
     covered = {root.i, *(word.i for word in (*references, *open_objects, *particles, *locator.subtree))}
+    covered.update(word.head.i for word in references if word in topical)
     covered.update(word.i for word in root.children if word.dep_ in {"intj", "aux", "nsubj"})
     if any(word.i not in covered and not (word.is_punct or word.is_space)
            for word in document if word.idx >= ahead):

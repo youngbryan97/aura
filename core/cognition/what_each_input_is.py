@@ -2724,7 +2724,8 @@ def _instrumented_command(
             and using.right_edge.dep_ in {"obj", "dobj"} and named_instrument(using.right_edge)
             and (using.head == root or using.head.idx - ahead in positions)
             and _back(written, using.idx - ahead) >= written[0][3]
-            and all(word.is_space or word.is_punct for word in document[using.right_edge.i + 1:])
+            and all(word.is_space or word.is_punct or word.dep_ == "intj" and word.head == root
+                    for word in document[using.right_edge.i + 1:])
         ]
         if len(adjuncts) == 1:
             using, = adjuncts
@@ -4726,8 +4727,10 @@ def _unspoken_operation_arguments(
             return None
         quantity = _covered_quantity_clause(value, form.model_fields[name], root, written, ahead, inputs.came_from)
         spans.append(value.construction_span or quantity or value.at)
+    beneficiaries = _caller_beneficiary_terms(root)
     for word in root.sent:
         if (word.idx < ahead or word.i == root.i or word.is_punct or word.is_space
+                or word.i in beneficiaries
                 or (word.head == root and word.dep_ in {"aux", "nsubj", "intj"})):
             continue
         begin = _back(written, word.idx - ahead)
