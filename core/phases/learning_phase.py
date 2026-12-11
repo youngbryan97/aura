@@ -108,6 +108,9 @@ def _recall_her_talk() -> int:
     from core.conation.what_she_wants import get_what_she_wants
     from core.conversation.persistence import get_persistence
 
+    talk = get_what_she_wants().talk
+    if talk.talked_before():
+        return 0
     try:
         stored = get_persistence().get_recent_history(limit=4096, include_work_notices=False)
     except (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
@@ -134,7 +137,7 @@ def _recall_her_talk() -> int:
         if first == "user" and last == "aura" and heard and answered and not is_the_runtimes_notice(answered):
             completed.append((position, heard, answered))
     exchanges = [(heard, answered) for _, heard, answered in sorted(completed)]
-    return get_what_she_wants().talk.remember_talk(exchanges)
+    return talk.remember_talk(exchanges, only_if_empty=True)
 
 
 def _said_this_turn(state: AuraState) -> list[str]:
@@ -194,7 +197,7 @@ async def _how_they_are_reaches_her(who: str) -> None:
     (core/interiority/other_minds.py). What she feels of it is her stake in
     them, and with no stake it is news (core/conation/what_she_cares_about.py).
     """
-    from core.conation.what_she_wants import get_what_she_wants
+    from core.conation.what_she_wants import load_what_she_wants
     from core.container import ServiceContainer
     from core.conversation.our_shared_past import current_shared_past_scope
 
@@ -216,7 +219,8 @@ async def _how_they_are_reaches_her(who: str) -> None:
         return
     _THEIR_DISTRESS[person] = other.at, now
     if before is not None and now != before[1]:
-        await asyncio.to_thread(get_what_she_wants().care.fared, who, before[1] - now)
+        record = await load_what_she_wants()
+        await asyncio.to_thread(record.care.fared, who, before[1] - now)
 
 
 @timed_as("turn_learning")
@@ -263,11 +267,11 @@ async def read_what_the_turn_was_worth(
             # And what it was worth is what the things in it were worth:
             # her likes, dislikes and wants are read off this record.
             # See core/conation/what_she_wants.py.
-            from core.conation.what_she_wants import get_what_she_wants
+            from core.conation.what_she_wants import load_what_she_wants
             from core.conation.what_she_wants import read_turn as met_this_turn
 
-            if not get_what_she_wants().talk.talked_before():
-                await asyncio.to_thread(_recall_her_talk)
+            record = await load_what_she_wants()
+            await asyncio.to_thread(_recall_her_talk)
             from core.conversation.our_shared_past import current_shared_past_scope
 
             scope = current_shared_past_scope()
@@ -286,7 +290,7 @@ async def read_what_the_turn_was_worth(
                 # free again; the turns between their messages are part of it.
                 who = about[0]
                 await asyncio.to_thread(
-                    get_what_she_wants().started, who, "conversation", label=who.split(":", 1)[1],
+                    record.started, who, "conversation", label=who.split(":", 1)[1],
                 )
             said = _said_this_turn(state) if exchange is None else list(exchange)
             # Whoever the turn was with, named by the door it came through or
@@ -298,10 +302,10 @@ async def read_what_the_turn_was_worth(
                 # Her turn in whatever she and they are doing together.
                 from core.together.taking_it_up import get_taking_it_up
 
-                get_taking_it_up().she_said(said[1], who=who)
+                await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
             # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
             # 13 November 2026 (lockdep).
-            await asyncio.to_thread(met_this_turn, about, reading, said=said, conversation=conversation)
+            await asyncio.to_thread(met_this_turn, about, reading, record, said=said, conversation=conversation)
     except _LEARNING_RECOVERABLE_ERRORS as e:
         _record_learning_degradation(
             e,

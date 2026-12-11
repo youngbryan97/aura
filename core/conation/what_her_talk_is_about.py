@@ -115,7 +115,7 @@ class WhatHerTalkIsAbout:
         with self._lock:
             return self._said_total > 0
 
-    def remember_talk(self, exchanges: Iterable[Iterable[str]]) -> int:
+    def remember_talk(self, exchanges: Iterable[Iterable[str]], *, only_if_empty: bool = False) -> int:
         """Exchanges she had before this record was kept, as reference only.
 
         Nothing in them is read as a thing she met: what they were worth was
@@ -123,6 +123,8 @@ class WhatHerTalkIsAbout:
         """
         added = 0
         with self._lock:
+            if only_if_empty and self._said_total > 0:
+                return 0
             for exchange in exchanges:
                 _count_exchange(self, terms_of(*exchange))
                 added += 1

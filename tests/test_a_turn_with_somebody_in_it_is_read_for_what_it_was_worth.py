@@ -223,9 +223,39 @@ def test_reference_learning_pairs_only_the_exchange_that_owns_each_reply(monkeyp
     seen = []
     monkeypatch.setattr(
         what_she_wants, "get_what_she_wants",
-        lambda: SimpleNamespace(talk=SimpleNamespace(remember_talk=lambda pairs: seen.extend(pairs) or len(pairs))),
+        lambda: SimpleNamespace(talk=SimpleNamespace(
+            talked_before=lambda: False,
+            remember_talk=lambda pairs, **_: seen.extend(pairs) or len(pairs),
+        )),
     )
 
     assert learning_phase._recall_her_talk() == 3
     assert seen == [("First question", "First answer"), ("Work question", "Work answer"),
                     ("Second question", "Second answer")]
+
+
+def test_racing_first_turns_seed_the_same_reference_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from core.conversation import persistence
+    from core.phases import learning_phase
+
+    both_reading = Barrier(2, timeout=2)
+    rows = [
+        {"session_id": "one", "cid": "x:user", "role": "user", "content": "What lives near a kelp forest?"},
+        {"session_id": "one", "cid": "x:aura", "role": "aura", "content": "Many animals use kelp forests."},
+    ]
+
+    def recent_history(**_kwargs):
+        both_reading.wait()
+        return rows
+
+    monkeypatch.setattr(persistence, "get_persistence", lambda: SimpleNamespace(get_recent_history=recent_history))
+    record = what_she_wants.WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
+    monkeypatch.setattr(what_she_wants, "_RECORD", record)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = sorted(workers.map(lambda _: learning_phase._recall_her_talk(), range(2)))
+
+    assert results == [0, 1]
+    assert record.talk.held()["exchanges"] == 1
