@@ -219,7 +219,9 @@ class FileOpInput(OperationInput):
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.APPEND.value),))
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value, "content": payload.value}), placement
-        transfer = literal_transfer_disposition(request, ArgumentType.FILESYSTEM_PATH)
+        transfers = {name: not contract.removed_source for name, contract in FILE_OPERATION_CONTRACTS.items()
+                     if contract.transferred_source}
+        transfer = literal_transfer_disposition(request, ArgumentType.FILESYSTEM_PATH, transfers=transfers)
         if transfer is not None:
             source, destination, keep = transfer
             retention = (Precondition(FileEffect.SOURCE_PRESERVED, "boolean", True) if keep
@@ -227,8 +229,6 @@ class FileOpInput(OperationInput):
             expected = RequestedEffects(required=(Precondition(FileEffect.TRANSFERRED_SOURCE, "boolean", True), retention))
             return file_operation_evidence(request, source=source.source, requested=expected,
                                            observed_arguments={"path": source.value, "destination": destination.value}), (source, destination)
-        transfers = {name: not contract.removed_source for name, contract in FILE_OPERATION_CONTRACTS.items()
-                     if contract.transferred_source}
         revision = literal_resource_revision(request, ArgumentType.FILESYSTEM_PATH, transfers=transfers)
         if revision is not None:
             source = revision.source

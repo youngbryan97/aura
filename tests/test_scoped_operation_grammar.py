@@ -281,6 +281,33 @@ def test_distinct_named_file_effect_must_exclude_the_denied_effect():
         assert bind_exact_operation_request(FileOpInput, request, eligible={"copy", "move", "delete"})[0] is None
 
 
+@pytest.mark.parametrize(("said", "mode"), [
+    ("Copy /tmp/source.txt into /tmp/reports/manifest. Leave the original where it is.", None),
+    ("Could you copy /tmp/source.txt as /tmp/reports/manifest and leave the original where it is?", "exact"),
+    ("Copy /tmp/source.txt to /tmp/reports/manifest. Keep the original.", "endpoint"),
+])
+def test_a_source_preservation_clause_does_not_rebind_the_destination(said, mode):
+    inputs, _ = bind_exact_operation_request(FileOpInput, said, eligible={"copy", "move"})
+    assert inputs is not None
+    given = FileOpInput.bound_execution_arguments(said, inputs)
+    assert given is not None and given == (
+        {"path": "/tmp/source.txt", "destination": "/tmp/reports/manifest", "action": "copy"}
+        | ({"destination_mode": mode} if mode is not None else {})
+    )
+    assert said[slice(*inputs.came_from["destination"].at)] == "/tmp/reports/manifest"
+    assert inputs.came_from["destination"].utterance_digest == hashlib.sha256(said.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("said", [
+    "Move /tmp/source.txt to /tmp/manifest. Keep the original.",
+    "Copy /tmp/source.txt as /tmp/manifest. Leave the original with Sam.",
+    "Copy /tmp/source.txt as /tmp/manifest. Keep the original if I ask.",
+    "Copy /tmp/source.txt as /tmp/manifest. Leave the original where they are.",
+])
+def test_a_retention_clause_cannot_discharge_a_conflicting_or_other_effect(said):
+    assert bind_exact_operation_request(FileOpInput, said, eligible={"copy", "move"})[0] is None
+
+
 def test_file_transfer_keeps_the_source_when_its_destination_is_unstated():
     held = []
     result, _ = bind_exact_operation_request(

@@ -2221,27 +2221,40 @@ def literal_content_readback(said: str, kind: ArgumentType) -> Held | None:
     return source if _has_the_semantic_type(source, kind) else None
 
 
-def literal_transfer_disposition(said: str, kind: ArgumentType) -> tuple[Held, Held, bool] | None:
+def literal_transfer_disposition(
+    said: str, kind: ArgumentType, *, transfers: Mapping[str, bool] | None = None,
+) -> tuple[Held, Held, bool] | None:
     """Compose a transfer between literal addresses with an explicit retention clause."""
     written = _written_in(said)
     if len(written) != 2:
         return None
     plain, offsets = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
-    if doc is None or len(tuple(doc.sents)) != 1:
+    if doc is None:
+        return None
+    sentences = tuple(doc.sents)
+    if len(sentences) not in {1, 2}:
         return None
     literals = [word for word in doc if word.idx - ahead in offsets]
     if len(literals) != 2:
         return None
     origin, destination = literals
     transfer, locator = origin.head, destination.head
-    if (origin.dep_ not in {"dobj", "obj"} or transfer.lemma_ != "send" or transfer.dep_ != "ROOT"
-            or destination.dep_ != "pobj" or locator.dep_ != "prep" or locator.lemma_ != "to"
-            or locator.head != transfer):
+    declared = (transfers or {}).get(transfer.lemma_)
+    if (origin.dep_ not in {"dobj", "obj"} or transfer != sentences[0].root
+            or destination.dep_ != "pobj" or locator.dep_ != "prep" or locator.head != transfer
+            or locator.lemma_ not in ({"to", "into", "as"} if declared is not None else {"to"})
+            or (declared is None and transfer.lemma_ != "send")):
         return None
-    retention = [word for word in transfer.children if word.dep_ == "conj" and word.lemma_ == "keep"]
-    conjunction = [word for word in transfer.children if word.dep_ == "cc" and word.lemma_ == "and"]
-    if len(retention) != 1 or len(conjunction) != 1:
+    if len(sentences) == 2:
+        retention = [sentences[1].root]
+        conjunction = []
+    else:
+        retention = [word for word in transfer.children if word.dep_ == "conj"]
+        conjunction = [word for word in transfer.children if word.dep_ == "cc" and word.lemma_ == "and"]
+        if len(conjunction) != 1:
+            return None
+    if len(retention) != 1:
         return None
     keep, = retention
     originals = [word for word in keep.children if word.dep_ in {"dobj", "obj"} and word.lemma_ == "original"]
@@ -2255,11 +2268,34 @@ def literal_transfer_disposition(said: str, kind: ArgumentType) -> tuple[Held, H
     auxiliary = [word for word in keep.children if word.dep_ == "aux" and word.lemma_ == "do"]
     if len(negation) > 1 or len(negation) != len(auxiliary):
         return None
+    location = set()
+    if keep.lemma_ == "leave" and not negation:
+        # The free relative locates the same source in its present place.
+        # Any other location or referent is another operation.
+        for relative in (*original.children, *keep.children):
+            if relative.dep_ not in {"relcl", "advcl", "ccomp"} or relative.lemma_ != "be" or "Pres" not in relative.morph.get("Tense"):
+                continue
+            members = tuple(relative.children)
+            locatives = [word for word in members if word.tag_ == "WRB" and word.lemma_ == "where"]
+            subjects = [word for word in members if word.dep_ == "nsubj" and word.pos_ == "PRON"
+                        and "3" in word.morph.get("Person") and "Neut" in word.morph.get("Gender")
+                        and "Sing" in word.morph.get("Number")]
+            if len(members) == 2 and len(locatives) == len(subjects) == 1:
+                location.update(word.i for word in (relative, *members))
+        if len(location) != 3:
+            return None
+    elif keep.lemma_ != "keep":
+        return None
+    preserves = not negation
+    if declared is not None and declared != preserves:
+        return None
     expected = {transfer.i} if negation else {transfer.i, keep.i}
     if requested_predicates(doc) != expected:
         return None
     covered = {word.i for word in (origin, transfer, locator, destination, keep, original,
                                   *conjunction, *definite, *negation, *auxiliary)}
+    covered.update(location)
+    covered.update(word.i for word in transfer.children if word.dep_ in {"nsubj", "aux", "intj"})
     covered.update(word.i for word in transfer.children if word.dep_ == "prt" and word.lemma_ == "over")
     covered.update(word.i for target in literals for word in target.children
                    if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
@@ -2271,13 +2307,13 @@ def literal_transfer_disposition(said: str, kind: ArgumentType) -> tuple[Held, H
         Held(value, sort, "literal transfer endpoint", "what was said", (start, end), utterance_digest=digest,
              clause_content=role, clause_at=clause_at, construction_span=span)
         for (sort, value, start, end), role, span in zip(
-            written, (ClauseContent.DIRECT_OPERAND, PrepositionalOperand("to")),
+            written, (ClauseContent.DIRECT_OPERAND, PrepositionalOperand(locator.lemma_)),
             (None, (_back(written, locator.idx - ahead), written[1][3])), strict=True,
         )
     )
     if source.value == target.value or any(not _has_the_semantic_type(point, kind) for point in (source, target)):
         return None
-    return source, target, not negation
+    return source, target, preserves
 
 
 @dataclass(frozen=True, slots=True)
