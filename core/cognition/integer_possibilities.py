@@ -111,12 +111,12 @@ def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoic
     if not isinstance(right, range):
         return frozenset(value for value in right if value in left)
     lower, upper = max(left.start, right.start), min(left[-1], right[-1])
-    common = math.gcd(left.step, right.step)
-    distance = right.start - left.start
-    if lower > upper or distance % common:
+    if lower > upper:
         return range(0)
-    modulus = right.step // common
-    alignment = (distance // common * pow(left.step // common, -1, modulus)) % modulus
+    solution = affine_congruence(left.step, right.start - left.start, right.step)
+    if solution is None:
+        return range(0)
+    alignment, modulus = solution
     first_base = left.start + left.step * alignment
     step = left.step * modulus
     first = lower + (first_base - lower) % step
@@ -133,6 +133,38 @@ def _intersection_size(left: IntegerChoices, right: IntegerChoices) -> int:
     if isinstance(right, frozenset):
         return sum(value in left for value in right)
     return choices_size(_intersect_axis(left, right))
+
+
+def affine_congruence(scale: int, target: int, modulus: int) -> tuple[int, int] | None:
+    """Solve scale * value ≡ target (mod modulus) as one integer residue class."""
+    common = math.gcd(scale, modulus)
+    if target % common:
+        return None
+    period = modulus // common
+    return (target // common * pow(scale // common, -1, period)) % period, period
+
+
+def _affine_preimage(values: IntegerChoices, scale: int, offset: int) -> IntegerChoices:
+    """Find the integer parameters whose image lies in an ascending axis."""
+    if scale == 1 and offset == 0:
+        return values
+    if isinstance(values, frozenset):
+        return frozenset((value - offset) // scale for value in values if (value - offset) % scale == 0)
+
+    def preimage(part: range) -> range:
+        first, last = (part[0], part[-1]) if scale > 0 else (part[-1], part[0])
+        low, high = -((offset - first) // scale), (last - offset) // scale
+        solution = affine_congruence(scale, part.start - offset, part.step)
+        if solution is None:
+            return range(0)
+        residue, period = solution
+        return range(low + (residue - low) % period, high + 1, period)
+
+    if isinstance(values, range):
+        return preimage(values)
+    parts = values.pieces if scale > 0 else reversed(values.pieces)
+    kept = tuple(axis for part in parts if (axis := preimage(part)))
+    return IntegerProgressions(kept) if len(kept) > 1 else kept[0] if kept else range(0)
 
 
 def _intersection_size_work(left: IntegerChoices, right: IntegerChoices) -> int:
@@ -542,6 +574,64 @@ class IntegerPossibilities:
         image._applied = [IntegerRefutation(restore(cut.domain), cut.because) for cut in moved._applied]
         image._deferred = tuple(IntegerRefutation(restore(cut.domain), cut.because) for cut in moved._deferred)
         return IntegerProjection(image, work)
+
+    def pullback_affine(
+        self, coordinates: Mapping[str, IntegerAffineCoordinate], *, max_work: int,
+    ) -> IntegerProjection:
+        """Restrict to an integer lattice described by unary affine coordinates.
+
+        Every parameter must appear through a nonzero scale. Substituting in
+        every signed product then preserves the support indicator pointwise.
+        """
+        if coordinates.keys() != self.unknowns.keys():
+            raise ValueError("the lattice must describe each source coordinate")
+        if type(max_work) is not int or max_work < 0:
+            raise ValueError("lattice pullback work must be a nonnegative integer")
+        if any((coordinate.source is None) != (coordinate.scale == 0) for coordinate in coordinates.values()):
+            raise ValueError("each lattice coordinate must be constant or depend injectively on one parameter")
+        work = 0
+
+        def spend(cost: int) -> None:
+            nonlocal work
+            if work + cost > max_work:
+                raise _ProjectionLimit("lattice pullback exhausted the computation budget")
+            work += cost
+
+        def pullback(domain: Domain) -> Domain | None:
+            result: dict[str, IntegerChoices] = {}
+            for name, axis in domain:
+                spend(1 + _axis_work(axis))
+                coordinate = coordinates[name]
+                if coordinate.source is None:
+                    if coordinate.offset not in axis:
+                        return None
+                    continue
+                parameter = coordinate.source
+                preimage = _affine_preimage(axis, coordinate.scale, coordinate.offset)
+                if not preimage:
+                    return None
+                if parameter in result:
+                    spend(_intersection_work(result[parameter], preimage))
+                    preimage = _intersect_axis(result[parameter], preimage)
+                    if not preimage:
+                        return None
+                result[parameter] = preimage
+            return tuple(sorted(result.items()))
+
+        try:
+            base = pullback(self._domain)
+            retained = IntegerPossibilities(dict(base or ()), max_terms=self._max_terms)
+            terms: dict[Domain, int] = {}
+            if base is not None:
+                for domain, weight in self._terms.items():
+                    spend(1)
+                    key = base if domain is self._domain else pullback(domain)
+                    if key is not None:
+                        terms[key] = terms.get(key, 0) + weight
+            retained._terms = {domain: weight for domain, weight in terms.items() if weight}
+            return IntegerProjection(retained, work)
+        except _ProjectionLimit as exc:
+            return IntegerProjection(None, work, str(exc))
 
     def affine_image(self, changes: Mapping[str, tuple[int, int]]) -> IntegerPossibilities:
         """Move each changed axis by `scale * value + offset`, preserving exact counts.

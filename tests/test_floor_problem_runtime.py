@@ -441,7 +441,7 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
     from uuid import uuid4
 
     from core.security.defensive_runtime import IngressDecision
-    from interface.routes import chat, chat_what_is_asked
+    from interface.routes import chat, chat_floor_analysis, chat_what_is_asked
 
     def no_model(*_args, **_kwargs):
         pytest.fail("A typed Floor request does not require model generation.")
@@ -451,7 +451,7 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     problem = "max x in [0, 2] min y in [0, 1]: 3*x - y"
     for question in (f"Solve {problem}", f"Could you solve {problem}?", f"Please, solve: {problem}"):
-        admitted = floor_problem_from_message(question)
+        admitted = await chat_floor_analysis.read_floor_input(question)
         assert admitted is not None and not admitted.show_receipt
         session = f"floor-command-{uuid4().hex}"
         body = chat.ChatRequest(message=question, session_id=session)

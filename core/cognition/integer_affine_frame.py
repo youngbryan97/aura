@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from math import lcm
 from types import MappingProxyType
 
-from core.cognition.integer_possibilities import IntegerChoices, IntegerPossibilities, IntegerProgressions, choices_size
+from core.cognition.integer_possibilities import (
+    IntegerAffineCoordinate, IntegerChoices, IntegerPossibilities, IntegerProgressions, affine_congruence, choices_size,
+)
 
 
 class AffineProofLimit(RuntimeError):
@@ -90,6 +93,23 @@ class AffineExpression:
 
 
 @dataclass(frozen=True, slots=True)
+class _RationalCoordinate:
+    source: str
+    scale: Fraction
+    offset: Fraction
+
+    def integer_residue(self, axis: IntegerAffineCoordinate, work: AffineWork) -> tuple[int, int] | None:
+        scale = self.scale * axis.scale
+        offset = self.scale * axis.offset + self.offset
+        unit = lcm(scale.denominator, offset.denominator)
+        factor = scale.numerator * (unit // scale.denominator)
+        target = -offset.numerator * (unit // offset.denominator)
+        work.charge(1)
+        work.check(unit, factor, target)
+        return affine_congruence(factor, target, unit)
+
+
+@dataclass(frozen=True, slots=True)
 class LinearIntegerFrame:
     """A visible coordinate system over an injective image of a factored support."""
 
@@ -146,10 +166,10 @@ class LinearIntegerFrame:
             worlds = projection.worlds
         return LinearIntegerFrame(worlds, MappingProxyType(composed))
 
-    def observation_bindings(self, observed: Mapping[str, int], work: AffineWork) -> dict[str, int] | None:
-        """Resolve identifiable integer inputs and distinguish a contradiction from a coupled residual."""
+    def conditioned(self, observed: Mapping[str, int], work: AffineWork) -> LinearIntegerFrame | None:
+        """Intersect with measured coordinates without enumerating the compatible states."""
         if not observed:
-            return {}
+            return self
         axes = sorted(self.worlds.unknowns)
         equations = []
         for name, value in observed.items():
@@ -166,17 +186,74 @@ class LinearIntegerFrame:
         if any(row[-1] for row in rows[len(pivots):]):
             return None
         bindings = {}
-        coupled = False
+        dependent = {}
+        free = tuple(index for index in range(len(axes)) if index not in pivots)
+        unsupported = False
         for row, pivot in zip(rows[:len(pivots)], pivots, strict=True):
             work.charge(len(axes) + 1)
-            if sum(bool(value) for value in row[:-1]) != 1:
-                coupled = True
+            dependencies = [(axes[index], -row[index]) for index in free if row[index]]
+            if len(dependencies) > 1:
+                unsupported = True
                 continue
             value = row[-1]
             name = axes[pivot]
+            if dependencies:
+                source, scale = dependencies[0]
+                dependent[name] = _RationalCoordinate(source, scale, value)
+                continue
             if value.denominator != 1 or value.numerator not in self.worlds.unknowns[name]:
                 return None
             bindings[name] = value.numerator
-        if coupled:
+        if unsupported:
             raise AffineProofLimit("the observation retains coupled free inputs whose support has not been counted")
-        return bindings
+        if not dependent:
+            worlds, spent = self.worlds.conditioned_within(bindings, max_work=work.remaining)
+            work.charge(spent)
+            if worlds is None:
+                raise AffineProofLimit("measured bindings exceeded the computation budget")
+            return LinearIntegerFrame(worlds, self.coordinates)
+
+        parameters = {axes[index]: IntegerAffineCoordinate(axes[index], 1, 0) for index in free}
+        for coordinate in dependent.values():
+            axis = parameters[coordinate.source]
+            congruence = coordinate.integer_residue(axis, work)
+            if congruence is None:
+                return None
+            residue, period = congruence
+            scale, offset = axis.scale * period, axis.scale * residue + axis.offset
+            work.check(scale, offset)
+            parameters[coordinate.source] = IntegerAffineCoordinate(coordinate.source, scale, offset)
+
+        lifted = {**parameters, **{name: IntegerAffineCoordinate(None, 0, value) for name, value in bindings.items()}}
+        for name, coordinate in dependent.items():
+            work.charge(1)
+            axis = parameters[coordinate.source]
+            scale, offset = coordinate.scale * axis.scale, coordinate.scale * axis.offset + coordinate.offset
+            if scale.denominator != 1 or offset.denominator != 1:
+                raise AffineProofLimit("the integer lattice could not be established")
+            work.check(scale.numerator, offset.numerator)
+            lifted[name] = IntegerAffineCoordinate(coordinate.source, scale.numerator, offset.numerator)
+
+        support = self.worlds.pullback_affine(lifted, max_work=work.remaining)
+        work.charge(support.work)
+        worlds = support.worlds
+        if worlds is None:
+            raise AffineProofLimit(support.reason)
+        if not worlds.term_count:
+            return None
+        coordinates = {}
+        for name, coordinate in self.coordinates.items():
+            terms: dict[str, int] = {}
+            offset = coordinate.offset
+            for axis, coefficient in coordinate.terms:
+                work.charge(1)
+                lift = lifted[axis]
+                offset += coefficient * lift.offset
+                work.check(offset)
+                if lift.source is not None:
+                    terms[lift.source] = terms.get(lift.source, 0) + coefficient * lift.scale
+                    work.check(terms[lift.source])
+            expression = AffineExpression(tuple(sorted((axis, weight) for axis, weight in terms.items() if weight)), offset)
+            expression.bounds(worlds.unknowns, work)
+            coordinates[name] = expression
+        return LinearIntegerFrame(worlds, MappingProxyType(coordinates))

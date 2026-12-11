@@ -218,6 +218,46 @@ def test_coupled_affine_proof_keeps_uncounted_images_and_residual_constraints_op
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert result["status"] == "unresolved" and "kernel" in result["reason"]
     raw["problem"]["changes"].pop("y")
+    raw["problem"]["state_space"]["z"] = {"start": 0, "stop": 10**20}
+    raw["problem"]["changes"]["x"]["coefficients"]["z"] = 1
     raw["problem"]["observations"] = {"x": 2}
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert result["status"] == "unresolved" and "coupled free inputs" in result["reason"]
+
+
+def test_partial_observations_retain_an_exact_lattice_and_later_exclude_its_holes():
+    extent = 10**32
+    total = 6 * extent + 1
+    problem = {
+        "kind": "transition",
+        "state_space": {name: {"start": 0, "stop": total + 1} for name in ("x", "y", "z")},
+        "changes": {
+            "x": {"coefficients": {"x": 2, "y": 1}},
+            "z": {"coefficients": {"z": 3, "y": 1}},
+        },
+        "observations": {"x": total, "z": total},
+        "refutations": [{"where": {"x": [3 * (extent - 1)]}, "because": "measured predecessor exclusion"}],
+    }
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 4000, "problem": problem}
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved"
+    assert receipt["retained_count"] == str(extent)
+    assert receipt["support"]["coordinates"] == {
+        "x": {"coefficients": {}, "offset": total},
+        "y": {"coefficients": {"z": -6}, "offset": total},
+        "z": {"coefficients": {}, "offset": total},
+    }
+
+    problem["following"] = [{"changes": {}, "observations": {"y": 13}}]
+    admitted = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert admitted["status"] == "proved" and admitted["retained_count"] == "1"
+    for reading in (7, 8):
+        problem["following"][0]["observations"]["y"] = reading
+        rejected = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+        assert rejected["status"] == "refuted" and rejected["conflict_step"] == 2
+
+    del problem["following"]
+    problem["changes"]["z"]["coefficients"]["z"] = 2
+    problem["observations"]["z"] = total - 1
+    rejected = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert rejected["status"] == "refuted" and rejected["conflict_step"] == 1

@@ -530,56 +530,67 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
             budget = AffineWork(request.fuel - work, _MAX_BITS)
             try:
                 linear = linear.advance(expressions, budget)
-                bindings = linear.observation_bindings(observed, budget)
+                advanced = linear.worlds
+                measured = linear.conditioned(observed, budget)
             except AffineProofLimit as exc:
                 work += budget.spent
                 return unresolved(str(exc))
             work += budget.spent
-            advanced, values = linear.worlds, ()
-        elif frame is None:
-            predecessors = affine_predecessors(known, changes, sources)
-            if len(set(predecessors.values())) != len(predecessors):
-                frame = IntegerAffineFrame.from_worlds(retained)
-        if linear is None and frame is None:
-            image = retained.transition_affine(changes, sources=sources, max_work=request.fuel - work)
-            work += image.work
-            if image.worlds is None:
-                return unresolved(image.reason)
-            advanced, bindings = image.worlds, observed
-            values = (value for axis in advanced.unknowns.values() for value in _extremes(axis))
-        elif linear is None:
-            frame, spent, reason = frame.advance(changes, sources, max_work=request.fuel - work)
-            work += spent
+            conditioned = measured.worlds if measured is not None else None
+            values = ()
+        else:
             if frame is None:
-                return unresolved(reason)
-            advanced, bindings = frame.worlds, frame.observation_bindings(observed)
-            values = (
-                value for axis in frame.coordinates.values()
-                for value in (axis.scale, axis.offset, *(
-                    axis.scale * bound + axis.offset
-                    for bound in (() if axis.source is None else _extremes(advanced.unknowns[axis.source]))
-                ))
-            )
+                predecessors = affine_predecessors(known, changes, sources)
+                if len(set(predecessors.values())) != len(predecessors):
+                    frame = IntegerAffineFrame.from_worlds(retained)
+            if frame is None:
+                image = retained.transition_affine(changes, sources=sources, max_work=request.fuel - work)
+                work += image.work
+                if image.worlds is None:
+                    return unresolved(image.reason)
+                advanced, bindings = image.worlds, observed
+                values = (value for axis in advanced.unknowns.values() for value in _extremes(axis))
+            else:
+                frame, spent, reason = frame.advance(changes, sources, max_work=request.fuel - work)
+                work += spent
+                if frame is None:
+                    return unresolved(reason)
+                advanced, bindings = frame.worlds, frame.observation_bindings(observed)
+                values = (
+                    value for axis in frame.coordinates.values()
+                    for value in (axis.scale, axis.offset, *(
+                        axis.scale * bound + axis.offset
+                        for bound in (() if axis.source is None else _extremes(advanced.unknowns[axis.source]))
+                    ))
+                )
+            conditioned = advanced
         cost = advanced.representation_work
+        if conditioned is not None and conditioned is not advanced:
+            cost += conditioned.representation_work
         if work + 4 * cost > request.fuel:
             return unresolved("transition observations exceeded the computation budget")
         work += 4 * cost
         if any(value.bit_length() > _MAX_BITS for value in values):
             return unresolved("the transition state exceeded the Floor integer budget")
         after = advanced.count()
-        if observed and (bindings is None or any(value not in advanced.unknowns[name] for name, value in bindings.items())
-                         or not advanced.count(**bindings)):
+        if linear is None:
+            if bindings is None or any(value not in advanced.unknowns[name] for name, value in bindings.items()):
+                conditioned = None
+            elif bindings:
+                conditioned = advanced.conditioned(bindings)
+        kept = conditioned.count() if conditioned is not None else 0
+        if observed and not kept:
             return {
                 "status": "refuted", "reason": "the supplied observation has no predecessor in the specified state",
                 "source_count": _population(initial), "transition_count": _population(after), "retained_count": "0",
                 "observations": dict(observed), "work": work, "conflict_step": index + 1, "completed_steps": trace,
             }
-        retained = advanced.conditioned(bindings) if bindings else advanced
+        retained = conditioned if conditioned is not None else advanced
         if frame is not None:
             frame = replace(frame, worlds=retained)
-        if linear is not None:
-            linear = replace(linear, worlds=retained)
-        trace.append({"transition_count": _population(after), "retained_count": _population(retained.count())})
+        if linear is not None and measured is not None:
+            linear = measured
+        trace.append({"transition_count": _population(after), "retained_count": _population(kept)})
 
     domain, products = retained.retained_worlds_key()
     cost = retained.representation_work
