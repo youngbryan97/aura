@@ -63,6 +63,7 @@ def read_file_operation(said: str, registration: Any) -> FileReading | None:
 
 async def run_bound_file_operation(said: str, *, reading: FileReading | None = None) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
+    from core.runtime.chat_delivery_progress import current_chat_delivery_record
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -96,7 +97,10 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
         if reading.pending is not None:
             from interface.routes.chat_operation_continuation import continuation_receipt
 
-            continuation = await asyncio.to_thread(continuation_receipt, registration, reading.pending, scope.session_id)
+            continuation = await asyncio.to_thread(
+                continuation_receipt, registration, reading.pending, scope.session_id,
+                allow_file_effect=current_chat_delivery_record() is not None,
+            )
             return await serve_pending_arguments(
                 name, reading.pending, said=said, status="file_arguments_open", continuation=continuation,
             )

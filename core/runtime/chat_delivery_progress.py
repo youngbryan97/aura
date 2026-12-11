@@ -45,6 +45,14 @@ def current_chat_delivery_record() -> DeliveryRecord | None:
     return binding.admission.record if binding is not None else None
 
 
+async def claim_chat_continued_effect(source: DeliveryRecord, effect_hash: str) -> bool:
+    """Bind a continued side effect to the admitted reply's current fence."""
+    binding = _CURRENT_BINDING.get()
+    if binding is None:
+        return False
+    return await binding.journal.claim_continued_effect(source, binding.admission, effect_hash)
+
+
 def current_chat_delivery_identity() -> dict[str, str | int] | None:
     """Identify public events without exposing principal or owner credentials."""
     record = current_chat_delivery_record()

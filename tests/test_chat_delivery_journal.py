@@ -1497,3 +1497,40 @@ async def test_probe_mismatch_is_refused_before_reserving_any_live_delivery(monk
     )
     assert response.status_code == 409
     assert b"isolated_benchmark_required" in response.body
+
+
+@pytest.mark.asyncio
+async def test_effect_continuation_is_consumed_once_and_survives_reopen(journal):
+    original_admission = await journal.reserve(_identity("open"), _request_hash("request"))
+    original = await journal.finalize(
+        original_admission,
+        state=DeliveryState.COMPLETED,
+        http_status=200,
+        response={"awaiting_input": True},
+    )
+    first = await journal.reserve(_identity("first"), _request_hash("answer"))
+    second = await journal.reserve(_identity("second"), _request_hash("another answer"))
+    isolated = await journal.reserve(
+        _identity("third", session_id="other-session"), _request_hash("answer"),
+    )
+    effect = _request_hash("validated effect")
+    contenders = [first, second]
+    results = await asyncio.gather(*(journal.claim_continued_effect(original, reply, effect) for reply in contenders))
+    assert sum(results) == 1
+    accepted = contenders[results.index(True)]
+    assert not await journal.claim_continued_effect(original, isolated, effect)
+
+    reopened = ChatDeliveryJournal(journal.db_path)
+    assert not await reopened.claim_continued_effect(original, accepted, effect)
+    assert not await reopened.claim_continued_effect(original, contenders[results.index(False)], effect)
+    await reopened.finalize(
+        accepted, state=DeliveryState.AWAITING_APPROVAL, http_status=200,
+        response={"approval": {"required": True}},
+    )
+    new = await reopened.reserve(
+        accepted.record.identity, accepted.record.request_hash, approval_resume_token=accepted.record.turn_id,
+    )
+    assert new.record.generation > accepted.record.generation
+    assert not await reopened.claim_continued_effect(original, new, _request_hash("changed effect"))
+    assert await reopened.claim_continued_effect(original, new, effect)
+    assert not await reopened.claim_continued_effect(original, new, effect)

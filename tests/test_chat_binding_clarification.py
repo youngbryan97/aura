@@ -3176,7 +3176,7 @@ async def test_named_endpoint_continuation_requires_a_read_method_and_an_address
 
 
 @pytest.mark.asyncio
-async def test_file_read_continues_from_its_saved_path_question(monkeypatch, tmp_path):
+async def test_file_operations_resume_with_a_single_durable_mutation_claim(monkeypatch, tmp_path):
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
@@ -3198,6 +3198,8 @@ async def test_file_read_continues_from_its_saved_path_question(monkeypatch, tmp
 
     async def execute(name, arguments, *, objective, extra_context):
         attempted.append((name, arguments["action"], arguments["path"], extra_context["authorised_effect_scope"]))
+        if arguments["action"] == "delete":
+            return {"ok": True, "path": path, "effect_verified": True, "summary": "Removal verified."}
         return {"ok": True, "path": path, "content": "file receipt", "truncated": False}
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
@@ -3212,7 +3214,9 @@ async def test_file_read_continues_from_its_saved_path_question(monkeypatch, tmp
     pending = await submit("Read that file.", "initial")
     assert pending["binding_continuation"]["observed"] == {"action": "read"}
     held = await submit("Remove that folder.", "mutation")
-    assert held["binding_missing"] == ["path"] and "binding_continuation" not in held and not attempted
+    assert held["binding_missing"] == ["path"] and not attempted
+    assert held["binding_continuation"]["scope"] == "state_mutation"
+    assert held["binding_continuation"]["observed"] == {"action": "delete"}
     journal_path = get_chat_delivery_journal().db_path
     monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
 
@@ -3224,6 +3228,22 @@ async def test_file_read_continues_from_its_saved_path_question(monkeypatch, tmp
     repeated = await submit(path, "final", f"{session}-initial")
     assert repeated["turn_id"] == completed["turn_id"]
     assert attempted == [(registration.name, "read", path, "read_only")]
+
+
+    original = f"{session}-mutation"
+    unbound = await submit(f"Copy {path}.", "wrong-effect", original)
+    assert unbound["binding_missing"] == ["path"]
+    assert "binding_continuation" not in unbound
+    mutated = await submit(path, "delete-path", original)
+    assert mutated["status"] == "bound_file_effect_verified", mutated
+    repeated = await submit(path, "delete-path", original)
+    assert repeated["turn_id"] == mutated["turn_id"]
+    duplicate = await submit(path, "different-reply", original)
+    assert duplicate["status"] == "binding_reply_unavailable", duplicate
+    assert attempted == [
+        (registration.name, "read", path, "read_only"),
+        (registration.name, "delete", path, "state_mutation"),
+    ]
 
 
 @pytest.mark.asyncio

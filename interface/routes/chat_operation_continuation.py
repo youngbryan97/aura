@@ -1,4 +1,4 @@
-"""Resume observed read and compute operations from durable chat custody."""
+"""Resume declared operations under the original durable chat custody."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from core.runtime.chat_delivery_journal import (
     canonical_request_hash,
     get_chat_delivery_journal,
 )
+from core.runtime.chat_delivery_progress import claim_chat_continued_effect
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.turn_outcome import current_turn
 from core.skills.action_scope import (
@@ -58,8 +59,9 @@ def _continuation_scope(session_id: str) -> str:
 def _operation_snapshot(
     registration: Any, arguments: dict[str, Any], operation: str, missing: frozenset[str], session_id: str,
     *, observation: OperationObservation | None = None, options: frozenset[str] = frozenset(),
+    allow_file_effect: bool = False,
 ) -> dict[str, Any] | None:
-    """Keep a declared read or computation, including open selector choices."""
+    """Keep the observed arguments and scope of an admitted continuation."""
     form = form_of(registration, load_class=False) or form_of(registration)
     target = resolve_skill_target(registration)
     registered_file = form is FileOpInput and (target is FileOperationSkill or isinstance(target, FileOperationSkill))
@@ -83,7 +85,11 @@ def _operation_snapshot(
         scope = None
     else:
         scope = scopes.get(operation)
-        if selector not in arguments or declared_action_name(target, arguments) != operation or scope not in _RESUMABLE_EFFECTS:
+        confirmed_scope = scope in _RESUMABLE_EFFECTS or (
+            allow_file_effect and scope == "state_mutation" and registered_file
+            and len(missing) == 1 and observation is None
+        )
+        if selector not in arguments or declared_action_name(target, arguments) != operation or not confirmed_scope:
             return None
     result_contract = {}
     if observation is not None:
@@ -115,11 +121,12 @@ def _operation_snapshot(
 
 
 def continuation_receipt(
-    registration: Any, pending: PendingArguments, session_id: str, *, observation: OperationObservation | None = None,
+    registration: Any, pending: PendingArguments, session_id: str, *,
+    observation: OperationObservation | None = None, allow_file_effect: bool = False,
 ) -> dict[str, Any] | None:
     return _operation_snapshot(
         registration, dict(pending.observed), pending.operation.casefold(), pending.missing, session_id,
-        observation=observation, options=pending.operation_options,
+        observation=observation, options=pending.operation_options, allow_file_effect=allow_file_effect,
     )
 
 
@@ -424,7 +431,11 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
             "reply_digest": sha256(said.encode()).hexdigest(),
         }, once=True)
         return await run_bound_inquiry(said, bound=[(name, registration, source, arguments, "")])
-    if await asyncio.to_thread(continuation_receipt, registration, pending, scope.session_id, observation=observation) != saved:
+    snapshot = await asyncio.to_thread(
+        continuation_receipt, registration, pending, scope.session_id,
+        observation=observation, allow_file_effect=True,
+    )
+    if snapshot != saved:
         return await unavailable("The capability contract changed. Please restate the full request.")
 
     reading = _OperationReading(
@@ -434,10 +445,27 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
     if updated is None:
         return await unavailable(failure)
     if updated.pending is not None:
-        continuation = await asyncio.to_thread(
-            continuation_receipt, registration, updated.pending, scope.session_id, observation=observation,
-        )
+        if saved["scope"] == "state_mutation":
+            continuation = None
+            updated = replace(updated, pending=replace(
+                updated.pending,
+                question="Reply to the original question with the file operation’s missing input.",
+            ))
+        else:
+            continuation = await asyncio.to_thread(
+                continuation_receipt, registration, updated.pending, scope.session_id, observation=observation,
+            )
         return await serve_pending_arguments(name, updated.pending, said=said, continuation=continuation)
+    if saved["scope"] == "state_mutation":
+        effect_hash = canonical_request_hash({
+            "capability": name, "contract": saved, "arguments": updated.arguments,
+        })
+        try:
+            claimed = await claim_chat_continued_effect(record, effect_hash)
+        except ChatDeliveryJournalError:
+            return await unavailable("The file operation could not acquire its delivery record. Check its status before retrying.")
+        if not claimed:
+            return await unavailable("The original operation already has an answer or the replying turn is no longer current.")
     turn.record_receipt("operation_arguments_continued", {
         "original_turn_id": record.turn_id, "answered_fields": answered,
         "reply_digest": sha256(said.encode()).hexdigest(),

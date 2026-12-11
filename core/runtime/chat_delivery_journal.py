@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -509,13 +510,16 @@ class ChatDeliveryJournal:
                     "turn_id TEXT PRIMARY KEY, capture_json TEXT NOT NULL, "
                     "capture_hash TEXT NOT NULL)"
                 )
-                progress_columns = {
+                additive_columns = {
                     "progress_sequence": "INTEGER NOT NULL DEFAULT 0",
                     "progress_at": "REAL",
                     "progress_json": "TEXT",
                     "progress_hash": "TEXT",
+                    "continuation_claim_turn": "TEXT",
+                    "continuation_claim_generation": "INTEGER",
+                    "continuation_claim_effect": "TEXT",
                 }
-                for column, declaration in progress_columns.items():
+                for column, declaration in additive_columns.items():
                     if column not in columns:
                         conn.execute(
                             f"ALTER TABLE chat_deliveries ADD COLUMN {column} {declaration}"
@@ -1465,6 +1469,62 @@ class ChatDeliveryJournal:
 
     async def get(self, identity: DeliveryIdentity) -> DeliveryRecord | None:
         return await _journal_io(self._get_sync, identity)
+
+    def _claim_continued_effect_sync(
+        self,
+        source: DeliveryRecord,
+        admission: DeliveryAdmission,
+        effect_hash: str,
+    ) -> bool:
+        target = admission.record
+        effect_hash = self._validate_request_hash(effect_hash)
+        if (source.state is not DeliveryState.COMPLETED or not admission.may_execute
+                or source.turn_id == target.turn_id
+                or source.identity.principal_digest != target.identity.principal_digest
+                or source.identity.session_id != target.identity.session_id):
+            return False
+        try:
+            with closing(self._connect()) as conn:
+                # The source row lives as long as its reply can be used.
+                # The first active reply owns the effect. The same delivery
+                # may re-enter only through its next approval generation.
+                changed = conn.execute(
+                    """
+                    UPDATE chat_deliveries
+                    SET continuation_claim_turn=?, continuation_claim_generation=?,
+                        continuation_claim_effect=?
+                    WHERE turn_id=? AND principal_digest=? AND session_id=?
+                      AND state='completed' AND generation=? AND request_hash=?
+                      AND (
+                          continuation_claim_turn IS NULL
+                          OR (continuation_claim_turn=? AND continuation_claim_effect=?
+                              AND continuation_claim_generation<?)
+                      )
+                      AND EXISTS (
+                          SELECT 1 FROM chat_deliveries AS active
+                          WHERE active.turn_id=? AND active.principal_digest=? AND active.session_id=?
+                            AND active.state='running' AND active.generation=?
+                            AND active.owner_token=? AND active.lease_expires_at>?
+                      )
+                    """,
+                    (
+                        target.turn_id, target.generation, effect_hash,
+                        source.turn_id, source.identity.principal_digest, source.identity.session_id,
+                        source.generation, source.request_hash,
+                        target.turn_id, effect_hash, target.generation,
+                        target.turn_id, target.identity.principal_digest, target.identity.session_id,
+                        target.generation, admission.owner_token, time.time(),
+                    ),
+                ).rowcount
+                return changed == 1
+        except sqlite3.Error as exc:
+            self._raise_sqlite(exc)
+
+    async def claim_continued_effect(
+        self, source: DeliveryRecord, admission: DeliveryAdmission, effect_hash: str,
+    ) -> bool:
+        """Fence a side effect supplied in a reply against every other reply."""
+        return await _journal_io(self._claim_continued_effect_sync, source, admission, effect_hash)
 
     def _compact_sync(self, now: float) -> dict[str, int]:
         try:
