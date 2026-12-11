@@ -55,6 +55,7 @@ def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path,
     for request, expected in (
         ("From your local library, give", {}),
         ("Find it in the Geomorphology collection, please.", {"collection": "Geomorphology"}),
+        ("Find that in the Geomorphology collection.", {"collection": "Geomorphology"}),
     ):
         bound, pending = bind_registered_inquiry_arguments(
             LocalReferenceSearchSkill, LocalReferenceInput, request, scope=scope,

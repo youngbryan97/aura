@@ -2009,7 +2009,7 @@ def literal_ordered_selection(
         return None
     locations = [word for word in doc if (index := starts.get(word.idx - ahead)) is not None
                  and written[index][0] != "number" and word.dep_ == "pobj"
-                 and word.head.dep_ == "prep" and word.head.lemma_ in {"of", "in"}]
+                 and word.head.dep_ == "prep" and word.head.lemma_ in {"of", "in", "from"}]
     axes = [word for word in root.children if word.lemma_.casefold() == unit and word.dep_ in {"dobj", "obj", "ccomp"}]
     if len(locations) != 1 or len(axes) != 1:
         return None

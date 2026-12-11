@@ -907,6 +907,7 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
     for request, expected in (
         (f"Read only lines 3 through 5 of `{path}`.", {"action": "read", "start_line": 3, "end_line": 5}),
         (f"Read lines 21 through 28 in `{path}`.", {"action": "read", "start_line": 21, "end_line": 28}),
+        (f"Read lines 12 to 15 from `{path}`.", {"action": "read", "start_line": 12, "end_line": 15}),
         (f"Show me lines 2 to 6 in `{path}`.", {"action": "read", "start_line": 2, "end_line": 6}),
         (f"Read the first 4 lines in `{path}`.", {"action": "read", "start_line": 1, "end_line": 4}),
         (f"Does anything exist at `{path}`?", {"action": "exists"}),

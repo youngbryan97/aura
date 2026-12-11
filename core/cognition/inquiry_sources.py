@@ -577,15 +577,18 @@ def _read_open_source_topic(
     if len(particles) > 1:
         return ""
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj", "iobj", "dative"}]
-    references = [word for word in objects if word.dep_ in {"dobj", "obj"}
-                  and (word.pos_ == "PRON" and "3" in word.morph.get("Person")
-                       or particles and word.tag_ == "IN" and word.i + 1 == particles[0].i
-                       and not tuple(word.morph))
-                  and not tuple(word.children)]
+    references = [word for word in objects if word.dep_ in {"dobj", "obj"} and not tuple(word.children)
+                  and word.pos_ == "PRON" and ("3" in word.morph.get("Person") or
+                                              "Dem" in word.morph.get("PronType"))]
+    # A complement marker sometimes occupies the nominal object slot even
+    # though there is no clause. Keep the typed open input without granting
+    # that unproved attachment a reference to earlier messages.
+    open_objects = [word for word in objects if word.dep_ in {"dobj", "obj"} and word.pos_ == "SCONJ"
+                    and word.tag_ == "IN" and not tuple(word.children)]
     if delivery:
         if objects:
             return ""
-    elif len(objects) != 1 or objects != references:
+    elif len(objects) != 1 or objects[0] not in references + open_objects:
         return ""
 
     locators = [
@@ -597,7 +600,7 @@ def _read_open_source_topic(
     if len(locators) != 1:
         return ""
     (locator, noun), = locators
-    covered = {root.i, *(word.i for word in (*references, *particles, *locator.subtree))}
+    covered = {root.i, *(word.i for word in (*references, *open_objects, *particles, *locator.subtree))}
     covered.update(word.i for word in root.children if word.dep_ in {"intj", "aux", "nsubj"})
     if any(word.i not in covered and not (word.is_punct or word.is_space)
            for word in document if word.idx >= ahead):
