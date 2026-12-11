@@ -129,12 +129,14 @@ def read_literal_artifact(
     declared = [(name, role) for name, info in fields.items() for role in _argument_metadata(info)
                 if isinstance(role, QuotedProperty)]
     seen_quotes = set()
-    for identification in (True, False):
+
+    def read_relative_properties(identification: bool) -> str:
         for name, role in declared:
             if role.identifies != identification:
                 continue
             for predicate in document:
-                if predicate.lemma_ != role.predicate or predicate.dep_ not in {"acl", "relcl"}:
+                if (predicate.i in covered or predicate.lemma_ != role.predicate
+                        or predicate.dep_ not in {"acl", "relcl"}):
                     continue
                 if identification and (
                     predicate.dep_ != "acl" or predicate.head != artifact or predicate.i <= artifact.i
@@ -164,10 +166,10 @@ def read_literal_artifact(
                 observed = next((item for item in observations if item.sort == sort and item.at == (begin, end)
                                  and item.value == value and not item.outside), None)
                 if observed is None or name in supplied or term.i in seen_quotes:
-                    return None, operation, "The quoted artifact properties have competing assignments."
+                    return "The quoted artifact properties have competing assignments."
                 valid, accepted = _could_be(observed, fields[name])
                 if not valid:
-                    return None, operation, "The literal property does not fit the artifact’s input contract."
+                    return "The literal property does not fit the artifact’s input contract."
                 supplied[name] = accepted
                 seen_quotes.add(term.i)
                 if identification:
@@ -177,6 +179,10 @@ def read_literal_artifact(
                 covered.update(word.i for word in term.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
                 covered.update(word.i for word in predicate.children if word.dep_ == "nsubj"
                                and "Rel" in word.morph.get("PronType"))
+        return ""
+
+    if problem := read_relative_properties(True) or read_relative_properties(False):
+        return None, operation, problem
     for name, info in fields.items():
         metadata = _argument_metadata(info)
         labels = {rule.label for rule in metadata if isinstance(rule, ArgumentRole)}
@@ -209,6 +215,11 @@ def read_literal_artifact(
             covered.update((prep.i, holder.i, word.i))
             covered.update(term.i for term in (*word.children, *holder.children)
                            if term.dep_ == "det" and "Art" in term.morph.get("PronType"))
+            if any(field == name and rule.identifies for field, rule in declared):
+                nested_owners[word.i] = value
+
+    if problem := read_relative_properties(False):
+        return None, operation, problem
     if ClauseContent.QUOTATION in _argument_metadata(fields[content]):
         closing = [word for word in root.sent if word.i in quoted and word.i not in seen_quotes
                    and (word.head == artifact and word.dep_ == "appos"

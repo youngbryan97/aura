@@ -1868,6 +1868,12 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         NotifyUserInput, "Give me a notification with the Basso sound saying 'The route is open'.",
     ) == ({"sound": "Basso", "message": "The route is open"}, "give", "")
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Give me a notification with the title ‘Équipe’ that reads ‘Meet in the hall’.",
+    ) == ({"title": "Équipe", "message": "Meet in the hall"}, "give", "")
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Show a desktop notification. Use 'Roster' for the title and 'Boarding soon' for the message.",
+    ) == ({"title": "Roster", "message": "Boarding soon"}, "show", "")
     for said, arguments, operation in (
         ("Show a notification: 'The pier is open'.", {"message": "The pier is open"}, "show"),
         ("Show a notification titled 'Tide': 'The pier is open'.",
@@ -1886,6 +1892,8 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     ) == ({"message": "Set complete", "title": "Print room"}, "show", "")
     for said in (
         "Give Alice a notification saying 'Test'.",
+        "Give me a notification with the title ‘Équipe’ that reads ‘Meet in the hall’ when the gates open.",
+        "Show a desktop notification. Use 'Roster' for Alice and 'Boarding soon' for the message.",
         "Show Alice a notification saying 'Test'.",
         "Send Alice a desktop notification that says 'Test'.",
         "Show a notification tomorrow: 'Test'.",

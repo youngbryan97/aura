@@ -788,8 +788,11 @@ def read_property_clause(
         if len(assignments) != 1:
             return None
         value, = assignments
+        literal = positions.get(value.idx - ahead)
+        quoted_value = literal is not None and written[literal][0] == "quoted words"
         relations = [word for word in (*root.children, *value.children)
-                     if word.dep_ == "prep" and word.lemma_ == "as"]
+                     if word.dep_ == "prep" and (word.lemma_ == "as"
+                         or word.lemma_ == "for" and same_artifact and quoted_value)]
         if len(relations) == 1:
             relation, = relations
             targets = [word for word in relation.children if word.dep_ == "pobj"]
