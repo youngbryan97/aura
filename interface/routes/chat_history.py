@@ -1,5 +1,7 @@
 """Restore the UI transcript through the same scoped store used by chat."""
 
+from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 from fastapi import Request
@@ -17,6 +19,21 @@ def _has_terminal_message(entry: dict[str, Any]) -> bool:
     return entry.get("status") == "complete" and bool(
         entry.get("aura") or (entry.get("unanswered") and entry.get("notice"))
     )
+
+
+def _opening_time(entry: dict[str, Any]) -> float | None:
+    stamp = entry.get("opened_at") or entry.get("timestamp")
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp)
+    except ValueError:
+        try:
+            seconds = float(stamp)
+        except ValueError:
+            return None
+        return seconds if isfinite(seconds) else None
+    return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
 
 
 async def recent_ui_conversation(
@@ -105,6 +122,7 @@ async def ui_conversation_snapshot(
             "user": entry.get("user", ""),
             "aura": entry.get("aura", ""),
             "timestamp": entry.get("timestamp", ""),
+            "opened_at": entry.get("opened_at", ""),
             "session_id": entry.get("session_id", ""),
             "status": "complete",
             **({"unanswered": True, "notice": entry["notice"]} if entry.get("unanswered") else {}),
@@ -121,7 +139,18 @@ async def ui_conversation_snapshot(
             # Recovery can seal the transcript independently of the task
             # that opened the in-memory bubble. Keep its place in the list.
             live[position] = stored
+    # A durable reply may be newer than an in-memory exchange when terminal
+    # recovery and a live turn overlap. Merge by the user's opening time
+    # before applying the visible window. Legacy undated rows keep their
+    # relative positions.
+    combined = restored + live
+    dated = [(moment, index, entry) for index, entry in enumerate(combined)
+             if (moment := _opening_time(entry)) is not None]
+    for position, (_, _, entry) in zip(sorted(index for _, index, _ in dated), sorted(dated), strict=True):
+        combined[position] = entry
+    for entry in combined:
+        entry.pop("opened_at", None)
     return ConversationHistorySnapshot(
-        (restored + live)[-limit:],
+        combined[-limit:],
         "ready" if len(live) >= limit and all(_has_terminal_message(entry) for entry in live) else durable.status,
     )

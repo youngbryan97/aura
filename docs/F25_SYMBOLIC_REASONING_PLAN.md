@@ -1188,3 +1188,16 @@ delivery callback or language generation and replays the same turn without
 starting another. The restart regression reopens both stores and recovers
 the sealed admission. Missing seals, another request's marker, stale
 generations, changed inputs, and a user hold leave work unstarted.
+
+### Work evidence and transcript continuity (2026-12-11)
+
+Owner chat now reads an addressed project record before the model's request
+reader. The response retains the Work identifier in the delivered exchange.
+The owner-ingress test blocks model entry and recovers the saved design
+description without resuming the project.
+
+Chromium and WebKit kept both messages of each of 100 exchanges visible
+while background remarks arrived. When a new exchange crossed that limit,
+the oldest pair left together. The bootstrap regression also verifies that
+a pending older in-memory turn does not displace a newer saved exchange
+when both stores contribute to the visible window.

@@ -2000,6 +2000,7 @@ def _load_durable_conversation_exchanges_sync(
                         "user": str(user_row.get("content") or "").strip(),
                         "aura": content,
                         "timestamp": str(row.get("created_at") or user_row.get("created_at") or ""),
+                        "opened_at": str(user_row.get("created_at") or ""),
                         "session_id": row_session_id,
                     },
                 )
@@ -2020,6 +2021,7 @@ def _load_durable_conversation_exchanges_sync(
                     "user": str(user_row.get("content") or "").strip(),
                     "aura": "",
                     "timestamp": str(user_row.get("created_at") or ""),
+                    "opened_at": str(user_row.get("created_at") or ""),
                     "session_id": str(state.get("session_id") or "")[:64],
                     "unanswered": True,
                     "notice": notice,
@@ -2044,6 +2046,7 @@ def _load_durable_conversation_exchanges_sync(
                     "timestamp": str(
                         aura_row.get("created_at") or user_row.get("created_at") or ""
                     ),
+                    "opened_at": str(user_row.get("created_at") or ""),
                     "session_id": str(state.get("session_id") or "")[:64],
                     "action_episode": (
                         dict(aura_row["metadata"]["action_episode"])

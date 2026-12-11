@@ -106,6 +106,22 @@ async def test_identical_text_in_distinct_turns_survives_but_live_ids_do_not_dup
 
 
 @pytest.mark.asyncio
+async def test_a_durable_reply_newer_than_a_live_exchange_survives_the_visible_window(history_store):
+    for number in range(3):
+        record(history_store, f"saved-{number}", user=f"Question {number}", answer=f"Reply {number}")
+    chat_memory_state._conversation_log.append({
+        "id": "older-running", "session_id": DESKTOP, "user": "Still running",
+        "timestamp": "2000-01-01T00:00:00Z", "status": "running",
+    })
+    rows = await chat_history.recent_ui_conversation(owner_request(), limit=3)
+    assert [row["id"] for row in rows] == ["saved-0", "saved-1", "saved-2"], rows
+    assert [(row["id"], row["aura"]) for row in rows] == [
+        (f"saved-{number}", f"Reply {number}") for number in range(3)
+    ]
+    assert not any("opened_at" in row for row in rows)
+
+
+@pytest.mark.asyncio
 async def test_paired_restore_never_reads_another_principal_or_session(history_store, monkeypatch):
     monkeypatch.setattr(chat_history, "request_access_profile", lambda request: {
         "surface": "paired_device", "conversation_only": True,
