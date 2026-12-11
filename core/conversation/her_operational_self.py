@@ -68,6 +68,7 @@ class SelfQuestion(StrEnum):
     STATE = "state"
     UNDERSTANDING_INPUT = "understanding_input"
     UNDERSTANDING_OUTPUT = "understanding_output"
+    TURN_PROCEDURE = "turn_procedure"
     BELIEF_HISTORY = "belief_history"
 
 
@@ -104,6 +105,74 @@ def _about_understanding_communication(root: Any) -> SelfQuestion | None:
     if "2" in speaker.morph.get("Person"):
         return SelfQuestion.UNDERSTANDING_OUTPUT
     return None
+
+
+def _plain_turn_message(word: Any, *, speaker: str) -> bool:
+    """Bind an unqualified conversational object to a speech participant."""
+    return (
+        word.lemma_ in {"message", "request"} and word.pos_ == "NOUN"
+        and all(
+            part.dep_ == "det" or (part.dep_ == "poss" and speaker in part.morph.get("Person"))
+            for part in word.children
+        )
+    )
+
+
+def _understanding_before_reply(root: Any) -> bool:
+    """Prove the requested event belongs to the owner-chat reply lifecycle.
+
+    Each adjunct must describe an event on this path, with its own participant
+    roles. Conditions, recipients outside this exchange, and additional acts
+    carry separate requirements and do not close under this reading.
+    """
+    subjects = [part for part in root.children if part.dep_ == "nsubj"]
+    if len(subjects) != 1:
+        return False
+    subject, = subjects
+    owned_runtime = (
+        subject.lemma_ in {"code", "runtime", "software"}
+        and len(tuple(subject.children)) == 1
+        and any(part.dep_ == "poss" and "2" in part.morph.get("Person") for part in subject.children)
+    )
+    addressed = "2" in subject.morph.get("Person")
+    auxiliaries = [part for part in root.children if part.dep_ == "aux"]
+    if not (owned_runtime or addressed) or not any(
+        part.i < subject.i and part.lemma_ == "do" and part.tag_ != "VBD" for part in auxiliaries
+    ):
+        return False
+    events = [part for part in root.children if part.dep_ == "advcl"]
+    objects = [part for part in root.children if part.dep_ in {"dobj", "obj"}]
+    manners = [part for part in root.children if part.dep_ == "advmod" and part.tag_ == "WRB"]
+    covered = {subject.i, *(part.i for part in auxiliaries + events + objects + manners)}
+    if any(part.i not in covered and not part.is_punct for part in root.children):
+        return False
+    if (root.lemma_ in {"understand", "interpret"} and not events and len(manners) == len(objects) == 1
+            and manners[0].lemma_ == "how" and _plain_turn_message(objects[0], speaker="1")):
+        return True
+    if root.lemma_ != "do" or manners or len(objects) != 1 or objects[0].tag_ != "WP" or not events:
+        return False
+    return all(_chat_procedure_boundary(event, owned_runtime=owned_runtime) for event in events)
+
+
+def _chat_procedure_boundary(event: Any, *, owned_runtime: bool) -> bool:
+    heads = [part for part in event.children if part.dep_ == "nsubj"]
+    edges = [part for part in event.children if part.dep_ == "mark" or part.tag_ == "WRB"]
+    if len(heads) != 1 or len(edges) != 1 or "Pres" not in event.morph.get("Tense"):
+        return False
+    actor, edge = heads[0], edges[0]
+    arguments = [part for part in event.children if part not in (actor, edge) and not part.is_punct]
+    person = actor.morph.get("Person")
+    if edge.lemma_ == "before" and event.lemma_ == "answer":
+        return "2" in person and not arguments
+    if edge.lemma_ == "when" and event.lemma_ in {"understand", "interpret"}:
+        same_actor = "2" in person or (owned_runtime and actor.lemma_ == "it")
+        return (same_actor and len(arguments) == 1 and arguments[0].dep_ in {"dobj", "obj"}
+                and _plain_turn_message(arguments[0], speaker="1"))
+    if edge.lemma_ in {"after", "when"} and event.lemma_ == "send" and "1" in person:
+        recipients = [part for part in arguments if part.dep_ == "dative" and "2" in part.morph.get("Person")]
+        content = [part for part in arguments if part.dep_ in {"dobj", "obj"} and _plain_turn_message(part, speaker="1")]
+        return len(arguments) == 2 and len(recipients) == len(content) == 1
+    return False
 
 
 def _qualifies_understanding(sentence: Any) -> bool:
@@ -147,6 +216,9 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
             continue
         if asks_for_belief_history(sentence.text):
             readings.append((SelfQuestion.BELIEF_HISTORY, sentence.text))
+            continue
+        if _understanding_before_reply(root):
+            readings.append((SelfQuestion.TURN_PROCEDURE, sentence.text))
             continue
         if reading := _about_understanding_communication(root):
             asked = any(word.dep_ == "aux" and word.i < root.i for word in root.children)
@@ -223,6 +295,17 @@ def _communication_evidence(questions: set[SelfQuestion]) -> list[str]:
             "and an action to the record of what happened. Those let me check particular claims. "
             "In a free-form reply, I can also say things that those checks have not established. "
             "Fluent wording alone gives me no evidence that I got the meaning right."
+        )
+    if SelfQuestion.TURN_PROCEDURE in questions:
+        readings.append(
+            "I start with your message and the conversation it belongs to. For a registered action, I look for "
+            "the action and inputs your words actually specify, then check them against the action's schema, "
+            "available evidence, and permissions. A missing input or competing readings can leave the request "
+            "open for clarification. When I run an action, its execution record is what lets me say it happened.\n\n"
+            "I can answer some requests directly from my own records or a checked calculation. On a broader "
+            "conversation turn, I can bring in relevant history and other available evidence before forming a "
+            "reply. Language generation can put that evidence into words. A generated sentence saying I ran "
+            "a command does not run it, and I can check actual execution against the receipts for that turn."
         )
     return readings
 

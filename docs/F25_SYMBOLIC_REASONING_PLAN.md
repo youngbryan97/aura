@@ -1128,3 +1128,18 @@ transferred cleanly; `terminal` (2/3) and `image` (2/3) mostly transferred;
 `email` (0/3) bound none. The Observatory gate verdict remains its own
 prospective record, while this independent outside-author run keeps
 outside-author transfer open.
+
+### Owner chat explanation of its reply procedure (2026-12-11)
+
+On signed app revision `ed72640cf740b328642b8f7342928bef48d6784b`, the
+question “When you understand a request, what does your code do before you
+answer?” completed as turn `c71fe69937d1438ca837a962ba61ee1a`. It took 73
+seconds and described shell commands it was going to run. The delivery record
+contained no tool execution.
+
+The owned self-evidence reader now binds the temporal clauses to the roles of
+a chat turn. The owner ingress regression sends that exact prompt through
+`api_chat` and requires a committed answer with no generation or general
+preflight. Distinct speakers, unrelated requests, historical questions, and
+conditions remain outside this reading. This proves the owner route in
+isolation. Signed-app adoption requires its own verification.

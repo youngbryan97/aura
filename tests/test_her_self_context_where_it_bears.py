@@ -154,6 +154,64 @@ def test_understanding_report_does_not_answer_another_evidence_question(question
     assert her.read_operational_identity(question) == ("", False)
 
 
+@pytest.mark.parametrize("question", [
+    "What does your software do after I send you a message?",
+    "What does your code do when it interprets my request?",
+    "How do you understand my requests?",
+])
+def test_understanding_procedure_reads_composed_turn_events(question):
+    assert her.operational_self_questions(question) == (her.SelfQuestion.TURN_PROCEDURE,)
+
+
+@pytest.mark.parametrize("question", [
+    '"When you understand a request, what does your code do before you answer?"',
+    "What does your code do before you answer Alice?",
+    "What does your code do when you send my message to somebody else?",
+    "What does your code do before you answer and send a message?",
+    "What does your code do before you answer? Who founded Nintendo?",
+    "What does your code do when you do not understand my request?",
+    "What did your code do after I sent you a message?",
+])
+def test_understanding_procedure_keeps_uncovered_actors_and_events_open(question):
+    assert her.operational_self_questions(question) == ()
+
+
+@pytest.mark.asyncio
+async def test_owner_ingress_can_explain_its_own_reply_procedure_without_drafting(monkeypatch):
+    from core.container import ServiceContainer
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.session.session_guardian import SessionGuardian
+    from interface.routes import chat, chat_preflight
+
+    def unexpected(*_, **__):
+        pytest.fail("The owned procedure explanation entered the general chat path")
+
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    monkeypatch.setattr(chat, "_api_chat_turn__grounded_recall_context", unexpected)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    peek = ServiceContainer.peek
+    guardian = SessionGuardian()
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, *args, **kwargs: (
+        guardian if name == "session_guardian" else peek(name, *args, **kwargs)
+    ))
+
+    question = "When you understand a request, what does your code do before you answer?"
+    request = SimpleNamespace(headers={"X-Idempotency-Key": "understanding-procedure"},
+                              client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=question), request, None, None)
+    answer = json.loads(response.body)
+    assert response.status_code == 200, answer
+    assert answer["status"] == "operational_identity_observed"
+    assert answer["delivery_state"] == "completed"
+    assert answer["live_turn_contract"]["model_generation_used"] is False
+    assert answer["live_turn_contract"]["semantic_completion_satisfied"] is True
+    assert "execution record" in answer["response"] and "relevant history" in answer["response"]
+
+
 def test_no_message_or_no_judgement_means_the_whole_block(monkeypatch):
     import core.cognition.evidence_relevance as relevance
 
