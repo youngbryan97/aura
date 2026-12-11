@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import asdict, replace
+from dataclasses import replace
 from typing import Any
 
 from core.governance.recovery_authority import (
@@ -534,23 +534,7 @@ class BeingRuntime:
             private_residue_hash=field_packet.private_residue_hash,
         )
         higher_order = tuple(obs.to_dict() for obs in self.monitor.observe(provisional))
-        now = AuraNow(
-            **{
-                **asdict(provisional),
-                "body": body,
-                "world": world,
-                "attention": attention,
-                "affect": affect,
-                "self_model": self_state,
-                "memory_context": memory_context,
-                "workspace": workspace_state,
-                "will": will,
-                "prediction": prediction,
-                "ownership": ownership,
-                "report_boundary": provisional.report_boundary,
-                "higher_order": higher_order,
-            }
-        )
+        now = replace(provisional, higher_order=higher_order)
         self._last_now = now
         self._last_welfare = welfare_outputs
         self._last_blind_report = blind_report

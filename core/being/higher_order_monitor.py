@@ -7,60 +7,38 @@ from .aura_now import AuraNow
 
 
 @dataclass(frozen=True)
-class HigherOrderObservation:
-    observed_state: str
-    confidence: float
-    source: tuple[str, ...]
-    reportable: bool
-    risk: str = ""
+class ForecastObservation:
+    """A prior body forecast read back against its acquired outcome."""
+
+    dimension: str
+    predicted: float
+    observed: float
+    absolute_error: float
+    prior_comparisons: int
+    prior_mean_absolute_error: float | None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 class HigherOrderMonitor:
-    """Observes first-order AuraNow states through a limited reportable bottleneck."""
+    """Track measured reliability by body channel before verbal readout."""
 
-    def observe(self, now: AuraNow) -> tuple[HigherOrderObservation, ...]:
-        observations: list[HigherOrderObservation] = []
-        if now.affect.distress > 0.55:
-            observations.append(
-                HigherOrderObservation(
-                    "distress_control_state",
-                    min(0.95, now.affect.distress),
-                    ("affect", "interoception", "prediction"),
-                    True,
-                    "avoid_dramatic_overclaim",
-                )
-            )
-        if now.prediction.free_energy > 0.35:
-            observations.append(
-                HigherOrderObservation(
-                    "uncertainty_about_next_state",
-                    min(0.95, now.prediction.free_energy + 0.25),
-                    ("prediction", "workspace"),
-                    True,
-                    "state_uncertainty",
-                )
-            )
-        if now.ownership.attribution != "self_authored":
-            observations.append(
-                HigherOrderObservation(
-                    "ownership_mismatch",
-                    max(0.55, 1.0 - now.ownership.predicted_action_match),
-                    ("ownership", "tool_result"),
-                    True,
-                    "do_not_claim_full_agency",
-                )
-            )
-        if not observations:
-            observations.append(
-                HigherOrderObservation(
-                    "stable_low_salience_state",
-                    0.72,
-                    ("affect", "workspace", "prediction"),
-                    True,
-                    "",
-                )
-            )
-        return tuple(obs for obs in observations if obs.reportable)
+    def __init__(self) -> None:
+        self._absolute_error: dict[str, tuple[int, float]] = {}
+
+    def observe(self, now: AuraNow) -> tuple[ForecastObservation, ...]:
+        readings = []
+        forecast = now.prediction
+        for channel, error in forecast.errors.items():
+            count, total = self._absolute_error.get(channel, (0, 0.0))
+            readings.append(ForecastObservation(
+                dimension=channel,
+                predicted=forecast.predicted[channel],
+                observed=forecast.observed[channel],
+                absolute_error=error,
+                prior_comparisons=count,
+                prior_mean_absolute_error=total / count if count else None,
+            ))
+            self._absolute_error[channel] = count + 1, total + error
+        return tuple(readings)

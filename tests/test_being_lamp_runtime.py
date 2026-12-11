@@ -611,3 +611,26 @@ def test_body_prediction_scores_new_measurements_against_an_independent_prior():
     settled = observer.compare(BodyState(cpu_pressure=0.2, memory_pressure=0.8))
     assert settled.predicted["memory_pressure"] == 0.8
     assert settled.free_energy == 0.0
+
+
+
+def test_forecast_monitor_reports_measured_error_and_only_prior_calibration():
+    runtime = BeingRuntime()
+    state = AuraState.default()
+    state.soma.hardware["vram_usage"] = 20.0
+    first = runtime.sample(state)
+    assert first.higher_order == ()
+
+    state.soma.hardware["vram_usage"] = 70.0
+    moved = runtime.sample(state)
+    comparison = next(row for row in moved.higher_order if row["dimension"] == "memory_pressure")
+    assert comparison == {
+        "dimension": "memory_pressure", "predicted": 0.2, "observed": 0.7,
+        "absolute_error": 0.5, "prior_comparisons": 0, "prior_mean_absolute_error": None,
+    }
+
+    settled = runtime.sample(state)
+    comparison = next(row for row in settled.higher_order if row["dimension"] == "memory_pressure")
+    assert comparison["absolute_error"] == 0.0
+    assert comparison["prior_comparisons"] == 1
+    assert comparison["prior_mean_absolute_error"] == 0.5
