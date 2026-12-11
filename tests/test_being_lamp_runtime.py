@@ -561,3 +561,38 @@ def test_introspection_verifier_rejects_unsupported_overclaim() -> None:
 
     assert check.ok is False
     assert "forbidden_metaphysical_claim" in check.reasons
+
+
+def test_current_device_memory_measurement_reaches_native_action_policy():
+    import time
+
+    sampled_ns = time.monotonic_ns()
+    observed_at = time.time()
+    field_clock = [20.0]
+    connected = BeingRuntime()
+    disconnected = BeingRuntime()
+    connected.field.use_clock(lambda: field_clock[0])
+    disconnected.field.use_clock(lambda: field_clock[0])
+    state = AuraState.default()
+    state.soma.hardware.update(vram_usage=35.0, memory_sampled_at=observed_at - 1.0)
+    assert connected.field.observe_device(
+        source="test memory observation", sampled_ns=sampled_ns, observed_at=observed_at,
+        max_age_s=3.0, channels={"memory_percent": 0.95},
+    )
+
+    active = connected.sample(state)
+    control = disconnected.sample(state)
+    assert active.body.memory_pressure == 0.95
+    assert active.prediction.observed["memory_pressure"] == 0.95
+    assert active.prediction.controllability < control.prediction.controllability
+    assert active.body.total_pressure > control.body.total_pressure
+    assert f"device_memory:test memory observation:{sampled_ns}" in active.body.telemetry_sources
+    active_decision = connected.action_policy(active, domain="tool_execution", priority=0.8)
+    control_decision = disconnected.action_policy(control, domain="tool_execution", priority=0.8)
+    assert active_decision["evidence"]["controllability"] < control_decision["evidence"]["controllability"]
+
+    state.soma.hardware["memory_sampled_at"] = observed_at + 1.0
+    assert connected.sample(state).body.memory_pressure == 0.35
+    state.soma.hardware["memory_sampled_at"] = observed_at - 1.0
+    field_clock[0] += 4.0
+    assert connected.sample(state).body.memory_pressure == 0.35

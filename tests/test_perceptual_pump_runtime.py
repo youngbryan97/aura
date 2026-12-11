@@ -634,7 +634,8 @@ def test_device_acquisition_drives_the_native_field_until_its_observation_expire
     )
     assert expired.device_input is None
     assert not field.observe_device(
-        source=receipt.source, sampled_ns=sampled_ns, max_age_s=3.0, channels={"memory_percent": 0.9},
+        source=receipt.source, sampled_ns=sampled_ns, observed_at=receipt.observed_at,
+        max_age_s=3.0, channels={"memory_percent": 0.9},
     )
 
 

@@ -406,7 +406,9 @@ class BeingRuntime:
         idle_elapsed = max(0.0, monotonic_now - self._last_sample_monotonic)
         self._last_sample_monotonic = monotonic_now
 
-        body = BodyState.from_aura_state(state, idle_elapsed_s=idle_elapsed)
+        body = BodyState.from_aura_state(
+            state, idle_elapsed_s=idle_elapsed, device_input=self.field.current_device_input(),
+        )
         world = WorldState.from_aura_state(state, objective=objective)
         prediction = self.interoception.compare(body, candidate_action=candidate_action or objective)
 

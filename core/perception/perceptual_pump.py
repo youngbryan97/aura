@@ -1382,6 +1382,7 @@ class PerceptualPump:
         runtime.field.observe_device(
             source=sample.source,
             sampled_ns=sample.monotonic_ns,
+            observed_at=sample.timestamp,
             max_age_s=max_age_s,
             channels=sample.normalized_channels(),
         )

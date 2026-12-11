@@ -13,6 +13,7 @@ from typing import Any
 class DeviceFieldInput:
     source: str
     sampled_ns: int
+    observed_at: float
     expires_at: float
     channels: tuple[tuple[str, float], ...]
 
@@ -99,6 +100,7 @@ class ContinuousSelfField:
         *,
         source: str,
         sampled_ns: int,
+        observed_at: float,
         max_age_s: float,
         channels: Mapping[str, float],
     ) -> bool:
@@ -108,7 +110,8 @@ class ContinuousSelfField:
             acquired_ago = (time.monotonic_ns() - sampled_ns) / 1_000_000_000
             remaining = max_age_s - acquired_ago
             if (sampled_ns <= self._last_device_ns or acquired_ago < 0
-                    or not math.isfinite(remaining) or remaining <= 0.0):
+                    or not math.isfinite(remaining) or remaining <= 0.0
+                    or not math.isfinite(observed_at) or observed_at <= 0.0):
                 return False
             if now > self._last_step:
                 self.step()
@@ -117,7 +120,7 @@ class ContinuousSelfField:
                 (name, value) for name, value in channels.items()
                 if math.isfinite(value) and 0.0 <= value <= 1.0
             ))
-            self._device_input = DeviceFieldInput(source, sampled_ns, now + remaining, values) if values else None
+            self._device_input = DeviceFieldInput(source, sampled_ns, observed_at, now + remaining, values) if values else None
             return bool(values)
 
     def step(
@@ -157,6 +160,11 @@ class ContinuousSelfField:
             self._state = new_state
             self._tick += 1
             return self.read(elapsed_s=elapsed)
+
+    def current_device_input(self) -> DeviceFieldInput | None:
+        with self._lock:
+            sample = self._device_input
+            return sample if sample is not None and sample.expires_at > self._clock() else None
 
     def read(self, *, elapsed_s: float = 0.0) -> ContinuousFieldPacket:
         with self._lock:

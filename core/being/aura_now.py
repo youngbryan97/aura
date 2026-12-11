@@ -6,10 +6,13 @@ import logging
 import math
 import os
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.thermal import body_thermal_pressure
+
+if TYPE_CHECKING:
+    from .continuous_substrate import DeviceFieldInput
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +56,10 @@ class BodyState:
     anticipatory_pressure: float = 0.0
 
     @classmethod
-    def from_aura_state(cls, state: Any | None = None, *, idle_elapsed_s: float = 0.0) -> BodyState:
+    def from_aura_state(
+        cls, state: Any | None = None, *, idle_elapsed_s: float = 0.0,
+        device_input: DeviceFieldInput | None = None,
+    ) -> BodyState:
         sources: list[str] = []
         soma = getattr(state, "soma", None)
         hardware = getattr(soma, "hardware", {}) or {}
@@ -67,6 +73,14 @@ class BodyState:
 
         cpu = _bounded(float(hardware.get("cpu_usage", 0.0) or 0.0) / 100.0)
         memory = _bounded(float(hardware.get("vram_usage", 0.0) or 0.0) / 100.0)
+        memory_sampled_at = hardware.get("memory_sampled_at")
+        if not isinstance(memory_sampled_at, (int, float)) or not math.isfinite(memory_sampled_at):
+            memory_sampled_at = 0.0
+        if device_input is not None and device_input.observed_at > memory_sampled_at:
+            observed_memory = dict(device_input.channels).get("memory_percent")
+            if observed_memory is not None:
+                memory = observed_memory
+                sources.append(f"device_memory:{device_input.source}:{device_input.sampled_ns}")
         thermal = body_thermal_pressure(hardware) or 0.0
         thought_ms = float(latency.get("last_thought_ms", 0.0) or 0.0)
         latency_pressure = _bounded(thought_ms / 5000.0)

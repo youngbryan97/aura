@@ -327,8 +327,10 @@ async def _execute_new_state_new_state(self, state):
             # `ram_usage` — which nothing published, so they read a
             # constant zero and the body reached those layers saying
             # nothing. Publishing the correct name is what closes them.
-            soma.hardware["ram_usage"] = mem.percent
-            soma.hardware["vram_usage"] = mem.percent
+            if mem.available:
+                soma.hardware["ram_usage"] = mem.percent
+                soma.hardware["vram_usage"] = mem.percent
+                soma.hardware["memory_sampled_at"] = mem.provenance.captured_at
 
             # The platform reports a thermal level, which has no Celsius unit.
             soma.hardware.pop("temperature", None)
