@@ -50,6 +50,7 @@ from core.runtime.argument_types import (
     LiteralAction,
     LocatedAction,
     PrepositionalOperand,
+    QuotedNominalProperty,
     QuotedProperty,
     RecentCollection,
 )
@@ -214,7 +215,8 @@ class EmailInput(BaseModel):
                       question="What should the email draft say?"),
     ] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: Annotated[
-        str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"), QuotedProperty("title", identifies=True),
+        str | None, ArgumentRole("subject line", designation="subject"),
+        QuotedNominalProperty("with"), QuotedProperty("use"), QuotedProperty("title", identifies=True),
     ] = Field(None, description="Email subject (for 'send' mode)")
     body: Annotated[
         str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text", designation="body"),

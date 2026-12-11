@@ -4740,14 +4740,15 @@ def _operation_with_unresolved_operand(
         span = (_back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead))
         if word.pos_ == "PRON" and span in references:
             objects.append({word.i})
-        elif word.lemma_ in labels and all(
-            child.dep_ in {"det", "amod", "compound"} and child.idx - ahead not in begins
-            for child in word.subtree if child != word
-        ):
-            objects.append({part.i for part in word.subtree})
+        elif word.lemma_ in labels:
+            beneficiary = _caller_beneficiary_terms(word)
+            if all(child.i in beneficiary or (child.dep_ in {"det", "amod", "compound"}
+                    and child.idx - ahead not in begins) for child in word.subtree if child != word):
+                objects.append({part.i for part in word.subtree})
     if len(objects) != 1 or any(word.dep_ == "neg" for word in root.children):
         return None
     covered = {root.i, *objects[0], *(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})}
+    covered.update(_caller_beneficiary_terms(root))
     arguments = dict(inputs.given)
     for prep in root.children:
         if prep.dep_ != "prep":

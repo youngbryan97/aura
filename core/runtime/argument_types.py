@@ -390,6 +390,20 @@ class QuotedProperty:
 
 
 @dataclass(frozen=True, slots=True)
+class QuotedNominalProperty:
+    """An artifact setting named by a noun and given by an adjacent quote."""
+
+    preposition: str
+
+    def __post_init__(self) -> None:
+        if not self.preposition.isalpha() or self.preposition != self.preposition.casefold():
+            raise ValueError("a quoted nominal property needs a canonical relation")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraQuotedNominalProperty": self.preposition}
+
+
+@dataclass(frozen=True, slots=True)
 class ArtifactSubject:
     """The content described in the request for a produced artifact."""
 

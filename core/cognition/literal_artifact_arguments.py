@@ -10,6 +10,8 @@ from core.cognition.what_each_input_is import (
     _back,
     _caller_beneficiary_terms,
     _could_be,
+    _role_label,
+    _role_words,
     _semantic_type,
     held_in,
     what_each_input_is,
@@ -21,6 +23,7 @@ from core.runtime.argument_types import (
     ClauseContent,
     LiteralAction,
     PrepositionalOperand,
+    QuotedNominalProperty,
     QuotedProperty,
 )
 from core.runtime.pending_arguments import PendingArguments
@@ -103,6 +106,7 @@ def read_literal_artifact(
         covered.update(word.i for word in address.children
                        if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     identified_by: set[int] = set()
+    literal_settings: set[int] = set()
     for name, info in fields.items():
         metadata = _argument_metadata(info)
         labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
@@ -136,8 +140,17 @@ def read_literal_artifact(
             if role.identifies != identification:
                 continue
             for predicate in document:
-                if (predicate.i in covered or predicate.lemma_ != role.predicate
-                        or predicate.dep_ not in {"acl", "relcl"}):
+                if predicate.i in covered or predicate.lemma_ != role.predicate:
+                    continue
+                content_adjunct = (
+                    not identification and name == content and predicate.tag_ == "VBG" and predicate.i > artifact.i
+                    and ((predicate.dep_ == "advcl" and predicate.head == root)
+                         or (predicate.dep_ == "acl" and predicate.head.i in literal_settings
+                             and predicate.i == predicate.head.i + 1))
+                    and not any(word.dep_ in {"nsubj", "nsubjpass", "aux", "auxpass", "mark", "neg"}
+                                for word in predicate.children)
+                )
+                if predicate.dep_ not in {"acl", "relcl"} and not content_adjunct:
                     continue
                 if identification and (
                     predicate.dep_ != "acl" or predicate.head != artifact or predicate.i <= artifact.i
@@ -162,7 +175,7 @@ def read_literal_artifact(
                 )
                 if predicate.head != artifact and (
                     identification or predicate.head.i not in nested_owners or nested_owners[predicate.head.i] == value
-                ) and not after_recipient:
+                ) and not (after_recipient or content_adjunct):
                     continue
                 observed = next((item for item in observations if item.sort == sort and item.at == (begin, end)
                                  and item.value == value and not item.outside), None)
@@ -186,19 +199,22 @@ def read_literal_artifact(
         return None, operation, problem
     for name, info in fields.items():
         metadata = _argument_metadata(info)
-        labels = {rule.label for rule in metadata if isinstance(rule, ArgumentRole)}
-        locators = {rule.preposition for rule in metadata if isinstance(rule, PrepositionalOperand)}
+        labels = {label for rule in metadata if isinstance(rule, ArgumentRole)
+                  for label in (rule.label, rule.designation) if label}
+        locators = {rule.preposition for rule in metadata
+                    if isinstance(rule, (PrepositionalOperand, QuotedNominalProperty))}
         for prep in document:
             if (prep.dep_ != "prep" or prep.lemma_ not in locators or prep.i in covered
                     or (prep.head not in (root, artifact) and prep.head.i not in seen_quotes | identified_by)):
                 continue
-            holders = [noun for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ in labels]
+            holders = [noun for noun in prep.children if noun.dep_ == "pobj" and _role_label(noun) in labels]
             if len(holders) != 1:
                 continue
             holder, = holders
             operands = [word for word in document[holder.i + 1:] if word.i in quoted
                         and ((word.head in (holder, prep.head) and word.dep_ in {"appos", "pobj", "oprd"})
-                             or (word.head == root and word.dep_ in {"obj", "dobj"} and prep.head.i in identified_by))
+                             or (word.head == root and word.dep_ in {"obj", "dobj"}
+                                 and (prep.head in (root, artifact) or prep.head.i in identified_by)))
                         and all(part.dep_ == "det" and part.head == word for part in document[holder.i + 1:word.i])]
             if len(operands) != 1:
                 continue
@@ -213,7 +229,8 @@ def read_literal_artifact(
                 return None, operation, "The literal property does not fit the artifact’s input contract."
             supplied[name] = accepted
             seen_quotes.add(word.i)
-            covered.update((prep.i, holder.i, word.i))
+            literal_settings.add(word.i)
+            covered.update((prep.i, word.i, *(part.i for part in _role_words(holder))))
             covered.update(term.i for term in (*word.children, *holder.children)
                            if term.dep_ == "det" and "Art" in term.morph.get("PronType"))
             if any(field == name and rule.identifies for field, rule in declared):
@@ -376,14 +393,13 @@ def read_artifact_description(
         return None, operation, "More than one expression supplies the same dimensions."
     arguments.update(recovered_options)
     option_terms = recovered_terms | instrument_terms
+    if coordinates := trailing_named_sequence(form, root, artifact, bounds):
+        sizes, occupied = coordinates
+        if not sizes or sizes.keys() & arguments.keys():
+            return None, operation, "The artifact dimensions could not all be established."
+        arguments.update(sizes)
+        option_terms.update(occupied)
     if action.object_kind:
-        if coordinates := trailing_named_sequence(form, root, artifact, bounds):
-            sizes, occupied = coordinates
-            if not sizes or sizes.keys() & arguments.keys():
-                return None, operation, "The artifact dimensions could not all be established."
-            arguments.update(sizes)
-            option_terms.update(occupied)
-
         modifiers = [word for word in artifact.subtree
                      if word.i < artifact.i and word.dep_ != "det" and word.i not in option_terms]
         if modifiers and not any(word.dep_ == "neg" or word.is_punct for word in modifiers):

@@ -140,26 +140,34 @@ def trailing_named_sequence(
     axes = set().union(*groups.values())
     if not axes:
         return None
+    units = {group: unit for group, unit, _ in getattr(form, "literal_product_units", ())}
     for delimiter in root.sent:
         if delimiter.text != "," or delimiter.i <= artifact.i or delimiter.head not in (root, artifact):
             continue
         words = list(root.doc[delimiter.i + 1:root.sent.end])
         if words and words[-1].is_sent_end and words[-1].is_punct:
             words.pop()
-        if len(words) < 2 or not words[0].like_num or words[1].lemma_ not in axes:
+        if len(words) < 2 or not words[0].like_num:
+            continue
+        measured = len(words) >= 3 and words[1].pos_ == "NOUN" and words[2].lemma_ in axes
+        stride = 4 if measured else 3
+        if not measured and words[1].lemma_ not in axes:
             continue
         terms = {word.i for word in words}
-        pairs = list(zip(words[::3], words[1::3], strict=False))
-        labels = {axis.lemma_ for _, axis in pairs}
-        matches = [names for names in groups.values() if labels <= names.keys()
+        components = list(zip(words[::stride], words[stride - 2::stride], strict=False))
+        labels = {axis.lemma_ for _, axis in components}
+        matches = [(group, names) for group, names in groups.items() if labels <= names.keys()
                    and len({names[label] for label in labels}) == len(labels) == len(set(names.values()))]
-        if (len(words) != 3 * len(pairs) - 1 or len(labels) != len(pairs) or len(matches) != 1
-                or any(word.dep_ != "cc" or word.lemma_ != "and" for word in words[2::3])
+        if (len(words) != stride * len(components) - 1 or len(labels) != len(components) or len(matches) != 1
+                or any(word.dep_ != "cc" or word.lemma_ != "and" for word in words[stride - 1::stride])
                 or any(word.head.i not in terms and word.head not in (root, artifact) for word in words)):
             return {}, terms
-        names, = matches
+        (group, names), = matches
+        if measured and any(unit.lemma_ != units.get(group) or amount.head != unit or amount.dep_ != "nummod"
+                            for (amount, _), unit in zip(components, words[1::stride], strict=True)):
+            return {}, terms
         result = {}
-        for amount, axis in pairs:
+        for amount, axis in components:
             if not amount.like_num or axis.pos_ not in {"ADJ", "ADV"}:
                 return {}, terms
             field = names[axis.lemma_]

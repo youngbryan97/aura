@@ -2464,6 +2464,8 @@ async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monke
      {"prompt": "a hillside in fog", "width": 960, "height": 768}),
     ("Create an image of a hillside in fog, 768 tall and 960 wide.",
      {"prompt": "a hillside in fog", "width": 960, "height": 768}),
+    ("Draw a shoreline at dawn, 512 pixels high and 768 pixels wide.",
+     {"prompt": "a shoreline at dawn", "width": 768, "height": 512}),
     ("Draw a marina full of rowboats using seed 94.",
      {"prompt": "a marina full of rowboats", "seed": 94}),
     ("Could you draw 'a small octopus inside a glass jar' at 704 by 896 pixels?",
@@ -2498,6 +2500,7 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
         "Make me the subject of an image.",
         "Create an image of a hillside in fog, 960 wide and 50000 tall.",
         "Create an image of a hillside in fog, 960 wide.",
+        "Draw a shoreline at dawn, 512 inches high and 768 pixels wide.",
         "Draw a marina using seed 94 and seed 95.",
         "Draw a marina using seed 94 if the tide rises.",
     ):
@@ -3246,6 +3249,33 @@ def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
     ):
         reading = read_file_operation(request, registered)
         assert reading is None or (reading.arguments is None and reading.pending is None)
+
+
+def test_file_operand_can_stay_open_with_a_caller_beneficiary():
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes.chat_file_binding import read_file_operation
+
+    registration = _registration(FileOperationSkill, "state_mutation")
+    reading = read_file_operation("Please delete that temporary file for me", registration)
+    assert reading is not None and reading.arguments is None and reading.pending is not None
+    assert reading.pending.observed == {"action": "delete"}
+    assert reading.pending.missing == {"path"}
+    for said in ("Delete that file for Jordan", "Delete that file only if I approve"):
+        reading = read_file_operation(said, registration)
+        assert reading is None or (reading.arguments is None and reading.pending is None)
+
+
+def test_literal_body_role_can_follow_an_addressed_subject():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.email_adapter import EmailInput
+
+    prefix = "Send an email to office@example.org with the subject 'Access hours'"
+    arguments, _, gap = bind_exact_literal_action(EmailInput, prefix + " saying 'The gate closes at 6'")
+    assert not gap and arguments == {
+        "mode": "send", "to": "office@example.org", "subject": "Access hours", "body": "The gate closes at 6",
+    }
+    for qualifier in (" without saying 'Close the gate'", " saying 'Close the gate' if the shift ends"):
+        assert bind_exact_literal_action(EmailInput, prefix + qualifier)[0] is None
 
 
 @pytest.mark.asyncio
