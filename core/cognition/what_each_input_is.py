@@ -745,7 +745,10 @@ def _nominal_name_address(head: Any) -> tuple[Any, tuple[Any, ...]] | None:
         roles = [word for word in head.lefts if word.dep_ == "compound" and word.pos_ == "NOUN"]
         if len(roles) == 1:
             role, = roles
-            name = tuple(word for word in head.subtree if word not in role.subtree and not word.is_punct)
+            name = tuple(
+                word for word in head.subtree if word not in role.subtree and not word.is_punct
+                and not (word.head == head and word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            )
             if name and name[0].i == role.i + 1 and all(word.pos_ == "PROPN" for word in name):
                 return role, name
     return None
@@ -4690,8 +4693,6 @@ def bind_exact_literal_action(
     if external_options.keys() & inputs.given.keys():
         return None, operation, "More than one expression supplies the same option."
     given = inputs.given | external_options
-    if action.option_fields and not any(name in given for name in action.option_fields):
-        return None, "", ""
     fixed = {}
     pending_operation = operation
     if action.fixed_input is not None:
@@ -4721,6 +4722,8 @@ def bind_exact_literal_action(
                     and not any(recipients[0].children)):
                 covered.update((child.i, recipients[0].i))
     if not inputs.ready or content not in inputs.given:
+        if action.option_fields and not given.keys() & set(action.option_fields):
+            return None, "", ""
         placeholders = [word for word in root.children if word.dep_ in {"dobj", "obj"}
                         and "Ind" in word.morph.get("PronType") and not any(word.children)]
         if (question and on_pending is not None and inputs.assignment_complete and inputs.open.keys() == {content}
@@ -4744,6 +4747,8 @@ def bind_exact_literal_action(
                 return None, operation, "More than one expression supplies the same rate."
             rates[field] = reading.value
             covered.update(rate_terms)
+    if action.option_fields and not (given.keys() | rates.keys()) & set(action.option_fields):
+        return None, "", ""
     spans = [source.construction_span if isinstance(source.clause_content, PrepositionalOperand)
              and source.construction_span else source.at]
     for field, part in inputs.came_from.items():
@@ -4894,7 +4899,8 @@ def _literal_option_tokens(
         if _role_label(noun) != value.role_label or any(not value.at[0] <= at(word) < value.at[1] for word in name):
             continue
         terms = {prep.i, noun.i, *[word.i for word in name]}
-        terms.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+        terms.update(word.i for owner in (noun, head) for word in owner.children
+                     if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
         if terms == {word.i for word in prep.subtree if not word.is_punct}:
             return terms
 

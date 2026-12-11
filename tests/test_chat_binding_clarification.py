@@ -1904,6 +1904,18 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
         SpeakInput, "Announce 'The trail is open' with Alex’s voice.",
     ) == ({"text": "The trail is open", "voice": "Alex"}, "announce", "")
     assert bind_exact_literal_action(
+        SpeakInput, "Say 'Bienvenue à tous' with the voice Daniel.",
+    ) == ({"text": "Bienvenue à tous", "voice": "Daniel"}, "say", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Please announce 'The registrar is here' at 129 words per minute.",
+    ) == ({"text": "The registrar is here", "rate": 129}, "announce", "")
+    for said in (
+        "Say 'Bienvenue à tous' with the voice Daniel or Karen.",
+        "Please announce 'The registrar is here' at 129 words per hour.",
+        "Please announce 'The registrar is here' at 129 words per minute when I arrive.",
+    ):
+        assert bind_exact_literal_action(SpeakInput, said)[0] is None
+    assert bind_exact_literal_action(
         SpeakInput, "Read out 'The tide is rising' slowly, at rate 100.",
     ) == ({"text": "The tide is rising", "rate": 100}, "read out", "")
     assert bind_exact_literal_action(

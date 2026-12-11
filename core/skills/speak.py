@@ -61,7 +61,8 @@ class SpeakInput(BaseModel):
 
     text: Annotated[
         str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
-        LiteralAction("say", requires_option="voice"), LiteralAction("announce", requires_option="voice"),
+        LiteralAction("say", requires_option=("voice", "rate")),
+        LiteralAction("announce", requires_option=("voice", "rate")),
         LiteralAction("say", manner=("out", "loud")), LiteralAction("say", manner=("aloud",)),
         LiteralAction("read", "out", to_caller=True), LiteralAction("read", "aloud", to_caller=True),
         LiteralAction("read", to_caller=True, manner=("out", "loud")),
