@@ -7,6 +7,7 @@ from typing import Any
 from core.cognition.what_each_input_is import (
     _argument_metadata,
     _back,
+    _caller_beneficiary_terms,
     _could_be,
     _in_plain_words,
     _literal_option_tokens,
@@ -305,6 +306,7 @@ def read_located_action(
         covered = {root.i, object_.i, prep.i, noun.i}
         if contract.unresolved_nominal:
             covered.update(_unresolved_type_modifiers(value, contract))
+            covered.update(_caller_beneficiary_terms(root))
         covered.update(word.i for pair in formats for word in pair)
         medium = getattr(form, "literal_artifact_medium", "")
         covered.update(word.i for word in descriptor.children if medium and word.lemma_ == medium

@@ -228,13 +228,18 @@ def denied_predicates(document: Any) -> frozenset[int]:
     return frozenset(act.i for act in _acts_in(document, denied=True))
 
 
+def directed_predicates(document: Any) -> frozenset[int]:
+    """Predicates of acts directed at the listener in this dependency reading."""
+    return frozenset(act.i for act in _acts_in(document))
+
+
 def requested_predicates(document: Any) -> frozenset[int]:
     """Dependency indices of predicates in direct acts or direct questions.
 
     A subordinate report or an introductory noun cannot authorize what its
     words happen to resemble. Negated predicates supply no direct act.
     """
-    asked = {act.i for act in _acts_in(document)}
+    asked = set(directed_predicates(document))
     for sentence in document.sents:
         # A comma can join an initial imperative to a direct question. The
         # parser may attach that first clause as an adjunct of the question.

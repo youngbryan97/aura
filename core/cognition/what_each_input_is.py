@@ -66,6 +66,7 @@ from core.language.english_grammar import LARGE, PARSER, held as grammar_is_load
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     denied_predicates,
+    directed_predicates,
     requested_predicates,
     the_acts_asked_of_her,
     the_questions_put_to_her,
@@ -824,13 +825,17 @@ def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int
 
 def _partitive_measure(token: Any) -> tuple[UnitMagnitude, Any, Any] | None:
     """Read the exact half of a unit from a closed partitive noun phrase."""
-    unit = token.head
-    if (token.lemma_ != "half" or token.dep_ != "predet" or token.i + 2 != unit.i
-            or tuple(token.children)):
+    if token.lemma_ != "half" or token.i + 2 >= len(token.doc) or tuple(token.children):
         return None
-    article = token.doc[token.i + 1]
-    if not (article.head == unit and article.dep_ == "det" and "Ind" in article.morph.get("Definite")
-            and tuple(unit.children) == (token, article)):
+    article, unit = token.doc[token.i + 1:token.i + 3]
+    if article.head != unit or article.dep_ != "det" or "Ind" not in article.morph.get("Definite"):
+        return None
+    direct = token.dep_ == "predet" and token.head == unit and tuple(unit.children) == (token, article)
+    of = token.head
+    split = (token.dep_ == "pobj" and of.dep_ == "prep" and of.lemma_ == "of"
+             and tuple(of.children) == (token,) and unit.dep_ == "npadvmod" and unit.head == of.head
+             and tuple(unit.children) == (article,) and of.i + 1 == token.i)
+    if not (direct or split):
         return None
     measure = _measure_in_unit(Fraction(1, 2), unit)
     return (measure, unit, article) if measure is not None else None
@@ -2624,15 +2629,13 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
     if doc is None:
         return ()
     root = next(doc.sents).root
-    beneficiaries = [(edge, person) for edge in root.children
-                     if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
-                     for person in edge.children if person.dep_ == "pobj" and person.pos_ == "PRON"
-                     and "1" in person.morph.get("Person") and "Sing" in person.morph.get("Number")
-                     and tuple(edge.children) == (person,) and not tuple(person.children)]
-    covered = beneficiaries[0] if len(beneficiaries) == 1 else ()
+    covered = _caller_beneficiary_terms(root)
+    courtesy_commas = {word.i - 1 for word in root.children if word.dep_ == "intj" and word.i > root.i
+                       and doc[word.i - 1].text == ","}
     if any(
         word.idx >= ahead and _back(projected, word.idx - ahead) >= stop
-        and not (word in covered or word.is_space or word.text in {".", "!", "?"} or word.dep_ == "intj") for word in doc
+        and not (word.i in covered or word.i in courtesy_commas or word.is_space
+                 or word.text in {".", "!", "?"} or word.dep_ == "intj") for word in doc
     ):
         return ()
     span = start + offset, stop + offset
@@ -2647,26 +2650,44 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
                       utterance_digest=digest) for source in sorted(sources))
 
 
+def _caller_beneficiary_terms(root: Any) -> set[int]:
+    """Observe an explicit first-person beneficiary without changing an operand."""
+    beneficiaries = [
+        (edge, person) for edge in root.children if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
+        for person in edge.children if person.dep_ == "pobj" and person.pos_ == "PRON"
+        and "1" in person.morph.get("Person") and "Sing" in person.morph.get("Number")
+        and tuple(edge.children) == (person,) and not tuple(person.children)
+    ]
+    return {word.i for word in beneficiaries[0]} if len(beneficiaries) == 1 else set()
+
+
 
 def _instrumented_command(
-    said: str, command: CommandOperand, role: ArgumentRole, kind: ArgumentType,
+    said: str, command: CommandOperand, role: ArgumentRole, kind: ArgumentType, info: Any,
 ) -> tuple[Held | None, bool]:
     """Read an operation whose instrument is the command's declared executable."""
     if len(command.introducer) != 2:
         return None, False
     executable, operation = command.introducer[0], command.introducer[-1]
     written = _written_in(said)
-    document, ahead = _read_as_asked(_in_plain_words(said, written)[0])
+    plain, _ = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
     if document is None or len(tuple(document.sents)) != 1:
         return None, False
     root = next(document.sents).root
+    if root.pos_ != "VERB" or root.lemma_ not in {operation, "use"}:
+        if not any(word.text.casefold() == executable and word.dep_ in {"dobj", "obj", "pobj"}
+                   for word in document):
+            return None, False
+        document, ahead = _read_as_asked(plain, grammar=LARGE)
+        if document is None or len(tuple(document.sents)) != 1:
+            return None, False
+        root = next(document.sents).root
     requested = requested_predicates(document)
-    if len(requested) != 1:
+    if len(requested) != 1 or requested != directed_predicates(document):
         return None, False
     position, = requested
     directed = document[position]
-    if the_verbs_asked_of_her(document.text) != [directed.lemma_.casefold()]:
-        return None, False
 
     def named_instrument(token: Any) -> bool:
         return token.text.casefold() == executable and not tuple(token.children)
@@ -2708,6 +2729,17 @@ def _instrumented_command(
         if len(markers) != 1:
             return None, False
         covered.update((instruments[0].i, action.i, markers[0].i))
+        if (len(written) == 1 and written[0][0] == "quoted words"
+                and all(word.i in covered or word.is_space or word.is_punct or word in action.subtree
+                        for word in document if word.idx >= ahead)):
+            start = _back(written, action.idx - ahead)
+            operand, _ = _declared_resource_operand(said[start:], operation, role, info)
+            if operand is None:
+                operand, _ = _declared_resource_operand(said[start:], operation, role, info, grammar=LARGE)
+            if operand is not None and operand.at is not None:
+                left, right = operand.at
+                return replace(operand, at=(left + start, right + start),
+                               utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
     else:
         return None, False
     operands = [child for child in action.children if child.dep_ in {"dobj", "obj"}]
@@ -2819,7 +2851,7 @@ def _declared_resource_operand(
         return None, False
     root = next(doc.sents).root
     if (root.lemma_ != operation or requested_predicates(doc) != {root.i}
-            or the_verbs_asked_of_her(doc.text) != [operation]):
+            or directed_predicates(doc) != {root.i}):
         return None, False
     labels = (object_class_of(role.label) or {role.label}) | {role.designation}
     nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ in labels]
@@ -2883,7 +2915,7 @@ def bind_named_command(
         result = _wrapped_command(said, command, roles[0])
     instrumented = False
     if result is None:
-        result, instrumented = _instrumented_command(said, command, roles[0], kind)
+        result, instrumented = _instrumented_command(said, command, roles[0], kind, info)
     tokens = tuple(re.finditer(r"\S+", said))
     prefix = tokens[:len(command.introducer)]
     if tuple(token[0].casefold() for token in prefix) != command.introducer and len(tokens) > len(prefix):
@@ -4059,10 +4091,15 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
 
 def _quantity_genitive(number: Any, unit: Any) -> tuple[Any, Any] | None:
     """A named quantity can follow its role noun as an of-complement."""
-    if number.i < 2 or number.head != unit:
+    if number.i < 2:
         return None
     operator, noun = number.doc[number.i - 1], number.doc[number.i - 2]
     if operator.lemma_ != "of" or noun.pos_ != "NOUN":
+        return None
+    if (number.head == operator and unit.head == noun and operator.head == noun
+            and _partitive_measure(number) is not None):
+        return noun, operator
+    if number.head != unit:
         return None
     if ((operator.dep_ == "prep" and operator.head == noun and unit.head == operator and unit.dep_ == "pobj")
             or (operator.dep_ == "quantmod" and operator.head == number and noun.dep_ == "pobj"
@@ -4746,6 +4783,8 @@ def bind_exact_literal_action(
     missing = frozenset(action.required_inputs) - given.keys()
     other_gaps = inputs.open.keys() - missing - external_options.keys()
     if missing and not other_gaps and inputs.assignment_complete:
+        if action.option_fields and not given.keys() & set(action.option_fields):
+            return None, "", ""
         question = f"The request still needs {', '.join(name.replace('_', ' ') for name in sorted(missing))}."
         if on_pending is not None:
             on_pending(PendingArguments(pending_operation, given | fixed, frozenset(missing), question))

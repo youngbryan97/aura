@@ -1123,6 +1123,15 @@ def test_property_questions_use_registered_observations_across_domains():
     assert not _read_operations("What is the width of 'cedar panel'?", {unsafe.name: unsafe})
     assert not _read_operations(question, {unsafe.name: unsafe})
 
+    from core.skills.email_adapter import EmailAdapterSkill
+
+    email = _registration(EmailAdapterSkill, "external_io")
+    (transport,) = _read_operations(
+        f"Could you send a HEAD request to {resource}, not a GET?",
+        catalog | {email.name: email},
+    )
+    assert transport.name == HttpRequestSkill.name and transport.arguments["method"] == "HEAD"
+
 
 @pytest.mark.asyncio
 async def test_property_completion_requires_typed_observed_result_and_keeps_only_the_requested_port(monkeypatch):
@@ -1982,7 +1991,8 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     for said in (f"Show {file_path}.", f"Show {file_path} in the terminal if the test passes."):
         assert not any(item.arguments is not None for item in _read_operations(said, catalog))
 
-    for said in ("Execute a shell command.", "Run a command in the terminal.", "Execute a shell command in the terminal."):
+    for said in ("Execute a shell command.", "Run a command in the terminal.", "Execute a shell command in the terminal.",
+                 "Run a command in the terminal for me, please."):
         (binding,) = _read_operations(said, catalog)
         assert binding.registration is terminal and binding.arguments is None and binding.pending is not None
         assert binding.pending.operation == "execute" and binding.pending.missing == {"command"}
@@ -2736,10 +2746,12 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Can you get the plotkit package installed?",
         "I need the plotkit library installed.",
         "Install the Python package `plotkit`.",
+        "Install `plotkit` for me, please.",
         "Please install the `plotkit` package.",
         "Install `plotkit` for me.",
         "Please install `plotkit` for me.",
         "Get the plotkit package installed for Python.",
+        "Use pip to install the Python package `plotkit`.",
     ):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
     for said in (
@@ -2760,6 +2772,7 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Install `plotkit` for Morgan.",
         "Install `plotkit` for me on a different machine.",
         "Get the plotkit package installed for Java.",
+        "Use pip to install the Python package `plotkit` after I check the host.",
     ):
         assert bind_registered_command(registration, said)[0] is None
 
@@ -3309,6 +3322,8 @@ def test_declared_duration_designation_binds_exact_units_without_releasing_the_c
     given, operation, gap = bind_exact_literal_action(TerminalInput, "Execute `pwd` with a time limit of 0.2 minutes.")
     assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 12}, "execute", "")
     given, operation, gap = bind_exact_literal_action(TerminalInput, "Please execute `pwd` with a time limit of half a minute.")
+    assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 30}, "execute", "")
+    given, operation, gap = bind_exact_literal_action(TerminalInput, "Execute `pwd` with a timeout of half a minute.")
     assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 30}, "execute", "")
     for request in (
         "Execute `pwd` with a time limit of 0.2 meters.",
