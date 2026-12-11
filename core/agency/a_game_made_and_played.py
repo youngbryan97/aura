@@ -18,7 +18,7 @@ from typing import Any
 
 from core.agency.pieces_by_their_kind import FIRST, SECOND, Family, Kind, Position, Step, all_ways
 
-__all__ = ["DIRS", "course_of", "family_of", "position_of"]
+__all__ = ["DIRS", "course_of", "ends_written_as_terms", "family_of", "position_of", "reading"]
 
 #: The engine's named ways (game.DIRS), as (forward, rightward) for the side that moves.
 DIRS: dict[str, tuple[tuple[int, int], ...]] = {
@@ -73,9 +73,10 @@ def _start(course: dict[str, Any]) -> dict[tuple[int, int], tuple[int, str]]:
     return cells
 
 
-def family_of(course: dict[str, Any]) -> tuple[Family | None, list[str]]:
+def family_of(course: dict[str, Any], *, apart: bool = False) -> tuple[Family | None, list[str]]:
     """The game a course makes, as her player holds a game; and what of the course her player has no way to hold. None
-    where what is left out would make it another game."""
+    where what is left out would make it another game. With ``apart``, an end written as a floor term is not counted as
+    left out: the caller tells it apart from the family, as the board engine does (``ends_written_as_terms``)."""
     gaps: list[str] = []
     if course.get("sides", 2) == 1:
         gaps.append("it is played alone, and her player plays against another")
@@ -126,7 +127,7 @@ def family_of(course: dict[str, Any]) -> tuple[Family | None, list[str]]:
                            name=name)
     for e in course.get("ends") or []:
         when = e.get("when")
-        if e in reach_wins or when == "no moves":
+        if e in reach_wins or when == "no moves" or (apart and e in ends_written_as_terms(course)):
             continue
         if when == "left" and int(e.get("n") or 0) == 0 and e.get("then") == "loses" and stuck and stuck.get("then") == "loses":
             continue  # a side with none left has no move, and loses by that
@@ -142,6 +143,25 @@ def family_of(course: dict[str, Any]) -> tuple[Family | None, list[str]]:
     family = Family(name=str(course.get("name") or "a game she made"), rows=int(course["rows"]), columns=int(course["columns"]),
                     kinds=kinds, start=_start(course), takes_first=bool(course.get("must_take")), no_move_unattacked=no_move)
     return (None if any(g.startswith(("it is played alone", "pieces are put down")) for g in gaps) else family), gaps
+
+
+def ends_written_as_terms(course: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ends of a course written as floor terms that read back as terms (core/cognition/the_floor_she_stands_on.py)."""
+    from core.cognition.the_floor_she_stands_on import read_back
+
+    return [e for e in course.get("ends") or [] if e.get("when") == "holds" and read_back(e.get("term")) is not None]
+
+
+def reading(family: Family, cells: dict[tuple[int, int], tuple[int, str]], side: int) -> list[list[int]]:
+    """The board as ``side`` sees it, as the board engine gives it to an end written as a term (game.reading in
+    core/making/pieces/game.js): its rows from its own back row, each square 0 where empty, and the kind's place among the
+    course's kinds counted from 1, as it stands for a piece of the side and against it for one of the other. An end's term
+    is given this board as it is now and as it began, in that order: written with ``build``, whose names are counted from
+    the innermost, its scope is ("first", "now")."""
+    names = list(family.kinds)
+    rows = range(family.rows) if side == FIRST else range(family.rows - 1, -1, -1)
+    return [[0 if (r, c) not in cells else (1 if cells[(r, c)][0] == side else -1) * (names.index(cells[(r, c)][1]) + 1)
+             for c in range(family.columns)] for r in rows]
 
 
 def position_of(family: Family, cells: Iterable[Iterable[Any]], turn: int, moved: Iterable[tuple[int, int]] = ()) -> Position:

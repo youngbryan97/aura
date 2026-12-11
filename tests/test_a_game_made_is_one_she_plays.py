@@ -52,7 +52,9 @@ def _played(course: dict[str, Any], lines: int, plies: int) -> list[dict[str, An
           if (!s.chain) seen.push({ cells: s.cells.map((row) => row.map((p) => (p ? { k: p.k, side: p.side, moved: p.moved } : null))), turn: s.turn,
                                      moves: ms.filter((m) => m.from).map((m) => [m.from, m.to]) });
           if (!ms.length) break;
-          s = game.play(s, ms[Math.floor(rnd() * ms.length)]); game.ends(s); } }
+          s = game.play(s, ms[Math.floor(rnd() * ms.length)]); game.ends(s); }
+        if (s.ended) seen.push({ cells: s.cells.map((row) => row.map((p) => (p ? { k: p.k, side: p.side, moved: p.moved } : null))), turn: s.turn,
+                                 moves: [], ended: true, winner: s.ended.winner, held: game.conditions(s).map((c) => c.holds) }); }
       return seen; }""")
 
     async def run() -> list[dict[str, Any]]:
@@ -80,6 +82,8 @@ def test_her_player_allows_the_moves_the_engine_allows(name):
     rows = family.rows
     differ = []
     for at in seen:
+        if at.get("ended"):
+            continue
         position = position_of(family, at["cells"], at["turn"])
         hers = {(m.start, m.via[0] if m.via else m.end) for m in rules.moves(family, position)}
         engine = {((rows - 1 - f[1], f[0]), (rows - 1 - t[1], t[0])) for f, t in at["moves"]}
@@ -175,3 +179,47 @@ def test_she_plays_a_game_as_long_as_the_page_plays_it_well():
 
     frame = (Path(pieces.__file__).parent / "frame.js").read_text(encoding="utf-8")
     assert f"PLAY_MS = {round(SECONDS * 1000)}" in frame
+
+
+def test_an_end_written_as_a_floor_term_ends_her_games_where_it_ends_the_page_s():
+    """An end the board engine has no form for is written as a term of her floor, and the page runs it on the board as each
+    side sees it (core/making/pieces/floor.js). Her player's games run the same term on the same reading, in Python."""
+    from core.agency.a_game_made_and_played import ends_written_as_terms
+    from core.agency.playing_what_she_made import _held_by_term, played_by_her
+    from core.cognition.the_floor_she_stands_on import (
+        BELOW,
+        FST,
+        IF,
+        ISPAIR,
+        SND,
+        A,
+        L,
+        N,
+        V,
+        Y,
+        build,
+        written_down,
+    )
+
+    last = Y("me", L("xs", IF(ISPAIR(SND(V("xs"))), A(V("me"), SND(V("xs"))), FST(V("xs")))))
+    any_of_mine = Y("me", L("xs", IF(ISPAIR(V("xs")), IF(BELOW(N(0), FST(V("xs"))), N(1), A(V("me"), SND(V("xs")))), N(0))))
+    arrived = build(A(any_of_mine, A(last, V("now"))), ("first", "now"))  # the one given first is #0, the innermost name
+    runner = {"name": "runner", "moves": [{"how": "step", "dirs": "forward", "to": "empty"}, {"how": "step", "dirs": "sideways", "to": "empty"}]}
+    course = {"columns": 3, "rows": 5, "kinds": [runner], "start": [{"kind": "runner", "side": 0, "at": [[0, 0]]}, {"kind": "runner", "side": 1, "at": [[2, 0]]}],
+              "ends": [{"when": "holds", "term": written_down(arrived), "said": "a piece on the far row", "then": "wins"}, {"when": "no moves", "then": "loses"}]}
+    family, gaps = family_of(course, apart=True)
+    assert not gaps and len(ends_written_as_terms(course)) == 1
+    assert family_of(course)[1], "without being told apart, an end written as a term is one her player has no way to hold"
+    seen = _played(course, lines=8, plies=80)
+    ended = [at for at in seen if at.get("ended")]
+    assert len(ended) >= 4 and any(at["held"][0] for at in ended), "some of the page's games end by the term"
+    for at in seen:
+        position = position_of(family, at["cells"], at["turn"])
+        held = _held_by_term(course, family, position)
+        assert (held is not None) == bool(at.get("held", [False])[0]), at
+        if held is not None:
+            assert held[0] == f"won:{at['winner']}", (held, at["winner"])
+    test = played_by_her(course, seconds=0.0, rounds=1)
+    assert all(any(g.end is e for e in course["ends"]) for g in test.games if g.ended), [(g.ended, g.end) for g in test.games]
+    assert test.unforeseen == ["a piece on the far row"], "her search does not look ahead for an end written as a term, and it is said"
+    assert any(g.end is course["ends"][0] for g in test.games), "her games end by the term where it holds"

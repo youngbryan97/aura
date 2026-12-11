@@ -65,6 +65,8 @@ def results_of(test: PlayTest, course: dict[str, Any]) -> list[Result]:
     theirs = sum(g.points(AT_RANDOM) for g in against)
     said = (f"against a side moving at random, her own player came to {hers:g} of {len(against)} games and the side moving at "
             f"random to {theirs:g}, each of her moves searched to {test.nodes} positions")
+    if test.unforeseen:
+        said += f"; her search does not look ahead for {', '.join(test.unforeseen)}, and played as though it were not there"
     played_well = Result("how it is played changes how it goes", hers > theirs,
                          said if hers > theirs else f"{said}: playing well comes to no more than moving at random, so there is nothing to play for")
     ends = course.get("ends") or []
