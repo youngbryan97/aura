@@ -9506,6 +9506,41 @@ needs her 27B free (her app down, or her app's own influence trials).
         rules page as a kind of piece, so a lookup that finds the rules builds nonsense; what a course says cannot be is
         found only once it runs in the page; nothing yet writes an end as a floor term; an app has no ways it ends to be
         held to.
+      - Her own board player plays what she makes, and her reader takes a word for a piece only where the rules say so (11
+        December, F25). What she makes a board game from (a course for the board engine) and what she plays one by (a
+        family of rules for her player) were written apart: a game she made could not be played by her own player, and a
+        game she had learned could not be made. `core/agency/a_game_made_and_played.py` reads each as the other. On three
+        courses played at random by the engine, her player allows exactly the engine's moves at all 860 positions; with one
+        of her player's ways taken away, 100 to 353 differ. What one says that the other cannot is named. A game made on the
+        board kit is now played by her own player before it is shown (`core/agency/playing_what_she_made.py`,
+        `core/making/played_by_her.py`): against a side moving at random, each side once, and against herself from random
+        openings, each move searched as a practice move is. Her games settle three of the page's checks in its place:
+        whether it can be won, whether playing well comes to more than moving at random, and which ends came about. Ends
+        her player's rules do not say (so many left, a kind taken, so many in a row, the board full, a floor term) end her
+        games where they end the page's, with the same winner; her search does not look ahead for them, and she says so.
+        Lookup of how a named thing works is one path for any making: the web, then her library, each page kept or left
+        with why. Her reader took every noun said to do anything for a kind of piece: what was said of a piece in general
+        was said of every noun. A kind is now one the rules say is one of the pieces, and say how it moves by its name.
+        Measured against a key sealed before it ran (18 games, the article in her library as the rules, 17 found): false
+        kinds went from 49 to 0, games with a right kind from 4 to 5, courses read from 9 to 7. The two lost were
+        Breakthrough and Clobber, both nonsense before (12 false kinds; "player" as the only kind). It does no better at
+        finding pieces the rules name: Breakthrough, Clobber, Peg solitaire, Lines of Action, the Amazons and Chinese
+        checkers still read no piece moving. On the seven courses read, her player holds two, Chess and Hexapawn, and both
+        were misread. Chess as read never ends: the page passed "how it is played changes how it goes" on a piece count, and
+        her games failed it. Hexapawn as first read was won by having one piece left: she came to 1,566 of 3,132 against
+        random play and random play to the same, and the page passed it. Its pawns had lost both their ways, said after a
+        colon as "it may be moved one square vertically forward, or it may capture ...", and an aim, "to advance a pawn to
+        the opposite end", was read as moving one square any way. Read again with both fixed, and with a puzzle's end read
+        only of a game played alone, its pawns step forward and take diagonally forward. She beat random play 1,420 to 290,
+        and the page found skill counts too. But the reader took captures as compulsory from a sentence about another game
+        ("If one restricts 3× hexapawn with the additional rule that capturing is always compulsory, the result is the game
+        Dawson's chess"), and every game, hers and the page's, ends in four or five moves with a side that cannot move. No
+        pawn ever arrives. On the five where pieces are put down she does no better: her player cannot hold them. Open: the
+        reader takes what is said of another game, or said only as a supposition, as said of this one; it still misreads
+        Connect Four as played alone and Nine men's morris as on a 2 by 3 board; her player cannot hold pieces put down;
+        the board engine has no draw by a count of moves, so two courses her player tried never end between good players;
+        nothing writes an end as a term yet; no check says a game whose every play ends the same way in a few moves is
+        thin.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
@@ -10183,6 +10218,18 @@ needs her 27B free (her app down, or her app's own influence trials).
   - Already there, and joined to this: `core/agency/imagining_ahead.py`, `core/agency/in_the_middle_of_something.py`,
     `core/affect/feelings_about.py` and `core/interiority/appraisal.py`. `core/play/ontological_play.py` joins two things
     that have nothing to do with each other. No code was found that runs it.
+  - What else a thing she made could be (11 December). A program made on a kit is made of a course, plain data the kit
+    holds to a shape. `core/making/what_else_it_could_be.py` reads changes off that shape and off the other courses she has
+    on the same kit, one part at a time, and knows no kit: a number moved to the next value its shape allows, a choice
+    turned, one of a list left out or taken in from the same list in another course, a part put in place of the part in the
+    same place in another course. A change is offered only where the shape takes the whole course, and how far it is from
+    what she had and from the nearest course she has is counted. Which kinds of change come first follows what came of each
+    before. Each is tried as the thing itself is (`maker.what_else_it_could_be`): on its page, and for a game by her own
+    player, and one holds where every check of any program on its kit holds. Trying the first variants found a fault of
+    the kits: any game changed through its program raised KeyError where it was taken back, for its kinds of piece were
+    all known by None. Open: nothing offers a variant that held among what she could do on her own time; the record of
+    what came of each kind of change is not kept between runs; what is new to her is counted in values that differ, and
+    not yet in what came of playing it.
 
 ## Live session 2026-09-07: what the runtime showed
 
