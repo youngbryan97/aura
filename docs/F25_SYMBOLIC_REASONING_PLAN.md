@@ -977,3 +977,28 @@ and the durable delivery journal recorded them as complete with proved
 response authority. An incomplete test input for a local-library delivery
 went to web search before it was cancelled. The source-ownership regression
 covers that path.
+
+### Folio owner-ingress assessment, 11 December 2026
+
+The [folio suite](../tests/fixtures/binder_ingress_folio_seal_20261211.json)
+was pushed at `c357ebca7a1e644c505397e7cbbe64750e224d3f` before its first run.
+It pinned runtime `9ed61eb0ec0f8ebe58596c63f9bfbe5435ab153e` and the parser
+assets. Its SHA-256 is
+`89799901831c0031a5219cba20a520cb30d2af37a06eb29a565bf58c6158d6f0`.
+The implementation session authored the requests against frozen source.
+Every case ran through owner HTTP ingress with external effects intercepted.
+
+The [first-run receipt](evidence/F25_BINDER_FOLIO_SEALED_2026-12-11.json)
+has SHA-256 `c116a2f3f35ccb8fdcaf36c48248ef8563486a8b2a37a55d8d00fe03941bc616`.
+There were 30 exact handoffs, eight incomplete, and two wrong among fully
+specified cases. Eight of ten incomplete requests returned the expected
+typed gap. The wrong handoffs were a managed Python installation sent to
+the terminal and a web search that used the whole request as its topic.
+There were zero blocked network attempts and zero missing generation
+receipts. The sealed gate remains open.
+
+On the same revision, the inspected original suite returned 41 exact
+handoffs and 11 typed openings after any supplied continuation. The inspected
+register suite returned 40 exact handoffs and 10 typed openings. The
+inspected archive suite returned 32 exact handoffs and 10 typed openings.
+The first-run receipts for those suites remain the prospective records.
