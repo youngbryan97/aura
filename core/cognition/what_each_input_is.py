@@ -4493,7 +4493,7 @@ def _covered_quantity_clause(
 
 def _independent_operation_denial(
     form: Any, said: str, operations: Collection[str], *, selector: str,
-) -> tuple[str, str] | None:
+) -> tuple[str, str, int] | None:
     """Project one action whose declared effect excludes all explicit prohibitions."""
     excludes = getattr(form, "excludes_operation_effect", None)
     if not callable(excludes):
@@ -4503,12 +4503,15 @@ def _independent_operation_denial(
     doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
     if doc is None:
         return None
-    first, *others = doc.sents
-    root = first.root
+    acts = requested_predicates(doc)
+    if len(acts) != 1:
+        return None
+    root = doc[next(iter(acts))]
+    first = root.sent
+    others = tuple(sentence for sentence in doc.sents if sentence.root != root)
     declared = {name.casefold(): name for name in operations}
     positive = declared.get(root.lemma_.casefold())
-    if (requested_predicates(doc) != {root.i}
-            or the_verbs_asked_of_her(doc.text) != [root.lemma_.casefold()]):
+    if root != first.root or the_verbs_asked_of_her(doc.text) != [root.lemma_.casefold()]:
         return None
 
     def denies_an_excluded_effect(denied: Any) -> bool:
@@ -4531,8 +4534,9 @@ def _independent_operation_denial(
             )
             if not imperative or not denies_an_excluded_effect(denied):
                 return None
+        start = _back(written, first.start_char - ahead)
         end = _back(written, first.end_char - ahead)
-        return said[:end], positive
+        return said[start:end], positive, start
 
     # A parenthetical exclusion can sit between the declared operator and
     # its operand. Replace it with spaces so every positive span stays put.
@@ -4553,9 +4557,9 @@ def _independent_operation_denial(
         start, stop = (_back(written, opening.idx - ahead), _back(written, closing.idx + len(closing.text) - ahead))
         projected = said[:start] + " " * (stop - start) + said[stop:]
         if _nominal_operation(form, selector, operations, projected) is not None:
-            return projected, positive_name
+            return projected, positive_name, 0
 
-    def affirmative_excluding(separator: Any, denied: str) -> tuple[str, str] | None:
+    def affirmative_excluding(separator: Any, denied: str) -> tuple[str, str, int] | None:
         affirmative = said[:_back(written, separator.idx - ahead)].rstrip(" ,")
         operation = positive
         if operation is None:
@@ -4564,7 +4568,7 @@ def _independent_operation_denial(
             carrier = _operation_carrier(form, selector, operations, prefix, affirmative)
             if carrier is not None:
                 operation = carrier[3]
-        return (affirmative, operation) if operation is not None and excludes(operation, denied) else None
+        return (affirmative, operation, 0) if operation is not None and excludes(operation, denied) else None
 
     # A trailing negative apposition can exclude an operation by its noun.
     # Require the whole apposition and a declaration that the effects cannot coincide.
@@ -4635,7 +4639,7 @@ def _independent_operation_denial(
     if any(word.i not in denied_words and not (word.is_space or word.is_punct) for word in doc[joiner.i + 1:]):
         return None
     end = _back(written, joiner.idx - ahead)
-    return said[:end].rstrip(" ,"), positive
+    return said[:end].rstrip(" ,"), positive, 0
 
 
 def _compose_operation_properties(
@@ -4724,7 +4728,7 @@ def bind_exact_operation_request(
             return structured
     denial = _independent_operation_denial(form, said, operations, selector=selector)
     if denial is not None:
-        clause, positive = denial
+        clause, positive, offset = denial
         if positive.casefold() not in eligible:
             return None, ""
         result, detail = bind_exact_operation_request(
@@ -4733,8 +4737,18 @@ def bind_exact_operation_request(
         if result is None:
             return None, detail
         digest = hashlib.sha256(said.encode()).hexdigest()
+
+        def shifted(span: tuple[int, int] | None) -> tuple[int, int] | None:
+            return (span[0] + offset, span[1] + offset) if span is not None else None
+
         return replace(result, came_from={
-            name: replace(evidence, utterance_digest=digest) for name, evidence in result.came_from.items()
+            name: replace(
+                evidence, utterance_digest=digest, at=shifted(evidence.at),
+                clause_at=evidence.clause_at + offset if evidence.clause_at is not None else None,
+                construction_span=shifted(evidence.construction_span),
+                component_spans=tuple((start + offset, end + offset) for start, end in evidence.component_spans),
+            )
+            for name, evidence in result.came_from.items()
         }), ""
     separate_fields = getattr(form, "operation_property_fields", frozenset())
     if separate_fields:
