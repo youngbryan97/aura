@@ -206,7 +206,7 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
 
     from core.conversation import sitting
     from core.runtime import foreground_guard, service_access
-    from core.understanding.requests_of_her import MET, Request, Step, line_of
+    from core.understanding.requests_of_her import MET, Request, Step, Try, line_of
     from core.understanding.steps_of_a_promise import DONE, OPEN
     from interface.routes import chat_carrying_out
 
@@ -221,6 +221,7 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
     request = Request(id="report", conversation=line_of(desk.session_id), said="Check my file.",
                       effect="on_machine", stands=MET, his=True,
+                      tries=[Try(time.time(), "file operation checked")],
                       steps=[Step("read the file", stands=DONE, says="Return value: ```"),
                              Step("unrelated stale record", stands=OPEN, says="Not a checked result")])
     await chat_carrying_out.tell_what_it_came_to(request)
@@ -235,13 +236,16 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     monkeypatch.setattr(foreground_guard, "_LAST_USER_AT", 0.0)
     with foreground_guard.begin_foreground_turn():
         await chat_carrying_out.tell_what_it_came_to(request)
-        assert not events and not store.get_recent_history(limit=10)
+        saved, = store.get_recent_history(limit=10)
+        assert not events
+        assert saved["metadata"]["work_subject_id"] == request.id
     await chat_carrying_out.tell_what_it_came_to(request)
 
     remark_id = events[0]["metadata"]["transcript_remark_id"]
     assert events[0]["message"].endswith("\n\n````text\nReturn value: ```\n````")
     assert said_unasked.is_remark_id(remark_id)
     assert store.get_recent_history(limit=10)[-1]["cid"] == f"e1:after:{remark_id}"
+    assert len(store.get_recent_history(limit=10)) == 1
     assert store.get_recent_history(limit=10)[-1]["metadata"]["work_subject_id"] == request.id
     assert chat_memory_state._conversation_log[0]["said_after"][0]["id"] == remark_id
     assert "said_after" not in unrelated

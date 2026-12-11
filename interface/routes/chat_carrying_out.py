@@ -13,6 +13,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 from fastapi.responses import JSONResponse
@@ -681,7 +682,12 @@ async def tell_what_it_came_to(request: Request) -> None:
         if outputs:
             literal = outputs if len(outputs) <= SAYS else f"{outputs[:SAYS]}…"
             message += f"\n\n{literal_tool_output(literal)}"
-    await _show_in_its_conversation(message, request)
+    attempt = request.tries[-1] if request.tries else None
+    remark_id = ""
+    if attempt is not None:
+        occurrence = json.dumps((request.id, dataclasses.asdict(attempt), message), ensure_ascii=False, sort_keys=True)
+        remark_id = sha256(occurrence.encode()).hexdigest()[:32]
+    await _show_in_its_conversation(message, request, completion_id=remark_id)
 
 
 def the_message(request: Request) -> str:
@@ -711,7 +717,7 @@ def the_message(request: Request) -> str:
     return "\n\n".join(lines)
 
 
-async def _show_in_its_conversation(message: str, request: Request) -> None:
+async def _show_in_its_conversation(message: str, request: Request, *, completion_id: str = "") -> None:
     """Keep Work in its own record when the desktop conversation has another subject."""
     from core.conversation.said_unasked import desk_remark_is_current, new_remark_id, she_said_unasked
     from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
@@ -723,15 +729,15 @@ async def _show_in_its_conversation(message: str, request: Request) -> None:
         return
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
-    if publish is None:
-        logger.warning("What request %s came to could not be shown: no window to show it in.", request.id)
-        return
-    remark_id = new_remark_id()
+    remark_id = completion_id or new_remark_id()
     with bind_desk_conversation(conversation):
-        if not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id):
+        if not completion_id and (publish is None or not desk_remark_is_current(
+            conversation.exchange_id, work_subject_id=request.id,
+        )):
             return
         kept = await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
-        if not kept or request.removed_at or not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id):
+        if (not kept or publish is None or request.removed_at
+                or not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id)):
             return
         publish({"type": "aura_message", "message": message,
                  "metadata": {"work_asked_for": request.id, "stands": request.stands,
