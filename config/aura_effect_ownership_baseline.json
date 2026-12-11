@@ -2118,7 +2118,7 @@
       "category": "direct_atomic_file_write",
       "count": 1,
       "path": "core/runtime/atomic_writer.py",
-      "scope": "<module>._drain_append_behind"
+      "scope": "<module>._drain_behind"
     },
     {
       "callee": "atomic_write_bytes",
@@ -2183,22 +2183,6 @@
       "count": 1,
       "path": "core/runtime/atomic_writer.py",
       "scope": "<module>.async_ensure_private_directory"
-    },
-    {
-      "callee": "atomic_append_text",
-      "canonical_owner": true,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/runtime/atomic_writer.py",
-      "scope": "<module>.atomic_append_text_behind"
-    },
-    {
-      "callee": "atomic_write_bytes",
-      "canonical_owner": true,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/runtime/atomic_writer.py",
-      "scope": "<module>.atomic_write_bytes_behind"
     },
     {
       "callee": "atomic_write_text",
@@ -17666,6 +17650,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "0cd12e8315c92f6e668b0819b98fe02a6e7ddf9c6fd1b012047a918327aa523f",
+  "inventory_sha256": "a70c7a479221c10545af626064600e90516f29e16d89f330413b0d5e568790e1",
   "schema_version": 1
 }

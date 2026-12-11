@@ -51,13 +51,36 @@ def test_on_the_loop_every_line_lands_off_it_in_order(tmp_path):
     assert len(writers) < 50, "a burst of appends goes down in few writes"
 
 
-def test_what_is_held_at_shutdown_is_appended(tmp_path):
+def test_what_is_held_at_shutdown_is_appended(tmp_path, monkeypatch):
+    from core.runtime import executors
+
     target = tmp_path / "log.jsonl"
     target.write_text("before\n")
-    with atomic_writer._BEHIND_LOCK:
-        atomic_writer._APPEND_BEHIND[str(target)] = [("a\n", "utf-8"), ("b\n", "utf-8")]
+    monkeypatch.setattr(executors, "submit_blocking_io", lambda *args, **kwargs: None)
+
+    async def save():
+        assert atomic_writer.atomic_append_text_behind(target, "a\n") is False
+        assert atomic_writer.atomic_append_text_behind(target, "b\n") is False
+
+    asyncio.run(save())
     assert atomic_writer.flush_writes_behind() == 1
     assert target.read_text() == "before\na\nb\n"
+
+
+def test_appends_and_replacements_keep_their_shared_order(tmp_path, monkeypatch):
+    from core.runtime import executors
+
+    target = tmp_path / "log.jsonl"
+    monkeypatch.setattr(executors, "submit_blocking_io", lambda *args, **kwargs: None)
+
+    async def save():
+        assert atomic_writer.atomic_append_text_behind(target, "discarded\n") is False
+        assert atomic_writer.atomic_write_text_behind(target, "header\n") is False
+        assert atomic_writer.atomic_append_text_behind(target, "first\n") is False
+
+    asyncio.run(save())
+    assert atomic_writer.atomic_append_text_behind(target, "second\n") is True
+    assert target.read_text() == "header\nfirst\nsecond\n"
 
 
 def test_the_gateway_checks_governance_before_it_defers(tmp_path, monkeypatch):

@@ -34,9 +34,11 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -421,12 +423,66 @@ def atomic_write_text(
     )
 
 
-#: Bodies waiting to be written behind, newest only, by path, with how each
-#: is to be written: (payload, durable, power_safe, mode).
-_BEHIND: dict[str, tuple[bytes, bool, bool, int]] = {}
-#: Paths with a drain already queued, so a burst of saves queues one write.
-_BEHIND_QUEUED: set[str] = set()
+@dataclass
+class _Replacement:
+    payload: bytes
+    durable: bool
+    power_safe: bool
+    mode: int
+    completion: Future[None] | None = None
+
+
+@dataclass
+class _Appends:
+    texts: list[str]
+    encoding: str
+    completion: Future[None] | None = None
+
+
+@dataclass
+class _PendingWrites:
+    jobs: deque[_Replacement | _Appends] = field(default_factory=deque)
+    draining: bool = False
+
+
+_BEHIND: dict[Path, _PendingWrites] = {}
 _BEHIND_LOCK = checked_lock("core.runtime.atomic_writer.behind")
+
+
+def _submit_write_behind(path: PathLike, job: _Replacement | _Appends) -> bool:
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        job.completion = Future()
+    key = Path(path).absolute()
+    with _BEHIND_LOCK:
+        schedule = key not in _BEHIND
+        pending = _BEHIND.setdefault(key, _PendingWrites())
+        preceding = pending.jobs[-1] if pending.jobs else None
+        if job.completion is None and preceding is not None and preceding.completion is None:
+            if isinstance(job, _Replacement) and isinstance(preceding, _Replacement):
+                pending.jobs[-1] = job
+                return False
+            if isinstance(job, _Appends) and isinstance(preceding, _Appends) and job.encoding == preceding.encoding:
+                preceding.texts.extend(job.texts)
+                return False
+        pending.jobs.append(job)
+    if job.completion is not None:
+        # Claim the drain if its worker has yet to start. A caller already on
+        # that pool must not wait for its own queued work to become runnable.
+        _drain_behind(key, pending)
+        job.completion.result()
+        return True
+    if schedule:
+        from core.runtime.executors import start_teardown_thread, submit_blocking_io
+
+        try:
+            submit_blocking_io(_drain_behind, key, pending, label=f"write_behind:{key.name}")
+        except RuntimeError:
+            start_teardown_thread(_drain_behind, key, pending, name=f"write_behind:{key.name}:shutdown")
+    return False
 
 
 def atomic_write_bytes_behind(
@@ -441,41 +497,13 @@ def atomic_write_bytes_behind(
 
     For synchronous saves that async code reaches through ordinary calls: a
     preference file updated as a choice is made, three calls below an
-    ``async def``. Off the loop it is ``atomic_write_bytes``. On the loop the
-    newest body for the path is held and one write is queued on the blocking
-    I/O lane; saves that arrive before it runs replace the held body, so
-    what lands is the last one and the order on disk is the order of the
-    calls. ``durable`` and ``power_safe`` mean what they mean for
-    ``atomic_write_bytes``: the write is later, never weaker. Returns True
-    when the file was written before returning.
+    ``async def``. Both kinds of caller share a single drain per path.
+    Adjacent deferred replacements coalesce. Off the loop a caller waits
+    for its own replacement and receives its write errors. The durability
+    options have the same meaning as in ``atomic_write_bytes``. Returns True
+    when this replacement was written before returning.
     """
-    import asyncio
-
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        atomic_write_bytes(path, payload, durable=durable, power_safe=power_safe, mode=mode)
-        return True
-    key = str(Path(path))
-    with _BEHIND_LOCK:
-        _BEHIND[key] = (bytes(payload), durable, power_safe, mode)
-        if key in _BEHIND_QUEUED:
-            return False
-        _BEHIND_QUEUED.add(key)
-    from core.runtime.executors import submit_blocking_io
-
-    try:
-        submit_blocking_io(_drain_behind, key, label=f"write_behind:{Path(key).name}")
-    except RuntimeError:
-        # Shutting down: the lane refuses new work once the fence is set, and
-        # the saves that arrive then are the ones teardown makes. Paying
-        # inline put the fsync on the loop (LIVE 2026-09-21: resource_stakes
-        # two seconds before the shutdown record). A thread of its own, not a
-        # daemon, so the interpreter waits for the write and the loop does not.
-        from core.runtime.executors import start_teardown_thread
-
-        start_teardown_thread(_drain_behind, key, name=f"write_behind:{Path(key).name}:shutdown")
-    return False
+    return _submit_write_behind(path, _Replacement(bytes(payload), durable, power_safe, mode))
 
 
 def atomic_write_text_behind(
@@ -510,118 +538,70 @@ def atomic_write_json_behind(
     )
 
 
-def _drain_behind(key: str) -> None:
+def _drain_behind(key: Path, pending: _PendingWrites) -> bool:
+    with _BEHIND_LOCK:
+        if _BEHIND.get(key) is not pending or pending.draining:
+            return False
+        pending.draining = True
     while True:
         with _BEHIND_LOCK:
-            held = _BEHIND.pop(key, None)
-            if held is None:
-                _BEHIND_QUEUED.discard(key)
-                return
-        payload, durable, power_safe, mode = held
+            if not pending.jobs:
+                del _BEHIND[key]
+                return True
+            job = pending.jobs.popleft()
         try:
-            atomic_write_bytes(key, payload, durable=durable, power_safe=power_safe, mode=mode)
-        except OSError as exc:
-            from core.runtime.errors import record_degradation
+            if isinstance(job, _Replacement):
+                atomic_write_bytes(
+                    key, job.payload, durable=job.durable, power_safe=job.power_safe, mode=job.mode,
+                )
+            else:
+                atomic_append_text(key, "".join(job.texts), encoding=job.encoding)
+        except Exception as exc:  # noqa: BLE001 - a failed job must settle without stranding later writes
+            if job.completion is not None:
+                job.completion.set_exception(exc)
+            else:
+                from core.runtime.errors import record_degradation
 
-            record_degradation(
-                "atomic_writer", exc, action=f"a write behind the loop to {Path(key).name} was lost"
-            )
-
-
-#: Text waiting to be appended behind, in the order it was asked for, by path.
-_APPEND_BEHIND: dict[str, list[tuple[str, str]]] = {}
-_APPEND_BEHIND_QUEUED: set[str] = set()
+                record_degradation(
+                    "atomic_writer", exc, action=f"a deferred write to {key.name} failed",
+                    enforce_failure_policy=False,
+                )
+        else:
+            if job.completion is not None:
+                job.completion.set_result(None)
 
 
 def atomic_append_text_behind(path: PathLike, text: str, *, encoding: str = "utf-8") -> bool:
     """Append now, or, on a thread that is running an event loop, soon and off it.
 
-    ``atomic_write_text_behind`` for append-only logs: off the loop it is
-    ``atomic_append_text``. On the loop each line is held in the order it was
-    asked for and one drain is queued on the blocking I/O lane, which appends
-    everything held for the path in that order. Unlike a whole-file save,
-    nothing is replaced: every line lands. Returns True when the text was on
-    disk before returning.
+    Synchronous and deferred appends share the same ordering as replacements.
+    Adjacent deferred appends with one encoding are batched without dropping
+    any text. Returns True when the append was made before returning.
 
     For the day runs of 1 and 3 November: her OOM shed log and her reasoning
     memory each fsynced on the event loop from a coroutine, and every task
     waited on the disk while they did.
     """
-    import asyncio
-
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        atomic_append_text(path, text, encoding=encoding)
-        return True
-    key = str(Path(path))
-    with _BEHIND_LOCK:
-        _APPEND_BEHIND.setdefault(key, []).append((text, encoding))
-        if key in _APPEND_BEHIND_QUEUED:
-            return False
-        _APPEND_BEHIND_QUEUED.add(key)
-    from core.runtime.executors import submit_blocking_io
-
-    try:
-        submit_blocking_io(_drain_append_behind, key, label=f"append_behind:{Path(key).name}")
-    except RuntimeError:
-        # Shutting down, as for writes behind: a thread of its own, not a daemon.
-        from core.runtime.executors import start_teardown_thread
-
-        start_teardown_thread(_drain_append_behind, key, name=f"append_behind:{Path(key).name}:shutdown")
-    return False
-
-
-def _drain_append_behind(key: str) -> None:
-    while True:
-        with _BEHIND_LOCK:
-            held = _APPEND_BEHIND.pop(key, None)
-            if not held:
-                _APPEND_BEHIND_QUEUED.discard(key)
-                return
-        # Lines with one encoding go down in one append; the order is kept.
-        runs: list[tuple[str, list[str]]] = []
-        for text, encoding in held:
-            if runs and runs[-1][0] == encoding:
-                runs[-1][1].append(text)
-            else:
-                runs.append((encoding, [text]))
-        for encoding, texts in runs:
-            try:
-                atomic_append_text(key, "".join(texts), encoding=encoding)
-            except (OSError, AtomicWriteError, ValueError) as exc:
-                from core.runtime.errors import record_degradation
-
-                record_degradation(
-                    "atomic_writer", exc, action=f"{len(texts)} appends behind the loop to {Path(key).name} were lost"
-                )
+    return _submit_write_behind(path, _Appends([text], encoding))
 
 
 def flush_writes_behind(*, wait_s: float = 10.0) -> int:
     """Write everything still held, on this thread, and wait out writes in flight.
 
-    Returns how many paths were written here, whole-file saves and appends
-    alike. A drain already running on the I/O lane has taken its body out of
-    the hold, so this waits, up to ``wait_s``, until no path has a drain
-    queued or running: after it returns, every save that was asked for is on
-    disk.
+    Returns how many paths were drained here. Paths with an active owner stay
+    with that owner. After taking over queued drains, wait up to ``wait_s`` for
+    active writers to finish.
     """
     with _BEHIND_LOCK:
-        keys = list(_BEHIND)
-        _BEHIND_QUEUED.update(keys)
-        append_keys = list(_APPEND_BEHIND)
-        _APPEND_BEHIND_QUEUED.update(append_keys)
-    for key in keys:
-        _drain_behind(key)
-    for key in append_keys:
-        _drain_append_behind(key)
+        pending = tuple(_BEHIND.items())
+    drained = sum(_drain_behind(key, owner) for key, owner in pending)
     deadline = time.monotonic() + max(0.0, wait_s)
     while time.monotonic() < deadline:
         with _BEHIND_LOCK:
-            if not _BEHIND_QUEUED and not _APPEND_BEHIND_QUEUED:
+            if not _BEHIND:
                 break
         time.sleep(0.005)
-    return len(keys) + len(append_keys)
+    return drained
 
 
 def atomic_hardlink_replace(
