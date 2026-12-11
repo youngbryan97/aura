@@ -35,15 +35,29 @@ whether it predicts a correct claim or a successful action.
 [learning phase](../core/phases/learning_phase.py),
 [thought interoception](../core/being/thought_interoception.py).
 
-The continuously running self field currently calls its integrator without
-the telemetry and cognitive projection supplied in a foreground sample.
-Between samples its own dynamics continue. Current endogenous observation
-and subsequent use of its evolving state need measurable links. The
-workspace already delivers selected events to recurrent cognition, affect,
-deliberation, self-model and perception. The new work should use those
-existing owners.
+The native field holds a timestamped device acquisition between foreground
+turns. A paired replay with a fixed clock shows the measurement changes the
+field during its valid interval and contributes only up to expiry. A second
+paired test shows that a newer memory reading changes the runtime's body
+state, its controllability estimate, and the evidence used by action policy.
+A later body reading takes precedence, and an expired field reading leaves
+the policy to its other sources. These tests cover a simulated acquisition
+through runtime code. They leave the live choice and its consequences open.
 [Continuous field](../core/being/continuous_substrate.py),
-[workspace consumers](../core/consciousness/broadcast_consumers.py).
+[acquisition test](../tests/test_perceptual_pump_runtime.py),
+[action-policy test](../tests/test_being_lamp_runtime.py).
+
+Workspace receipts now carry the processor writes reported for each
+completed event. When a processor gives no receipt, the full breadth stays
+unknown. A write to a processor's destination establishes delivery.
+Subsequent use of that information still needs testing at the consumer.
+Allostasis now records intervention credit only when reclamation reports
+released bytes and a matched host reading shows relief on the affected
+vital. That receipt says the forecast's conditions changed during the
+trial. An estimate of how much relief the action caused needs a control.
+[Workspace consumers](../core/consciousness/broadcast_consumers.py),
+[allostasis](../core/autonomic/allostasis.py),
+[reclamation measurements](../core/resource/resource_governor.py).
 
 In-process recurrence and restoration after a process ends are different
 measurements. The self-condition projection previously turned the absence
