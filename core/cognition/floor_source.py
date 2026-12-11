@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 _SCHEMA = "aura.floor_problem.v1"
+_SOLVE_ACTION = "solve"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +57,37 @@ def _asks_for_its_value(frame: str) -> bool:
     )
 
 
+def _requests_solution(frame: str) -> bool:
+    """Bind a compiled operand to the direct command of the Floor reader."""
+    from core.language.english_grammar import parse
+    from core.language.typography import fold_typography
+    from core.language.what_she_is_asked_to_do import requested_predicates, the_verbs_asked_of_her
+
+    frame = fold_typography(frame).removesuffix(":").rstrip()
+    carrier = frame + " this"
+    document = parse(carrier)
+    if document is None or len(tuple(document.sents)) != 1:
+        return False
+    root = next(document.sents).root
+    operand = document[-1]
+    if (root.lemma_ != _SOLVE_ACTION or operand.idx != len(frame) + 1
+            or operand.dep_ not in {"obj", "dobj"} or operand.head != root
+            or requested_predicates(document) != {root.i}
+            or the_verbs_asked_of_her(carrier) != [_SOLVE_ACTION]):
+        return False
+    covered = {root.i, operand.i}
+    for word in root.children:
+        if word.dep_ == "nsubj" and "2" in word.morph.get("Person") and any(
+            aux.dep_ == "aux" and aux.tag_ == "MD" and aux.i < word.i for aux in root.children
+        ):
+            covered.add(word.i)
+        elif word.dep_ in {"intj", "aux"}:
+            covered.add(word.i)
+            if word.dep_ == "intj" and word.i + 1 < len(document) and document[word.i + 1].text == ",":
+                covered.add(word.i + 1)
+    return all(word.i in covered or word.is_space for word in document)
+
+
 def floor_problem_from_message(message: str) -> FloorTurnInput | None:
     """Recognize a whole, explicitly expressed mathematical problem."""
     text = message.strip()
@@ -74,9 +106,13 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
         )
 
         start = quantified_integer_problem_start(text)
-        if start is None or (start and not _asks_for_its_value(text[:start].rstrip())):
+        if start is None:
             return None
         row = read_quantified_integer_problem(text[start:])
+        if row is not None and start:
+            frame = text[:start].rstrip()
+            if not (_asks_for_its_value(frame) or _requests_solution(frame)):
+                return None
     if not isinstance(row, dict) or row.get("schema") != _SCHEMA:
         return None
     return FloorTurnInput(json.dumps(row, separators=(",", ":")), hashlib.sha256(message.encode()).hexdigest(),

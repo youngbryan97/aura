@@ -435,6 +435,32 @@ async def test_whole_value_question_reaches_the_exact_chat_owner():
     assert not turn.model_generation
 
 
+async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_what_is_asked
+
+    def no_model(*_args, **_kwargs):
+        pytest.fail("A typed Floor request does not require model generation.")
+
+    monkeypatch.setattr(chat_what_is_asked, "her_client", no_model)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    problem = "max x in [0, 2] min y in [0, 1]: 3*x - y"
+    for question in (f"Solve {problem}", f"Could you solve {problem}?", f"Please, solve: {problem}"):
+        admitted = floor_problem_from_message(question)
+        assert admitted is not None and not admitted.show_receipt
+        session = f"floor-command-{uuid4().hex}"
+        body = chat.ChatRequest(message=question, session_id=session)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": session}, client=SimpleNamespace(host="test"))
+        answer = json.loads((await chat.api_chat(body, request, None, None)).body)
+        assert answer["status"] == "floor_proved"
+        assert "exact minimax value is 5" in answer["response"]
+
+
 async def test_floor_admission_leaves_the_event_loop_and_skips_nonformal_turns(monkeypatch):
     import threading
 
@@ -463,6 +489,13 @@ def test_floor_answer_ownership_requires_every_part_of_the_request():
         "Who is max x in [0, 4]: x?",
         "Repeat max x in [0, 4]: x",
         "I saw max x in [0, 4]: x",
+        "Do you solve max x in [0, 4]: x?",
+        "Could I solve max x in [0, 4]: x?",
+        "You could solve max x in [0, 4]: x",
+        "Do not solve max x in [0, 4]: x",
+        'Solve "max x in [0, 4]: x',
+        "If you have time, solve max x in [0, 4]: x",
+        "Solve max x in [0, 4]: x. Then read the next problem.",
         "What is max x in [0, 4]: x? Explain your approach.",
         "What is max x in [0, 4]: x and min y in [1, 3]: y?",
         "max x in [0, 4]: x # and explain the method",
