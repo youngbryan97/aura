@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 642,
+  "raw_lock_calls": 640,
   "files_with_raw_locks": 402,
-  "files_using_checked_locks": 394,
+  "files_using_checked_locks": 395,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -288,7 +288,7 @@
     "core/resource/rate_limiter.py": 1,
     "core/runtime.py": 1,
     "core/runtime/admission.py": 1,
-    "core/runtime/atomic_writer.py": 4,
+    "core/runtime/atomic_writer.py": 2,
     "core/runtime/backpressure.py": 2,
     "core/runtime/boot_profile.py": 2,
     "core/runtime/capability_tokens.py": 1,
