@@ -1030,6 +1030,9 @@ def test_negative_apposition_uses_the_registered_effect_contract():
     command = f"Move {source} to {destination}"
     for request, accepted in (
         (f"{command}, not a copy.", True),
+        (f"{command}. Do not leave a copy.", True),
+        (f"{command}. Do not leave a copy on the server.", False),
+        (f"{command}. Do not leave a copy if it fails.", False),
         (f"{command}, not a move.", False),
         (f"{command}, not the copy.", False),
         (f"{command}, not a copy if it has been edited.", False),
@@ -3078,7 +3081,10 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
     monkeypatch.setattr(
         InstallPackageSkill,
         "resolve_command_operand",
-        staticmethod(lambda kind, name: name if kind is ArgumentType.PYTHON_DISTRIBUTION and name == "plotkit" else None),
+        staticmethod(lambda kind, name: name if kind is ArgumentType.PYTHON_DISTRIBUTION and name in {"plotkit", "click"} else None),
+    )
+    assert bind_registered_command(registration, "Could you pip install click for me?") == (
+        {"package_name": "click"}, "install", "",
     )
     for said in ("Get the plotkit package set up.", "Set up the plotkit package for Python.", "Set up plotkit for Python."):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
@@ -3131,6 +3137,9 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Run `pip install plotkit` if the remote machine is ready.",
         "Don't install the Python package `plotkit`.",
         "Could you not pip install plotkit?",
+        "Could you not pip install click?",
+        "Could she pip install click?",
+        "Could you pip install click if this works?",
         "Could you pip install plotkit for Morgan?",
         "Install the Java package `plotkit`.",
         "Install the Python package `plotkit` on a different machine.",
@@ -4143,6 +4152,12 @@ def test_a_literal_command_can_receive_a_budget_in_its_declared_medium():
 
     assert read_located_action(TerminalInput, "Give `pwd` sixteen seconds in the terminal.") == (
         {"command": "pwd", "timeout": 16}, "execute", None,
+    )
+    assert read_located_action(TerminalInput, "Give `pwd` twenty-three seconds in the terminal.") == (
+        {"command": "pwd", "timeout": 23}, "execute", None,
+    )
+    assert read_located_action(TerminalInput, "Give `pwd` thirty seven seconds in the terminal.") == (
+        {"command": "pwd", "timeout": 37}, "execute", None,
     )
     for request in (
         "Give `pwd` sixteen seconds on the server.",

@@ -415,13 +415,13 @@ def _read_recent_collection(
 
 def _read_literal_operation_budget(
     form: Any, said: str, root: Any, ahead: int, written: list[tuple[str, str, int, int]],
-    amount: Any, declarations: list[tuple[str, Any, LocatedAction]], budgets: list[tuple[str, Any, OperationBudget]],
+    amounts: list[Any], declarations: list[tuple[str, Any, LocatedAction]], budgets: list[tuple[str, Any, OperationBudget]],
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
     """Allocate a measured duration to a literal operation in its declared medium."""
     quoted = {(lo, hi): (kind, value) for kind, value, lo, hi in written}
     literals = []
     for operand in root.children:
-        if operand.dep_ not in {"iobj", "dative"} or operand.i >= amount.left_edge.i:
+        if operand.dep_ not in {"iobj", "dative", "obj", "dobj"}:
             continue
         first, last = operand.left_edge, operand.right_edge
         offset = (_back(written, first.idx - ahead), _back(written, last.idx + len(last.text) - ahead))
@@ -431,14 +431,22 @@ def _read_literal_operation_budget(
         return None, "", None
     operand, address = literals[0]
     sort, literal = quoted[address]
-    first, last = amount.left_edge, amount.right_edge
-    start = _back(written, first.idx - ahead)
-    end = _back(written, last.idx + len(last.text) - ahead)
+    measured_amounts = []
     carrier = "Use "
-    measures = [value for value in held_in(carrier + said[start:end]) if value.measure is not None
-                and value.at == (len(carrier), len(carrier) + end - start)]
-    if len(measures) != 1:
+    for amount in amounts:
+        first, last = amount.left_edge, amount.right_edge
+        if first.i <= operand.i:
+            continue
+        start = _back(written, first.idx - ahead)
+        end = _back(written, last.idx + len(last.text) - ahead)
+        measured_amounts.extend(
+            (amount, value) for value in held_in(carrier + said[start:end])
+            if value.measure is not None and value.at == (len(carrier), len(carrier) + end - start)
+        )
+    if len(measured_amounts) != 1:
         return None, "", None
+    (amount, measure), = measured_amounts
+    last = amount.right_edge
     placements = [(edge, noun) for edge in root.children if edge.dep_ == "prep" and edge.i > last.i
                   for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ == "NOUN"
                   and all(word == noun or word.dep_ == "det" and "Art" in word.morph.get("PronType")
@@ -465,7 +473,7 @@ def _read_literal_operation_budget(
     operand_info = form.model_fields[anchor]
     valid, value = _could_be(Held(literal, sort, "allocated operation operand", "what was said", address),
                             operand_info, _semantic_type(operand_info))
-    measured, delay = _could_be(measures[0], info, _semantic_type(info))
+    measured, delay = _could_be(measure, info, _semantic_type(info))
     if not valid or not measured:
         return None, "", None
     return {anchor: value, duration: delay}, operation, None
@@ -482,13 +490,13 @@ def _read_budgeted_operation(
     if not budgets:
         return None, "", None
     amounts = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    actions = [word for word in root.subtree if word.pos_ == "VERB"
+               and (word.dep_ == "xcomp" and word.head == root or word.dep_ == "acl" and word.head in amounts)]
+    if not actions:
+        return _read_literal_operation_budget(form, said, root, ahead, written, amounts, declarations, budgets)
     if len(amounts) != 1:
         return None, "", None
     amount, = amounts
-    actions = [word for word in root.subtree if word.pos_ == "VERB"
-               and (word.dep_ == "xcomp" and word.head == root or word.dep_ == "acl" and word.head == amount)]
-    if not actions:
-        return _read_literal_operation_budget(form, said, root, ahead, written, amount, declarations, budgets)
     if len(actions) != 1:
         return None, "", None
     action, = actions

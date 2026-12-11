@@ -20,10 +20,13 @@ def test_ingress_seal_preflight_checks_expected_types_without_binder_execution()
     case = Case("http", "Request text is out of scope for this check.", {"timeout_seconds": 13})
     with pytest.raises(ValueError, match=r"encode timeout_seconds as 13\.0"):
         _validate_expected_arguments([ReplayCase(case)])
+    with pytest.raises(ValueError, match="outside the declared option inventory"):
+        _validate_expected_arguments([ReplayCase(Case("image", case.said, {"style": "oil painting"}))])
     _validate_expected_arguments([
         ReplayCase(Case("http", case.said, {"timeout_seconds": 13.0}),
                    open_binding=OpenBinding("get", ("url",))),
         ReplayCase(Case("file", case.said, {"path": ["/tmp/one", "/tmp/two"]})),
+        ReplayCase(Case("image", case.said, {"style": "oil_painting"})),
     ])
 
 

@@ -95,6 +95,7 @@ def _directory_entries(path: str, kind: _DirectoryEntryKind | None) -> tuple[lis
 
 class FileOpInput(OperationInput):
     operation_operand_kinds: ClassVar[dict[str, str]] = {"path": "file"}
+    operation_exclusion_carrier: ClassVar[str] = "leave"
 
     # An unenumerated required string makes the caller guess. These nine were
     # named only inside a description, so the generated tool schema carried

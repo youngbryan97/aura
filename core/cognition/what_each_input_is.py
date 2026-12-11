@@ -900,6 +900,26 @@ def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int
     return None, 0
 
 
+
+def _spoken_measure_amount(token: Any) -> tuple[int, Any] | None:
+    """Read a complete number constituent before a measure unit."""
+    from core.voice.duplex.spoken_form import two_digit_cardinal
+
+    terms = tuple(token.subtree)
+    if terms[-1] != token or len(terms) != token.i - terms[0].i + 1:
+        return None
+    first = terms[0]
+    if any(word.head != token or not (word.dep_ == "compound" and word.pos_ == "NUM"
+                                     or word.dep_ == "punct") for word in terms[:-1]):
+        return None
+    if first.i and (previous := token.doc[first.i - 1]).idx < first.idx and (
+        previous.like_num or previous.text in {"-", "−", "‐", "‑", "–"}
+    ):
+        return None
+    reading = two_digit_cardinal(token.doc.text[first.idx:token.idx + len(token.text)])
+    return (reading, first) if reading is not None else None
+
+
 def _partitive_measure(token: Any) -> tuple[UnitMagnitude, Any, Any] | None:
     """Read the exact half of a unit from a closed partitive noun phrase."""
     if token.lemma_ != "half" or token.i + 2 >= len(token.doc) or tuple(token.children):
@@ -1032,24 +1052,20 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             sort, value, start = "number", token.text, _back(written, token.idx - ahead)
             unit_end = unit.idx + len(unit.text)
         elif number is None:
-            if token.pos_ != "NUM" or token.dep_ != "nummod" or token.n_lefts or token.n_rights:
+            if token.pos_ != "NUM" or token.dep_ != "nummod":
                 continue
             unit, _ = _adjacent_measure_unit(token)
             if unit != token.head or not in_request(token):
                 continue
-            # Keep unsupported compound magnitudes together.
-            if token.i and (doc[token.i - 1].like_num or doc[token.i - 1].text in {"-", "−", "‐", "‑", "–"}):
+            amount = _spoken_measure_amount(token)
+            if amount is None:
                 continue
-            from core.conversation.request_coverage import _count_value
-
-            count = _count_value(token.text)
-            if count is None:
-                continue
+            count, first = amount
             measure, unit_end = _written_measure(str(count), token)
             if measure is None:
                 continue
-            sort, value = "number", token.text
-            start = _back(written, token.idx - ahead)
+            start = _back(written, first.idx - ahead)
+            sort, value = "number", said[start:_back(written, token.idx + len(token.text) - ahead)]
         else:
             sort, value, start, end = written[number]
             if sort == "number" and token.text == value:
@@ -3084,28 +3100,36 @@ def _directed_command(said: str, command: CommandOperand) -> Held | None:
     forms = [tokens[start:start + len(form)] for form in command.executable_forms
              for start in range(1, len(tokens) - len(form))
              if tuple(token[0].casefold() for token in tokens[start:start + len(form)]) == form]
-    if not forms:
-        return None
-    written = _written_in(said)
-    document, ahead = _read_as_asked(_in_plain_words(said, written)[0])
-    sentences = tuple(document.sents) if document is not None else ()
-    if len(sentences) != 1:
-        return None
-    root = sentences[0].root
-    if requested_predicates(document) != {root.i} or directed_predicates(document) != {root.i}:
-        return None
-    position = _back(written, root.idx - ahead)
-    starts = {form[0].start() for form in forms if form[-1].start() == position}
-    if len(starts) != 1:
-        return None
-    begin, = starts
-    if any(word.idx >= ahead and _back(written, word.idx - ahead) < begin
-           and not (word.is_space or word.is_punct or word.head == root and (
-               word.dep_ in {"aux", "intj"} or word.dep_ == "nsubj" and "2" in word.morph.get("Person")
-           )) for word in document[:root.i]):
-        return None
-    operands = _command_operand(said, position, (), hashlib.sha256(said.encode()).hexdigest())
-    return operands[0] if len(operands) == 1 else None
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    for form in forms:
+        begin, position = form[0].start(), form[-1].start()
+        operands = _command_operand(said, position, (), digest)
+        if len(operands) != 1 or operands[0].at is None:
+            continue
+        operand, = operands
+        start, stop = operand.at
+        written = _written_in(said)
+        if any(start < hi and lo < stop and (lo, hi) != operand.at for _, _, lo, hi in written):
+            continue
+        spans = sorted([*(row for row in written if row[2:] != operand.at),
+                        ("command operand", operand.value, start, stop)], key=lambda row: row[2])
+        # Parse the addressee and polarity around the established subcommand.
+        # The exact manager prefix and its literal have already been proved.
+        projected = said[:begin] + " " * (position - begin) + said[position:]
+        document, ahead = _read_as_asked(_in_plain_words(projected, spans)[0])
+        sentences = tuple(document.sents) if document is not None else ()
+        if len(sentences) != 1:
+            continue
+        root = sentences[0].root
+        if (requested_predicates(document) != {root.i} or directed_predicates(document) != {root.i}
+                or _back(spans, root.idx - ahead) != position):
+            continue
+        if any(word.idx >= ahead and not (word.is_space or word.is_punct or word.head == root and (
+            word.dep_ in {"aux", "intj"} or word.dep_ == "nsubj" and "2" in word.morph.get("Person")
+        )) for word in document[:root.i]):
+            continue
+        return operand
+    return None
 
 
 def _declared_resource_operand(
@@ -4532,7 +4556,24 @@ def _independent_operation_denial(
                 word.dep_ == "nsubj" or (word.dep_ == "aux" and word.tag_ != "VB")
                 for word in denied.children
             )
-            if not imperative or not denies_an_excluded_effect(denied):
+            if not imperative:
+                return None
+            carrier = getattr(form, "operation_exclusion_carrier", None)
+            if denied.lemma_ == carrier:
+                objects = [word for word in denied.children if word.dep_ in {"obj", "dobj"} and word.pos_ == "NOUN"]
+                if len(objects) != 1:
+                    return None
+                noun, = objects
+                articles = [word for word in noun.children if word.dep_ == "det"
+                            and "Ind" in word.morph.get("Definite")]
+                negative = declared.get(noun.lemma_)
+                if (negative is None or not excludes(positive, negative) or len(articles) != 1
+                        or tuple(noun.subtree) != (articles[0], noun)
+                        or not any(word.dep_ == "neg" for word in denied.children)
+                        or any(word not in {denied, noun, articles[0]} and not word.is_punct
+                               and not (word.head == denied and word.dep_ in {"aux", "neg"}) for word in sentence)):
+                    return None
+            elif not denies_an_excluded_effect(denied):
                 return None
         start = _back(written, first.start_char - ahead)
         end = _back(written, first.end_char - ahead)

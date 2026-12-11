@@ -136,6 +136,16 @@ def number_words(value: int) -> str:
     return _small_number_words(value)
 
 
+_TWO_DIGIT_CARDINALS = {_small_number_words(value): value for value in range(100)}
+_CARDINAL_JOINERS = str.maketrans({"‐": "-", "‑": "-", " ": "-"})
+
+
+def two_digit_cardinal(spoken: str) -> int | None:
+    """Read the exact inverse of the spoken English cardinal below 100."""
+    canonical = " ".join(spoken.casefold().split()).translate(_CARDINAL_JOINERS)
+    return _TWO_DIGIT_CARDINALS.get(canonical)
+
+
 def _year_words(year: int) -> str:
     """Years are said in pairs — "twenty twenty-six", not "two thousand and…"."""
     if 1100 <= year < 2000 or 2010 <= year < 3000:

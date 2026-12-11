@@ -217,7 +217,9 @@ def _validate_expected_arguments(cases: list[ReplayCase]) -> None:
     stages = (stage for item in cases for stage in (item, *item.continuations))
     for index, item in enumerate(stages, start=1):
         case = item.expectation
-        fields = form_of(case).model_fields
+        form = form_of(case)
+        fields = form.model_fields
+        inventory = getattr(form, "literal_option_inventory", {})
         # Pending questions can name semantic roles such as time or recipient
         # scope before they can be projected onto executable arguments.
         unknown = set(case.given) - fields.keys()
@@ -235,6 +237,8 @@ def _validate_expected_arguments(cases: list[ReplayCase]) -> None:
                 wire = adapter.dump_python(validated, mode="json")
                 if not _same_constant(wire, expected):
                     issues.append(f"case {index}: encode {name} as {wire!r} to match its input type")
+                elif (options := inventory.get(name)) and expected is not None and expected not in options:
+                    issues.append(f"case {index}: {name} {expected!r} is outside the declared option inventory")
     if issues:
         raise ValueError("\n".join(issues))
 
