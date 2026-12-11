@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from heapq import nlargest
+from os import stat_result
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -59,10 +60,23 @@ def release_the_view() -> None:
     _HELD.clear()
 
 
+@dataclass(frozen=True, slots=True)
+class _FileRevision:
+    modified_ns: int
+    changed_ns: int
+    device: int
+    inode: int
+    size: int
+
+    @classmethod
+    def from_stat(cls, stat: stat_result) -> _FileRevision:
+        return cls(stat.st_mtime_ns, stat.st_ctime_ns, stat.st_dev, stat.st_ino, stat.st_size)
+
+
 @dataclass(frozen=True)
 class GatewayRecordEntry:
     path: str
-    mtime: float
+    revision: _FileRevision
     written_at: float
     memory_id: str
     content: str
@@ -76,7 +90,7 @@ class GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
 
 
-def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
+def _parse_record(path: Path, revision: _FileRevision) -> GatewayRecordEntry | None:
     try:
         payload = read_committed_memory_payload(path)
     # not a failure: text that is not the JSON this expects is not a record it can
@@ -92,13 +106,14 @@ def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
     if not isinstance(metadata, dict):
         metadata = {}
     haystack = f"{content}\n{json.dumps(metadata, sort_keys=True, default=str)}".lower()
+    mtime = revision.modified_ns / 1_000_000_000
     try:
         written_at = float(payload.get("written_at") or mtime)
     except (TypeError, ValueError):
         written_at = mtime
     return GatewayRecordEntry(
         path=str(path),
-        mtime=mtime,
+        revision=revision,
         written_at=written_at,
         memory_id=path.stem,
         content=content,
@@ -124,7 +139,7 @@ class GatewayRecordIndex:
         self._entries: dict[str, GatewayRecordEntry] = {}
         self._built = False
         self._refresh_pending = False
-        self._unreadable_in_pass: dict[str, float] = {}
+        self._unreadable_in_pass: dict[str, _FileRevision] = {}
         self._last_refresh = 0.0
         self._last_write_hint_scan = 0.0
         self._refresh_running = threading.Lock()  # held only by the refresher
@@ -146,19 +161,25 @@ class GatewayRecordIndex:
         except OSError:
             return 0.0
 
-    def _list_record_files(self) -> list[tuple[float, Path]]:
-        files: list[tuple[float, Path]] = []
+    @staticmethod
+    def _file_revision(path: Path) -> _FileRevision | None:
+        try:
+            return _FileRevision.from_stat(path.stat())
+        except OSError:
+            return None
+
+    def _list_record_files(self) -> list[tuple[_FileRevision, Path]]:
+        files = []
         try:
             for child in self.root.iterdir():
                 if not self._is_family(child):
                     continue
                 for record in child.glob("*.json"):
-                    mtime = self._stat_mtime(record)
-                    if mtime > 0.0:
-                        files.append((mtime, record))
+                    if (revision := self._file_revision(record)) is not None:
+                        files.append((revision, record))
         except FileNotFoundError:
             return []
-        files.sort(reverse=True)
+        files.sort(key=lambda item: (item[0].modified_ns, item[1]), reverse=True)
         return files
 
     # GIL discipline for the refresher thread: a cold pass used to parse up
@@ -194,27 +215,27 @@ class GatewayRecordIndex:
                 previous = self._entries
             files = self._list_record_files()[: self.MAX_ENTRIES]
             fresh: dict[str, GatewayRecordEntry] = {}
-            unreadable: dict[str, float] = {}
+            unreadable: dict[str, _FileRevision] = {}
             pending = False
             parsed = 0
-            for mtime, path in files:
+            for revision, path in files:
                 key = str(path)
                 cached = previous.get(key)
-                if not whole and cached is not None and cached.mtime == mtime:
+                if not whole and cached is not None and cached.revision == revision:
                     fresh[key] = cached
                     continue
-                if not whole and self._unreadable_in_pass.get(key) == mtime:
-                    unreadable[key] = mtime
+                if not whole and self._unreadable_in_pass.get(key) == revision:
+                    unreadable[key] = revision
                     continue
                 if not whole and parsed >= self.MAX_PARSE_PER_PASS:
                     pending = True
                     continue
-                entry = _parse_record(path, mtime)
+                entry = _parse_record(path, revision)
                 parsed += 1
                 if entry is not None:
                     fresh[key] = entry
                 else:
-                    unreadable[key] = mtime
+                    unreadable[key] = revision
                 if not whole and parsed % self.PARSE_YIELD_EVERY == 0:
                     time.sleep(self.PARSE_YIELD_S)  # hand the GIL to the loop
             with self._swap_lock:
@@ -226,7 +247,7 @@ class GatewayRecordIndex:
                     else:
                         fresh[key] = noted
                 if len(fresh) > self.MAX_ENTRIES:
-                    kept = sorted(fresh.values(), key=lambda item: item.mtime, reverse=True)[:self.MAX_ENTRIES]
+                    kept = sorted(fresh.values(), key=lambda item: item.revision.modified_ns, reverse=True)[:self.MAX_ENTRIES]
                     fresh = {entry.path: entry for entry in kept}
                 self._entries = fresh
                 self._built = True
@@ -271,8 +292,8 @@ class GatewayRecordIndex:
         path = Path(path)
         key = str(path)
         try:
-            mtime = self._stat_mtime(path) if self._is_record(path) else 0.0
-            entry = _parse_record(path, mtime) if mtime > 0.0 else None
+            revision = self._file_revision(path) if self._is_record(path) else None
+            entry = _parse_record(path, revision) if revision is not None else None
         except (OSError, RecursionError, ValueError, TypeError) as exc:
             logger.warning("Could not read the recorded memory into its index: %s", type(exc).__name__)
             entry = None
@@ -289,7 +310,7 @@ class GatewayRecordIndex:
             else:
                 entries[key] = entry
                 if len(entries) > self.MAX_ENTRIES:
-                    oldest = min(entries.values(), key=lambda item: item.mtime)
+                    oldest = min(entries.values(), key=lambda item: item.revision.modified_ns)
                     entries.pop(oldest.path, None)
             self._entries = entries
 

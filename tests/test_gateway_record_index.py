@@ -223,3 +223,23 @@ def test_recalled_metadata_cannot_rewrite_the_indexed_record(tmp_path):
     assert index.stamped("receipt")[0].metadata == {
         "principal_id": "original", "receipt": {"roots": ["observed"]},
     }
+
+
+def test_incremental_refresh_rechecks_a_replaced_record_with_its_old_timestamp(tmp_path):
+    import os
+
+    path = _write_record(tmp_path, "one", "formerly admissible")
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+    seen = path.stat()
+
+    replacement = path.with_suffix(".replacement")
+    replacement.write_bytes(b" " * seen.st_size)
+    os.utime(replacement, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    replacement.replace(path)
+    assert path.stat().st_mtime_ns == seen.st_mtime_ns
+
+    index._refresh_running.acquire()
+    index._do_refresh()
+
+    assert index.recent(cause="") == []
