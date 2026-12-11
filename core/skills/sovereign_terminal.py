@@ -19,6 +19,7 @@ from core.runtime.argument_types import (
     LiteralAction,
     LocatedAction,
     NamedOperation,
+    OperationBudget,
     PrepositionalOperand,
 )
 from core.runtime.errors import record_degradation
@@ -79,6 +80,7 @@ class TerminalInput(BaseModel):
     ] = Field(None, description="Current working directory for execution or 'cd'.")
     timeout: Annotated[
         int, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),
+        OperationBudget("allow", anchor="command"),
         PrepositionalOperand("with", anchor="command"),
     ] = Field(15, gt=0, description="Timeout in seconds for execution.")
 

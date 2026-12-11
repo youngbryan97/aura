@@ -29,7 +29,7 @@ def test_email_missing_inputs_keep_the_address_and_body():
     assert arguments is None and operation == "send"
     gap, = pending
     assert gap.missing == {"subject"}
-    assert gap.observed == {"to": "courier@example.net", "body": "The forms are ready."}
+    assert gap.observed == {"mode": "send", "to": "courier@example.net", "body": "The forms are ready."}
 
     pending.clear()
     arguments, operation, _ = bind_registered_literal_action(
@@ -39,7 +39,7 @@ def test_email_missing_inputs_keep_the_address_and_body():
     assert arguments is None and operation == "email"
     gap, = pending
     assert gap.missing == {"subject", "body"}
-    assert gap.observed == {"to": "courier@example.net"}
+    assert gap.observed == {"mode": "send", "to": "courier@example.net"}
 
 
 def test_separate_email_fields_complete_the_send_selector():
@@ -72,7 +72,7 @@ def test_incomplete_terminal_request_asks_for_the_literal_command(said):
     arguments, operation, gap = bind_registered_located_action(_registered(TerminalInput), said)
     assert arguments is None and operation == "execute"
     assert gap.missing == {"command"}
-    assert not gap.observed
+    assert gap.observed == {"action": "execute"}
 
 
 @pytest.mark.parametrize("said", [

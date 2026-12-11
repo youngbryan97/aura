@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from core.cognition.what_each_input_is import (
@@ -24,7 +25,7 @@ from core.cognition.what_each_input_is import (
 from core.language.english_grammar import LARGE
 from core.runtime.argument_types import (
     ArgumentRole, ArgumentType, DeliveryAudience, LiteralAction, LocatedAction, NamedOperation,
-    OwnedCollectionQuery, PrepositionalOperand, QuotedProperty, RecentCollection,
+    OperationBudget, OwnedCollectionQuery, PrepositionalOperand, QuotedProperty, RecentCollection,
 )
 from core.runtime.pending_arguments import PendingArguments
 
@@ -402,8 +403,71 @@ def _read_recent_collection(
     return None
 
 
+def _read_budgeted_operation(
+    form: Any, said: str, root: Any, ahead: int, written: list[tuple[str, str, int, int]],
+    declarations: list[tuple[str, Any, LocatedAction]],
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
+    """Keep the allowance local to its proved operation and its caller."""
+    budgets = [(name, info, rule) for name, info in form.model_fields.items()
+               for rule in _argument_metadata(info)
+               if isinstance(rule, OperationBudget) and rule.predicate == root.lemma_]
+    if not budgets:
+        return None, "", None
+    amounts = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    if len(amounts) != 1:
+        return None, "", None
+    amount, = amounts
+    actions = [word for word in root.subtree if word.pos_ == "VERB"
+               and (word.dep_ == "xcomp" and word.head == root or word.dep_ == "acl" and word.head == amount)]
+    if len(actions) != 1:
+        return None, "", None
+    action, = actions
+    if any(word.dep_ in {"nsubj", "nsubjpass"} for word in action.children):
+        return None, "", None
+    infinitives = [word for word in action.children if word.tag_ == "TO" and word.i + 1 == action.i]
+    if len(infinitives) != 1:
+        return None, "", None
+    infinitive, = infinitives
+    terms = sorted(set(amount.subtree) - set(action.subtree), key=lambda word: word.i)
+    if not terms or tuple(root.doc[terms[0].i:infinitive.i]) != tuple(terms):
+        return None, "", None
+    covered = {root.i, *(word.i for word in terms), *(word.i for word in action.subtree)}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.idx >= ahead and word.i not in covered and not (word.is_space or word.is_punct)
+           for word in root.sent):
+        return None, "", None
+
+    start = _back(written, terms[0].idx - ahead)
+    stop = _back(written, terms[-1].idx + len(terms[-1].text) - ahead)
+    measure_text = "Use " + said[start:stop]
+    measured = [value for value in held_in(measure_text)
+                if value.measure is not None and value.at == (len("Use "), len(measure_text))]
+    if len(measured) != 1:
+        return None, "", None
+    measure, = measured
+    begin = _back(written, action.idx - ahead)
+    supplied, operation, pending = read_located_action(form, said[begin:], _read_budget=False)
+    if supplied is None and pending is None:
+        return None, "", None
+    anchors = {name for name, _, rule in declarations
+               if rule.predicate == action.lemma_ and rule.operation == operation}
+    available = supplied if supplied is not None else pending.observed
+    compatible = [(name, info) for name, info, rule in budgets if rule.anchor in anchors and
+                  (rule.anchor in available or pending is not None and rule.anchor in pending.missing)]
+    if len(compatible) != 1:
+        return None, "", None
+    (name, info), = compatible
+    valid, value = _could_be(measure, info, _semantic_type(info))
+    if not valid or name in available or pending is not None and name in pending.missing:
+        return None, "", None
+    arguments = available | {name: value}
+    if supplied is not None:
+        return arguments, operation, None
+    return None, operation, replace(pending, observed=arguments)
+
+
 def read_located_action(
-    form: Any, said: str,
+    form: Any, said: str, *, _read_budget: bool = True,
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
     """Keep the literal value and its locator on the same affirmative act."""
     declarations = [
@@ -431,6 +495,10 @@ def read_located_action(
         the_verbs_asked_of_her(document.text) != [root.lemma_]
     ):
         return None, "", None
+    if _read_budget:
+        budgeted = _read_budgeted_operation(form, said, root, ahead, written, declarations)
+        if budgeted[1]:
+            return budgeted
     if root.lemma_ == "use":
         return _instrumental_literal_action(form, said, root, ahead, written, declarations)
     observed = held_in(said)

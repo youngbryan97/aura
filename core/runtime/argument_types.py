@@ -551,6 +551,18 @@ class OperationDeadline:
 
 
 @dataclass(frozen=True, slots=True)
+class OperationBudget:
+    """A measured allowance that governs one located operation's operand."""
+
+    predicate: str
+    anchor: str
+
+    def __post_init__(self) -> None:
+        if not self.predicate.isalpha() or self.predicate != self.predicate.casefold() or not self.anchor.isidentifier():
+            raise ValueError("an operation budget requires a canonical predicate and operand field")
+
+
+@dataclass(frozen=True, slots=True)
 class OperationObservation:
     """A property that an observation operation can establish about its operand."""
 

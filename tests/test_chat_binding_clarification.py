@@ -2752,11 +2752,35 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
         assert arguments["command"] == "printf hello" and arguments["cwd"] == "/tmp/aura/reviews"
 
     with _owned_turn(), bind_turn(TurnOutcome()):
+        result = await chat_bound_operation.run_bound_operation(
+            "Please allow half a minute to run `printf hello` in the terminal."
+        )
+    assert json.loads(result.body)["approval"] == {"id": "terminal-approval"}
+    name, arguments, scope = calls.pop()
+    assert name == registration.name and scope == "privileged_mutation"
+    assert arguments["command"] == "printf hello" and arguments["timeout"] == 30
+
+    from core.cognition.invoking_herself import bind_registered_located_action
+
+    args, operation, pending = bind_registered_located_action(
+        registration, "Allow twelve seconds to run a command in the terminal.",
+    )
+    assert args is None and operation == "execute"
+    assert pending is not None and pending.missing == {"command"}
+    assert pending.observed["timeout"] == 12
+
+    with _owned_turn(), bind_turn(TurnOutcome()):
         for said in (
             "In the terminal, run `printf hello` inside /tmp/aura and inside /tmp/reviews.",
             "In the terminal, run `printf hello` inside /tmp/aura if it has finished copying.",
             "In the terminal, do not run `printf hello` inside /tmp/aura.",
             "Run `printf hello` in the terminal with temporary directory /tmp/aura.",
+            "Do not allow 12 seconds to run `printf hello` in the terminal.",
+            "Allow 12 meters to run `printf hello` in the terminal.",
+            "Allow 12 seconds to run `printf hello` in the terminal if the ferry arrives.",
+            "Allow 12 seconds to run `printf hello` in the terminal with a timeout of 20 seconds.",
+            "Allow me 12 seconds to run `printf hello` in the terminal.",
+            "Allow 12 seconds to run `printf hello` in the terminal and email the answer.",
             "Run `printf hello` in the terminal with working directory /tmp/aura if the ferry arrives.",
         ):
             held = await chat_bound_operation.run_bound_operation(said)
