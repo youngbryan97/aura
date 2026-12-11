@@ -334,43 +334,31 @@ class MemoryGovernor:
             logger.debug("Memory Governor: could not inspect child process tree: %s", exc)
             return
 
-        registered_pids = self._registered_mlx_worker_pids()
-        seen: set[int] = set()
+        managed = self._worker_pids_in_the_tree(children)
         for proc in children:
+            if proc.pid not in managed:
+                continue
+            managed = managed - {proc.pid}
             try:
-                info = proc.as_dict(attrs=['pid', 'name', 'cmdline', 'memory_info'])
-                pid = int(info.get("pid", getattr(proc, "pid", 0)) or 0)
-                if pid <= 0 or pid in seen:
-                    continue
-                cmd_str = " ".join(info.get('cmdline') or [])
-                if pid in registered_pids or "mlx_worker.py" in cmd_str:
-                    seen.add(pid)
-                    proc.info = info  # match the process_iter contract callers rely on
-                    yield proc
+                proc.info = proc.as_dict(attrs=["pid", "memory_info"])
+                yield proc
             except _RSS_SAMPLE_ERRORS:
                 continue
 
     def _worker_pids_in_the_tree(self, children=None) -> frozenset[int]:
-        """Her model workers in her process tree, by pid: those her registry holds or that run her worker's file, and
-        every child started by multiprocessing's spawn, which is how her model workers start. Her brainstem's worker
-        is the last of those alone: its command line is "spawn_main(...)" and her registry does not hold it (LIVE 27
-        November 2026, 19:5x, its 13 GB load called a runaway again)."""
+        """Intersect process observations with the owners' live model allocations."""
+        from core.runtime.subprocess_gateway import active_model_worker_handles
+
         if children is None:
             children = self._proc.children(recursive=True)
         registered = self._registered_mlx_worker_pids()
-        pids = set()
-        for proc in children:
+        for handle in active_model_worker_handles():
             try:
-                pid = int(proc.pid)
-                if pid in registered:
-                    pids.add(pid)
-                    continue
-                command = " ".join(proc.cmdline() or [])
-                if "spawn_main" in command or "mlx_worker.py" in command:
-                    pids.add(pid)
-            except _RSS_SAMPLE_ERRORS:
+                if (pid := handle.pid) is not None and pid > 0:
+                    registered.add(pid)
+            except (AttributeError, ValueError):
                 continue
-        return frozenset(pid for pid in pids if pid > 0)
+        return frozenset(proc.pid for proc in children if proc.pid in registered)
 
     def _managed_runtime_rss_mb(self) -> float:
         total_mb = 0.0
@@ -399,7 +387,7 @@ class MemoryGovernor:
 
             return _model_resource_lifecycle_snapshot()
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-            return {"state": "cold", "load_active": False}
+            return {}
 
     def _update_runaway_lifecycle(
         self, now: float, *, worker_pids: frozenset[int] | None = None,
@@ -407,7 +395,11 @@ class MemoryGovernor:
         if worker_pids is not None:
             self._sampled_worker_pids = worker_pids
         snapshot = self._model_lifecycle_snapshot()
-        reported = str(snapshot.get("state") or "cold").lower()
+        reported = snapshot.get("state")
+        if not isinstance(reported, str) or not reported:
+            self._trend_provisional = True
+            return "unavailable", True
+        reported = reported.lower()
         identity = tuple(snapshot.get("allocation_identity") or ()) + tuple(
             ("worker", pid) for pid in sorted(self._sampled_worker_pids))
         previous_state = self._model_resource_state

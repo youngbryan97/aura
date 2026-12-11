@@ -3516,8 +3516,9 @@ def test_memory_governor_only_counts_descendant_runtime_workers(monkeypatch):
 
     children = [
         _Child(111, ["python", "mlx_worker.py", "--model", "demo-mlx"]),
-        _Child(333, ["python", "worker.py"]),
+        _Child(333, ["python", "mlx_worker.py", "--model", "not-owned"]),
     ]
+    monkeypatch.setattr(governor, "_registered_mlx_worker_pids", lambda: {111})
     monkeypatch.setattr(
         governor,
         "_proc",

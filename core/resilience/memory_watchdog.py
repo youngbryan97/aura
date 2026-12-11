@@ -31,7 +31,6 @@ from __future__ import annotations
 import ctypes
 import gc
 import logging
-import multiprocessing as mp
 import os
 import sys
 import threading
@@ -65,29 +64,6 @@ _WATCHDOG_RECOVERABLE_ERRORS = (
 # Exit status for the lethal path. Chosen to be greppable and distinct:
 # EX_SOFTWARE (70) — "internal software error" — categorized OOM abort.
 MEMORY_ABORT_EXIT_CODE = 70
-
-def _active_model_worker_handles() -> list[Any]:
-    """Parent-owned model-worker handles, selected by gateway role.
-
-    Every multiprocessing child has the same generic command line. Selecting
-    by ``spawn_main`` therefore turns state vaults, sensory gates and runtime
-    coordinators into collateral damage. Only the role contract attached by
-    :class:`SubprocessGateway` authorizes emergency model reclamation.
-    """
-
-    try:
-        from core.runtime.process_privilege import ProcessRole
-        from core.runtime.subprocess_gateway import python_process_role
-
-        children = mp.active_children()
-    except (ImportError, AssertionError, OSError, RuntimeError, TypeError, ValueError):
-        return []
-    return [
-        process
-        for process in children
-        if python_process_role(process) is ProcessRole.MODEL_WORKER
-    ]
-
 
 def _model_worker_reclaim_order(process: Any) -> tuple[int, int]:
     """Return (QoS rank, activity rank) for emergency model reclamation.
@@ -462,7 +438,9 @@ def terminate_heavy_child_workers(
     it can — a reload of one model instead of every child in the tree.
     """
     candidates: list[tuple[int, int, int, Any, Any, str]] = []
-    for process in _active_model_worker_handles():
+    from core.runtime.subprocess_gateway import active_model_worker_handles
+
+    for process in active_model_worker_handles():
         try:
             pid = int(process.pid)
             alive = bool(process.is_alive())

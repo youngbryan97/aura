@@ -429,20 +429,31 @@ def test_a_worker_her_registry_does_not_hold_is_a_load_and_not_a_runaway(monkeyp
     assert governor._runaway.assess(now=310.0).samples == 0, "its load starts a new trend"
 
 
-def test_a_worker_started_by_spawn_is_counted_among_her_workers(monkeypatch):
-    """LIVE 27 November 2026, 19:5x: her brainstem's worker runs as "spawn_main(...)", not her worker's file, and her
-    registry does not hold it, so its arrival was missed and its load was called a runaway again."""
+def test_only_declared_model_workers_restart_the_allocation_baseline(monkeypatch):
+    from core.runtime import subprocess_gateway
+    from core.runtime.process_privilege import ProcessRole
+
     governor = MemoryGovernor(SimpleNamespace())
+    model = SimpleNamespace(pid=222, role=ProcessRole.MODEL_WORKER)
+    coordinator = SimpleNamespace(pid=333, role=ProcessRole.UNTRUSTED_CODE)
+    unrelated = SimpleNamespace(pid=444)
+    monkeypatch.setattr(subprocess_gateway.mp, "active_children", lambda: [model, coordinator])
+    monkeypatch.setattr(subprocess_gateway, "python_process_role", lambda process: process.role)
+    monkeypatch.setattr(governor, "_registered_mlx_worker_pids", set)
 
-    class Child:
-        def __init__(self, pid, cmdline):
-            self.pid, self._cmdline = pid, cmdline
+    assert governor._worker_pids_in_the_tree([model, coordinator, unrelated]) == frozenset({222})
 
-        def cmdline(self):
-            return self._cmdline
 
-    children = [Child(222, ["python", "-B", "-c", "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=11)"]),
-                Child(333, ["git", "-c", "core.fsmonitor=false", "status"])]
-    monkeypatch.setattr(governor, "_iter_managed_runtime_processes", lambda: iter(()))
-    monkeypatch.setattr(governor._proc, "children", lambda recursive=True: children)
-    assert governor._worker_pids_in_the_tree() == frozenset({222})
+def test_unavailable_model_lifecycle_preserves_the_last_observed_baseline(monkeypatch):
+    governor = MemoryGovernor(SimpleNamespace())
+    governor._model_settling_s = 0.0
+    available = {"state": "steady", "allocation_identity": (("model", 111),)}
+    readings = iter((available, {}, available))
+    monkeypatch.setattr(governor, "_model_lifecycle_snapshot", lambda: next(readings))
+    governor._reset_trend()
+    assert governor._update_runaway_lifecycle(1.0) == ("steady", False)
+    governor._runaway.observe(20_000.0, now=1.0)
+
+    assert governor._update_runaway_lifecycle(2.0) == ("unavailable", True)
+    assert governor._update_runaway_lifecycle(3.0) == ("steady", False)
+    assert governor._runaway.assess(now=3.0).samples == 1

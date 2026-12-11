@@ -190,6 +190,15 @@ def python_process_role(process: Any) -> ProcessRole | None:
         return None
 
 
+def active_model_worker_handles() -> list[Any]:
+    """Read the live model-worker handles from the parent that started them."""
+    try:
+        children = mp.active_children()
+    except (AssertionError, OSError, RuntimeError, TypeError, ValueError):
+        return []
+    return [process for process in children if python_process_role(process) is ProcessRole.MODEL_WORKER]
+
+
 _ACCELERATOR_IMPORT_ROOTS = frozenset(
     {
         "jax",
