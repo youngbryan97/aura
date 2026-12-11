@@ -9915,6 +9915,12 @@ needs her 27B free (her app down, or her app's own influence trials).
       three of which missed what they said would show). Nothing of hers makes one yet: that wants a way to tell an end
       she has never reached is reached. Her model still reads what a place is, says what she knows of a place beside
       her work, and answers what a screen asks.
+    - 11 December: what a person saw a program do reaches her rebuilding. Asked to rebuild a program with behaviours
+      handed in, the program DNA skill answered with a blueprint: features matched by words, a test plan of set
+      sentences, and no program. What was seen is now read with the program's article, manual and guides, and the
+      features read from it are built and checked by doing them (`tests/test_program_dna_user_pathway.py`,
+      `tests/test_a_document_is_saved_as_the_files_people_exchange.py`). Open: the blueprint path, still taken for
+      source files and for study, picks canned reconstructions by matching words.
     - 1 December: what a place says it is for is read by grammar and her encoder, not a list of words: 25 of 28
       sentences written apart, against 18. It takes three means for ends, which the list did not. Still read by lists of
       words in the guide: how a round is won or lost, tips, how the controls work, and what to do about each thing.
