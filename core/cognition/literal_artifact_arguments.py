@@ -93,6 +93,8 @@ def read_literal_artifact(
         if (action.to_caller and word.dep_ in {"iobj", "dative", "dobj", "obj"} and word.pos_ == "PRON"
                 and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number")):
             covered.add(word.i)
+    if action.to_caller:
+        covered.update(_caller_beneficiary_terms(root, artifact))
     nested_owners = {}
     supplied = {}
     if action.recipient is not None:

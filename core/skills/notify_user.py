@@ -48,6 +48,7 @@ class NotifyUserInput(BaseModel):
         LiteralAction("give", to_caller=True, object_kind="notification"),
         LiteralAction("put", to_caller=True, object_kind="notification", property_assignment=True),
         LiteralAction("send", to_caller=True, object_kind="notification"),
+        LiteralAction("make", to_caller=True, object_kind="notification", required_inputs=("title", "message")),
         LiteralAction("pop", "up", object_kind="notification"),
         QuotedProperty("read"), QuotedProperty("say"),
         LocatedAction("remind", "with", "notification", "remind", caller=True, missing=("delay", "message"),

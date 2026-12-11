@@ -3938,6 +3938,29 @@ def test_declared_duration_designation_binds_exact_units_without_releasing_the_c
         assert bind_exact_literal_action(TerminalInput, request)[0] is None
 
 
+def test_notification_creation_binds_to_one_literal_artifact():
+    from core.cognition.invoking_herself import bind_registered_literal_action
+    from core.skills.notify_user import NotifyUserSkill
+
+    registration = _registration(NotifyUserSkill, "external_io")
+    for request in (
+        "Make a notification with title 'Boardwalk' and message 'Both gates are clear'.",
+        "Make a desktop notification for me with title 'Boardwalk' and message 'Both gates are clear'.",
+    ):
+        arguments, operation, gap = bind_registered_literal_action(registration, request)
+        assert operation == "make" and not gap, (request, operation, gap)
+        assert arguments["title"] == "Boardwalk"
+        assert arguments["message"] == "Both gates are clear"
+
+    for request in (
+        "Make a draft notification with title 'Boardwalk' and message 'Both gates are clear'.",
+        "Do not make a notification with title 'Boardwalk' and message 'Both gates are clear'.",
+        "Make a notification for Julia with title 'Boardwalk' and message 'Both gates are clear'.",
+        "Make a notification with title 'Boardwalk' and message 'Both gates are clear' if the latch opens.",
+    ):
+        assert bind_registered_literal_action(registration, request)[0] is None, request
+
+
 def test_a_declared_notification_medium_keeps_the_required_arguments_open():
     from core.cognition.located_arguments import read_located_action
     from core.skills.notify_user import NotifyUserInput
