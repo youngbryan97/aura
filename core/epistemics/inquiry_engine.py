@@ -738,12 +738,20 @@ class InquiryEngine:
         if not self._epistemic:
             return
         gaps = self._epistemic.get_urgent_gaps(min_urgency=0.5)
+        settled = {
+            (q.question, q.domain) for q in self._settled
+            if q.answer_evidence is not None and q.answer_evidence.matches(q.question)
+        }
         seeded = 0
-        for gap in gaps[:5]:
-            if not any(self._text_overlap(gap.seed_question.lower(), q.question.lower()) > 0.5
-                       for q in self._questions):
-                _, changed = self._open_question(gap.seed_question, gap.domain, gap.urgency)
-                seeded += changed
+        available = min(5, self.MAX_ACTIVE - sum(q.status != "suspended" for q in self._questions))
+        for gap in gaps:
+            if seeded >= available:
+                break
+            question = " ".join(gap.seed_question.split())
+            if not question or (question, gap.domain) in settled:
+                continue
+            _, changed = self._open_question(question, gap.domain, gap.urgency)
+            seeded += changed
         if seeded:
             await off_the_loop(self._save)
             logger.info("InquiryEngine: seeded %d questions from epistemic gaps.", seeded)

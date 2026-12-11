@@ -441,3 +441,33 @@ async def test_startup_seeding_saves_once_and_off_the_loop(tmp_path, monkeypatch
 
     assert saves == [1]
     assert len(json.loads(engine._db_path.read_text())["questions"]) == 2
+
+
+
+@pytest.mark.asyncio
+async def test_epistemic_seeding_keeps_distinct_claims_and_restores_settled_scope(tmp_path):
+    from types import SimpleNamespace
+
+    from core.epistemics.checked_answer import AnswerEvidence, Reading
+
+    engine = _blank_engine(tmp_path)
+    measured = engine.open_question("The sensor detected methane.", "geology")
+    receipt = AnswerEvidence(measured.question, "Evidence supports methane.",
+                             (Reading("library:observation", "sha256:reading"),))
+    engine._settle_checked_question(measured, receipt)
+    engine._save()
+
+    restored = _blank_engine(tmp_path)
+    restored._load()
+    needed = [
+        ("The sensor detected methane.", "geology"),
+        ("The sensor detected methane.", "astronomy"),
+        ("The sensor detected no methane.", "astronomy"),
+    ]
+    restored._epistemic = SimpleNamespace(get_urgent_gaps=lambda **_: [
+        SimpleNamespace(seed_question=question, domain=domain, urgency=1.0) for question, domain in needed
+    ])
+    await restored._seed_from_epistemic()
+    await restored._seed_from_epistemic()
+    assert [(row.question, row.domain) for row in restored._questions] == needed[1:]
+    assert restored._settled[0].answer_evidence == receipt
