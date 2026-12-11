@@ -53,7 +53,8 @@ def test_a_piece_is_read_a_clause_at_a_time_so_how_it_moves_and_how_it_takes_sta
                 ("steps one square forward", "moves one square forward."),
                 ("captures one square diagonally", "captures an opponent's piece."),
                 ("captures one square diagonally", "captures diagonally forward."),
-                ("row nearest", "soldiers along the row nearest"), ("far side wins", "far side of the board wins")]
+                ("row nearest", "soldiers along the row nearest"), ("far side wins", "far side of the board wins"),
+                ("begins with soldiers", "a soldier is one of the playing pieces")]
     got = board_game.read("On a 5 by 5 board each player begins with soldiers on the row nearest them. A soldier steps one square "
                           "forward and captures one square diagonally forward. Reaching the far side wins.")
     assert got.gaps == [], got.gaps
@@ -206,3 +207,15 @@ def test_how_an_app_works_something_out_is_read_from_her_library_where_the_web_g
     library = _Library("body mass index", "The BMI is the body mass divided by the square of the body height.")
     got = asyncio.run(sums_looked_up.looked_up("a body mass index calculator", library=library))
     assert [where for where, _text in got] == ["the article body mass index in her library"]
+
+
+def test_what_is_said_of_a_piece_in_general_makes_no_other_word_a_kind(follows):
+    """LIVE 10 December 2026 a rules page of Halma made a kind of piece of "hop", "camp", "objective" and "gameplay": what it
+    said a piece does was said of every noun it said anything of. A kind is one the rules say is one of the pieces, and say
+    something of by its own name that is a way it moves."""
+    follows += [("8 by 8", "the board is 8 by 8."), ("one square in any direction", "moves one square in any direction."),
+                ("rows nearest", "pieces along the two rows nearest"), ("far side", "far side of the board wins"),
+                ("each player has pieces", "a piece is one of the playing pieces")]
+    got = board_game.read("On an 8 by 8 board each player has pieces on the two rows nearest them. A piece moves one square in "
+                          "any direction. The camp holds the pieces. The objective is reaching the far side.")
+    assert [k["name"] for k in got.course["kinds"]] == ["piece"], got.course["kinds"]

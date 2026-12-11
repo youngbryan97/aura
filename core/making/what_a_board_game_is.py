@@ -73,6 +73,9 @@ MOVES_SAID: dict[tuple[str, str], str] = {
     ("hop", "diagonal"): "A {} jumps diagonally over a piece next to it into the empty square beyond it.",
 }
 
+#: Whether a thing the rules name is one of the pieces the game is played with.
+PIECE_SAID = "A {} is one of the playing pieces of the game."
+
 #: Whether what is said of a kind is how it takes the other side's pieces.
 TAKING_SAID = "A {} captures an opponent's piece."
 
@@ -407,6 +410,16 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
     read_moves: list[tuple[str, str]] = []
     read_takes: list[tuple[str, str]] = []
     removes = False
+    # What is said of a piece in general is said of each kind, and makes nothing a kind: LIVE 10 December 2026 a rules page of
+    # Halma made a kind of piece of every noun it said anything of ("hop", "camp", "objective", "gameplay"), each moving as
+    # "a piece" moves there. A kind is one the rules say is one of the pieces, and say something of, by its own name, that is
+    # a way it moves or takes.
+    own = set(_clauses(rules, name, own=True)) if name != A_PIECE else None
+    if own is not None:
+        typed = rules.likely([PIECE_SAID.format(name)])
+        if not own or not typed or typed[0] <= 0.5:
+            return {"name": name, "moves": []}, "", None
+    by_own = False
     for clause in _clauses(rules, name):
         taking = rules.given(clause, [TAKING_SAID.format(name)])
         said = TAKES_SAID if taking and taking[0] > 0.5 else MOVES_SAID
@@ -418,11 +431,13 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
         if chances[best] <= 0.5 or way in (read_takes if said is TAKES_SAID else read_moves):
             continue
         (read_takes if said is TAKES_SAID else read_moves).append(way)
+        by_own = by_own or own is None or clause in own
         if said is MOVES_SAID and way[0] == "hop":
             gone = rules.given(clause, [REMOVED_SAID])
             removes = removes or bool(gone and gone[0] > 0.5)
-    # What is said to do nothing that moves or takes is no kind of piece, and nothing more is read of it.
-    if not read_moves and not read_takes:
+    # What is said to do nothing that moves or takes is no kind of piece, and nothing more is read of it; nor is what only a
+    # piece in general is said to do.
+    if (not read_moves and not read_takes) or not by_own:
         return {"name": name, "moves": []}, "", None
     many = _plural(name)
     starts = {(n, dark, i): said.format(many, rows) for n, rows in _ROWS_SAID.items() for dark in (False, True)
@@ -464,11 +479,12 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
     return kind, how, begins
 
 
-def _clauses(rules: _Rules, name: str) -> list[str]:
+def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
     """What the rules say a kind of piece does, a clause at a time, each a sentence of its own with the kind doing it: "A pawn
     moves one square forward and captures diagonally" is two. A clause said of "it" or "they" is said of the kind that did the
     sentence before; one said of a piece in general is said of every kind, as "a piece captures by moving onto ..."; and one
-    that tells somebody to do it to the kind ("jump a peg over ...") is said as a player doing it."""
+    that tells somebody to do it to the kind ("jump a peg over ...") is said as a player doing it. ``own``: only what is said of
+    the kind by its own name, and nothing said of a piece in general."""
     from core.language.english_grammar import LARGE, parse
 
     said = [s.format(name) for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
@@ -504,7 +520,7 @@ def _clauses(rules: _Rules, name: str) -> list[str]:
                 words = " ".join(t.text for t in verb.subtree if t.i not in skip).strip()
                 if not words:
                     continue
-                if who == name or who == A_PIECE:
+                if who == name or (who == A_PIECE and not own):
                     out.append(f"A {name} {words}.")
                 elif subject is None and any(c.dep_ in {"dobj", "obj"} and c.lemma_.lower() == name for c in verb.children):
                     out.append(f"A player {words}.")
