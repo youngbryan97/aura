@@ -40,7 +40,7 @@ class InstallPackageSkill(BaseSkill):
 
     @staticmethod
     def resolve_command_operand(kind: ArgumentType, name: str) -> str | None:
-        """Read an installed distribution's exact metadata from this interpreter."""
+        """Confirm one installed distribution and return its normalized package identity."""
         from importlib.metadata import PackageNotFoundError, distribution
 
         from packaging.utils import InvalidName, canonicalize_name
@@ -51,7 +51,7 @@ class InstallPackageSkill(BaseSkill):
             identity = canonicalize_name(name, validate=True)
             observed = distribution(identity).metadata["Name"]
             if observed and canonicalize_name(observed, validate=True) == identity:
-                return observed
+                return identity
         except (PackageNotFoundError, InvalidName):
             return None
         return None

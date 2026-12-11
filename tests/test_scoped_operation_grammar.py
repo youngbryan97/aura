@@ -13,7 +13,7 @@ from core.engineering.units import QuantityInput
 from core.runtime.argument_types import ArgumentRole, ArgumentType
 from core.skills.file_operation import FileOpInput
 from core.skills.http_request import HttpRequestInput
-from core.skills.install_package import InstallPackageParams
+from core.skills.install_package import InstallPackageParams, InstallPackageSkill
 
 
 @pytest.mark.parametrize("said", [
@@ -33,6 +33,20 @@ def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
         {"package_name": "attrs"}, "install", "",
     )
     assert calls == [(ArgumentType.PYTHON_DISTRIBUTION, "attrs")]
+
+
+def test_package_binding_uses_the_verified_distribution_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    def observe(name):
+        assert name == "demo-project"
+        return SimpleNamespace(metadata={"Name": "Demo_Project"})
+
+    monkeypatch.setattr("importlib.metadata.distribution", observe)
+    resolve = InstallPackageSkill.resolve_command_operand
+    assert resolve(ArgumentType.PYTHON_DISTRIBUTION, "Demo.Project") == "demo-project"
+    assert resolve(ArgumentType.PYTHON_DISTRIBUTION, "Demo_Project") == "demo-project"
+    assert resolve(ArgumentType.PYTHON_DISTRIBUTION, "Demo-Project[extras]") is None
 
 
 @pytest.mark.parametrize("said", [
