@@ -2806,6 +2806,7 @@ def _instrumented_command(
         return None, False
     executable, operation = command.introducer[0], command.introducer[-1]
     written = _written_in(said)
+    quoted = len(written) == 1 and written[0][0] == "quoted words"
     plain, positions = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
     if document is None or len(tuple(document.sents)) != 1:
@@ -2867,7 +2868,9 @@ def _instrumented_command(
     if root.lemma_ == operation:
         objects = [child for child in root.children if child.dep_ in {"dobj", "obj"}]
         object_locators = [prep for obj in objects for prep in obj.children
-                           if obj.i + 1 == prep.i and obj.left_edge == obj
+                           if obj.i + 1 == prep.i
+                           and (obj.left_edge == obj or obj.idx - ahead in positions
+                                and all(word.dep_ == "det" and word.head == obj for word in document[obj.left_edge.i:obj.i]))
                            and obj.right_edge == prep.right_edge]
         relations = [
             (prep, instrument) for prep in (*root.children, *object_locators)
@@ -2880,6 +2883,18 @@ def _instrumented_command(
         covered.update((prep.i, instrument.i))
         attached_instrument = prep.head if prep in object_locators else None
         action = root
+        beneficiaries = _caller_beneficiary_terms(root)
+        if quoted and all(
+            part.i in beneficiaries or part.is_punct or part.is_space or (part.dep_ == "intj" and part.head == root)
+            for part in document[instrument.i + 1:]
+        ):
+            boundary = _back(written, prep.idx - ahead)
+            projected = said[:boundary].rstrip()
+            operand, _ = _declared_resource_operand(projected, operation, role, info)
+            if operand is None:
+                operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
+            if operand is not None:
+                return replace(operand, utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
     elif root.lemma_ == "use":
         instruments = [word for word in root.children if word.dep_ in {"dobj", "obj"} and named_instrument(word)]
         actions = [child for child in root.children if child.dep_ == "xcomp" and child.lemma_ == operation]
@@ -2887,16 +2902,19 @@ def _instrumented_command(
             return None, False
         action, = actions
         markers = [child for child in action.children if child.tag_ == "TO" and child.dep_ in {"aux", "mark"}]
-        if len(markers) != 1:
+        if len(markers) != 1 or any(word.dep_ == "neg" for word in action.children):
             return None, False
         covered.update((instruments[0].i, action.i, markers[0].i))
-        if (len(written) == 1 and written[0][0] == "quoted words"
-                and all(word.i in covered or word.is_space or word.is_punct or word in action.subtree
-                        for word in document if word.idx >= ahead)):
+        if all(word.i in covered or word.is_space or word.is_punct or word in action.subtree
+               for word in document if word.idx >= ahead):
             start = _back(written, action.idx - ahead)
-            operand, _ = _declared_resource_operand(said[start:], operation, role, info)
-            if operand is None:
-                operand, _ = _declared_resource_operand(said[start:], operation, role, info, grammar=LARGE)
+            projected = said[start:]
+            readings = _command_operand(projected, 0, (), hashlib.sha256(said.encode()).hexdigest())
+            operand = readings[0] if len(readings) == 1 and _has_the_semantic_type(readings[0], kind) else None
+            if operand is None and quoted:
+                operand, _ = _declared_resource_operand(projected, operation, role, info)
+            if operand is None and quoted:
+                operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
             if operand is not None and operand.at is not None:
                 left, right = operand.at
                 return replace(operand, at=(left + start, right + start),

@@ -3160,6 +3160,57 @@ async def test_named_endpoint_continuation_requires_a_read_method_and_an_address
 
 
 @pytest.mark.asyncio
+async def test_file_read_continues_from_its_saved_path_question(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+
+    registration = _registration(FileOperationSkill, "state_mutation")
+    catalog = _registry(monkeypatch, registration)
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    path = str(tmp_path / "field.txt")
+    attempted = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        attempted.append((name, arguments["action"], arguments["path"], extra_context["authorised_effect_scope"]))
+        return {"ok": True, "path": path, "content": "file receipt", "truncated": False}
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    session = f"read-file-{uuid4().hex}"
+
+    async def submit(text, suffix, reply_to=None):
+        body = chat.ChatRequest(message=text, session_id=session, binding_reply_to=reply_to)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": f"{session}-{suffix}"},
+                                  client=SimpleNamespace(host="test"))
+        return json.loads((await chat.api_chat(body, request, None, None)).body)
+
+    pending = await submit("Read that file.", "initial")
+    assert pending["binding_continuation"]["observed"] == {"action": "read"}
+    held = await submit("Remove that folder.", "mutation")
+    assert held["binding_missing"] == ["path"] and "binding_continuation" not in held and not attempted
+    journal_path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
+
+    blocked = await submit(f"Delete {path}.", "blocked", f"{session}-initial")
+    assert blocked["binding_missing"] == ["path"] and not attempted
+    completed = await submit(path, "final", f"{session}-initial")
+    assert completed["status"] == "bound_file_observed" and "file receipt" in completed["response"]
+    assert completed["live_turn_contract"]["semantic_completion_satisfied"]
+    repeated = await submit(path, "final", f"{session}-initial")
+    assert repeated["turn_id"] == completed["turn_id"]
+    assert attempted == [(registration.name, "read", path, "read_only")]
+
+
+@pytest.mark.asyncio
 async def test_pending_local_inquiry_answers_keep_collection_and_delivery_custody(monkeypatch, tmp_path):
     from uuid import uuid4
 

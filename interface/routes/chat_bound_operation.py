@@ -418,7 +418,7 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         "arguments": sorted(key for key, value in arguments.items() if value is not None),
     }, once=True)
     output = await execute_bound_operation(said, reading)
-    if output.status != "bound_operation_observed":
+    if output.status not in {"bound_operation_observed", "bound_file_observed"}:
         control = {"approval": output.approval} if output.approval is not None else {}
         return await notice(output.text, output.status, **control)
     record_response_path(output.status, model_generation=False)

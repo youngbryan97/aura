@@ -94,7 +94,12 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
     registration, args = reading.registration, reading.arguments
     if args is None:
         if reading.pending is not None:
-            return await serve_pending_arguments(name, reading.pending, said=said, status="file_arguments_open")
+            from interface.routes.chat_operation_continuation import continuation_receipt
+
+            continuation = await asyncio.to_thread(continuation_receipt, registration, reading.pending, scope.session_id)
+            return await serve_pending_arguments(
+                name, reading.pending, said=said, status="file_arguments_open", continuation=continuation,
+            )
         return await notice(reading.gap, "file_arguments_open")
     if discoverable_skills().get(name) is not registration:
         return await notice(

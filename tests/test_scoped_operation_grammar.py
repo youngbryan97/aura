@@ -68,8 +68,10 @@ def test_effect_description_requires_one_operation_with_the_requested_object_typ
     "Please pip install attrs.",
     "Could you install attrs with pip?",
     "Please use pip to install `attrs`.",
+    "Please use pip to install attrs.",
     "I need you to install attrs with pip.",
     "Install the Python distribution `attrs` using pip.",
+    "Install the distribution 'attrs' with pip for me.",
     "Would you install the package attrs using pip?",
     "Run pip install attrs for me.",
 ])
