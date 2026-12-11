@@ -188,6 +188,33 @@ def test_artifact_authorization_carries_narrow_recovery_authority(tmp_path, monk
     assert context["artifact_id"] == artifact.artifact_id
 
 
+def test_pending_repair_is_visible_and_does_not_grade_an_immune_response(tmp_path, monkeypatch):
+    from core.runtime.recovery_effect import RepairDisposition
+
+    immune = AdaptiveImmuneSystem(state_dir=tmp_path, rng_seed=31)
+    first, second = _test_artifact(EffectorKind.REDUCE_LOAD), _test_artifact(EffectorKind.CLEAR_CACHE)
+    attempts = []
+
+    async def still_running(artifact, *args, **kwargs):
+        attempts.append(artifact)
+        return immune._default_verification_report(
+            status=RepairDisposition.IN_PROGRESS.value, coverage_ratio=0.9, notes="Repair is still running.",
+        )
+
+    def grade(*args, **kwargs):
+        raise AssertionError("pending repair tried to grade an immune response")
+
+    monkeypatch.setattr(immune, "_execution_candidates", lambda response: (first, second))
+    monkeypatch.setattr(immune, "_maybe_execute_artifact", still_running)
+    monkeypatch.setattr(immune, "_reinforce_without_execution", grade)
+    monkeypatch.setattr(immune, "_reinforce_after_execution", grade)
+    response = run(immune.observe_event({"type": "error_signature", "subsystem": "runtime_engine"}))
+    assert attempts == [first]
+    assert response.selected_artifact is first and not first.executed
+    assert response.diagnostic_verdict["status"] == RepairDisposition.IN_PROGRESS
+    assert not response.diagnostic_verdict["all_clear"]
+
+
 def test_tissue_field_diffuses_local_damage():
     field = TissueField(diffusion=0.35, decay=0.0)
     field.register_edge("state_repository", "continuity", 1.0)

@@ -186,6 +186,14 @@ class _RepairBinding:
     latest: RepairResult | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _RepairInFlight:
+    component: str
+    strategy: RepairStrategy
+    binding: _RepairBinding
+    task: asyncio.Task[RepairResult]
+
+
 @dataclass
 class _CascadeCluster:
     """A group of errors that fired within a short time window.
@@ -270,7 +278,7 @@ class AutopoiesisEngine:
     _ENERGY_INTERACTION: float = 5.0      # energy gained from a successful interaction
     _ENERGY_LOW_THRESHOLD: float = 20.0   # below this, start shedding load
     _ENERGY_HIGH_THRESHOLD: float = 70.0  # above this, awaken optional subsystems
-    _REPAIR_HANDLER_TIMEOUT: float = 30.0 # seconds; repair handlers must not hang
+    _REPAIR_HANDLER_TIMEOUT: float = 30.0  # how long a caller waits for its repair receipt
     _PROBE_WORKERS = 4
 
     def __init__(self, *, tick_interval: float | None = None) -> None:
@@ -297,6 +305,7 @@ class AutopoiesisEngine:
         # -- Repair tracking --
         self._repair_history: deque[RepairResult] = deque(maxlen=self._MAX_REPAIR_HISTORY)
         self._repair_bindings: dict[tuple[RepairStrategy, str], _RepairBinding] = {}
+        self._repair_in_flight: _RepairInFlight | None = None
         self._last_repair_time: dict[str, float] = {}
         # component -> timestamp of last repair
         self._repair_attempts: dict[str, int] = defaultdict(int)
@@ -588,18 +597,6 @@ class AutopoiesisEngine:
             A RepairResult describing what happened.
         """
         async with self._lock:
-            unhelpful = self._did_not_help_lately(component, strategy)
-            if unhelpful is not None:
-                return RepairResult(
-                    component=component,
-                    strategy=strategy,
-                    success=False,
-                    health_before=None,
-                    health_after=None,
-                    governance_approved=False,
-                    error_message="This repair is waiting for its cooldown after the previous attempt.",
-                    disposition=RepairDisposition.COOLDOWN,
-                )
             return await self._execute_repair(component, strategy)
 
     def _did_not_help_lately(self, component: str, strategy: RepairStrategy) -> RepairResult | None:
@@ -737,6 +734,7 @@ class AutopoiesisEngine:
         }
         observed = sum(observation.score is not None for observation in observations.values())
         vitality = self.get_vitality()
+        flight = self._repair_in_flight
         return {
             "vitality": round(vitality, 3) if observed and vitality is not None else None,
             "energy": round(self._energy, 1),
@@ -759,6 +757,10 @@ class AutopoiesisEngine:
             "hibernated": sorted(self._hibernated_components),
             "immune_memory_size": len(self._immune_memory),
             "repair_history_size": len(self._repair_history),
+            "repair_in_progress": (
+                {"component": flight.component, "strategy": flight.strategy.value}
+                if flight is not None and not flight.task.done() else None
+            ),
             "recent_cascades": len(self._recent_cascades),
             "running": self._running,
             "strategy_success_rates": {
@@ -1098,9 +1100,55 @@ class AutopoiesisEngine:
     # ------------------------------------------------------------------
 
     async def _execute_repair(
+        self, component: str, strategy: RepairStrategy,
+    ) -> RepairResult:
+        """Wait for one owned repair without cancelling an effect already underway."""
+        flight = self._repair_in_flight
+        binding = self._repair_bindings.get((strategy, component))
+        if flight is not None:
+            if not flight.task.done():
+                return self._pending_repair(component, strategy, flight)
+            self._repair_in_flight = None
+            if (flight.component == component and flight.strategy is strategy
+                    and flight.binding is binding and not flight.task.cancelled()):
+                return flight.task.result()
+
+        if self._did_not_help_lately(component, strategy) is not None:
+            return RepairResult(
+                component, strategy, False, None, None, governance_approved=False,
+                error_message="This repair is waiting for its cooldown after the previous attempt.",
+                disposition=RepairDisposition.COOLDOWN,
+            )
+        if binding is None:
+            return await self._perform_repair(component, strategy, expected=None)
+        task = get_task_tracker().create_task(
+            self._perform_repair(component, strategy, expected=binding),
+            name=f"autopoiesis-repair:{component}", owner="core.cognitive.autopoiesis",
+        )
+        flight = self._repair_in_flight = _RepairInFlight(component, strategy, binding, task)
+        try:
+            result = await asyncio.wait_for(asyncio.shield(task), timeout=self._REPAIR_HANDLER_TIMEOUT)
+        except TimeoutError:
+            if not task.done():
+                return self._pending_repair(component, strategy, flight)
+            result = task.result()
+        self._repair_in_flight = None
+        return result
+
+    @staticmethod
+    def _pending_repair(component: str, strategy: RepairStrategy, flight: _RepairInFlight) -> RepairResult:
+        return RepairResult(
+            component, strategy, False, None, None, governance_approved=False,
+            error_message=f"The repair for {flight.component} is still running and has no measured outcome yet.",
+            disposition=RepairDisposition.IN_PROGRESS, evidence_unavailable=True,
+        )
+
+    async def _perform_repair(
         self,
         component: str,
         strategy: RepairStrategy,
+        *,
+        expected: _RepairBinding | None,
     ) -> RepairResult:
         """Execute a repair action, gated by governance.
 
@@ -1112,6 +1160,12 @@ class AutopoiesisEngine:
             5. Log the result and update success tracking.
         """
         key = (strategy, component)
+        if self._repair_bindings.get(key) is not expected:
+            return RepairResult(
+                component, strategy, False, None, None, governance_approved=False,
+                error_message="The repair owner changed before execution.",
+                disposition=RepairDisposition.SUPERSEDED,
+            )
         component_probe = self._health_fns.get(component)
         repair_probe = self._repair_measures.get(key)
         probe = component_probe if repair_probe is None else repair_probe
@@ -1258,6 +1312,7 @@ class AutopoiesisEngine:
             effect=effect,
             finished_at_monotonic=handler_completed_at,
             before_observation=before_observation,
+            disposition=RepairDisposition.EXECUTED if binding_current else RepairDisposition.SUPERSEDED,
             evidence_unavailable=evidence_unavailable,
         )
         self._repair_history.append(result)
@@ -1306,9 +1361,9 @@ class AutopoiesisEngine:
         return result
 
     async def _run_repair_handler(self, handler: Callable[[], Any]) -> bool | RecoveryEffect:
-        ret = handler()
+        ret = handler() if inspect.iscoroutinefunction(handler) else await asyncio.to_thread(handler)
         if inspect.isawaitable(ret):
-            ret = await asyncio.wait_for(ret, timeout=self._REPAIR_HANDLER_TIMEOUT)
+            ret = await ret
         return ret if isinstance(ret, RecoveryEffect) else ret is None or bool(ret)
 
     def _request_governance_approval(

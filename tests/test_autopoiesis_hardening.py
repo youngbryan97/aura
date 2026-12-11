@@ -10,6 +10,7 @@ from core.cognitive.autopoiesis import (
     RepairStrategy,
 )
 from core.runtime.component_health import ComponentHealth
+from core.runtime.recovery_effect import RepairDisposition
 
 
 @pytest.mark.asyncio
@@ -184,24 +185,80 @@ async def test_repair_handler_failure_records_result_and_error(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_repair_handler_timeout_is_bounded():
+async def test_a_repair_stays_owned_until_its_measured_result_is_available():
     engine = AutopoiesisEngine()
     engine._request_governance_approval = lambda _component, _strategy: True
-    engine._REPAIR_HANDLER_TIMEOUT = 0.01
-    engine.register_component("search", lambda: 0.2)
-    engine._component_snapshots["search"].append(ComponentSnapshot("search", 0.2, 0))
+    engine._REPAIR_HANDLER_TIMEOUT = 0.05
+    health = 0.2
+    engine.register_component("search", lambda: health)
+    released = asyncio.Event()
+    calls = 0
 
     async def slow_handler():
-        await asyncio.sleep(1.0)
+        nonlocal calls, health
+        calls += 1
+        await released.wait()
+        health = 0.9
         return True
 
     engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, "search", slow_handler)
+    engine.register_repair_handler(RepairStrategy.ISOLATE, "search", slow_handler)
+    try:
+        result = await engine.request_repair("search", RepairStrategy.RESTART_COMPONENT)
+        assert result.disposition is RepairDisposition.IN_PROGRESS
+        assert result.evidence_unavailable and not result.success
+        assert engine.get_repair_history() == []
+        assert engine.get_status()["repair_in_progress"] == {"component": "search", "strategy": "restart"}
+        for strategy in (RepairStrategy.RESTART_COMPONENT, RepairStrategy.ISOLATE):
+            waiting = await engine.request_repair("search", strategy)
+            assert waiting.disposition is RepairDisposition.IN_PROGRESS
+        assert calls == 1
+    finally:
+        released.set()
+        await asyncio.wait_for(asyncio.shield(engine._repair_in_flight.task), timeout=3)
 
     result = await engine.request_repair("search", RepairStrategy.RESTART_COMPONENT)
+    assert result.success
+    assert result.health_before == 0.2 and result.health_after == 0.9
+    assert engine.get_repair_history() == [result]
+    assert engine.get_status()["repair_in_progress"] is None
+    assert calls == 1
 
-    assert result.success is False
-    assert "TimeoutError" in result.error_message
-    assert engine._repair_attempts["search"] == 1
+
+@pytest.mark.asyncio
+async def test_a_sync_repair_runs_off_the_event_loop_and_retains_ownership():
+    from threading import Event, get_ident
+
+    engine = AutopoiesisEngine()
+    engine._request_governance_approval = lambda _component, _strategy: True
+    engine._REPAIR_HANDLER_TIMEOUT = 0.05
+    loop_thread = get_ident()
+    released = Event()
+    called_on = []
+
+    def repair():
+        called_on.append(get_ident())
+        if get_ident() != loop_thread:
+            assert released.wait(timeout=3)
+        return False
+
+    engine.register_component("cache", lambda: 0.3)
+    engine.register_repair_handler(RepairStrategy.CLEAR_CACHE, "cache", repair)
+    try:
+        result = await engine.request_repair("cache", RepairStrategy.CLEAR_CACHE)
+        assert result.disposition is RepairDisposition.IN_PROGRESS
+        assert called_on and called_on[0] != loop_thread
+        waiting = await engine.request_repair("cache", RepairStrategy.CLEAR_CACHE)
+        assert waiting.disposition is RepairDisposition.IN_PROGRESS
+    finally:
+        released.set()
+        await asyncio.wait_for(asyncio.shield(engine._repair_in_flight.task), timeout=3)
+
+    result = await engine.request_repair("cache", RepairStrategy.CLEAR_CACHE)
+    assert result.disposition is RepairDisposition.EXECUTED
+    assert not result.success and engine.get_repair_history() == [result]
+    assert engine._repair_attempts["cache"] == 1
+    assert len(called_on) == 1
 
 
 @pytest.mark.asyncio

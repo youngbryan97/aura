@@ -51,6 +51,7 @@ class RepairDisposition(StrEnum):
     UNAVAILABLE = "repair_unavailable"
     DENIED = "governance_denied"
     COOLDOWN = "repair_on_cooldown"
+    IN_PROGRESS = "repair_in_progress"
     SUPERSEDED = "repair_owner_changed"
 
 

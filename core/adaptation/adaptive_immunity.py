@@ -1496,7 +1496,7 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 coverage_report=coverage_report,
             )
             executed_candidates += 1
-            if artifact.success:
+            if artifact.success or verification_report.get("status") == RepairDisposition.IN_PROGRESS:
                 break
 
         if selected_artifact is None:
@@ -1511,7 +1511,10 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
             verification_report=verification_report,
         )
 
-        if response.selected_artifact and (
+        if verification_report.get("status") == RepairDisposition.IN_PROGRESS:
+            # An action with an owner still working supplies no outcome to learn from.
+            response.proliferation_count = 0
+        elif response.selected_artifact and (
             response.selected_artifact.executed or response.selected_artifact.governance_denied
         ):
             acting_cell = self._find_cell(response.selected_artifact.source_cell_id)
@@ -3002,6 +3005,9 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
             status = "repair_attempted_unverified"
             all_clear = False
             escalation_recommended = True
+        elif verification_status == RepairDisposition.IN_PROGRESS:
+            status = RepairDisposition.IN_PROGRESS.value
+            all_clear = False
         elif issue_confirmed:
             status = "confirmed_issue"
             all_clear = False
@@ -3062,6 +3068,8 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
             return f"repair did not hold for {antigen.subsystem}; recurrence or low health still indicates a persistent issue"
         if status == "repair_attempted_unverified":
             return f"repair was attempted in {antigen.subsystem}, but success could not be verified under current visibility"
+        if status == RepairDisposition.IN_PROGRESS:
+            return str(verification_report.get("notes") or "A repair is still running.")
         if status == "confirmed_issue":
             return f"multiple signals confirm an active issue in {antigen.subsystem}"
         if status == "suspected_issue":
