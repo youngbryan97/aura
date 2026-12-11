@@ -21,7 +21,7 @@ from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.runtime_notice import the_runtimes_notice
 from core.conversation.transcript_scope import desktop_transcript_host, is_desktop_epoch
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-from core.runtime.argument_types import OperationObservation, operation_argument_contracts
+from core.runtime.argument_types import OperationObservation, OwnedCollectionQuery, operation_argument_contracts
 from core.runtime.chat_delivery_journal import (
     ChatDeliveryJournalError,
     DeliveryIdentity,
@@ -63,7 +63,9 @@ def _operation_snapshot(
     form = form_of(registration, load_class=False) or form_of(registration)
     target = resolve_skill_target(registration)
     registered_file = form is FileOpInput and (target is FileOperationSkill or isinstance(target, FileOperationSkill))
-    if not getattr(form, "foreground_operation_binding", False) and not registered_file:
+    owned_query = any(isinstance(rule, OwnedCollectionQuery) and rule.operation == operation
+                      for info in getattr(form, "model_fields", {}).values() for rule in info.metadata)
+    if not getattr(form, "foreground_operation_binding", False) and not registered_file and not owned_query:
         return None
     selector, _ = action_field_and_default(target)
     if not selector or not (missing | arguments.keys()) <= form.model_fields.keys() or missing & arguments.keys():

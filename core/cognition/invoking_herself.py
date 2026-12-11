@@ -385,7 +385,8 @@ def has_registered_source_inquiry(request: str) -> bool:
         properties = fields.get("properties") if isinstance(fields, Mapping) else None
         if not isinstance(properties, Mapping):
             continue
-        if any(isinstance(field, Mapping) and "auraRecentCollection" in field for field in properties.values()):
+        if any(isinstance(field, Mapping) and {"auraRecentCollection", "auraOwnedCollectionQuery"} & field.keys()
+               for field in properties.values()):
             form = form_of(meta)
             if form is not None and names_caller_collection(form, request):
                 return True
@@ -591,7 +592,8 @@ def bind_registered_located_action(
     schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping) or not any(
-        isinstance(field, Mapping) and any(key in field for key in ("auraLocatedAction", "auraDeliveryAudience", "auraRecentCollection"))
+        isinstance(field, Mapping) and {"auraLocatedAction", "auraDeliveryAudience",
+                                        "auraRecentCollection", "auraOwnedCollectionQuery"} & field.keys()
         for field in properties.values()
     ):
         return None, "", None

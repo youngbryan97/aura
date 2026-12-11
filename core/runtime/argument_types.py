@@ -356,6 +356,39 @@ class RecentCollection:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnedCollectionQuery:
+    """A query scoped to a collection belonging to the current speaker."""
+
+    predicate: str
+    collection: str
+    relation: str
+    operation: str
+    month: str
+    year: str
+    period_relations: frozenset[str]
+    fixed_input: tuple[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        terms = self.predicate, self.collection, self.relation, *self.period_relations
+        if any(not term.isalpha() or term.casefold() != term for term in terms):
+            raise ValueError("collection query roles must be canonical grammatical terms")
+        if any(not name.isidentifier() for name in (self.operation, self.month, self.year)) or self.month == self.year:
+            raise ValueError("a dated collection query needs distinct calendar inputs")
+        if self.fixed_input is not None:
+            field, value = self.fixed_input
+            if not field.isidentifier() or field in {self.month, self.year} or not value:
+                raise ValueError("a collection query's fixed input must be a distinct field")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraOwnedCollectionQuery": {
+            "operation": self.operation, "collection": self.collection, "topicRelation": self.relation,
+            "predicate": self.predicate, "month": self.month, "year": self.year,
+            "periodRelations": sorted(self.period_relations),
+            **({"fixedInput": list(self.fixed_input)} if self.fixed_input is not None else {}),
+        }}
+
+
+@dataclass(frozen=True, slots=True)
 class DeliveryAudience:
     """Require scope when content is addressed beyond the local caller."""
 

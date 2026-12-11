@@ -14,8 +14,25 @@ bound themselves the same way, rather than each growing its own vocabulary of
 from __future__ import annotations
 
 import re
+from datetime import date
 
-__all__ = ["seconds_named", "describe_window"]
+from dateutil.parser import parserinfo
+
+__all__ = ["seconds_named", "describe_window", "named_calendar_month", "calendar_month_bounds"]
+
+_ENGLISH_CALENDAR = parserinfo()
+
+
+def named_calendar_month(word: str) -> int | None:
+    """Resolve a calendar identity from one noun in an already bounded date."""
+    return _ENGLISH_CALENDAR.month(word.removesuffix("."))
+
+
+def calendar_month_bounds(year: int, month: int) -> tuple[date, date]:
+    """Return the start and exclusive end of a calendar month."""
+    start = date(year, month, 1)
+    stop = date(year + (month == 12), month % 12 + 1, 1)
+    return start, stop
 
 _MINUTE = 60.0
 _HOUR = 60 * _MINUTE

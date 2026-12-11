@@ -23,7 +23,7 @@ from core.cognition.what_each_input_is import (
 )
 from core.runtime.argument_types import (
     ArgumentRole, ArgumentType, DeliveryAudience, LiteralAction, LocatedAction, NamedOperation,
-    PrepositionalOperand, QuotedProperty, RecentCollection,
+    OwnedCollectionQuery, PrepositionalOperand, QuotedProperty, RecentCollection,
 )
 from core.runtime.pending_arguments import PendingArguments
 
@@ -203,10 +203,91 @@ def names_caller_collection(form: Any, said: str) -> bool:
     """Keep an owned name out of a public lookup inferred by another reader."""
     kinds = {kind for field in form.model_fields.values() for rule in _argument_metadata(field)
              if isinstance(rule, RecentCollection) for kind in (rule.collection, rule.member)}
+    kinds.update(rule.collection for field in form.model_fields.values() for rule in _argument_metadata(field)
+                 if isinstance(rule, OwnedCollectionQuery))
     if not kinds:
         return False
     document, _ = _read_as_asked(_in_plain_words(said, _written_in(said))[0])
     return document is not None and any(word.lemma_ in kinds and _caller_possessor(word) is not None for word in document)
+
+
+def _read_owned_collection_query(
+    form: Any, said: str, document: Any, root: Any, ahead: int,
+    written: list[tuple[str, str, int, int]], positions: dict[int, int],
+    declarations: list[tuple[str, OwnedCollectionQuery]],
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None] | None:
+    """Own each part of a scoped query, including separately typed time."""
+    from core.language.stated_window import named_calendar_month
+
+    if len(tuple(document.sents)) != 1 or requested_predicates(document) != {root.i}:
+        return None
+    readings = []
+    for field, spec in declarations:
+        if root.lemma_ != spec.predicate or not {spec.month, spec.year} <= form.model_fields.keys():
+            continue
+        if spec.fixed_input is not None and (
+            spec.fixed_input[0] == field or spec.fixed_input[0] not in form.model_fields
+        ):
+            continue
+        sources = [(noun, caller) for noun in root.children
+                   if noun.dep_ in {"dobj", "obj"} and noun.lemma_ == spec.collection
+                   and (caller := _caller_possessor(noun)) is not None and set(noun.children) == {caller}]
+        if len(sources) != 1:
+            continue
+        (source, caller), = sources
+        topics = [(edge, noun) for owner in (source, root) for edge in owner.children
+                  if edge.dep_ == "prep" and edge.lemma_ == spec.relation
+                  for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
+        if len(topics) > 1:
+            continue
+        covered = {root, source, caller}
+        covered.update(word for word in root.children if word.dep_ in {"intj", "nsubj", "aux"})
+        arguments = {spec.fixed_input[0]: spec.fixed_input[1]} if spec.fixed_input is not None else {}
+        if topics:
+            (edge, topic), = topics
+            nominal = {topic}
+            nominal.update(part for part in topic.children if part.dep_ in {"det", "amod", "compound"}
+                           and not tuple(part.children))
+            covered.update((edge, *nominal))
+            index = positions.get(topic.idx - ahead)
+            if index is not None and written[index][0] == "quoted words":
+                arguments[field] = written[index][1]
+            elif index is None and all(part.idx - ahead not in positions for part in nominal):
+                first = min(nominal, key=lambda word: word.i)
+                if topic.i - first.i + 1 != len(nominal):
+                    continue
+                start = _back(written, first.idx - ahead)
+                stop = _back(written, topic.idx + len(topic.text) - ahead)
+                arguments[field] = said[start:stop]
+            else:
+                continue
+            periods = [(edge, noun, month) for owner in (root, topic) for edge in owner.children
+                       if edge.dep_ == "prep" and edge.lemma_ in spec.period_relations
+                       for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
+                       and (month := named_calendar_month(noun.text)) is not None]
+            if len(periods) > 1:
+                continue
+            if periods:
+                (edge, noun, month), = periods
+                years = [part for part in noun.children
+                         if part.dep_ == "nummod" and part.i == noun.i + 1 and part.text.isdecimal() and len(part.text) == 4]
+                covered.update((edge, noun, *years))
+                arguments[spec.month] = month
+                if years:
+                    arguments[spec.year] = int(years[0].text)
+        if any(part not in covered and not (part.is_punct or part.is_space) for part in document if part.idx >= ahead):
+            continue
+        if field not in arguments:
+            readings.append((None, spec.operation, PendingArguments(
+                spec.operation, arguments, frozenset({field}), "What should Aura look for in this collection?",
+            )))
+        elif spec.month in arguments and spec.year not in arguments:
+            readings.append((None, spec.operation, PendingArguments(
+                spec.operation, arguments, frozenset({spec.year}), "Which year should Aura search?",
+            )))
+        else:
+            readings.append((arguments, spec.operation, None))
+    return readings[0] if len(readings) == 1 else None
 
 
 def _collection_result_window(document: Any, root: Any, source: Any, spec: RecentCollection,
@@ -319,7 +400,9 @@ def read_located_action(
     ]
     recent = [(name, rule) for name, info in form.model_fields.items() for rule in _argument_metadata(info)
               if isinstance(rule, RecentCollection)]
-    if not declarations and not recent:
+    owned = [(name, rule) for name, info in form.model_fields.items() for rule in _argument_metadata(info)
+             if isinstance(rule, OwnedCollectionQuery)]
+    if not declarations and not recent and not owned:
         return None, "", None
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
@@ -330,6 +413,8 @@ def read_located_action(
     root = sentences[0].root
     if recent and (window := _read_recent_collection(form, document, root, ahead, recent)):
         return window
+    if owned and (query := _read_owned_collection_query(form, said, document, root, ahead, written, begins, owned)):
+        return query
     if len(sentences) != 1 or requested_predicates(document) != {root.i} or (
         the_verbs_asked_of_her(document.text) != [root.lemma_]
     ):

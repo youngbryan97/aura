@@ -38,7 +38,7 @@ import smtplib
 import time
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
@@ -49,6 +49,8 @@ from core.runtime.argument_types import (
     ClauseContent,
     LiteralAction,
     LocatedAction,
+    OperationField,
+    OwnedCollectionQuery,
     PrepositionalOperand,
     QuotedNominalProperty,
     QuotedProperty,
@@ -61,6 +63,7 @@ from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 logger = logging.getLogger("Skills.Email")
 
 _MAX_MAILBOX_RESULTS = 50
+_SEARCH_MODE = frozenset({"search"})
 
 
 def headers_by_uid(mail: Any, uids: list[bytes], fields: str) -> dict[bytes, Any]:
@@ -229,7 +232,22 @@ class EmailInput(BaseModel):
         LiteralAction("write", object_kind="draft", fixed_input=("mode", "draft"), recipient="to"),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
-    query: str | None = Field(None, description="IMAP search query (for 'search' mode)")
+    query: Annotated[
+        str | None,
+        OperationField("mode", _SEARCH_MODE),
+        OwnedCollectionQuery("search", "inbox", "for", "search", "received_month", "received_year",
+                             frozenset({"from", "in", "during"}), ("search_field", "TEXT")),
+    ] = Field(None, description="Text to find in the inbox.")
+    search_field: Annotated[
+        Literal["TEXT", "FROM", "SUBJECT"] | None, ArgumentRole("search field", requires_address=True),
+        OperationField("mode", _SEARCH_MODE),
+    ] = Field(None, description="Where to match the query.")
+    received_month: Annotated[
+        int | None, ArgumentRole("received month"), OperationField("mode", _SEARCH_MODE),
+    ] = Field(None, ge=1, le=12)
+    received_year: Annotated[
+        int | None, ArgumentRole("received year", designation="year"), OperationField("mode", _SEARCH_MODE),
+    ] = Field(None, ge=1, le=9998)
     mailbox_selection: Literal["unread", "all"] = Field("unread", description="Inbox messages eligible for previews")
     limit: Annotated[
         int, RecentCollection("check", "inbox", "for", "email", "check", _MAX_MAILBOX_RESULTS,
@@ -239,6 +257,15 @@ class EmailInput(BaseModel):
     ] = Field(10, description="Max results for 'check' / 'search'")
     in_reply_to: str | None = Field(None, description="Message-ID to reply to (internal use)")
     references: str | None = Field(None, description="References header (internal use)")
+
+    @model_validator(mode="after")
+    def check_mailbox_window(self):
+        calendar_inputs = self.received_month is not None, self.received_year is not None
+        if self.mode != "search" and self.search_field is not None:
+            raise ValueError("The search field is only available for mailbox search.")
+        if any(calendar_inputs) and (self.mode != "search" or not all(calendar_inputs) or not self.query):
+            raise ValueError("A mailbox search window requires a query, month, and year.")
+        return self
 
     @classmethod
     def literal_action_gap(cls, arguments: dict[str, Any]) -> str:
@@ -908,31 +935,44 @@ class EmailAdapterSkill(BaseSkill):
         )
 
     async def _handle_search(self, params: EmailInput) -> dict[str, Any]:
-        """Search inbox by IMAP query."""
-        query = params.query or "ALL"
+        """Read a bounded set of inbox previews matching literal text and time."""
+        from heapq import nlargest
+
+        from core.language.stated_window import calendar_month_bounds
+
+        query = params.query
+        search_field = params.search_field or ("FROM" if query and self._validated_address(query) else "SUBJECT")
+        if query and any(ord(char) < 32 or ord(char) == 127 for char in query):
+            return {"ok": False, "error": "The inbox query must be one line of text."}
+        window = None
+        if params.received_year is not None and params.received_month is not None:
+            window = calendar_month_bounds(params.received_year, params.received_month)
         addr, pwd = await asyncio.to_thread(self._get_creds)
         limit = self._bounded_limit(params.limit)
 
         def _imap_search():
-            with imaplib.IMAP4_SSL(self.IMAP_HOST, self.IMAP_PORT) as mail:
+            with imaplib.IMAP4_SSL(self.IMAP_HOST, self.IMAP_PORT, timeout=self.timeout_seconds) as mail:
                 mail.login(addr, pwd)
-                mail.select("INBOX")
-
-                # Build IMAP search criteria
-                if "@" in query:
-                    criteria = f'(FROM "{query}")'
-                elif len(query) < 100:
-                    criteria = f'(SUBJECT "{query}")'
+                selected, _ = mail.select("INBOX", readonly=True)
+                if selected != "OK":
+                    return {"ok": False, "error": "The inbox could not be opened for reading."}
+                keys = []
+                if window is not None:
+                    start, end = (f"{value.day:02d}-{imaplib.Months[value.month]}-{value.year:04d}" for value in window)
+                    keys.extend(("SINCE", start, "BEFORE", end))
+                if query:
+                    escaped = query.replace("\\", "\\\\").replace('"', '\\"').encode("utf-8")
+                    keys.extend((search_field, b'"' + escaped + b'"'))
+                    status, data = mail.uid("SEARCH", "CHARSET", "UTF-8", *keys)
                 else:
-                    criteria = "(ALL)"
-
-                status, data = mail.uid("SEARCH", None, criteria)
-                if status != "OK":
-                    return {"results": [], "query": query}
-
-                uids = data[0].split()
+                    status, data = mail.uid("SEARCH", None, "ALL")
+                if status != "OK" or not data or not isinstance(data[0], bytes):
+                    return {"ok": False, "error": "The inbox did not return a confirmed search result."}
+                uids = set(data[0].split())
+                if any(not uid.isdigit() or not 1 <= len(uid) <= 10 or int(uid) == 0 for uid in uids):
+                    return {"ok": False, "error": "The inbox returned invalid message identifiers."}
                 messages = []
-                newest = uids[-limit:]
+                newest = nlargest(limit, uids, key=int)
                 headers = headers_by_uid(mail, newest, "FROM SUBJECT DATE")
                 for uid in newest:
                     header = headers.get(uid)
@@ -946,11 +986,14 @@ class EmailAdapterSkill(BaseSkill):
                             }
                         )
 
-                return {"results": messages, "query": query, "total": len(uids)}
+                return {
+                    "ok": True, "results": messages, "query": query, "total": len(uids),
+                    "received_month": params.received_month, "received_year": params.received_year,
+                    "search_field": search_field,
+                    "effect_verified": len(messages) == len(newest),
+                }
 
-        result = await asyncio.to_thread(_imap_search)
-        logger.info("Email search '%s': %d results", query[:30], len(result.get("results", [])))
-        return {"ok": True, **result}
+        return await asyncio.to_thread(_imap_search)
 
 
 # Compatibility alias for older class-name derivation logic.

@@ -173,8 +173,24 @@ def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, bo
     """Render only previews received from the requested mailbox selection."""
     selection, limit = arguments.get("mailbox_selection"), arguments.get("limit")
     count, previews = result.get("matching_messages"), result.get("messages")
-    if (selection != result.get("mailbox_selection") or selection not in ("all", "unread")
-            or type(limit) is not int or limit < 1 or type(count) is not int or count < 0 or not isinstance(previews, list)):
+    if selection != result.get("mailbox_selection") or selection not in ("all", "unread"):
+        return OperationOutput("The inbox did not return the requested selection.", status="operation_output_unavailable")
+    empty = "There are no unread messages in the inbox." if selection == "unread" else "The inbox is empty."
+    return _inbox_previews(limit, count, previews, result.get("effect_verified"), empty, body_limit=body_limit)
+
+
+def _inbox_search_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, body_limit: int) -> OperationOutput:
+    """Bind the result to the query and its entire requested calendar scope."""
+    if any(arguments.get(field) != result.get(field)
+           for field in ("query", "search_field", "received_month", "received_year")):
+        return OperationOutput("The inbox did not confirm the requested search.", status="operation_output_unavailable")
+    return _inbox_previews(arguments.get("limit"), result.get("total"), result.get("results"),
+                           result.get("effect_verified"), "No inbox messages matched the search.", body_limit=body_limit)
+
+
+def _inbox_previews(limit: object, count: object, previews: object, verified: object, empty: str,
+                    *, body_limit: int) -> OperationOutput:
+    if type(limit) is not int or limit < 1 or type(count) is not int or count < 0 or not isinstance(previews, list):
         return OperationOutput("The inbox did not return a confirmed preview set.", status="operation_output_unavailable")
     expected = min(limit, count)
     if len(previews) > expected:
@@ -190,9 +206,9 @@ def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, bo
         if body_limit < 0:
             break
         entries.append(entry)
-    complete = len(entries) == expected and result.get("effect_verified") is True
+    complete = len(entries) == expected and verified is True
     if not entries and complete:
-        text = "There are no unread messages in the inbox." if selection == "unread" else "The inbox is empty."
+        text = empty
     elif complete:
         text = literal_tool_output("\n".join(entries))
     else:
@@ -284,8 +300,11 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
             approval=approval if status == "approval_required" and isinstance(approval, dict) else None,
         )
 
-    if name == EmailAdapterSkill.name and operation == "check":
-        return _inbox_output(arguments, result, body_limit=body_limit)
+    if name == EmailAdapterSkill.name:
+        if operation == "check":
+            return _inbox_output(arguments, result, body_limit=body_limit)
+        if operation == "search":
+            return _inbox_search_output(arguments, result, body_limit=body_limit)
     complete = result.get("effect_verified") is True
     terminal_view = None
     if reading.observation is not None and name != HttpRequestSkill.name:

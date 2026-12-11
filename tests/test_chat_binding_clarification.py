@@ -3596,3 +3596,89 @@ def test_a_declared_notification_medium_keeps_the_required_arguments_open():
     assert given is None and operation == "remind"
     assert pending is not None and pending.missing == {"delay", "message"}
     assert read_located_action(NotifyUserInput, "Remind me with a remote desktop notification.") == (None, "", None)
+
+
+@pytest.mark.asyncio
+async def test_owned_inbox_month_waits_for_a_year_then_reads_the_exact_window(monkeypatch):
+    from email.message import EmailMessage
+    from uuid import uuid4
+
+    from core.cognition.located_arguments import read_located_action
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills import email_adapter
+    from core.skills.web_search import EnhancedWebSearchSkill
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+
+    registration = _registration(email_adapter.EmailAdapterSkill, "read_only")
+    for unbound_scope in (
+        "Search Alice's inbox for invoices from March 2025",
+        "Search my inbox for invoices not from March 2025",
+        "Search my inbox for invoices from March 2025 and email them",
+    ):
+        assert read_located_action(registration.input_model, unbound_scope)[0] is None
+    catalog = _registry(monkeypatch, registration, _registration(EnhancedWebSearchSkill))
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    sent = []
+
+    class ObservedInbox:
+        def __init__(self, *_, **__):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def login(self, *_):
+            return "OK", []
+
+        def select(self, mailbox, *, readonly):
+            assert mailbox == "INBOX" and readonly
+            return "OK", []
+
+        def uid(self, *parts):
+            sent.append(parts)
+            return "OK", [b"7"]
+
+    sample = EmailMessage()
+    sample["From"] = "billing@example.org"
+    sample["Subject"] = "Maintenance invoice"
+    monkeypatch.setattr(email_adapter.imaplib, "IMAP4_SSL", ObservedInbox)
+    monkeypatch.setattr(email_adapter, "headers_by_uid",
+                        lambda mail, uids, fields: {b"7": sample} if uids == [b"7"] else {})
+    skill = email_adapter.EmailAdapterSkill()
+    monkeypatch.setattr(skill, "_get_creds", lambda: ("owner@example.org", "test-password"))
+
+    async def execute(name, args, *, objective, extra_context):
+        assert name == registration.name and extra_context["authorised_effect_scope"] == "read_only"
+        return await skill._handle_search(skill.input_model.model_validate(args, strict=True))
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    session = f"own-inbox-{uuid4().hex}"
+
+    async def submit(text, suffix, reply_to=None):
+        body = chat.ChatRequest(message=text, session_id=session, binding_reply_to=reply_to)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": f"{session}-{suffix}"},
+                                  client=SimpleNamespace(host="test"))
+        return json.loads((await chat.api_chat(body, request, None, None)).body)
+
+    pending = await submit("Search my inbox for invoices from March", "initial")
+    assert pending["binding_capability"] == registration.name
+    assert pending["binding_missing"] == ["received_year"] and sent == []
+    assert pending["binding_continuation"]["observed"] == {
+        "mode": "search", "query": "invoices", "search_field": "TEXT", "received_month": 3,
+    }
+    result = await submit("2025", "year", f"{session}-initial")
+    assert result["status"] == "bound_operation_observed", result
+    assert result["live_turn_contract"]["semantic_completion_satisfied"] is True
+    assert "Maintenance invoice" in result["response"]
+    assert sent == [("SEARCH", "CHARSET", "UTF-8", "SINCE", "01-Mar-2025", "BEFORE", "01-Apr-2025", "TEXT", b'"invoices"')]
+    replay = await submit("2025", "year", f"{session}-initial")
+    assert replay["turn_id"] == result["turn_id"] and len(sent) == 1
