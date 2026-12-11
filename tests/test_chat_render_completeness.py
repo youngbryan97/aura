@@ -129,6 +129,7 @@ async def test_chat_preserves_typed_text_and_opens_shortcuts_only_by_request(eng
     controls = source[source.index("(function initTextareaAndShortcuts()"):]
     controls = controls[:controls.index("\n})();") + len("\n})();")]
     rendering = _append_msg_body(source)
+    pruning = source[source.index("const VISIBLE_CHAT_EXCHANGES"):source.index("function renderRetryPanel")]
     escaping = source[source.index("function escHtml("):]
     escaping = escaping[:escaping.index("\n}\n") + len("\n}\n")]
 
@@ -146,7 +147,9 @@ async def test_chat_preserves_typed_text_and_opens_shortcuts_only_by_request(eng
             const $ = id => document.getElementById(id);
             const DOM = {messages: $('messages')};
             const state = {userScrolledUp: false};
-            const pruneVisibleMessages = () => {};
+            const messageBadgeHtml = () => '';
+            const narrationPartsOf = () => null;
+            const renderMessageMarkdown = text => escHtml(text);
             const noteTypingSignalKey = () => {};
             const noteTypingSignalInput = () => {};
             const resizeChatComposer = () => {};
@@ -155,7 +158,7 @@ async def test_chat_preserves_typed_text_and_opens_shortcuts_only_by_request(eng
                 event.preventDefault();
                 submissions++;
             });
-        """ + escaping + controls + rendering)
+        """ + escaping + pruning + controls + rendering)
         composer = page.locator("#chat-input")
         await composer.fill("What is x*y + 20 - x*x")
         await composer.press("?")
@@ -178,4 +181,28 @@ async def test_chat_preserves_typed_text_and_opens_shortcuts_only_by_request(eng
         await page.evaluate("text => appendMsg('user', text, false, {historyTurnId: 'reloaded'})", original)
         assert await page.locator(".msg.user .msg-literal").all_text_contents() == [original, original]
         assert await page.locator(".msg.user em, .msg.user term").count() == 0
+
+        await page.evaluate("""async () => {
+            DOM.messages.replaceChildren();
+            for (let i = 0; i < VISIBLE_CHAT_EXCHANGES; i++) {
+                const historyTurnId = `exchange-${i}`;
+                await appendMsg('user', `Question ${i}`, false, {historyTurnId});
+                await appendMsg('aura', `Reply ${i}`, false, {historyTurnId});
+            }
+            for (let i = 0; i < 20; i++) {
+                await appendMsg('aura', `Work result ${i}`, false, {
+                    historyTurnId: `exchange-99:after:${i}`, transcript_remark_id: String(i),
+                    transcriptEvent: true,
+                });
+            }
+        }""")
+        assert await page.locator(".msg.user").count() == 100
+        assert await page.locator("[data-history-turn-id='exchange-0'] .msg-content").all_text_contents() == [
+            "Question 0", "Reply 0",
+        ]
+        await page.evaluate("() => appendMsg('user', 'Next question', false, {chatRequestKey: 'next'})")
+        assert await page.locator("[data-history-turn-id='exchange-0']").count() == 0
+        assert await page.locator("[data-history-turn-id='exchange-1']").count() == 2
+        assert await page.locator(".msg.user").count() == 100
+        assert await page.locator("[data-transcript-event='true']").count() == 20
         await browser.close()

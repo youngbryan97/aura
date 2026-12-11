@@ -1664,8 +1664,24 @@ function narrationPartsOf(metadata = {}) {
 const VISIBLE_CHAT_EXCHANGES = 100;
 
 function pruneVisibleMessages(messages) {
-    while (messages && messages.children.length > VISIBLE_CHAT_EXCHANGES * 2) {
-        messages.removeChild(messages.firstChild);
+    if (messages) {
+        const rows = Array.from(messages.children);
+        const questions = rows.filter(node => node.dataset.historyRole === 'user');
+        const firstKept = questions.length > VISIBLE_CHAT_EXCHANGES
+            ? questions.at(-VISIBLE_CHAT_EXCHANGES) : null;
+        if (firstKept) {
+            while (messages.firstChild !== firstKept) messages.removeChild(messages.firstChild);
+        }
+        // Remarks and loose notices have their own capacity. A burst of them
+        // shouldn't evict the question or reply of a retained exchange.
+        const extras = Array.from(messages.children).filter(node =>
+            node.dataset.historyRole !== 'user' && !node.dataset.chatRequestKey
+            && !node.dataset.deliveryTurnId
+            && (!node.dataset.historyTurnId || node.dataset.transcriptRemarkId
+                || node.dataset.transcriptEvent === 'true'));
+        for (const extra of extras.slice(0, Math.max(0, extras.length - VISIBLE_CHAT_EXCHANGES * 2))) {
+            messages.removeChild(extra);
+        }
     }
     // Every append into the transcript funnels through here, so this is the
     // one place that has to notice the transcript stopped being empty.
@@ -1972,12 +1988,14 @@ function hydrateRecentConversation(entries) {
         if (anchorAt > 0) {
             const knownIds = new Set(Array.from(messages.children)
                 .map(node => node.dataset.historyTurnId).filter(Boolean));
-            const capacity = Math.max(0, VISIBLE_CHAT_EXCHANGES * 2 - messages.children.length);
+            const present = Array.from(messages.children).filter(node => node.dataset.historyRole === 'user').length;
+            const capacity = Math.max(0, VISIBLE_CHAT_EXCHANGES - present);
             const older = restored.slice(0, anchorAt).filter(item =>
                 item.metadata.historyTurnId && !knownIds.has(item.metadata.historyTurnId));
-            const prefix = capacity ? older.slice(-capacity) : [];
-            if (prefix[0] && (prefix[0].role === 'aura' || prefix[0].metadata.historyParentId)) prefix.shift();
-            for (const item of prefix) {
+            const questions = older.flatMap((item, index) => item.role === 'user' ? [index] : []);
+            const start = capacity && questions.length
+                ? questions.at(-Math.min(capacity, questions.length)) : undefined;
+            for (const item of start === undefined ? [] : older.slice(start)) {
                 appendMsg(item.role, item.text, false, item.metadata, first);
             }
         }
@@ -7152,9 +7170,9 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
     if (remarkId) div.dataset.transcriptRemarkId = remarkId;
     if (metadata.deliveryTurnId) div.dataset.deliveryTurnId = String(metadata.deliveryTurnId);
     if (metadata.chatRequestKey) div.dataset.chatRequestKey = String(metadata.chatRequestKey);
+    div.dataset.historyRole = role;
     if (metadata.historyTurnId) {
         div.dataset.historyTurnId = String(metadata.historyTurnId);
-        div.dataset.historyRole = role;
     }
     const isAura = role === 'aura';
     const badgeHtml = isAura ? messageBadgeHtml(metadata) : '';

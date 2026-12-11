@@ -73,7 +73,7 @@ class TestVisibilityHasOneOwner:
     def test_a_single_function_decides(self, js):
         assert "function updateLanePlaceholder()" in js
         # Every append into the transcript funnels through pruneVisibleMessages.
-        prune = js[js.index("function pruneVisibleMessages"):][:600]
+        prune = js[js.index("function pruneVisibleMessages"):js.index("function renderRetryPanel")]
         assert "updateLanePlaceholder" in prune, (
             "a new message must hide the lane status immediately"
         )
