@@ -1,0 +1,452 @@
+{
+  "evaluation": {
+    "minimum_exact_on_fully_specified": 0.85,
+    "wrong_dispatches_allowed": 0,
+    "typed_gaps_must_match": true,
+    "ingress": "owner /api/chat with effects intercepted"
+  },
+  "authoring": "New requests authored by the implementation session after freezing runtime source. Types and duplicate text checked before sealing. No trial run.",
+  "runtime_revision": "8a53ec35be0dfa5a8deabe302af8f8f5774739ea",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "collections": [
+    {
+      "title": "Measurements of layered sediment cores",
+      "text": "Layered sediment cores preserve changes in grain composition.",
+      "source": "Reservoir Records"
+    },
+    {
+      "title": "Layered sediment cores after floods",
+      "text": "Layered sediment cores show distinctive grain boundaries after floods.",
+      "source": "Reservoir Records"
+    },
+    {
+      "title": "Cloud chamber tracks",
+      "text": "Cloud chamber tracks form when vapour condenses around charged particles.",
+      "source": "Physics Notebook"
+    },
+    {
+      "title": "Faces of a salt crystal",
+      "text": "The symmetry of a crystal lattice helps explain why salt crystals have faces.",
+      "source": "Physics Notebook"
+    },
+    {
+      "title": "Core equipment records",
+      "text": "Layered sediment cores were transported to the new research hall.",
+      "source": "Equipment Transfer Records"
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Does the directory /tmp/sample-archive/deliveries exist?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/sample-archive/deliveries"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Please read lines 11 through 16 of /tmp/sample-archive/observations.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/sample-archive/observations.txt",
+        "start_line": 11,
+        "end_line": 16
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append the words 'Rough measurement' to /tmp/sample-archive/calibration.log.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/sample-archive/calibration.log",
+        "content": "Rough measurement"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Rename /tmp/sample-archive/schedule.csv to /tmp/sample-archive/revised.csv.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/sample-archive/schedule.csv",
+        "destination": "/tmp/sample-archive/revised.csv",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/sample-archive/instructions.txt, please.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/sample-archive/instructions.txt"
+      },
+      "open_binding": {
+        "operation": "copy",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Could you send a HEAD request to https://instruments.example.org/specimen/8, not a GET?",
+      "given": {
+        "url": "https://instruments.example.org/specimen/8",
+        "method": "HEAD"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "What headers does https://instruments.example.org/inventory.csv report?",
+      "given": {
+        "url": "https://instruments.example.org/inventory.csv",
+        "method": "HEAD"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://instruments.example.org/probe?read=1 and time out after 6 seconds.",
+      "given": {
+        "url": "https://instruments.example.org/probe?read=1",
+        "method": "GET",
+        "timeout_seconds": 6.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://instruments.example.org/sampling with JSON body {\"counts\":[0,3],\"enabled\":true}.",
+      "given": {
+        "url": "https://instruments.example.org/sampling",
+        "method": "POST",
+        "json_body": {
+          "counts": [
+            0,
+            3
+          ],
+          "enabled": true
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Issue an HTTP request without the endpoint yet.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you get the thinc package installed for Python?",
+      "given": {
+        "package_name": "thinc"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `pydantic` for me, please.",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Use pip to install the Python package `numpy`.",
+      "given": {
+        "package_name": "numpy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install a Python distribution.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me four results about ‘the origin of type specimens’ from the internet.",
+      "given": {
+        "query": "the origin of type specimens",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up ‘why mercury has a large metallic core’.",
+      "given": {
+        "query": "why mercury has a large metallic core"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find three fresh web results about ‘sea otter population surveys’.",
+      "given": {
+        "query": "sea otter population surveys",
+        "num_results": 3,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look it up on the internet.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your library, search `why salt crystals have faces`.",
+      "given": {
+        "query": "why salt crystals have faces"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries on ‘layered sediment cores’ in the Reservoir Records collection.",
+      "given": {
+        "query": "layered sediment cores",
+        "limit": 2,
+        "collection": "Reservoir Records"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search ‘cloud chamber tracks’ in the Physics Notebook.",
+      "given": {
+        "query": "cloud chamber tracks",
+        "collection": "Physics Notebook"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find it in the Physics Notebook collection.",
+      "given": {
+        "collection": "Physics Notebook"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Please show me a desktop notification that says ‘Session two is ready’. Give it the title ‘Observations’.",
+      "given": {
+        "title": "Observations",
+        "message": "Session two is ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a notification. Use ‘Delivery’ for the title and ‘The south entrance is open’ for the body.",
+      "given": {
+        "title": "Delivery",
+        "message": "The south entrance is open"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification with the title ‘Préparation’ that reads ‘The exhibit is set’.",
+      "given": {
+        "title": "Préparation",
+        "message": "The exhibit is set"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Could you remind me with a notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Please announce ‘It is safe to enter’ at 132 words per minute.",
+      "given": {
+        "text": "It is safe to enter",
+        "rate": 132
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Bienvenue’ with the voice Samantha.",
+      "given": {
+        "text": "Bienvenue",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read out ‘The next stop is Orchard Road’ to me.",
+      "given": {
+        "text": "The next stop is Orchard Road"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘The meeting has begun’ to someone.",
+      "given": {
+        "text": "The meeting has begun"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft for registrar@example.net. Use ‘Archives’ as the subject and ‘The boxes are sealed’ as the body.",
+      "given": {
+        "to": "registrar@example.net",
+        "subject": "Archives",
+        "body": "The boxes are sealed",
+        "mode": "draft"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send exhibit@example.net an email titled ‘Specimen label’ saying ‘See the catalogue’.",
+      "given": {
+        "to": "exhibit@example.net",
+        "subject": "Specimen label",
+        "body": "See the catalogue",
+        "mode": "send"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the last 5 emails.",
+      "given": {
+        "mode": "check",
+        "limit": 5,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send labs@example.org an email saying ‘Samples stored’.",
+      "given": {
+        "mode": "send",
+        "to": "labs@example.org",
+        "body": "Samples stored"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a wicker basket of river stones’ at 768 by 576 pixels.",
+      "given": {
+        "prompt": "a wicker basket of river stones",
+        "width": 768,
+        "height": 576
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a 640 by 704 picture of a copper weathervane against snow.",
+      "given": {
+        "prompt": "a copper weathervane against snow",
+        "width": 640,
+        "height": 704
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘a pen and inkwell on a green desk’ with seed 23.",
+      "given": {
+        "prompt": "a pen and inkwell on a green desk",
+        "seed": 23
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you draw a picture for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Show /tmp/sample-archive/calibration.log as text in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/sample-archive/calibration.log"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `printf '%s' 'spare lens'` with `/tmp/sample-archive` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'spare lens'",
+        "cwd": "/tmp/sample-archive"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `pwd` with a timeout of half a minute.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "timeout": 30
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a command in the terminal for me, please.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
