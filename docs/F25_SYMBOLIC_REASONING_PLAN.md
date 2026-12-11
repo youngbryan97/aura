@@ -926,3 +926,23 @@ question failed to bind. Unresolved overlaps included package installation,
 source ownership, property settings, and fractional durations. The earlier
 estuary cases all met their expectations on this revision after repairs.
 Those inspected cases measure regression coverage. The workshop gate remains open.
+
+### Archive owner-ingress assessment, 11 December 2026
+
+The [archive suite](../tests/fixtures/binder_ingress_archive_seal_20261211.json)
+was committed at `82eb3a600140cfef2aa07ce1099ae72b26b301bd` before its first
+run. It pinned `8a53ec35be0dfa5a8deabe302af8f8f5774739ea` and the parser assets.
+The input SHA-256 is `ce4f2bde6dda2e956b8fe7ddd021ae4de5b3e4203ddecfdf5d72776324bb2c94`.
+The implementation session authored the new requests after freezing the
+runtime source. Every request ran through the same isolated owner route
+with external effects intercepted.
+
+The [first-run receipt](evidence/F25_BINDER_ARCHIVE_SEALED_2026-12-11.json)
+has SHA-256 `e13c6d53a0b52937a61f63882ddcd9c2a19b58166e61d66091bf6f91422b8879`.
+It records 28 exact handoffs and four incomplete among fully specified
+requests, nine correct typed gaps and one missed gap, zero wrong handoffs,
+zero blocked network attempts, and zero missing generation receipts.
+The exactness requirement passed. The required typed-gap check did not,
+so the sealed gate stays open. The misses involve capability ownership,
+scoped command wording, and a duration phrase whose unit was attached to
+the role noun instead of the magnitude.
