@@ -203,9 +203,11 @@ const game = {
   reading(s, side, cells = s.cells) { const rows = side === 0 ? cells.slice().reverse() : cells; return rows.map((row) => row.map((p) => (!p ? 0 : (p.side === side ? 1 : -1) * (p.k + 1)))); },
   // Each way the course says it ends, as the board stands: what it is, whether it holds now, and how it ends where it does.
   conditions(s) {
-    const n = game.count(s), ms = s.chain ? null : game.moves(s);
+    // The moves are worked out only where an end asks whether there are any: the frame asks this of every position it comes to.
+    const n = game.count(s); let ms;
+    const stuck = () => { if (ms === undefined) ms = s.chain ? null : game.moves(s.ended ? { ...s, ended: null } : s); return !!ms && !ms.length; };
     return (s.course.ends || []).map((e) => {
-      const r = e.when === "no moves" ? (ms && !ms.length ? { say: "no move left" } : null) : game.holds(s, e, n);
+      const r = e.when === "no moves" ? (stuck() ? { say: "no move left" } : null) : game.holds(s, e, n);
       return { said: game.said(e), holds: !!r, then: e.then || "wins" };
     });
   },
@@ -433,3 +435,4 @@ const game = {
 //? (() => { const s = game.begin({ columns: 4, rows: 4, kinds: [{ name: "man", moves: [{ how: "step", dirs: "all", to: "empty" }] }], start: [{ kind: "man", side: 1, at: [[0, 3]] }, { kind: "man", side: 0, at: [[1, 0]] }], ends: [{ when: "reach", then: "wins" }] }); return !!s.ended && s.ended.winner === 1 && game.moves(s).length === 0; })()
 //? (() => { const s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "stone" }], adds: [{ kind: "stone" }], ends: [{ when: "left", n: 0, then: "loses" }, { when: "full", then: "draws" }] }); const t = game.play(s, game.moves(s)[0]); return !s.ended && game.result(t) === null; })()
 //? game.begin({ columns: 3, rows: 3, kinds: [{ name: "man", moves: [{ how: "step" }] }], start: [{ kind: "man", side: 0, at: [[0, 0], [0, 0], [5, 0]] }], ends: [{ when: "reach", then: "wins" }] }).unplaced.length === 2
+//? (() => { let s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "counter" }], adds: [{ kind: "counter" }], ends: [{ when: "line", n: 3, then: "wins" }, { when: "no moves", then: "loses" }] }); for (const at of [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0]]) { s = game.play(s, game.moves(s).find((m) => game.same(m.to, at))); game.ends(s); } const c = game.conditions(s); return !!s.ended && s.ended.won && c[0].holds && !c[1].holds && /3 in a row/.test(c[0].said); })()
