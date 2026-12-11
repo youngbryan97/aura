@@ -253,6 +253,13 @@ class FileOpInput(OperationInput):
         return None
 
     @staticmethod
+    def unresolved_operand_source_kinds(field: str) -> frozenset[str]:
+        """Use installed document readers to recognize a still unnamed path."""
+        from core.conversation.attachments import structured_document_kinds
+
+        return structured_document_kinds() if field == "path" else frozenset()
+
+    @staticmethod
     def excludes_operation_effect(positive: str, denied: str) -> bool:
         """Check the selected effect against the effect the person excluded."""
         from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS, FileEdit, FileResult

@@ -778,6 +778,7 @@ def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_refere
         ("Find it in the Regional Maps collection.", {"collection": "Regional Maps"}),
         ("Use the Regional Maps collection for the search.", {"collection": "Regional Maps"}),
         ("Use the Regional Maps collection for a search.", {"collection": "Regional Maps"}),
+        ("Use the Regional Maps collection for the lookup.", {"collection": "Regional Maps"}),
         ("Search the Regional Maps collection and give me two entries.", known),
     ):
         arguments, pending = bind(request)
@@ -790,6 +791,7 @@ def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_refere
         "Do not use the Regional Maps collection for the search.",
         "Use the Regional Maps collection for the search if the connection is down.",
         "Use the Regional Maps collection for printing.",
+        "Use the Regional Maps collection for the lookup if the service is offline.",
     ):
         arguments, pending = bind(request)
         assert arguments is None and not isinstance(pending, PendingArguments)
@@ -1019,6 +1021,18 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
     )[0] is None
     assert len(pending) == 1 and pending[0].observed == {"action": "delete"} and pending[0].missing == {"path"}
 
+    pending.clear()
+    assert bind_exact_operation_request(
+        FileOpInput, "Delete the archived spreadsheet.", eligible={"delete"}, on_pending=pending.append,
+    )[0] is None
+    assert len(pending) == 1 and pending[0].observed == {"action": "delete"} and pending[0].missing == {"path"}
+
+    pending.clear()
+    assert bind_exact_operation_request(
+        FileOpInput, "Delete the archived discussion.", eligible={"delete"}, on_pending=pending.append,
+    )[0] is None
+    assert not pending
+
 
 def test_negative_apposition_uses_the_registered_effect_contract():
     from core.cognition.what_each_input_is import bind_exact_operation_request
@@ -1051,6 +1065,10 @@ def test_negative_apposition_uses_the_registered_effect_contract():
     carrier = f"Could you make a HEAD request to {url}"
     proof, _ = bind_exact_operation_request(HttpRequestInput, f"{carrier} instead of GET?", eligible={"head", "get"})
     assert proof is not None and proof.given == {"method": "HEAD", "url": url}
+    attached, _ = bind_exact_operation_request(
+        HttpRequestInput, f"Please make a HEAD request to {url} instead of POST.", eligible={"head", "post"},
+    )
+    assert attached is not None and attached.given == {"method": "HEAD", "url": url}
     for ending in ("instead of HEAD?", "instead of GET or POST?", "instead of GET if the site is ready?"):
         assert bind_exact_operation_request(HttpRequestInput, f"{carrier} {ending}", eligible={"head", "get"})[0] is None
 

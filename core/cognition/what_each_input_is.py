@@ -4523,7 +4523,7 @@ def _independent_operation_denial(
     if not callable(excludes):
         return None
     written = _written_in(said)
-    plain, _ = _in_plain_words(said, written)
+    plain, positions = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
     if doc is None:
         return None
@@ -4647,17 +4647,29 @@ def _independent_operation_denial(
         if reading := affirmative_excluding(doc[denial.i - 1], declared[denied.lemma_]):
             return reading
 
-    # A complete substitution adjunct excludes its exact complement.
-    # It does not make the affirmative surface operation any more complete.
-    for relation in root.children:
-        members = tuple(relation.subtree)
-        if (relation.dep_ != "prep" or relation.lemma_ != "of" or len(members) != 3
-                or any(not (word.is_punct or word.is_space) for word in doc[relation.right_edge.i + 1:])):
+    # The contrast can attach to the act or to its opaque direct locator.
+    # Only a complete trailing substitution of declared operators can be projected.
+    locators = {word for word in first if word.dep_ in {"obj", "dobj", "pobj"}
+                and (index := positions.get(word.idx - ahead)) is not None and written[index][0] != "number"}
+    for relation in first:
+        if relation.lemma_ != "of":
+            continue
+        if relation.dep_ == "prep" and relation.head == root:
+            members = tuple(relation.subtree)
+        elif relation.dep_ == "cc" and relation.head in locators and relation.i + 1 < first.end:
+            alternative = doc[relation.i + 1]
+            if alternative.head != relation.head or alternative.dep_ != "conj" or tuple(alternative.children):
+                continue
+            members = (*relation.subtree, alternative)
+        else:
+            continue
+        if len(members) != 3 or any(not (word.is_punct or word.is_space) for word in doc[members[-1].i + 1:]):
             continue
         contrast, edge, alternative = members
         if (edge != relation or contrast.lemma_ != "instead" or contrast.dep_ != "advmod"
-                or alternative.dep_ != "pobj" or alternative.head != edge
                 or alternative.i - contrast.i != 2):
+            continue
+        if relation.dep_ == "prep" and (alternative.dep_ != "pobj" or alternative.head != edge):
             continue
         denied = declared.get(alternative.text.casefold())
         if denied is not None and (reading := affirmative_excluding(contrast, denied)):
@@ -5055,7 +5067,9 @@ def _operation_with_unresolved_operand(
     from core.language.concepts import object_class_of
 
     category = getattr(form, "operation_operand_kinds", {}).get(field)
-    labels = (object_class_of(category) or {category}) if category else set()
+    labels = set(object_class_of(category) or {category}) if category else set()
+    if category and (source_kinds := getattr(form, "unresolved_operand_source_kinds", None)) is not None:
+        labels.update(source_kinds(field))
     objects = []
     for word in root.children:
         if word.dep_ not in {"dobj", "obj"}:

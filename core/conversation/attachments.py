@@ -60,6 +60,13 @@ _ZIPPED_XML = {
 _RECOVERABLE = (OSError, RuntimeError, ValueError, TypeError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError)
 
 
+def structured_document_kinds() -> frozenset[str]:
+    """Document kinds backed by a registered archive reader."""
+    from core.language.concepts import fold_noun
+
+    return frozenset(fold_noun(kind) for kind, _ in _ZIPPED_XML.values())
+
+
 class AttachmentRefused(ValueError):
     """A file that cannot be kept: too large, or empty."""
 

@@ -364,23 +364,30 @@ def _fronted_inquiry_source(root: Any) -> Any | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _source_selection_act(owner: Any, predicate: Any) -> bool:
+def _inquiry_selection_purposes(owner: Any, contract: InquiryContent, governor: Any) -> tuple[tuple[Any, Any], ...]:
+    """Find complete purpose phrases naming the declared inquiry event."""
+    operation = getattr(owner, "inquiry_object_operation", None)
+    nominalizations = {operation}
+    nominalizations.update(predicate + particle for predicate, particle in contract.topic_particles)
+    return tuple(
+        (edge, noun) for edge in governor.children if edge.dep_ == "prep" and edge.lemma_ == "for"
+        for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ in nominalizations
+        and noun.pos_ == "NOUN" and all(
+            child.dep_ == "det" and "Art" in child.morph.get("PronType") for child in noun.children
+        )
+    )
+
+
+def _source_selection_act(owner: Any, contract: InquiryContent, predicate: Any) -> bool:
     """Recognize a catalog selection by the inquiry it explicitly serves."""
     if predicate.lemma_ == getattr(owner, "inquiry_source_selection", None):
         return True
     if predicate.lemma_ != "use":
         return False
-    operation = getattr(owner, "inquiry_object_operation", None)
     objects = [word for word in predicate.children if word.dep_ in {"obj", "dobj"}]
     if len(objects) != 1:
         return False
-    purposes = [noun for head in (predicate, *objects) for edge in head.children
-                if edge.dep_ == "prep" and edge.lemma_ == "for"
-                for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ == operation
-                and noun.pos_ == "NOUN" and all(
-                    child.dep_ == "det" and "Art" in child.morph.get("PronType")
-                    for child in noun.children
-                )]
+    purposes = [phrase for head in (predicate, *objects) for phrase in _inquiry_selection_purposes(owner, contract, head)]
     return len(purposes) == 1
 
 
@@ -412,7 +419,7 @@ def _read_direct_source(
             if acts == [root.lemma_.casefold()]:
                 requested = {root.i}
     carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
-    selections = {position for position in requested if _source_selection_act(owner, document[position])}
+    selections = {position for position in requested if _source_selection_act(owner, contract, document[position])}
     location_acts = getattr(owner, "inquiry_locator_predicates", frozenset())
     if not acts or not (selections or ({operation} | carriers | location_acts).intersection(acts)):
         return None, ""
@@ -478,13 +485,18 @@ def _read_direct_source(
             mode_tokens = {word for word, _ in qualifications}
             if len(chosen_modes) != len(qualifications) or len(mode_tokens) != len(qualifications):
                 return None, "The requested inquiry settings are ambiguous."
-            attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ in topics_for_noun)
+            purposes = ({edge for edge, _ in _inquiry_selection_purposes(owner, contract, noun)}
+                        if position in selections else set())
+            attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ in topics_for_noun
+                             and edge not in purposes)
             if len(attached) > 1:
                 continue
             before = len(readings)
             possible_scope = False
             for locator in (None, *attached):
-                excluded = frozenset(locator.subtree) if locator is not None else frozenset()
+                excluded = {word for edge in purposes for word in edge.subtree}
+                if locator is not None:
+                    excluded.update(locator.subtree)
                 mention = " ".join(text(*span(word, word)) for word in noun.subtree
                                    if word not in excluded and word not in mode_tokens
                                    and (word.dep_ != "det" or word.head != noun)
@@ -537,9 +549,8 @@ def _read_direct_source(
     beneficiaries = {(edge, person) for edge, person in complements if edge.head == predicate and edge.lemma_ == "for"
                      and person.pos_ == "PRON" and "1" in person.morph.get("Person")
                      and "Sing" in person.morph.get("Number") and not tuple(person.children)}
-    settings = {(edge, value) for edge, value in complements
-                if predicate.i in selections and value.lemma_ == operation
-                and all(word == value or word.dep_ == "det" and word.head == value for word in value.subtree)}
+    settings = ({phrase for head in (predicate, noun) for phrase in _inquiry_selection_purposes(owner, contract, head)}
+                if predicate.i in selections else set())
     topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries | settings]
     particles = [word for word in predicate.children if word.dep_ == "prt"]
     if any((predicate.lemma_, word.lemma_) not in contract.topic_particles for word in particles):
@@ -1132,7 +1143,7 @@ def _inquiry_with_separate_source(
     sentences = tuple(doc.sents) if doc is not None else ()
     if len(sentences) != 2 or {sentence.root.i for sentence in sentences} != requested_predicates(doc):
         return None, ""
-    selections = [sentence for sentence in sentences if _source_selection_act(owner, sentence.root)]
+    selections = [sentence for sentence in sentences if _source_selection_act(owner, contract, sentence.root)]
     if len(selections) != 1:
         return None, ""
     selected, = selections
