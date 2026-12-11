@@ -4835,6 +4835,15 @@ def bind_exact_literal_action(
         return None, "", ""
     sentences = tuple(doc.sents)
     root = sentences[0].root
+    if (has_quote and len(sentences) == 1 and doc[-1].text == "." and doc[-1].is_punct
+            and not any(word.dep_ in {"obj", "dobj"} and word.idx - ahead in begins for word in root.children)):
+        # Sentence punctuation can change the parser's attachment of an
+        # opaque quotation. The clause and the caller's literals stay intact.
+        end = _back(written, doc[-1].idx - ahead)
+        if said[end:].strip() == "." and not any(first <= end < last for _, _, first, last in written):
+            return bind_exact_literal_action(
+                form, said[:end].rstrip(), on_pending=on_pending, _read_fronted=_read_fronted, _instrument=_instrument,
+            )
     if _instrument is None and getattr(form, "literal_property_clauses", False):
         from core.cognition.artifact_property_clauses import compose_artifact_request
 
@@ -4949,6 +4958,28 @@ def bind_exact_literal_action(
     if external_options.keys() & inputs.given.keys():
         return None, operation, "More than one expression supplies the same option."
     given = inputs.given | external_options
+    named_options: dict[str, Any] = {}
+    named_terms: set[int] = set()
+    if len(opaque_operands) == 1 or not opaque_operands and content not in inputs.given:
+        from core.cognition.artifact_property_clauses import attached_instruments
+
+        operand = opaque_operands[0] if opaque_operands else root
+
+        def token_span(word: Any) -> tuple[int, int]:
+            return (_back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead))
+
+        instrument = attached_instruments(form, said, root, operand, content, token_span, after=operand.i)
+        if instrument is not None:
+            named_options, named_terms, named_spans = instrument
+            if external_options.keys() & named_options.keys():
+                return None, operation, "More than one expression supplies the same option."
+            for name in inputs.given.keys() & named_options.keys():
+                prior = inputs.came_from.get(name)
+                if given[name] != named_options[name] or prior is None or prior.at is None or not any(
+                    start <= prior.at[0] < prior.at[1] <= end for start, end in named_spans
+                ):
+                    return None, operation, "More than one expression supplies the same option."
+            given.update(named_options)
     fixed = {}
     pending_operation = operation
     if action.fixed_input is not None:
@@ -4958,7 +4989,7 @@ def bind_exact_literal_action(
         fixed[name] = value
         pending_operation = value
     missing = frozenset(action.required_inputs) - given.keys()
-    other_gaps = inputs.open.keys() - missing - external_options.keys()
+    other_gaps = inputs.open.keys() - missing - external_options.keys() - named_options.keys()
     if missing and not other_gaps and inputs.assignment_complete:
         if action.option_fields and not given.keys() & set(action.option_fields):
             return None, "", ""
@@ -4966,7 +4997,7 @@ def bind_exact_literal_action(
         if on_pending is not None:
             on_pending(PendingArguments(pending_operation, given | fixed, frozenset(missing), question))
         return None, operation, question
-    covered = {root.i, *(word.i for word in forms)}
+    covered = {root.i, *named_terms, *(word.i for word in forms)}
     for child in root.children:
         if child.dep_ in {"nsubj", "aux", "intj"}:
             covered.add(child.i)
@@ -5010,7 +5041,7 @@ def bind_exact_literal_action(
     spans = [source.construction_span if isinstance(source.clause_content, PrepositionalOperand)
              and source.construction_span else source.at]
     for field, part in inputs.came_from.items():
-        if field == content or field in rates:
+        if field == content or field in rates or field in named_options:
             continue
         if action.fixed_input == (field, inputs.given[field]) and part.at is None:
             continue
@@ -5042,7 +5073,7 @@ def bind_exact_literal_action(
         if len(relative) != 1:
             continue
         (field, info, rule), = relative
-        value, baseline = inputs.given.get(field, rates.get(field)), info.default
+        value, baseline = given.get(field, rates.get(field)), info.default
         if type(value) not in {int, float} or type(baseline) not in {int, float}:
             return None, operation, f"The modifier needs an explicit {field.replace('_', ' ')}."
         if not (value < baseline if rule.direction == "below" else value > baseline):
@@ -5052,7 +5083,7 @@ def bind_exact_literal_action(
            and not any(left <= _back(written, word.idx - ahead) < right for left, right in spans)
            for word in doc if word.idx >= ahead):
         return None, operation, "The request includes words outside the literal delivery contract."
-    if external_options.keys() & rates.keys():
+    if (external_options.keys() | named_options.keys()) & rates.keys():
         return None, operation, "More than one expression supplies the same option."
     if any(name in rates and rates[name] != value for name, value in fixed.items()):
         return None, operation, "The request has a conflicting action selector."

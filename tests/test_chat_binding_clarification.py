@@ -1992,6 +1992,22 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         SpeakInput, "Speak 'The rain has passed'. Its rate should be 151 words per minute.",
     ) == ({"text": "The rain has passed", "rate": 151}, "speak", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Say 'Time to stretch' aloud using the Alex voice.",
+    ) == ({"text": "Time to stretch", "voice": "Alex"}, "say", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Speak 'Departure in five minutes' out loud at a rate of 165.",
+    ) == ({"text": "Departure in five minutes", "rate": 165}, "speak", "")
+    pending = []
+    arguments, _, _ = bind_exact_literal_action(
+        SpeakInput, "Speak out loud in the Samantha voice.", on_pending=pending.append,
+    )
+    assert arguments is None
+    clarification, = pending
+    assert clarification.observed == {"voice": "Samantha"} and clarification.missing == {"text"}
+    assert bind_exact_literal_action(
+        SpeakInput, "Say 'Time to stretch' aloud using the Alex and Daniel voices.",
+    )[0] is None
 
 
 def test_located_literal_effects_keep_their_recipient_and_execution_context():

@@ -67,16 +67,20 @@ class SpeakInput(BaseModel):
         LiteralAction("read", "out", to_caller=True), LiteralAction("read", "aloud", to_caller=True),
         LiteralAction("read", to_caller=True, manner=("out", "loud")),
         LiteralAction("speak", to_caller=True), DeliveryAudience("speak", "tell"),
+        LiteralAction("speak", to_caller=True, manner=("out", "loud")),
+        LiteralAction("speak", "out", to_caller=True, manner=("loud",)),
+        LiteralAction("speak", to_caller=True, manner=("aloud",)),
         DeliveryAudience("say", "tell", operation="speak"),
     ] = Field(..., description="The text to convert to speech.")
     voice: Annotated[
-        str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice"),
+        str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice", adjunct=True),
         PrepositionalOperand("in", anchor="text"), PrepositionalOperand("with", anchor="text"),
     ] = Field(
         None, description="Optional voice name (e.g., 'Samantha').",
     )
     rate: Annotated[
-        int | None, ArgumentRole("rate"), PrepositionalOperand("at", anchor="text"), RelativeQuantity("slowly", "below"),
+        int | None, ArgumentRole("rate", adjunct=True), PrepositionalOperand("at", anchor="text"),
+        RelativeQuantity("slowly", "below"),
     ] = Field(
         185, ge=80, le=320, description="Speech rate/speed.",
     )

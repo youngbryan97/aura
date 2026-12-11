@@ -461,7 +461,8 @@ def attached_instruments(
             targets = [word for word in marker.children if word.dep_ in {"dobj", "obj"}]
         else:
             continue
-        possible = [(word, addresses.get((relation, _role_label(word)), set())) for word in targets]
+        possible = [(word, addresses.get((relation, _role_label(word)), set())
+                     | addresses.get((relation, word.lemma_.casefold()), set())) for word in targets]
         addressed = [(word, fields) for word, fields in possible if fields]
         if not addressed:
             continue
