@@ -244,3 +244,25 @@ def test_file_transfer_keeps_the_source_when_its_destination_is_unstated():
     assert held[0].operation == "move"
     assert held[0].observed == {"action": "move", "path": "/tmp/receipt.txt"}
     assert held[0].missing == frozenset({"destination"})
+def test_negative_effect_apposition_is_checked_against_the_declared_named_action():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.http_request import HttpRequestInput
+
+    url = "https://station.example.org/status"
+    request = f"Make a HEAD request to {url}"
+    bound, _ = bind_exact_operation_request(HttpRequestInput, request + ", not a GET.", eligible={"head", "get"})
+    assert bound is not None and bound.given == {"method": "HEAD", "url": url}
+    for suffix in (", not a HEAD.", ", not a GET unless it fails.", ", not a GET, but also fetch the body."):
+        assert bind_exact_operation_request(HttpRequestInput, request + suffix, eligible={"head", "get"})[0] is None
+
+
+def test_located_existential_questions_preserve_the_literal_operand():
+    from core.cognition.what_each_input_is import literal_existence_question
+    from core.runtime.argument_types import ArgumentType
+
+    path = "/tmp/packing-list.txt"
+    for question in (f"Is there anything at {path}?", f"Is there a file at {path}?"):
+        reading = literal_existence_question(question, ArgumentType.FILESYSTEM_PATH, observed_kinds={"file"})
+        assert reading is not None and reading.value == path
+    for question in (f"Was there anything at {path}?", f"Is there anything at {path} if I install the update?"):
+        assert literal_existence_question(question, ArgumentType.FILESYSTEM_PATH, observed_kinds={"file"}) is None

@@ -29,7 +29,7 @@ def artifact_recipient(
     form: Any, root: Any, action: LiteralAction, written: Sequence[tuple[str, str, int, int]],
     begins: dict[int, int], ahead: int,
 ) -> tuple[Any, Any] | None:
-    """Resolve a typed recipient in the double-object construction of one delivery."""
+    """Resolve one typed recipient of the requested artifact."""
     info = form.model_fields.get(action.recipient)
     if info is None or ClauseContent.DIRECT_OPERAND not in _argument_metadata(info):
         return None
@@ -40,10 +40,13 @@ def artifact_recipient(
     if len(artifacts) != 1:
         return None
     artifact, = artifacts
+    direct = [word for word in root.children if word.i < artifact.i
+              and word.dep_ in {"dobj", "obj", "iobj", "dative"}]
+    relations = {role.preposition for role in _argument_metadata(info) if isinstance(role, PrepositionalOperand)}
+    addressed = [word for edge in (*root.children, *artifact.children) if edge.dep_ == "prep" and edge.lemma_ in relations
+                 for word in edge.children if word.dep_ == "pobj"]
     recipients = []
-    for word in root.children:
-        if word.i >= artifact.i or word.dep_ not in {"dobj", "obj", "iobj", "dative"}:
-            continue
+    for word in (*direct, *addressed):
         index = begins.get(word.idx - ahead)
         if index is None:
             continue
@@ -94,6 +97,8 @@ def read_literal_artifact(
         value, address = recipient
         supplied[action.recipient] = value
         covered.add(address.i)
+        if address.dep_ == "pobj":
+            covered.add(address.head.i)
         covered.update(word.i for word in address.children
                        if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     identified_by: set[int] = set()
@@ -143,9 +148,18 @@ def read_literal_artifact(
                     continue
                 term, = operands
                 sort, value, begin, end = quoted[term.i]
+                # A final content clause may attach to the address in the
+                # parse even though the address already fills the recipient.
+                after_recipient = (
+                    not identification and name == content and recipient is not None
+                    and predicate.head == recipient[1] and predicate.dep_ == "acl" and predicate.tag_ == "VBG"
+                    and predicate.i == recipient[1].i + 1
+                    and not any(word.dep_ in {"nsubj", "nsubjpass", "aux", "auxpass", "mark", "neg"}
+                                for word in predicate.children)
+                )
                 if predicate.head != artifact and (
                     identification or predicate.head.i not in nested_owners or nested_owners[predicate.head.i] == value
-                ):
+                ) and not after_recipient:
                     continue
                 observed = next((item for item in observations if item.sort == sort and item.at == (begin, end)
                                  and item.value == value and not item.outside), None)

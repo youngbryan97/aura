@@ -203,8 +203,8 @@ class EmailInput(BaseModel):
                       locator_is_value=True, missing=("body",),
                       question="What should the email draft say?"),
         LocatedAction("draft", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
-                      locator_is_value=True, missing=("subject", "body"),
-                      question="What subject and message should Aura put in the draft?"),
+                      locator_is_value=True, missing=("body",),
+                      question="What should the email draft say?"),
     ] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: Annotated[
         str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"), QuotedProperty("title", identifies=True),
@@ -215,7 +215,8 @@ class EmailInput(BaseModel):
         LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
         LiteralAction("send", object_kind="email", fixed_input=("mode", "send"), required_inputs=("subject", "body"), recipient="to"),
         LiteralAction("email", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
-        LiteralAction("draft", requires_option="to", fixed_input=("mode", "draft"), required_inputs=("subject", "body")),
+        LiteralAction("draft", requires_option="to", fixed_input=("mode", "draft"), required_inputs=("body",)),
+        LiteralAction("draft", object_kind="email", fixed_input=("mode", "draft"), recipient="to"),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")

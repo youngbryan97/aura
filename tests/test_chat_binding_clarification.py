@@ -1016,7 +1016,7 @@ def test_property_questions_use_registered_observations_across_domains():
 
     from pydantic import BaseModel
 
-    from core.cognition.invoking_herself import observe_read_arguments
+    from core.cognition.invoking_herself import document_read_arguments, observe_read_arguments
     from core.runtime.argument_types import ArgumentType, ClauseContent, OperationObservation
     from core.runtime.pending_arguments import PendingArguments
     from core.skills.http_request import HttpRequestSkill
@@ -1026,7 +1026,7 @@ def test_property_questions_use_registered_observations_across_domains():
     class PanelObservation(MaterialCut):
         panel: Annotated[
             str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
-            OperationObservation("width", "measure", result_field="width_mm"),
+            OperationObservation("width", "measure", result_field="width_mm", source_predicate="have"),
             OperationObservation("span", "trim", result_field="width_mm"),
         ]
 
@@ -1040,9 +1040,12 @@ def test_property_questions_use_registered_observations_across_domains():
     registrations = (_registration(HttpRequestSkill, "external_io"), _registration(PanelWithObservation, "pure_compute"))
     catalog = {registration.name: registration for registration in registrations}
     resource = "https://status.example.com/custody"
+    assert document_read_arguments(f"What headers does {resource} return?", resource) is None
     for said, capability, args in (
         (f"What are the headers of {resource}?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
+        (f"What headers does {resource} return?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         ("What is the width of 'cedar panel'?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
+        ("What width does 'cedar panel' have?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
     ):
         (reading,) = _read_operations(said, catalog)
         assert reading.name == capability and reading.effect_scope == "read_only"
@@ -1057,6 +1060,10 @@ def test_property_questions_use_registered_observations_across_domains():
     assert arguments is None and isinstance(gap, PendingArguments) and gap == partial.pending
     for said in (
         f"What were the headers of {resource}?",
+        f"What headers did {resource} return?",
+        f"What headers does {resource} return if it is up?",
+        f"What headers does {resource} return and who uses them?",
+        f"What headers does {resource} send?",
         f"What are the headers of {resource} and {resource}/alternate?",
         f"What are the headers of {resource} if it is up?",
         f"What is the body of {resource}?",
@@ -1075,6 +1082,7 @@ def test_property_questions_use_registered_observations_across_domains():
 
 @pytest.mark.asyncio
 async def test_property_completion_requires_typed_observed_result_and_keeps_only_the_requested_port(monkeypatch):
+    import asyncio
     from typing import Annotated, Literal
 
     from pydantic import BaseModel
@@ -1115,13 +1123,13 @@ async def test_property_completion_requires_typed_observed_result_and_keeps_only
 
     registration = _registration(Gauge)
     question = "What is the level of 'Wharf A'?"
-    (reading,) = chat_bound_operation._read_operations(question, {registration.name: registration})
+    (reading,) = await asyncio.to_thread(chat_bound_operation._read_operations, question, {registration.name: registration})
     assert reading.observation.result_field == "level"
 
     other = "Estimate 'pump'."
     device = _registration(DeviceEnergy, "pure_compute")
     catalog = {item.name: item for item in (registration, device)}
-    (waiting,) = chat_bound_operation._read_operations(other, catalog)
+    (waiting,) = await asyncio.to_thread(chat_bound_operation._read_operations, other, catalog)
     members = ((question, reading), (other, waiting))
     snapshot = chat_operation_continuation._group_snapshot(members, "property-group", "initial-turn")
     monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)

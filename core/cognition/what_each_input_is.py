@@ -1606,11 +1606,16 @@ def literal_existence_question(
     copula = subject.head
     extra = set()
     if subject.dep_ == "pobj" and copula.dep_ == "prep" and copula.lemma_ == "at" and observed_kinds:
-        locator, verb = copula, copula.head
-        descriptions = [word for word in verb.children if word.dep_ == "attr" and word.lemma_ in observed_kinds]
+        locator = copula
+        verb = locator.head.head if locator.head.dep_ == "attr" else locator.head
+        descriptions = [
+            word for word in verb.children if word.dep_ == "attr"
+            and (word.lemma_ in observed_kinds or (word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")))
+        ]
         there = [word for word in verb.children if word.dep_ == "expl" and word.tag_ == "EX"]
         if (verb.dep_ == "ROOT" and verb.lemma_ == "be" and "Pres" in verb.morph.get("Tense")
-                and len(descriptions) == 1 and len(there) == 1 and said.rstrip().endswith("?")):
+                and len(descriptions) == 1 and len(there) == 1 and locator.head in (verb, descriptions[0])
+                and said.rstrip().endswith("?")):
             description, = descriptions
             covered = {verb.i, subject.i, locator.i, description.i, there[0].i}
             covered.update(word.i for noun in (description, subject) for word in noun.children
@@ -3953,7 +3958,7 @@ def _covered_quantity_clause(
 
 
 def _independent_operation_denial(
-    form: Any, said: str, operations: Collection[str],
+    form: Any, said: str, operations: Collection[str], *, selector: str,
 ) -> tuple[str, str] | None:
     """Project one action whose declared effect excludes all explicit prohibitions."""
     excludes = getattr(form, "excludes_operation_effect", None)
@@ -3968,7 +3973,7 @@ def _independent_operation_denial(
     root = first.root
     declared = {name.casefold(): name for name in operations}
     positive = declared.get(root.lemma_.casefold())
-    if (positive is None or requested_predicates(doc) != {root.i}
+    if (requested_predicates(doc) != {root.i}
             or the_verbs_asked_of_her(doc.text) != [root.lemma_.casefold()]):
         return None
 
@@ -3982,6 +3987,8 @@ def _independent_operation_denial(
         )
 
     if others:
+        if positive is None:
+            return None
         for sentence in others:
             denied = sentence.root
             imperative = denied.tag_ == "VB" and not any(
@@ -3997,7 +4004,7 @@ def _independent_operation_denial(
     # Require the whole apposition and a declaration that the effects cannot coincide.
     for noun in first:
         denied = declared.get(noun.lemma_.casefold())
-        if denied is None or noun.pos_ != "NOUN" or noun.dep_ != "appos" or not excludes(positive, denied):
+        if denied is None or noun.pos_ != "NOUN" or noun.dep_ != "appos":
             continue
         articles = [word for word in noun.children if word.dep_ == "det" and "Ind" in word.morph.get("Definite")]
         if len(articles) != 1 or tuple(noun.subtree) != (articles[0], noun):
@@ -4009,8 +4016,19 @@ def _independent_operation_denial(
         if (separator.text != "," or negation.dep_ != "neg" or negation.head != noun.head
                 or any(not word.is_punct and not word.is_space for word in doc[noun.i + 1:])):
             continue
-        return said[:_back(written, separator.idx - ahead)], positive
+        affirmative = said[:_back(written, separator.idx - ahead)]
+        operation = positive
+        if operation is None:
+            plain_prefix, _ = _in_plain_words(affirmative, _written_in(affirmative))
+            prefix, _ = _read_as_asked(plain_prefix)
+            carrier = _operation_carrier(form, selector, operations, prefix, affirmative)
+            if carrier is not None:
+                operation = carrier[3]
+        if operation is not None and excludes(operation, denied):
+            return affirmative, operation
 
+    if positive is None:
+        return None
     siblings = [word for word in root.children if word.dep_ == "conj" and word.pos_ == "VERB"]
     if len(siblings) != 1:
         return None
@@ -4109,7 +4127,7 @@ def bind_exact_operation_request(
         structured = bind_written_payload(form, said, selector=selector, operations=operations, eligible=eligible)
         if structured is not None:
             return structured
-    denial = _independent_operation_denial(form, said, operations)
+    denial = _independent_operation_denial(form, said, operations, selector=selector)
     if denial is not None:
         clause, positive = denial
         if positive.casefold() not in eligible:

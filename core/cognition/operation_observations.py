@@ -53,33 +53,51 @@ def bind_operation_observation(
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    if root.lemma_ != "be" or "Pres" not in root.morph.get("Tense") or requested_predicates(document) != {root.i}:
+    if not said.rstrip().endswith("?") or requested_predicates(document) != {root.i}:
         return None
-    questions = [word for word in root.children if word.tag_ == "WP" and word.lemma_ == "what" and word.dep_ == "attr"]
-    subjects = [word for word in root.children if word.dep_ == "nsubj" and word.pos_ == "NOUN"]
-    if len(questions) != 1 or len(subjects) != 1:
-        return None
-    question, = questions
-    subject, = subjects
-    property_words = _role_words(subject)
-    label = " ".join(word.lemma_.casefold() for word in property_words)
-    candidates = [
-        (field, rule, edge, operand, positions[operand.idx - ahead])
-        for field, rule in declarations if rule.label == label
-        for edge in subject.children if edge.dep_ == "prep" and edge.lemma_ == rule.relation
-        for operand in edge.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
-    ]
+    if root.lemma_ == "be" and "Pres" in root.morph.get("Tense"):
+        questions = [word for word in root.children if word.tag_ == "WP" and word.lemma_ == "what" and word.dep_ == "attr"]
+        properties = [word for word in root.children if word.dep_ == "nsubj" and word.pos_ == "NOUN"]
+        if len(questions) != 1 or len(properties) != 1:
+            return None
+        property_head, = properties
+        property_words = _role_words(property_head)
+        label = " ".join(word.lemma_.casefold() for word in property_words)
+        candidates = [
+            (field, rule, operand, {questions[0].i, edge.i})
+            for field, rule in declarations if rule.label == label
+            for edge in property_head.children if edge.dep_ == "prep" and edge.lemma_ == rule.relation
+            for operand in edge.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
+        ]
+    else:
+        auxiliaries = [word for word in root.children if word.dep_ == "aux" and "Pres" in word.morph.get("Tense")]
+        subjects = [word for word in root.children if word.dep_ == "nsubj" and word.idx - ahead in positions]
+        properties = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "NOUN"]
+        if len(auxiliaries) != 1 or len(subjects) != 1 or len(properties) != 1:
+            return None
+        auxiliary, = auxiliaries
+        operand, = subjects
+        property_head, = properties
+        questions = [word for word in property_head.children if word.dep_ == "det" and word.tag_ in {"WDT", "WP"}]
+        if len(questions) != 1 or not questions[0].i < property_head.i < auxiliary.i < operand.i < root.i:
+            return None
+        property_words = _role_words(property_head)
+        label = " ".join(word.lemma_.casefold() for word in property_words)
+        candidates = [
+            (field, rule, operand, {questions[0].i, auxiliary.i})
+            for field, rule in declarations if rule.label == label and rule.source_predicate == root.lemma_
+        ]
     if len(candidates) != 1:
         return None
-    (field, rule, edge, operand, position), = candidates
-    covered = {root.i, question.i, edge.i, operand.i, *(word.i for word in property_words)}
+    (field, rule, operand, grammar), = candidates
+    covered = {root.i, operand.i, *grammar, *(word.i for word in property_words)}
     covered.update(
-        word.i for noun in (subject, operand) for word in noun.children
+        word.i for noun in (property_head, operand) for word in noun.children
         if word.dep_ == "det" and "Art" in word.morph.get("PronType")
     )
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
-    sort, literal, begin, end = written[position]
+    sort, literal, begin, end = written[positions[operand.idx - ahead]]
     digest = hashlib.sha256(said.encode()).hexdigest()
     observed = Held(literal, sort, "operand of an observed property", "what was said", (begin, end), utterance_digest=digest)
     info = form.model_fields[field]
@@ -93,7 +111,10 @@ def bind_operation_observation(
         return rule, PendingArguments(
             rule.operation.casefold(), given, frozenset(missing), f"What should Aura use for {names}?",
         )
-    property_span = (_back(written, property_words[0].idx - ahead), _back(written, subject.idx + len(subject.text) - ahead))
+    property_span = (
+        _back(written, property_words[0].idx - ahead),
+        _back(written, property_head.idx + len(property_head.text) - ahead),
+    )
     return rule, Inputs(
         given=given,
         came_from={

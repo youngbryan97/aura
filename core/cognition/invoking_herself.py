@@ -395,6 +395,7 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
 
 def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | None:
     """Keep document prefetch inside the requested HTTP operation."""
+    from core.cognition.operation_observations import bind_operation_observation
     from core.cognition.what_each_input_is import (
         _operation_mentions,
         bind_exact_operation_request,
@@ -402,10 +403,15 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
         literals_under_denial,
     )
     from core.runtime.argument_types import ArgumentRole, operation_argument_contracts
-    from core.skills.http_request import HttpRequestInput
+    from core.skills.http_request import READ_METHODS, HttpRequestInput
     from core.language.what_she_is_asked_to_do import the_verbs_asked_of_her
 
     if address in literals_under_denial(utterance):
+        return None
+    property_read = bind_operation_observation(
+        HttpRequestInput, utterance, selector="method", eligible={method.lower() for method in READ_METHODS},
+    )
+    if property_read is not None and property_read[0].operation != "GET":
         return None
     operations = operation_argument_contracts(HttpRequestInput, "method")
     mentioned = _operation_mentions(utterance, HttpRequestInput.model_fields["method"], operations)

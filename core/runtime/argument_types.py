@@ -461,12 +461,15 @@ class OperationObservation:
     operation: str
     relation: str = "of"
     result_field: str = ""
+    source_predicate: str = ""
 
     def __post_init__(self) -> None:
         if (not self.operation or not self.relation.isalpha() or not self.label
                 or " ".join(self.label.split()) != self.label
                 or any(not word.isalpha() or word.casefold() != word for word in self.label.split())
                 or self.relation.casefold() != self.relation
+                or (self.source_predicate and (not self.source_predicate.isalpha()
+                                               or self.source_predicate.casefold() != self.source_predicate))
                 or (self.result_field and not self.result_field.isidentifier())):
             raise ValueError("an observation requires a canonical property and operand relation")
 
@@ -474,6 +477,7 @@ class OperationObservation:
         result = handler(schema)
         observations = [*result.get("auraOperationObservations", ()), {
             "property": self.label, "operation": self.operation, "relation": self.relation,
+            **({"sourcePredicate": self.source_predicate} if self.source_predicate else {}),
             **({"resultField": self.result_field} if self.result_field else {}),
         }]
         return {**result, "auraOperationObservations": observations}

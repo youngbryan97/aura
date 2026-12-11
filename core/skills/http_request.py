@@ -163,7 +163,7 @@ class HttpRequestInput(OperationInput):
         WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), PrepositionalOperand("to"),
         PrepositionalOperand("against"), PrepositionalOperand("for"),
         UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
-        OperationObservation("header", "HEAD", result_field="headers"),
+        OperationObservation("header", "HEAD", result_field="headers", source_predicate="return"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )

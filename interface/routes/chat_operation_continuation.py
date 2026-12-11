@@ -89,8 +89,11 @@ def _operation_snapshot(
         if (output is None or observation.result_field not in output.model_fields
                 or all(rule != observation for _, rule in declared_operation_observations(form, selector, {operation}))):
             return None
+        declaration = asdict(observation)
+        if not observation.source_predicate:
+            declaration.pop("source_predicate")
         result_contract = {
-            "observation": asdict(observation),
+            "observation": declaration,
             "result_schema": canonical_request_hash(output.model_json_schema()),
         }
     return {
