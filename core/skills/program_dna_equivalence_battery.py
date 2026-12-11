@@ -8,8 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 
 class ProgramDNAEquivalenceBatteryInput(BaseModel):
@@ -66,11 +66,15 @@ class ProgramDNAEquivalenceBatterySkill(BaseSkill):
             "ok": passed,
             "skill": self.name,
             "artifact": str(out_path),
+            # What the battery tests is its harness: the programs it grades offline were written by a person, so a pass
+            # says the harness tells a right program from a wrong one, and nothing of what she can rebuild.
             "summary": (
-                "Program DNA hidden-source equivalence battery "
-                f"{'passed' if passed else 'failed'}: "
-                f"{report.get('passed_scenarios')}/{report.get('scenario_count')} scenarios, "
-                f"{report.get('passed_cases')}/{report.get('held_out_cases')} held-out cases."
+                "Program DNA equivalence harness "
+                f"{'passed' if passed else 'failed'}: the programs a person wrote matched on "
+                f"{report.get('passed_scenarios')}/{report.get('scenario_count')} scenarios and "
+                f"{report.get('passed_cases')}/{report.get('held_out_cases')} held-out cases, and wrong ones were "
+                f"{'refused on every scenario' if report.get('falsification_ok') else 'not always refused'}. "
+                "It does not test what she can rebuild."
             ),
             "result": slim_report,
         }

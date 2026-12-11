@@ -153,57 +153,19 @@ async def test_unauthorized_reconstruction_is_blocked(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_evidence_pattern_reconstructs_complex_app_without_model(monkeypatch):
-    import core.brain.llm.code_generator as code_generator
-
-    def _model_should_not_be_needed(*args, **kwargs):  # pragma: no cover - failure path
-        raise AssertionError("complex app reconstruction should use evidence synthesis first")
-
-    monkeypatch.setattr(code_generator, "LLMCodeGenerator", _model_should_not_be_needed)
-    scenario = next(item for item in scenarios() if item.name == "local-knowledge-vault")
-    held_out = [
-        {"input": case, "expected": scenario.original(case)}
-        for case in scenario.held_out_cases
-    ]
-
-    result = await ProgramDNAReconstructionEngine().reconstruct_executable_via_cognition(
-        target=scenario.name,
-        spec_docs=_spec_docs(scenario),
-        train_examples=scenario.behavior_examples,
-        held_out=held_out,
-        max_repair_attempts=0,
-    )
-
-    assert result["status"] == "supported"
-    assert result["ok"] is True
-    assert result["held_out_passed"] == result["held_out_total"] == 3
-    assert result["equivalence"] == 1.0
-    assert result["synthesis_provenance"] == "evidence_pattern:local_knowledge_vault_state_machine"
-
-
-@pytest.mark.asyncio
-async def test_evidence_pattern_reconstruction_covers_hidden_source_battery_without_model(monkeypatch):
-    import core.brain.llm.code_generator as code_generator
-
-    def _model_should_not_be_needed(*args, **kwargs):  # pragma: no cover - failure path
-        raise AssertionError("known reconstruction genomes should not require a live model")
-
-    monkeypatch.setattr(code_generator, "LLMCodeGenerator", _model_should_not_be_needed)
+async def test_no_scenario_of_the_battery_is_answered_from_its_own_words(monkeypatch):
+    """Eight programs were kept in program DNA, each given when one scenario's words were in the evidence, down to its
+    password, and the battery passed by recognising itself. With nothing written by whatever stands in the gap, every
+    scenario is a conjecture with no program: nothing of hers writes a program from what it is shown yet."""
+    _script(monkeypatch, "")
     engine = ProgramDNAReconstructionEngine()
-
     for scenario in scenarios():
-        held_out = [
-            {"input": case, "expected": scenario.original(case)}
-            for case in scenario.held_out_cases
-        ]
         result = await engine.reconstruct_executable_via_cognition(
             target=scenario.name,
             spec_docs=_spec_docs(scenario),
             train_examples=scenario.behavior_examples,
-            held_out=held_out,
+            held_out=[{"input": case, "expected": scenario.original(case)} for case in scenario.held_out_cases],
             max_repair_attempts=0,
         )
-        assert result["status"] == "supported", scenario.name
-        assert result["ok"] is True, scenario.name
-        assert result["held_out_passed"] == result["held_out_total"], scenario.name
-        assert result["synthesis_provenance"].startswith("evidence_pattern:"), scenario.name
+        assert result["status"] == "conjecture", scenario.name
+        assert result["ok"] is False and not result.get("held_out_passed"), scenario.name
