@@ -167,11 +167,15 @@ def _counted_gain(prior: Mapping[str, int], population: int, observation: Counte
     return max(0.0, math.fsum(contributions))
 
 
-def _normalise(weights: Mapping[str, float], *, floor: float = 0.0) -> dict[str, float]:
+def _masses(weights: Mapping[str, float]) -> dict[str, float]:
     masses = {key: float(value) for key, value in weights.items()}
     if any(not math.isfinite(value) or value < 0.0 for value in masses.values()):
         raise ValueError("hypothesis mass must be finite and nonnegative")
-    masses = {key: max(floor, value) for key, value in masses.items()}
+    return masses
+
+
+def _normalise(weights: Mapping[str, float], *, floor: float = 0.0) -> dict[str, float]:
+    masses = {key: max(floor, value) for key, value in _masses(weights).items()}
     scale = max(masses.values(), default=0.0)
     if not scale:
         return {}
@@ -199,19 +203,35 @@ def posterior(
     beliefs: Mapping[str, float], likelihoods: Mapping[str, float], *, exact: bool = False,
 ) -> dict[str, float]:
     """Condition on a reading. An exact contradiction requires revisiting the model."""
-    prior = _normalise(beliefs, floor=0.0 if exact else EPSILON)
-    if exact and any(p > 0 and key not in likelihoods for key, p in prior.items()):
+    if exact:
+        return _exact_posterior(beliefs, likelihoods)
+    prior = _normalise(beliefs, floor=EPSILON)
+    weights = {key: p * max(EPSILON, _probability(likelihoods.get(key, EPSILON))) for key, p in prior.items()}
+    return _normalise(weights, floor=EPSILON)
+
+
+def _exact_posterior(
+    beliefs: Mapping[str, float], likelihoods: Mapping[str, float],
+) -> dict[str, float]:
+    masses = _masses(beliefs)
+    if any(mass > 0 and key not in likelihoods for key, mass in masses.items()):
         raise ValueError("exact conditioning needs every live hypothesis's likelihood")
-    floor = 0.0 if exact else EPSILON
-    measured = {key: _probability(likelihoods.get(key, floor)) for key in prior}
-    scale = max((measured[key] for key, p in prior.items() if p > 0.0), default=0.0) if exact else 1.0
-    if not scale:
+    # Scale the products together after conditioning. Dividing the prior or
+    # multiplying distinct subnormal weights first can erase surviving support.
+    products: dict[str, tuple[float, int]] = {}
+    for key, mass in masses.items():
+        likelihood = _probability(likelihoods.get(key, 0.0))
+        if mass > 0.0 and likelihood > 0.0:
+            left, left_power = math.frexp(mass)
+            right, right_power = math.frexp(likelihood)
+            products[key] = left * right, left_power + right_power
+    if not products:
         raise ValueError("observed result contradicts every live hypothesis")
-    weights = {key: p * (max(floor, measured[key]) / scale if p else 0.0) for key, p in prior.items()}
-    after = _normalise(weights, floor=floor)
-    if exact and not after:
-        raise ValueError("observed result contradicts every live hypothesis")
-    return after
+    scale = max(power for _, power in products.values())
+    total = math.fsum(math.ldexp(value, power - scale) for value, power in products.values())
+    weights = dict.fromkeys(masses, 0.0)
+    weights.update({key: math.ldexp(value / total, power - scale) for key, (value, power) in products.items()})
+    return weights
 
 
 def _modeled_gain(prior: Mapping[str, float], observation: Observation) -> float | None:

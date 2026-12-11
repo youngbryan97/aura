@@ -215,3 +215,20 @@ def test_exact_conditioning_can_use_a_shared_subnormal_likelihood():
     tiny = 5e-324
     result = posterior({"a": 1, "b": 1, "c": 1}, {"a": tiny, "b": tiny, "c": 0}, exact=True)
     assert result == {"a": 0.5, "b": 0.5, "c": 0.0}
+
+
+def test_exact_conditioning_retains_rare_worlds_after_the_dominant_world_is_refuted():
+    prior = {"dominant": 1e300, "rare-east": 1e-300, "rare-west": 1e-300}
+    likelihoods = {"dominant": 0.0, "rare-east": 0.2, "rare-west": 0.8}
+    assert posterior(prior, likelihoods, exact=True) == pytest.approx(likelihoods)
+    with pytest.raises(ValueError, match="every live hypothesis"):
+        posterior(prior, {"dominant": 0.0, "rare-west": 0.8}, exact=True)
+
+
+def test_exact_conditioning_scales_joint_mass_before_multiplication_can_underflow():
+    prior = {"common": 1.0, "a": 1e-320, "b": 1e-318}
+    likelihoods = {"common": 0.0, "a": 1.0, "b": 1e-6}
+    after = posterior(prior, likelihoods, exact=True)
+    assert after["common"] == 0.0
+    assert after["b"] / after["a"] == pytest.approx((prior["b"] / prior["a"]) * likelihoods["b"])
+    assert sum(after.values()) == pytest.approx(1.0)
