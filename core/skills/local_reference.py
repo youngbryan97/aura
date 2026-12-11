@@ -23,7 +23,7 @@ from core.skills.base_skill import BaseSkill
 
 
 class LocalReferenceInput(BaseModel):
-    query: Annotated[str, InquiryContent("local_corpus")] = Field(
+    query: Annotated[str, InquiryContent("local_corpus", topic_particles=frozenset({("look", "up")}))] = Field(
         ..., min_length=1, max_length=500, description="Question or subject to look up in the local reference corpus.",
         json_schema_extra={"aura_evidence": "local_inquiry"},
     )
@@ -81,7 +81,7 @@ class LocalReferenceSearchSkill(BaseSkill):
         populated, collections = get_local_corpus_store().inquiry_catalog()
         library = InquirySource(
             "local_corpus", "Local Reference Library", "local_corpus:documents",
-            available=populated, aliases=("Local Reference Corpus", "Saved Library"),
+            available=populated, aliases=("Local Reference Corpus", "Saved Library", "Library"),
             access="offline", record_kind="reference", principal_owned=True,
         )
         return (library, *(InquirySource("local_corpus", collection, "local_corpus:collection_metadata",

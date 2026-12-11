@@ -66,6 +66,7 @@ class InquiryContent:
 
     source_identity: str | None = None
     qualified_source_identity: str | None = None
+    topic_particles: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self) -> None:
         identities = (self.source_identity, self.qualified_source_identity)
@@ -74,9 +75,15 @@ class InquiryContent:
             raise ValueError("an inquiry source identity must be a nonempty canonical name")
         if all(identities):
             raise ValueError("a query can declare one required or optional explicit source")
+        if any(type(pair) is not tuple or len(pair) != 2 or any(
+            type(term) is not str or not term.isalpha() or term != term.casefold() for term in pair
+        ) for pair in self.topic_particles):
+            raise ValueError("a query particle needs a canonical governing verb and particle")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         result = handler(schema)
+        if self.topic_particles:
+            result = {**result, "auraInquiryTopicParticles": sorted(self.topic_particles)}
         if self.source_identity is not None:
             return {**result, "auraInquirySource": self.source_identity}
         if self.qualified_source_identity is not None:

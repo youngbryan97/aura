@@ -759,6 +759,9 @@ def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_refere
         return bind_registered_inquiry_arguments(LocalReferenceSearchSkill, LocalReferenceInput, words, scope=scope)
 
     known = {"collection": "Regional Maps", "limit": 2}
+    assert bind("Search 'tidal deltas' in the Regional Maps.") == (
+        {"query": "tidal deltas", "collection": "Regional Maps"}, "",
+    )
     assert bind("Find two entries on 'tidal deltas' in the Regional Maps collection.") == (
         known | {"query": "tidal deltas"}, "",
     )
@@ -771,6 +774,7 @@ def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_refere
         assert pending.observed == expected and pending.missing == {"query"}
     for request in (
         "Find two entries on 'tidal deltas' in the Regional Maps collection if the connection is down.",
+        "Search 'tidal deltas' in the Regional Maps if the connection is down.",
         "Search the Regional Maps collection and give them two entries.",
     ):
         arguments, pending = bind(request)
@@ -789,6 +793,11 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
     monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
     _registry(monkeypatch, _registration(LocalReferenceSearchSkill), _registration(EnhancedWebSearchSkill))
     scope = SharedPastScope("scope-for-query", "owner-id", "owner")
+    from core.skills.local_reference import LocalReferenceInput
+
+    assert bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput, "Give me two library entries on `river sediments`.", scope=scope,
+    )[0] == {"limit": 2, "query": "river sediments"}
 
     def bind(instruction):
         return bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, instruction, scope=scope)
@@ -798,6 +807,8 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
     }
     assert bind("Use web search for `river sediments`.")[0] == {"query": "river sediments"}
     assert bind("Look up `copper patina` online.")[0] == {"query": "copper patina"}
+    assert bind("On the web, look up `copper patina`.")[0] == {"query": "copper patina"}
+    assert bind("On the web, look up `copper patina` by noon.")[0] is None
     unresolved, gap = bind("Search for it online.")
     assert unresolved is None and gap.missing == {"query"}
     assert bind("Use web search for `river sediments`, not the Survey Cabinet.")[0] == {"query": "river sediments"}

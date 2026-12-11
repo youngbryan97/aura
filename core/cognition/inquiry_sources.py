@@ -921,6 +921,17 @@ def _read_counted_source_inquiry(
                     continue
                 mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
                 locators.extend((edge, mention, source) for source in _matching_sources(mention, catalog))
+    if not locators and acts == {root.i}:
+        # A modifier of the counted result names the collection directly.
+        # Require the complete modifier's name to match a catalog entry.
+        for modifier in result.children:
+            if modifier.dep_ not in {"compound", "amod"} or modifier.right_edge.i >= result.i:
+                continue
+            terms = tuple(modifier.subtree)
+            if any(word.pos_ in {"VERB", "AUX"} or word.dep_ in {"neg", "cc", "conj"} for word in terms):
+                continue
+            mention = " ".join(word.text for word in terms)
+            locators.extend((modifier, mention, source) for source in _matching_sources(mention, catalog))
     if len(locators) != 1:
         return None, ""
     (locator, mention, source), = locators
@@ -1069,6 +1080,7 @@ def bind_registered_inquiry_arguments(
         request, observations, hashlib.sha256(request.encode()).hexdigest(),
         admits_relation=lambda relation: admits_inquiry_relation(owner, relation),
         allow_reference_topic=True,
+        topic_particles=contract.topic_particles,
     )
     if (reading is None or reading[0] is None) and _unsettled_catalog_locator(
         owner, request, contract.source_identity or contract.qualified_source_identity,

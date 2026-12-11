@@ -1192,10 +1192,11 @@ def _source_qualified_inquiry(
     said: str, observations: Sequence[Held], digest: str, *,
     admits_relation: Callable[[tuple[str, str, str]], bool] | None = None,
     allow_reference_topic: bool = False,
+    topic_particles: Collection[tuple[str, str]] = (),
 ) -> tuple[tuple[str, str, str] | None, Held | None, list[Held]] | None:
     """Read the source and topic of a query as separate constituents."""
     written = _written_in(said)
-    plain, _ = _in_plain_words(said, written)
+    plain, positions = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
     if doc is None:
         return None
@@ -1203,6 +1204,8 @@ def _source_qualified_inquiry(
     requested = requested_predicates(doc)
     candidates = []
     restored_act: set[int] = set()
+    literal_topics = {word.i for word in doc if (index := positions.get(word.idx - ahead)) is not None
+                      and written[index][0] == "quoted words"}
     for sentence in sentences:
         predicate = sentence.root
         children = tuple(predicate.children)
@@ -1225,6 +1228,9 @@ def _source_qualified_inquiry(
         topics.extend(word for complement in children
                       if complement.dep_ == "prep" and complement.lemma_ == "for" and complement.i > predicate.i
                       for word in complement.children if word.dep_ in ("pobj", "pcomp"))
+        topics.extend(word for particle in children if particle.dep_ == "prep" and particle.i == predicate.i + 1
+                      and (predicate.lemma_, particle.lemma_) in topic_particles
+                      for word in particle.children if word.dep_ == "pobj" and word.i in literal_topics)
         # In a subjectless imperative a postverbal nominal immediately after
         # its particle can be tagged as a subject. The particle and the
         # entire remaining nominal must form the complement.
@@ -1287,6 +1293,19 @@ def _source_qualified_inquiry(
                             restored_act.add(predicate.i)
                     candidates.append((predicate, sources[0], topic, locator.lemma_.casefold()))
 
+        # A locator attached to a quoted topic stands outside the quote.
+        # Source ownership is checked against the same catalog as clause-level locators.
+        if admits_relation is not None:
+            for topic in topics:
+                if topic.i not in literal_topics:
+                    continue
+                for locator in topic.children:
+                    if locator.dep_ != "prep" or locator.i != topic.i + 1:
+                        continue
+                    sources = [word for word in locator.children if word.dep_ == "pobj" and word.pos_ in ("NOUN", "PROPN")]
+                    if len(sources) == 1:
+                        candidates.append((predicate, sources[0], topic, locator.lemma_.casefold()))
+
         # A result noun can name the collection and topic together. The
         # locator must be a separate sibling before the complete topic.
         for result in children:
@@ -1318,6 +1337,8 @@ def _source_qualified_inquiry(
                and not item.outside and item.utterance_digest == digest and item.computation is None]
 
     def spans(token: Any) -> tuple[int, int]:
+        if token.i in literal_topics:
+            return written[positions[token.idx - ahead]][2:]
         first, last = token.left_edge, token.right_edge
         return _back(written, first.idx - ahead), _back(written, last.idx + len(last.text) - ahead)
 
@@ -1349,6 +1370,18 @@ def _source_qualified_inquiry(
     if ((requested or restored_act) != {predicate.i} or any(not word.is_space and not word.is_punct for word in trailing)
             or any(child.dep_ == "conj" and child.pos_ in ("VERB", "AUX") for child in predicate.children)):
         return None, None, reserved
+    if topic.i in literal_topics and preposition:
+        locator = subject.head
+        carrier = topic.head
+        if locator.head == topic or (carrier.head == predicate and (predicate.lemma_, carrier.lemma_) in topic_particles):
+            covered = {predicate.i, topic.i, *(word.i for word in locator.subtree)}
+            if carrier != predicate:
+                covered.add(carrier.i)
+            covered.update(word.i for word in topic.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            covered.update(word.i for word in predicate.children if word.dep_ in {"nsubj", "aux", "intj"})
+            if any(word.i not in covered and not (word.is_space or word.is_punct)
+                   for word in predicate.sent if word.idx >= ahead):
+                return None, None, reserved
 
     subject_span, topic_span = spans(subject), spans(topic)
     subject_observation = evidence(subject_span)
@@ -1504,6 +1537,7 @@ def _addressed_inquiry(
 
         reading = _source_qualified_inquiry(
             said, observations, digest, admits_relation=current_source if references else None,
+            topic_particles=contract.topic_particles,
         )
         if reading is not None:
             relation, topic, reserved = reading

@@ -25,7 +25,8 @@ logger = logging.getLogger("Skills.WebSearch")
 
 
 class WebSearchInput(BaseModel):
-    query: Annotated[str, InquiryContent(qualified_source_identity="public_web")] = Field(
+    query: Annotated[str, InquiryContent(qualified_source_identity="public_web",
+                                         topic_particles=frozenset({("look", "up")}))] = Field(
         ..., description="The search query to look up on the web.",
     )
     deep: Annotated[bool, InquiryModifier("deep")] = Field(
