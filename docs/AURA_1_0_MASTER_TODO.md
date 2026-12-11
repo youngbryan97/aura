@@ -9932,6 +9932,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       features read from it are built and checked by doing them (`tests/test_program_dna_user_pathway.py`,
       `tests/test_a_document_is_saved_as_the_files_people_exchange.py`). Open: the blueprint path, still taken for
       source files and for study, picks canned reconstructions by matching words.
+    - 11 December: program DNA no longer answers its own battery from the battery's words. Eight programs were kept in
+      its reconstruction, one for each scenario of the behavioural battery, each given when that scenario's words were in
+      the evidence, down to its test password, and a test held every scenario to them. They are taken out; with nothing
+      written by the model's code path, every scenario is a conjecture with no program
+      (`tests/test_program_dna_cognition_reconstruction.py`). The battery skill's summary now says it tests its harness:
+      offline it grades programs a person wrote. Open: nothing of hers writes a program from what it is shown, and the
+      model's code path stands in that gap.
     - 1 December: what a place says it is for is read by grammar and her encoder, not a list of words: 25 of 28
       sentences written apart, against 18. It takes three means for ends, which the list did not. Still read by lists of
       words in the guide: how a round is won or lost, tips, how the controls work, and what to do about each thing.
