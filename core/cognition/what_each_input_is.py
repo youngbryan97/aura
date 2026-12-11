@@ -2540,7 +2540,8 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
     if doc is None:
         return ()
     root = next(doc.sents).root
-    beneficiaries = [(edge, person) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "for"
+    beneficiaries = [(edge, person) for edge in root.children
+                     if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
                      for person in edge.children if person.dep_ == "pobj" and person.pos_ == "PRON"
                      and "1" in person.morph.get("Person") and "Sing" in person.morph.get("Number")
                      and tuple(edge.children) == (person,) and not tuple(person.children)]
@@ -2923,7 +2924,8 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
     if outcome.environment:
         relation, kind = outcome.environment
         owners = [
-            word for prep in (*resource.children, *root.children) if prep.dep_ == "prep" and prep.lemma_ == relation
+            word for prep in dict.fromkeys((*resource.children, *root.children, *predicate.children))
+            if prep.dep_ == "prep" and prep.lemma_ == relation
             for word in prep.children if word.dep_ == "pobj" and word.lemma_.casefold() == kind
         ]
         if len(owners) == 1:

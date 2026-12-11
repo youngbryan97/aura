@@ -805,6 +805,12 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
     assert bind("Return three articles on `pollen records`. Use the web for the search.")[0] == {
         "query": "pollen records", "num_results": 3,
     }
+    assert bind("Give me four results about `quiet folding bicycle hubs` from the web.")[0] == {
+        "query": "quiet folding bicycle hubs", "num_results": 4,
+    }
+    assert bind("Find two fresh web results on ‘nocturnal pollination by moths’.")[0] == {
+        "query": "nocturnal pollination by moths", "num_results": 2, "require_uncached": True,
+    }
     assert bind("Use web search for `river sediments`.")[0] == {"query": "river sediments"}
     assert bind("Look up `copper patina` online.")[0] == {"query": "copper patina"}
     assert bind("On the web, look up `copper patina`.")[0] == {"query": "copper patina"}
@@ -1867,8 +1873,12 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         NotifyUserInput, "Notify me: 'Receipts are ready'. Give it the title 'Accounting'.",
     ) == ({"message": "Receipts are ready", "title": "Accounting"}, "notify", "")
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Show me a notification that says 'Set complete'. Give it the title 'Print room'.",
+    ) == ({"message": "Set complete", "title": "Print room"}, "show", "")
     for said in (
         "Give Alice a notification saying 'Test'.",
+        "Show Alice a notification saying 'Test'.",
         "Send Alice a desktop notification that says 'Test'.",
         "Show a notification tomorrow: 'Test'.",
         "Show a notification that says 'One': 'Two'.",
@@ -2677,6 +2687,8 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Install the Python package `plotkit`.",
         "Please install the `plotkit` package.",
         "Install `plotkit` for me.",
+        "Please install `plotkit` for me.",
+        "Get the plotkit package installed for Python.",
     ):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
     for said in (
@@ -2696,6 +2708,7 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Install the Python package `plotkit` on a different machine.",
         "Install `plotkit` for Morgan.",
         "Install `plotkit` for me on a different machine.",
+        "Get the plotkit package installed for Java.",
     ):
         assert bind_registered_command(registration, said)[0] is None
 

@@ -22,7 +22,8 @@ class InstallPackageParams(BaseModel):
     package_name: Annotated[
         PythonDistribution, ArgumentRole("package", designation="distribution", requires_identity=True, direct_operand=True),
         CommandOperand(("pip", "install")), CommandOutcome("set", "up", "get", environment=("for", "python")),
-        CommandOutcome("install", "", "get"), CommandOutcome("install", "", "need", owner_requirement=True),
+        CommandOutcome("install", "", "get", environment=("for", "python")),
+        CommandOutcome("install", "", "need", owner_requirement=True),
     ] = Field(
         ..., description="The name of the Python package to install via pip.",
     )

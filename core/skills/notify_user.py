@@ -44,7 +44,7 @@ class NotifyUserInput(BaseModel):
     message: Annotated[
         str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION, PrepositionalOperand("with"),
         ArgumentRole("message"), ArgumentRole("body"),
-        LiteralAction("notify", to_caller=True), LiteralAction("show", object_kind="notification"),
+        LiteralAction("notify", to_caller=True), LiteralAction("show", to_caller=True, object_kind="notification"),
         LiteralAction("give", to_caller=True, object_kind="notification"),
         LiteralAction("send", to_caller=True, object_kind="notification"),
         LiteralAction("pop", "up", object_kind="notification"),

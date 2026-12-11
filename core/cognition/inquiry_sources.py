@@ -900,9 +900,18 @@ def _read_counted_source_inquiry(
         return None, ""
     name, amount, covered = count
     rules = [rule for rule in form.model_fields[name].metadata if isinstance(rule, InquiryResultCount)]
-    topics = [(result, edge, topic) for result in root.children if result.i in covered and result.dep_ in {"obj", "dobj"}
-              for edge in result.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
-              for topic in edge.children if topic.dep_ == "pobj"]
+    topics = [
+        (result, edge, topic)
+        for result in root.children if result.i in covered and result.dep_ in {"obj", "dobj"}
+        for governor in (result, root)
+        for edge in governor.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
+        for topic in edge.children if topic.dep_ == "pobj" and (
+            governor == result or (
+                result.i < edge.i and (literal := positions.get(topic.idx - ahead)) is not None
+                and written[literal][0] == "quoted words"
+            )
+        )
+    ]
     if len(topics) != 1:
         return None, ""
     (result, marker, topic), = topics
