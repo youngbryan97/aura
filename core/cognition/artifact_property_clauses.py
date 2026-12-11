@@ -230,6 +230,38 @@ def property_clause_spans(
     return ((0, len(said[:start].rstrip(" ,"))), (end, len(said)))
 
 
+def read_property_reply(
+    form: type, said: str, *, allowed_fields: Collection[str],
+) -> dict[str, Held]:
+    """Read a reply whose clauses name settings on the same pending operation."""
+    if not 0 < len(said) <= 4096:
+        return {}
+    if one := read_property_clause(form, said, allowed_fields=allowed_fields, same_artifact=True):
+        return one
+
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None:
+        return {}
+    spans = property_clause_spans(said, document, ahead, written)
+    if len(spans) < 2:
+        return {}
+    supplied: dict[str, Held] = {}
+    for first, last in spans:
+        clause = read_property_clause(
+            form, said[first:last], allowed_fields=allowed_fields, same_artifact=True,
+        )
+        if not clause or supplied.keys() & clause.keys():
+            return {}
+        supplied.update({
+            name: replace(source, at=(first + source.at[0], first + source.at[1]))
+            if source.at is not None else source
+            for name, source in clause.items()
+        })
+    return supplied
+
+
 def attached_property_spans(
     document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]], end: int,
 ) -> tuple[tuple[int, int], ...]:

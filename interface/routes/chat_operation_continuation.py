@@ -219,13 +219,14 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
     return tuple(readings)
 
 
-def _supplied_values(form: type, missing: frozenset[str], said: str) -> dict[str, Any]:
-    from core.cognition.artifact_property_clauses import read_property_clause
+def _supplied_values(form: type, pending: PendingArguments, said: str) -> dict[str, Any]:
+    from core.cognition.artifact_property_clauses import read_property_reply
     from core.cognition.what_each_input_is import _could_be, _semantic_type, held_in
 
     if said.rstrip().endswith("?"):
         return {}
-    if properties := read_property_clause(form, said, allowed_fields=missing, same_artifact=True):
+    missing = pending.missing
+    if properties := read_property_reply(form, said, allowed_fields=missing | pending.observed.keys()):
         return {name: source.value for name, source in properties.items()}
     if len(missing) != 1:
         return {}
@@ -251,7 +252,10 @@ def _advance_operation(reading: _OperationReading, said: str) -> tuple[_Operatio
     form = form_of(reading.registration)
     if pending is None or form is None or not pending.missing <= form.model_fields.keys():
         return None, [], "The capability cannot accept the requested inputs."
-    values = _supplied_values(form, pending.missing, said)
+    supplied = _supplied_values(form, pending, said)
+    if any(name in supplied and not _same_constant(supplied[name], value) for name, value in pending.observed.items()):
+        return None, [], "The answer changed an input the original request had already established."
+    values = {name: value for name, value in supplied.items() if name in pending.missing}
     given = dict(pending.observed) | values
     missing = pending.missing - values.keys()
     if missing:

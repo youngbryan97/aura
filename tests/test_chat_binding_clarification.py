@@ -2490,6 +2490,56 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         assert bind_registered_command(registration, said)[0] is None
 
 
+def test_a_continuation_reads_all_typed_settings_and_preserves_known_values(monkeypatch):
+    from typing import Annotated
+
+    from pydantic import BaseModel
+
+    from core.cognition.artifact_property_clauses import read_property_reply
+    from core.runtime.argument_types import ArgumentRole
+    from core.runtime.pending_arguments import PendingArguments
+    from interface.routes import chat_operation_continuation as continuation
+    from interface.routes.chat_bound_operation import _OperationReading
+
+    class Measurement(BaseModel):
+        action: str
+        interval: Annotated[int, ArgumentRole("interval")]
+        offset: Annotated[int, ArgumentRole("offset")]
+        depth: Annotated[int, ArgumentRole("depth")]
+
+    pending = PendingArguments(
+        "measure", {"action": "measure", "depth": 2}, frozenset({"interval", "offset"}), "Which settings?",
+    )
+    reply = "Its interval should be 4. Its offset should be 9. The depth is 2."
+    assert continuation._supplied_values(Measurement, pending, reply) == {"interval": 4, "offset": 9, "depth": 2}
+    readings = read_property_reply(Measurement, reply, allowed_fields=Measurement.model_fields)
+    for field, value in (("interval", "4"), ("offset", "9"), ("depth", "2")):
+        assert reply[slice(*readings[field].at)] == value
+    for unsafe in (
+        "Its interval should be 4. Its offset should be 9. Delete the record.",
+        "Its interval should be 4. Its interval should be 5.",
+        "Its interval should be 4. Its offset should not be 9.",
+        "Its interval should be 4. Is its offset 9?",
+    ):
+        assert continuation._supplied_values(Measurement, pending, unsafe) == {}
+
+    monkeypatch.setattr(continuation, "form_of", lambda registration: Measurement)
+    monkeypatch.setattr(continuation, "resolve_skill_target", lambda registration: registration)
+    monkeypatch.setattr(continuation, "declared_action_name", lambda target, arguments: arguments["action"])
+    monkeypatch.setattr(
+        continuation, "_validated_skill_arguments",
+        lambda registration, *, given, inquiry: (Measurement.model_validate(given, strict=True).model_dump(), ""),
+    )
+    reading = _OperationReading("measurement", object(), "measure", "pure_compute", None, "", pending)
+    complete, answered, problem = continuation._advance_operation(reading, reply)
+    assert not problem and answered == ["interval", "offset"]
+    assert complete.arguments == {"action": "measure", "interval": 4, "offset": 9, "depth": 2}
+    assert complete.pending is None
+
+    blocked, answered, problem = continuation._advance_operation(reading, reply.replace("depth is 2", "depth is 5"))
+    assert blocked is None and answered == [] and "already established" in problem
+
+
 @pytest.mark.asyncio
 async def test_endpoint_type_requests_an_address_without_selecting_a_network_action(monkeypatch):
     from core.cognition import invoking_herself
