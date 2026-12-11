@@ -31,6 +31,9 @@ def test_no_address_means_nothing_to_read():
     "Should I use GET or HEAD on https://example.invalid/page?",
     "Do not visit https://example.invalid/page.",
     "I don't want you to read https://example.invalid/page.",
+    "What headers does https://example.invalid/page report?",
+    "What headers did https://example.invalid/page return?",
+    "What headers does https://example.invalid/page return when it is healthy?",
 ])
 def test_document_prefetch_cannot_replace_a_named_operation(monkeypatch, message):
     import interface.routes.chat as chat

@@ -1069,6 +1069,13 @@ def test_property_questions_use_registered_observations_across_domains():
     assert partial.pending.missing == {"margin_mm"}
     arguments, gap = observe_read_arguments(catalog[PanelWithObservation.name], question)
     assert arguments is None and isinstance(gap, PendingArguments) and gap == partial.pending
+    for said, attribute in (
+        (f"What headers does {resource} report?", "header"),
+        ("What width did 'cedar panel' have?", "width"),
+    ):
+        (unproved,) = _read_operations(said, catalog)
+        assert unproved.arguments is None and unproved.pending is None
+        assert f"requested {attribute}" in unproved.gap
     for said in (
         f"What were the headers of {resource}?",
         f"What headers did {resource} return?",

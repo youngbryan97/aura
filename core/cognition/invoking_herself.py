@@ -395,7 +395,7 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
 
 def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | None:
     """Keep document prefetch inside the requested HTTP operation."""
-    from core.cognition.operation_observations import bind_operation_observation
+    from core.cognition.operation_observations import read_operation_observation
     from core.cognition.what_each_input_is import (
         _operation_mentions,
         bind_exact_operation_request,
@@ -408,10 +408,12 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
 
     if address in literals_under_denial(utterance):
         return None
-    property_read = bind_operation_observation(
+    property_read = read_operation_observation(
         HttpRequestInput, utterance, selector="method", eligible={method.lower() for method in READ_METHODS},
     )
-    if property_read is not None and property_read[0].operation != "GET":
+    if property_read is not None and (
+        property_read[1] is None or any(rule.operation != "GET" for rule in property_read[0])
+    ):
         return None
     operations = operation_argument_contracts(HttpRequestInput, "method")
     mentioned = _operation_mentions(utterance, HttpRequestInput.model_fields["method"], operations)
@@ -627,7 +629,7 @@ def _bind_scoped_operation_arguments(
     on_pending: Callable[[PendingArguments], None] | None = None,
     on_observation: Callable[[OperationObservation], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
-    from core.cognition.operation_observations import bind_operation_observation
+    from core.cognition.operation_observations import read_operation_observation
     from core.cognition.what_each_input_is import bind_exact_operation_request
     from core.runtime.pending_arguments import PendingArguments
     from core.skills.action_scope import (
@@ -645,10 +647,14 @@ def _bind_scoped_operation_arguments(
         return None, ""
     selector, _ = action_field_and_default(target)
     read_operations = {action for action in admitted if declared[action] in {"read_only", "pure_compute"}}
-    observation = bind_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
+    observation = read_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
     detail = ""
     if observation is not None:
-        rule, observed = observation
+        rules, observed = observation
+        if observed is None:
+            label = rules[0].label
+            return None, f"Aura could identify the requested {label} but could not establish how to observe it."
+        rule, = rules
         if on_observation is not None:
             on_observation(rule)
         if isinstance(observed, PendingArguments):
