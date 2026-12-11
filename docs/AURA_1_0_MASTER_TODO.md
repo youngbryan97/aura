@@ -10066,7 +10066,9 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The [observatory owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#observatory-owner-ingress-assessment-11-december-2026)
     passed the ten-family gate on first execution. Its sealed suite contains 30 fully specified requests and 10
     intentionally open requests. Every handoff or clarification met its expectation, with no wrong dispatch,
-    model generation, or attempted network retrieval. The wider F25 programme remains open.
+    model generation, or attempted network retrieval. The signed app on the
+    measured revision also completed a linked local-library follow-up and an
+    exact file-range read without generation. The wider F25 programme remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

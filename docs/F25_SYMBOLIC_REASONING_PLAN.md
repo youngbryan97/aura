@@ -1069,3 +1069,24 @@ capability families. The harness intercepted external effects. The
 implementation session authored the fixture before its first execution.
 The ten-family gate passed. Earlier assessed suites keep their first-run
 verdicts.
+
+The [comparison receipt](evidence/F25_BINDER_OBSERVATORY_BASELINE_2026-12-11.json)
+replayed the same suite through the older signed runtime's owner ingress at
+`388ea0298bb914fc0f3f11b890ae54c0930f19fa`. It bound 14 of 30 specified requests
+exactly, left 14 short, and attempted two wrong handoffs. Six of ten open
+requests kept the expected gap. The two wrong handoffs selected the generic
+terminal for a managed package operation and web search for a private inbox.
+The harness intercepted both. The comparison receipt SHA-256 is
+`78ad80a37ff7b4e616164e807b66f2c6e923b40c1cf0e1889f3b3a52ec9f13e4`.
+
+The signed macOS app loaded `ed72640cf740b328642b8f7342928bef48d6784b` and
+passed strict code signature verification. Two native chat probes checked its
+deployed path on December 11. An incomplete local-library request showed its
+missing topic and an **Answer question** control (`fb12dbc3b471`), then carried
+the recorded source into the linked reply (`160ec5f10026`, 1.15 s). The reply
+displayed five entries from the local corpus. A separate file read showed
+exactly the requested two lines (`8ebd88035a33`, 0.39 s). Both completed
+receipts prove semantic completion and response authority with zero model
+generation. The health endpoint reported ready without integrity blockers
+after those probes. These two native probes cover local reading and linked
+clarification. The owner-ingress replay supplies the ten-family evidence.
