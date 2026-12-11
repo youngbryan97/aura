@@ -39,17 +39,11 @@ def begin_reading_what_is_asked() -> None:
     from core.brain.llm_health_router_gate_owners import a_person_is_waiting_for_her_model
     from core.understanding.what_is_asked import get_what_is_asked
     from core.understanding.what_of_hers import get_what_of_hers
-    from core.understanding.what_she_says_she_does import (
-        get_what_she_says_she_does,
-        get_what_she_undertakes,
-    )
     from core.utils.task_tracker import get_task_tracker
 
     async def learn() -> None:
         client = her_client()
         if client is not None and await get_what_is_asked().learn(client, waiting=a_person_is_waiting_for_her_model):
-            await get_what_she_says_she_does().learn(client, waiting=a_person_is_waiting_for_her_model)
-            await get_what_she_undertakes().learn(client, waiting=a_person_is_waiting_for_her_model)
             await get_what_of_hers().learn(client, waiting=a_person_is_waiting_for_her_model)
         from core.conversation import left_unanswered
         from core.memory import bears_on_it
