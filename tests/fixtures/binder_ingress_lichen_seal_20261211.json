@@ -1,0 +1,444 @@
+{
+  "runtime_revision": "50f70bb1145c485af643a75731262258e0286ae2",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Implementation-session transfer suite sealed before execution. Values and phrasings were held unexecuted. All requests use one owner chat ingress.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Read the first eight lines of /tmp/aura-lichen/moss.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-lichen/moss.txt",
+        "start_line": 1,
+        "end_line": 8
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append the line ‘verificar los límites’ to /tmp/aura-lichen/protocol.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/aura-lichen/protocol.txt",
+        "content": "verificar los límites"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/aura-lichen/view.svg to /tmp/aura-lichen/approved/view.svg.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/aura-lichen/view.svg",
+        "destination": "/tmp/aura-lichen/approved/view.svg",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Please delete the old spreadsheet.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/aura-lichen/old.xlsx",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/aura-lichen/old.xlsx"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Make a HEAD request against https://canopy.example.net/stations instead of PUT.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://canopy.example.net/stations"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Allow sixteen seconds to send GET to https://canopy.example.net/stations.",
+      "given": {
+        "method": "GET",
+        "url": "https://canopy.example.net/stations",
+        "timeout_seconds": 16.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://canopy.example.net/sandbox/tree with JSON body {\"tag\":\"f-17\",\"accepted\":false}.",
+      "given": {
+        "method": "POST",
+        "url": "https://canopy.example.net/sandbox/tree",
+        "json_body": {
+          "tag": "f-17",
+          "accepted": false
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Make a DELETE request to the temporary marker endpoint.",
+      "given": {
+        "method": "DELETE"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you install the Python package ‘pydantic’?",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please run `python -m pip install regex`.",
+      "given": {
+        "package_name": "regex"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `requests` with pip.",
+      "given": {
+        "package_name": "requests"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you install a package via pip for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search for ‘rain interception by mature spruce’ on the web.",
+      "given": {
+        "query": "rain interception by mature spruce"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find seven web results on ‘sampling soil moisture under leaf litter’.",
+      "given": {
+        "query": "sampling soil moisture under leaf litter",
+        "num_results": 7
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘winter conifer identification’. Show three results.",
+      "given": {
+        "query": "winter conifer identification",
+        "num_results": 3
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find something on the web for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Canopy Notes collection, search for ‘crown closure’.",
+      "given": {
+        "query": "crown closure",
+        "collection": "Canopy Notes"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries about ‘crown closure’ in the Canopy Notes collection.",
+      "given": {
+        "query": "crown closure",
+        "collection": "Canopy Notes",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Show me an entry on ‘point intercept’ from your local library.",
+      "given": {
+        "query": "point intercept",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Forest Methods collection for the lookup.",
+      "given": {
+        "collection": "Forest Methods"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "point intercept",
+          "given": {
+            "query": "point intercept",
+            "collection": "Forest Methods"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification that says ‘A clipboard is beside the north gate’.",
+      "given": {
+        "message": "A clipboard is beside the north gate"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Make a notification with the title ‘Wind warning’ and the message ‘Delay the canopy survey’.",
+      "given": {
+        "title": "Wind warning",
+        "message": "Delay the canopy survey"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘End of transect’ in the title of a notification and ‘Time to download the readings’ in its message.",
+      "given": {
+        "title": "End of transect",
+        "message": "Time to download the readings"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification titled ‘Final waypoint’.",
+      "given": {
+        "title": "Final waypoint"
+      },
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Les échantillons sont prêts’ aloud.",
+      "given": {
+        "text": "Les échantillons sont prêts"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Follow the marked trail’ using the Alex voice.",
+      "given": {
+        "text": "Follow the marked trail",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Bring the spare battery’ at a rate of 162.",
+      "given": {
+        "text": "Bring the spare battery",
+        "rate": 162
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘The gate is secured’ aloud to somebody.",
+      "given": {
+        "text": "The gate is secured"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread email and show the latest six.",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 6
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘transect route’ in November 2024.",
+      "given": {
+        "mode": "search",
+        "query": "transect route",
+        "received_month": 11,
+        "received_year": 2024,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to samples@example.net with the body ‘The soil trays arrived intact’.",
+      "given": {
+        "mode": "draft",
+        "to": "samples@example.net",
+        "body": "The soil trays arrived intact"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘trail access’ from May.",
+      "given": {
+        "mode": "search",
+        "query": "trail access",
+        "received_month": 5,
+        "search_field": "TEXT"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a fern unfolding beside a rotting log’ in watercolor. Keep ‘signs’ out of the image.",
+      "given": {
+        "prompt": "a fern unfolding beside a rotting log",
+        "style": "watercolor",
+        "negative_prompt": "signs"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘a grove of white pines at dawn’, 1024 pixels wide and 768 pixels high.",
+      "given": {
+        "prompt": "a grove of white pines at dawn",
+        "width": 1024,
+        "height": 768
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘two surveying rods in wet sand’ and use seed 832.",
+      "given": {
+        "prompt": "two surveying rods in wet sand",
+        "seed": 832
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you draw an image for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Give `uname -m` twenty-six seconds in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "uname -m",
+        "timeout": 26
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/aura-lichen/station.log in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-lichen/station.log"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `git diff --stat` in the terminal with working directory /tmp/aura-lichen/protocols.",
+      "given": {
+        "action": "execute",
+        "command": "git diff --stat",
+        "cwd": "/tmp/aura-lichen/protocols"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Could you run a command for me in the terminal?",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "A canopy sampling card",
+      "source": "Canopy Notes",
+      "text": "Crown closure measures the vertical fraction of the ground covered by crowns."
+    },
+    {
+      "title": "Repeat canopy readings",
+      "source": "Canopy Notes",
+      "text": "Crown closure at the same marked station can be compared across seasons."
+    },
+    {
+      "title": "Survey transect method",
+      "source": "Forest Methods",
+      "text": "Point intercept measures overlap along fixed locations in apportioning surface cover."
+    }
+  ]
+}
