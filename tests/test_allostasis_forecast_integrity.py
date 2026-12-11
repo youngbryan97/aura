@@ -75,12 +75,13 @@ class TestInterventionMustNameTheVital:
 
         engine = allostasis.AllostasisEngine.__new__(allostasis.AllostasisEngine)
         engine._interventions = [
-            {"at_unix": 100.0, "action": "throttle", "vital": "disk_percent"},
+            {"started_at": 90.0, "at_unix": 100.0, "action": "throttle", "vital": "disk_percent"},
         ]
         # An escalation on a DIFFERENT vital must not excuse this forecast.
-        assert engine._intervention_since(50.0, vital="memory_percent") is None
-        # The same vital does.
-        assert engine._intervention_since(50.0, vital="disk_percent") is not None
+        assert engine._intervention_since(50.0, vital="memory_percent", through=100.0) is None
+        assert engine._intervention_since(50.0, vital="disk_percent", through=100.0) is not None
+        assert engine._intervention_since(95.0, vital="disk_percent", through=101.0) is None
+        assert engine._intervention_since(50.0, vital="disk_percent", through=99.0) is None
 
     def test_resolution_passes_the_forecast_vital(self):
         from core.autonomic import allostasis
@@ -88,16 +89,14 @@ class TestInterventionMustNameTheVital:
         source = inspect.getsource(allostasis.AllostasisEngine._resolve_due_forecasts)
         assert "vital=fc.vital" in source
 
-    def test_composite_intervention_stays_eligible(self):
+    def test_unattributed_intervention_cannot_censor_a_forecast(self):
         from core.autonomic import allostasis
 
         engine = allostasis.AllostasisEngine.__new__(allostasis.AllostasisEngine)
-        # A load-driven escalation has no single driver; it responds to the
-        # whole picture and so remains eligible for any open forecast.
         engine._interventions = [
-            {"at_unix": 100.0, "action": "throttle", "vital": None},
+            {"started_at": 90.0, "at_unix": 100.0, "action": "throttle", "vital": None},
         ]
-        assert engine._intervention_since(50.0, vital="memory_percent") is not None
+        assert engine._intervention_since(50.0, vital="memory_percent", through=100.0) is None
 
 
 class TestInterventionsRecordTheirDriver:

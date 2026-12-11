@@ -26,6 +26,7 @@ from core.runtime.resource_observation import ResourceObserver, get_resource_obs
 
 if TYPE_CHECKING:
     from core.runtime.oom_policy import ShedEvent
+    from core.runtime.resource_observation import MemoryObservation
 
 logger = logging.getLogger("Aura.Resource.Governor")
 
@@ -448,6 +449,7 @@ class ResourceGovernor:
                 reason=f"resource_governor:{tier.value}",
                 max_victims=steps.index(tier) + 1 if tier in steps else 1,
             )
+            self._observe_reclamation(observer, reading, events)
             return tuple(events)
         except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
@@ -456,6 +458,28 @@ class ResourceGovernor:
                 extra={"tier": tier.value},
             )
             return ()
+
+    @staticmethod
+    def _observe_reclamation(observer: ResourceObserver, before: MemoryObservation, events: list[ShedEvent]) -> None:
+        from core.container import ServiceContainer
+
+        allostasis = ServiceContainer.peek("allostasis_engine", default=None)
+        if (allostasis is None or not before.provenance.host_observed
+                or not any(event.reclaimed for event in events)):
+            return
+        try:
+            after = observer.memory()
+            if (not after.available or before.provenance.source != after.provenance.source
+                    or before.provenance.scenario_id != after.provenance.scenario_id):
+                return
+            allostasis.observe_measured_relief(
+                vital="memory_pct", before=before.percent, after=after.percent,
+                started_at=before.provenance.captured_at,
+                observed_at=after.provenance.captured_at, action="memory reclamation",
+            )
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("resource_governor", exc, severity="debug",
+                               action="recorded the shed pass without a matched host pressure observation")
 
     def execute_eviction(self, tier: EvictionTier) -> int:
         """Execute eviction and return the legacy callback count."""

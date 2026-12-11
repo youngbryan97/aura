@@ -425,12 +425,11 @@ class TestRegimeDetection:
         outcomes = {f["status"] for f in status["recently_resolved"]}
         assert ForecastOutcome.SUPERSEDED.value in outcomes
 
-    def test_plateau_after_intervention_credits_intervened(self, tmp_path):
+    def test_plateau_after_tier_change_without_action_remains_unattributed(self, tmp_path):
         clock = FakeClock()
         engine = make_engine(tmp_path, clock)
-        # Aggressive ramp: red ETA drops inside the conserve horizon, which
-        # records an intervention (tier escalation). The subsequent plateau
-        # is then credited to regulation, not written off as noise.
+        # The red ETA drops inside the conserve horizon. A plateau after
+        # that decision still requires evidence of a completed intervention.
         feed(engine, clock, ramp(1000.0, 6.0, 15))
         assert engine.status()["tier"] in ("conserving", "protecting")
         defer, _ = engine.should_defer_heavy_work()
@@ -438,8 +437,9 @@ class TestRegimeDetection:
         plateau_value = 1000.0 + 6.0 * 14
         feed(engine, clock, [plateau_value] * 15)
         outcomes = {f["status"] for f in engine.status()["recently_resolved"]}
-        assert ForecastOutcome.INTERVENED.value in outcomes
-        assert engine.status()["calibration"][MEM]["intervened"] >= 1
+        assert ForecastOutcome.SUPERSEDED.value in outcomes
+        assert ForecastOutcome.INTERVENED.value not in outcomes
+        assert engine.status()["calibration"][MEM]["intervened"] == 0
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -505,12 +505,12 @@ class TestLedgerOutcomes:
         clock = FakeClock()
         engine = make_engine(tmp_path, clock)
         fc = _inject_open_forecast(engine, clock, eta_offset=300.0, band=60.0)
-        engine._interventions.append({
-            "at_unix": fc.issued_at + 10.0,
-            "action": "entered conserving (test)",
-            "tier": "conserving",
-        })
-        clock.advance(600.0)
+        clock.advance(20.0)
+        engine.observe_measured_relief(
+            vital=MEM, before=1050.0, after=900.0, started_at=fc.issued_at + 10.0,
+            observed_at=clock.now(), action="verified test reclamation",
+        )
+        clock.advance(580.0)
         engine.ingest({MEM: 900.0}, at=clock.now())
         assert engine.status()["calibration"][MEM]["intervened"] == 1
 

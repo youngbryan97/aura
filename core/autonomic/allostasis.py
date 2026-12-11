@@ -1271,15 +1271,13 @@ class AllostasisEngine:
         self._regime_started_at[key] = now
         self._regime_events_total += 1
         self._cusum[key] = _CusumState()
-        # Forecasts issued under the old regime describe a body that no longer
-        # exists. If regulation fired after issue, credit the intervention
-        # (the regime plausibly changed *because* the engine acted); otherwise
-        # supersede without scoring.
+        # A regime change supersedes an earlier forecast. A matched observed
+        # intervention marks that trial as having changed its conditions.
         for threshold_name in ("amber", "red"):
             fc = self._open_forecasts.pop((key, threshold_name), None)
             if fc is None:
                 continue
-            intervention = self._intervention_since(fc.issued_at, vital=fc.vital)
+            intervention = self._intervention_since(fc.issued_at, vital=fc.vital, through=now)
             if intervention is not None and direction == "down":
                 self._finalize_forecast(
                     fc, ForecastOutcome.INTERVENED, now,
@@ -1575,7 +1573,7 @@ class AllostasisEngine:
                 continue
             # Deadline passed without a crossing.
             del self._open_forecasts[fc_key]
-            intervention = self._intervention_since(fc.issued_at, vital=fc.vital)
+            intervention = self._intervention_since(fc.issued_at, vital=fc.vital, through=scored_upper_open)
             if intervention is not None:
                 outcome = ForecastOutcome.INTERVENED
                 note = f"no crossing after {intervention['action']}"
@@ -1622,30 +1620,30 @@ class AllostasisEngine:
             book.coverage if book.coverage is not None else "n/a",
         )
 
-    def _intervention_since(
-        self, since_unix: float, *, vital: str | None = None
-    ) -> Optional[dict[str, Any]]:
-        """Most recent intervention after ``since_unix``, optionally for VITAL.
+    def observe_measured_relief(
+        self, *, vital: str, before: float, after: float,
+        started_at: float, observed_at: float, action: str,
+    ) -> None:
+        """Record a measured change after an intervention on the same vital."""
+        if (vital not in self._specs or not action
+                or not all(math.isfinite(value) for value in (before, after, started_at, observed_at))
+                or after >= before or not 0.0 < started_at <= observed_at <= self._now()):
+            return
+        with self._lock:
+            self._interventions.append({
+                "at_unix": observed_at, "started_at": started_at, "action": action,
+                "vital": vital, "before": before, "after": after,
+            })
 
-        This returned the newest GLOBAL tier change after issue with no
-        matching, so an escalation triggered by an unrelated vital relabelled
-        this forecast INTERVENED. Because intervened outcomes are also
-        excluded from the coverage denominator, that converted misses into
-        removals from calibration — the forecast could not be wrong. An
-        intervention must now name the same vital to excuse it.
-        """
-        for item in reversed(self._interventions):
-            if item["at_unix"] < since_unix:
-                continue
-            item_vital = str(item.get("vital") or "")
-            if vital is not None and item_vital and item_vital != vital:
-                # Attributed to a DIFFERENT vital — this forecast has no claim
-                # on it. Unattributed (composite/load-driven) escalations have
-                # no single driver and remain eligible, but they can never
-                # launder one vital's miss with another vital's response.
-                continue
-            return item
-        return None
+    def _intervention_since(
+        self, since_unix: float, *, vital: str, through: float,
+    ) -> Optional[dict[str, Any]]:
+        """Read completed relief for this vital during its forecast window."""
+        return max(
+            (item for item in self._interventions
+             if item["vital"] == vital and since_unix <= item["started_at"] <= item["at_unix"] <= through),
+            key=lambda item: item["at_unix"], default=None,
+        )
 
     # ── tier policy ─────────────────────────────────────────────────────────
     def _nearest_crisis(self, now: float) -> tuple[Optional[Forecast], Optional[float]]:
@@ -1703,10 +1701,8 @@ class AllostasisEngine:
     def _target_tier(self, now: float) -> tuple[AllostasisTier, str]:
         """Choose the tier, recording WHICH vital drove the choice.
 
-        The driver is what makes a later intervention attributable: a breach
-        names its own vital, a forecast-driven escalation names the vital it
-        forecasts, and a load-driven escalation has no single driver and is
-        recorded as composite (None).
+        A breach gives the affected vital. A forecast gives its predicted
+        vital. A composite load change has no single driver.
         """
         breach = self._current_breach(now)
         load = self._composite_load()
@@ -1767,20 +1763,9 @@ class AllostasisEngine:
             "old": old.name.lower(),
             "new": new.name.lower(),
             "reason": reason,
+            "vital": self._tier_driver_vital,
         }
         self._pending_events.append(event)
-        if new >= AllostasisTier.CONSERVING and new > old:
-            # ATTRIBUTION. Interventions carried no vital at all, so any later
-            # escalation could be credited to any open forecast. Record the
-            # vital that drove the tier change when one is identifiable; a
-            # load-driven (composite) escalation genuinely has no single
-            # driver and is recorded as global.
-            self._interventions.append({
-                "at_unix": now,
-                "action": f"entered {new.name.lower()} ({reason})",
-                "tier": new.name.lower(),
-                "vital": self._tier_driver_vital,
-            })
         logger.log(
             logging.WARNING if new >= AllostasisTier.CONSERVING else logging.INFO,
             "[Allostasis] tier %s → %s: %s",

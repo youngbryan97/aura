@@ -166,3 +166,36 @@ async def test_repair_credit_keeps_missing_organ_measurements_distinct(
     assert repair.success is improved
     assert repair.evidence_unavailable is (expected_release is None)
     assert engine._strategy_success[action.strategy] == ([] if expected_release is None else [improved])
+
+
+@pytest.mark.parametrize("after_percent,freed_bytes,expected", [(85.0, 8192, True), (91.0, None, False), (95.0, 8192, False)])
+def test_allostasis_receives_only_observed_reclamation(monkeypatch, after_percent, freed_bytes, expected):
+    from core.container import ServiceContainer
+    from core.runtime.resource_observation import ObservationProvenance, ObservationSource
+
+    def reading(percent, at):
+        return SimpleNamespace(
+            percent=percent, available=True, total_bytes=2**36, available_bytes=2**32,
+            provenance=ObservationProvenance(ObservationSource.HOST, "", captured_at=at),
+        )
+
+    values = iter((reading(95.0, 10.0), reading(after_percent, 12.0)))
+    record = []
+
+    def observe_measured_relief(**evidence):
+        if evidence["after"] < evidence["before"]:
+            record.append(evidence)
+
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: (
+        SimpleNamespace(observe_measured_relief=observe_measured_relief) if name == "allostasis_engine" else default
+    ))
+    shed = oom_policy.ShedEvent(11.0, "owned cache", 1, freed_bytes, "pressure")
+    monkeypatch.setattr(oom_policy, "get_oom_policy", lambda: SimpleNamespace(shed_until=lambda **_: [shed]))
+    governor = resource_governor.ResourceGovernor(observer=SimpleNamespace(memory=lambda: next(values)))
+    assert governor._shed_the_order(resource_governor.EvictionTier.SOFT) == (shed,)
+    assert bool(record) is expected
+    if record:
+        assert record == [{
+            "vital": "memory_pct", "before": 95.0, "after": 85.0,
+            "started_at": 10.0, "observed_at": 12.0, "action": "memory reclamation",
+        }]
