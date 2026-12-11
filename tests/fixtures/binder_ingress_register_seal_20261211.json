@@ -1,0 +1,518 @@
+{
+  "authoring": "The implementation session wrote these requests after fixing the runtime revision. Type validation precedes the first replay.",
+  "runtime_revision": "74e37b8392912317c83c886f1a2e48dca8486a9a",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "collections": [
+    {
+      "title": "Checking loose rivets",
+      "source": "Structural Register",
+      "text": "Rivet inspection notes classify loose heads and record movement under a controlled load."
+    },
+    {
+      "title": "Inspection without dismantling",
+      "source": "Structural Register",
+      "text": "Rivet inspection uses a mirror for obstructed heads and records corrosion."
+    },
+    {
+      "title": "Bench tests for boiler gauges",
+      "source": "Structural Register",
+      "text": "Boiler gauge testing compares several pressures against a calibrated reference."
+    },
+    {
+      "title": "Stack drying measurements",
+      "source": "Timber Notes",
+      "text": "Wood density during drying depends on water mass and shrinkage."
+    },
+    {
+      "title": "Moisture sampling in logs",
+      "source": "Timber Notes",
+      "text": "Measuring moisture in logs requires drilling sample holes and sealing the surface afterwards."
+    },
+    {
+      "title": "Boiler gauges for stage props",
+      "source": "Stage Inventory",
+      "text": "Boiler gauge testing is simulated in the prop controls."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Move /tmp/retail-trial/current.tsv into /tmp/retail-trial/processed/, not a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/retail-trial/current.tsv",
+        "destination": "/tmp/retail-trial/processed/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Read lines 7 to 9 of /tmp/retail-trial/orders.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/retail-trial/orders.txt",
+        "start_line": 7,
+        "end_line": 9
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Is there a file at /tmp/retail-trial/cutoff.flag?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/retail-trial/cutoff.flag"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Please append ‘Batch 4: reçu’ to /tmp/retail-trial/packing.log.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/retail-trial/packing.log",
+        "content": "Batch 4: reçu"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Please move /tmp/retail-trial/waiting.tsv.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/retail-trial/waiting.tsv"
+      },
+      "open_binding": {
+        "operation": "move",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Use HEAD, not GET, on https://rail.example.org/departures.csv.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://rail.example.org/departures.csv"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "What is the status code of https://rail.example.org/map.svg?",
+      "given": {
+        "method": "GET",
+        "url": "https://rail.example.org/map.svg"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://rail.example.org/schedule.json and time out after 9 seconds.",
+      "given": {
+        "method": "GET",
+        "url": "https://rail.example.org/schedule.json",
+        "timeout_seconds": 9.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Please POST to https://rail.example.org/seats with the JSON body {\"reserved\":false,\"seats\":[4,11]}.",
+      "given": {
+        "method": "POST",
+        "url": "https://rail.example.org/seats",
+        "json_body": {
+          "reserved": false,
+          "seats": [
+            4,
+            11
+          ]
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Make an HTTP request, but I haven't given you the method or address.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install `attrs` for me.",
+      "given": {
+        "package_name": "attrs"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you get the jinja2 package set up for Python?",
+      "given": {
+        "package_name": "jinja2"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python distribution `tqdm` using pip.",
+      "given": {
+        "package_name": "tqdm"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please run `pip install packaging`.",
+      "given": {
+        "package_name": "packaging"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you install a Python library for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the internet, find ‘how a pipe organ gets its sound’.",
+      "given": {
+        "query": "how a pipe organ gets its sound"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me six results from the web about ‘river gauge calibration’.",
+      "given": {
+        "query": "river gauge calibration",
+        "num_results": 6
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find two fresh results on the web about ‘renewal notices at public libraries’.",
+      "given": {
+        "query": "renewal notices at public libraries",
+        "num_results": 2,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the internet for `why certain tulips are striped`.",
+      "given": {
+        "query": "why certain tulips are striped"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search for that on the internet, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From your library, give me two entries on rivet inspection.",
+      "given": {
+        "query": "rivet inspection",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search the Structural Register collection for ‘boiler gauge testing’.",
+      "given": {
+        "query": "boiler gauge testing",
+        "collection": "Structural Register"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your local library, look up ‘wood density during drying’.",
+      "given": {
+        "query": "wood density during drying"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find one entry in the Timber Notes collection on ‘measuring moisture in logs’.",
+      "given": {
+        "query": "measuring moisture in logs",
+        "collection": "Timber Notes",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find it in the Timber Notes collection, please.",
+      "given": {
+        "collection": "Timber Notes"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification: ‘Rinse the filter, not the pump’.",
+      "given": {
+        "message": "Rinse the filter, not the pump"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification titled ‘Gallery’. Its message should be ‘The west door is open’.",
+      "given": {
+        "title": "Gallery",
+        "message": "The west door is open"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Équipe’ as the title of a notification and ‘The first group is here’ as its message.",
+      "given": {
+        "title": "Équipe",
+        "message": "The first group is here"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification titled ‘Cold room’ saying ‘Turn down the heat’.",
+      "given": {
+        "title": "Cold room",
+        "message": "Turn down the heat"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Would you remind me with a notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The cart is empty’ out loud.",
+      "given": {
+        "text": "The cart is empty"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘La sortie est à gauche’ aloud in the Samantha voice.",
+      "given": {
+        "text": "La sortie est à gauche",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘Follow the blue signs’ at 118 words per minute.",
+      "given": {
+        "text": "Follow the blue signs",
+        "rate": 118
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Station four, not five’ to me. Use Samantha as the voice.",
+      "given": {
+        "text": "Station four, not five",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The weather is clearing’ to someone.",
+      "given": {
+        "text": "The weather is clearing"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to steward@example.org with the subject ‘Roster’ and body ‘I checked Saturday’.",
+      "given": {
+        "mode": "draft",
+        "to": "steward@example.org",
+        "subject": "Roster",
+        "body": "I checked Saturday"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send a message to custodian@example.net by email. Subject ‘Stage’, body ‘Chairs are downstairs’.",
+      "given": {
+        "mode": "send",
+        "to": "custodian@example.net",
+        "subject": "Stage",
+        "body": "Chairs are downstairs"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the latest four emails.",
+      "given": {
+        "mode": "check",
+        "limit": 4,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft to librarian@example.org saying ‘I can return it on Monday’.",
+      "given": {
+        "mode": "draft",
+        "to": "librarian@example.org",
+        "body": "I can return it on Monday"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send theatre@example.org an email with the subject ‘Opening time’.",
+      "given": {
+        "mode": "send",
+        "to": "theatre@example.org",
+        "subject": "Opening time"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "body"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an illustration of a brass bell under a striped awning.",
+      "given": {
+        "prompt": "a brass bell under a striped awning"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a cabin beside a frozen canal’ at 704 by 576 pixels.",
+      "given": {
+        "prompt": "a cabin beside a frozen canal",
+        "width": 704,
+        "height": 576
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘a bright red wheelbarrow next to a sundial’ with seed 107.",
+      "given": {
+        "prompt": "a bright red wheelbarrow next to a sundial",
+        "seed": 107
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make an image of ‘five cut oranges on enamel’. Make it 512 pixels wide and 640 pixels high.",
+      "given": {
+        "prompt": "five cut oranges on enamel",
+        "width": 512,
+        "height": 640
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you make me an image?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `whoami` with a timeout of 12 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "whoami",
+        "timeout": 12
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` with `/tmp/playhouse` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/playhouse"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "In the terminal, show /tmp/playhouse/sound.txt as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/playhouse/sound.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `printf '%s' 'counter 7, not 8'` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'counter 7, not 8'"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Can you run a command in the terminal?",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
