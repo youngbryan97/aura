@@ -965,12 +965,16 @@ class OrchestratorBootMixin(
                 _spawn_boot_task(
                     self._cognitive_heartbeat_task(), "orchestrator.cognitive_heartbeat"
                 )
-                from core.understanding.project_lifecycle import maintain_project_storage
+                if not lightweight_test_boot:
+                    from core.runtime.shutdown_coordinator import is_shutdown_requested
+                    from core.runtime.task_ownership import create_tracked_task
+                    from core.understanding.project_lifecycle import maintain_project_storage
 
-                _spawn_boot_task(
-                    maintain_project_storage(lambda: getattr(self, "_running", True)),
-                    "orchestrator.work_project_retention",
-                )
+                    create_tracked_task(
+                        maintain_project_storage(lambda: not is_shutdown_requested()),
+                        name="orchestrator.work_project_retention",
+                        owner="understanding.project_lifecycle",
+                    )
 
                 # Step 3 & 4: (DEFERRED)
                 async def _final_steps():
