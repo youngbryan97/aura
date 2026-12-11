@@ -131,9 +131,21 @@ def family_of(course: dict[str, Any], *, apart: bool = False) -> tuple[Family | 
                            becomes=(str(k["becomes"]),) if k.get("becomes") else (),
                            takes_again=True in again,
                            wins_arriving=any(not e.get("kind") or str(e["kind"]).lower() == name.lower() for e in reach_wins),
+                           # As the board engine has it (game.onlyForward): a kind every way of which goes further forward.
+                           cannot_go_back=bool(steps) and all(offset[0] > 0 for step in steps for offset in step.offsets),
                            name=name)
+    # A draw by so many moves that could each be undone, or by the same position so many times, as the board engine counts
+    # them (game.js "count" and "repeats"): each knows a position by what stands where, which pieces have not moved yet and
+    # whose turn it is.
+    count_to_draw = repeats_to_draw = 0
     for e in course.get("ends") or []:
         when = e.get("when")
+        if when in {"count", "repeats"} and e.get("then") == "draws" and int(e.get("n") or 0) > 0:
+            if when == "count":
+                count_to_draw = int(e["n"])
+            else:
+                repeats_to_draw = int(e["n"])
+            continue
         if e in reach_wins or when == "no moves" or (apart and e in ends_held_apart(course)):
             continue
         if when == "left" and int(e.get("n") or 0) == 0 and e.get("then") == "loses" and stuck and stuck.get("then") == "loses":
@@ -148,7 +160,8 @@ def family_of(course: dict[str, Any], *, apart: bool = False) -> tuple[Family | 
         if then not in {"loses", "draws"}:
             gaps.append(f"a side that cannot move {then}, which her player has no way to tell")
     family = Family(name=str(course.get("name") or "a game she made"), rows=int(course["rows"]), columns=int(course["columns"]),
-                    kinds=kinds, start=_start(course), takes_first=bool(course.get("must_take")), no_move_unattacked=no_move)
+                    kinds=kinds, start=_start(course), takes_first=bool(course.get("must_take")), no_move_unattacked=no_move,
+                    count_to_draw=count_to_draw, repeats_to_draw=repeats_to_draw)
     return (None if any(g.startswith(("it is played alone", "pieces are put down")) for g in gaps) else family), gaps
 
 
@@ -251,8 +264,10 @@ def course_of(family: Family) -> tuple[dict[str, Any] | None, list[str]]:
     royal = any(kind.royal for kind in family.kinds.values())
     ends.append({"when": "no moves", "then": "loses", **({"safe": "loses" if family.no_move_unattacked == "loses" else "draws"} if royal else {})}
                 if royal or family.no_move_unattacked == "loses" else {"when": "no moves", "then": "draws"})
-    if family.count_to_draw or family.repeats_to_draw:
-        gaps.append("it is drawn by a count of moves or by repeating, which the engine has no way to tell")
+    if family.count_to_draw:
+        ends.append({"when": "count", "n": family.count_to_draw, "then": "draws"})
+    if family.repeats_to_draw:
+        ends.append({"when": "repeats", "n": family.repeats_to_draw, "then": "draws"})
     course = {"columns": family.columns, "rows": family.rows, "sides": 2, "kinds": kinds, "start": start, "adds": [], "ends": ends,
               "must_take": family.takes_first}
     return course, gaps

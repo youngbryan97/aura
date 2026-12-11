@@ -153,7 +153,8 @@ def test_an_end_is_said_in_the_same_words_as_the_board_engine_says_it():
     ends = [{"when": "line", "n": 4, "then": "wins"}, {"when": "no moves", "then": "loses"}, {"when": "taken", "kind": "king", "then": "loses"},
             {"when": "left", "n": 2, "then": "loses"}, {"when": "full", "then": "most"}, {"when": "reach", "then": "wins"},
             {"when": "reach", "n": "all", "at": "rival's start", "then": "wins"}, {"when": "reach", "n": 3, "kind": "man", "at": {"rows": 2}},
-            {"when": "reach", "at": [[0, 0]], "then": "draws"}, {"when": "holds", "said": "a sum of ten", "then": "wins"}]
+            {"when": "reach", "at": [[0, 0]], "then": "draws"}, {"when": "holds", "said": "a sum of ten", "then": "wins"},
+            {"when": "count", "n": 100, "then": "draws"}, {"when": "repeats", "n": 3, "then": "draws"}]
     api = pytest.importorskip("playwright.async_api")
 
     async def run() -> list[str]:
@@ -280,3 +281,57 @@ def test_a_first_step_of_two_beside_a_step_of_one_is_her_player_s_step_of_up_to_
         hers = {(m.start, m.end) for m in rules.moves(family, position)}
         engine = {((family.rows - 1 - f[1], f[0]), (family.rows - 1 - t[1], t[0])) for f, t in at["moves"]}
         assert hers == engine, (sorted(hers - engine), sorted(engine - hers))
+
+
+_KINGS = {"columns": 4, "rows": 4, "kinds": [{"name": "king", "moves": [{"how": "step", "dirs": "orthogonal", "to": "empty"}]}],
+          "start": [{"kind": "king", "side": 0, "at": [[0, 0]]}, {"kind": "king", "side": 1, "at": [[0, 0]]}]}
+DRAWN = {"by a count": {**_KINGS, "ends": [{"when": "count", "n": 6, "then": "draws"}, {"when": "no moves", "then": "loses"}]},
+         "by the same position": {**_KINGS, "ends": [{"when": "repeats", "n": 3, "then": "draws"}, {"when": "no moves", "then": "loses"}]}}
+
+
+def _lines(course: dict[str, Any], lines: int, plies: int) -> list[dict[str, Any]]:
+    """Games the engine played of ``course`` at random: the moves made, each from and to, and how each ended."""
+    api = pytest.importorskip("playwright.async_api")
+    script = ("(args) => { let seed = 1; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };"
+              "const W = 960, H = 600, play = () => {}; " + pieces.bundle(["game"]) + """
+      const [course, lines, plies] = args, out = [];
+      for (let l = 0; l < lines; l++) { seed = 11 + l * 37; let s = game.begin(course); const made = [];
+        for (let i = 0; i < plies && !s.ended; i++) { const ms = game.moves(s); if (!ms.length) break;
+          const m = ms[Math.floor(rnd() * ms.length)]; made.push([m.from, m.to]); s = game.play(s, m); game.ends(s); }
+        out.push({ moves: made, ended: !!s.ended, winner: s.ended ? s.ended.winner : null, say: s.ended ? s.ended.say : "" }); }
+      return out; }""")
+
+    async def run() -> list[dict[str, Any]]:
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no Chromium here: {exc}")
+            try:
+                page = await browser.new_page()
+                return await page.evaluate(script, [course, lines, plies])
+            finally:
+                await browser.close()
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("name", list(DRAWN))
+def test_a_game_drawn_by_a_count_or_the_same_position_is_drawn_by_her_player_where_the_page_draws_it(name):
+    """A course may end in a draw by so many moves in a row that could each be undone, or by the same position so many times.
+    The board engine and her player draw the same games at the same move; before, the engine had no such end, and two kinds of
+    game she plays never ended between good players."""
+    course = DRAWN[name]
+    family, gaps = family_of(course)
+    assert family is not None and not gaps, gaps
+    rows = family.rows
+    for line in _lines(course, lines=10, plies=80):
+        assert line["ended"] and line["winner"] is None, line
+        position = family.the_start()
+        for i, (f, t) in enumerate(line["moves"]):
+            assert rules.outcome(family, position) == "", (i, line["say"])
+            position = rules.after(family, position, next(m for m in rules.moves(family, position)
+                                                           if m.start == (rows - 1 - f[1], f[0]) and m.end == (rows - 1 - t[1], t[0])))
+        assert rules.outcome(family, position) == ("drawn: the count" if name == "by a count" else "drawn: repeated"), line["say"]
+    again, gaps = course_of(family)
+    assert not gaps and [e for e in again["ends"] if e["when"] in {"count", "repeats"}] == [e for e in course["ends"] if e["when"] in {"count", "repeats"}]

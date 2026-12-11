@@ -154,6 +154,8 @@ def _held_apart(course: dict[str, Any], family: Family, position: Position, peak
 def _end_of(course: dict[str, Any], family: Family, position: Position, ended: str) -> dict[str, Any] | None:
     """Which of the course's ends a finished game came to."""
     ends = course.get("ends") or []
+    if ended in {"drawn: the count", "drawn: repeated"}:
+        return next((e for e in ends if e.get("when") == ("count" if ended == "drawn: the count" else "repeats")), None)
     if ended.startswith("won:"):
         winner = int(ended[4:])
         far = family.rows - 1 if winner == FIRST else 0

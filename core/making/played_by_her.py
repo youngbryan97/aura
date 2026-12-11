@@ -31,7 +31,9 @@ def end_said(e: dict[str, Any]) -> str:
     what = {"line": f"{n or 3} in a row", "no moves": "the side to play cannot move", "taken": f"the {e.get('kind')} taken",
             "left": f"{n or 0} or fewer pieces left", "full": "no square left",
             "reach": f"{'every piece' if n == 'all' else f'{n} pieces' if many > 1 else 'a piece'}{kind} on {where}",
-            "holds": e.get("said") or "what it is told holds"}.get(str(e.get("when")), str(e.get("when")))
+            "holds": e.get("said") or "what it is told holds",
+            "count": f"{n} moves in a row with nothing taken and no move that cannot be undone",
+            "repeats": f"the same position {n} times"}.get(str(e.get("when")), str(e.get("when")))
     then = "most pieces win" if e.get("then") == "most" else e.get("then") or "wins"
     return f"{what}: {then}"
 

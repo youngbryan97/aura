@@ -1,7 +1,7 @@
 //# game: a whole game of pieces on a board of squares, played in turns: where each side's pieces start, how each kind may move (a step, a slide, a leap, a hop over another), what may be put on the board, what a move takes or turns over, and how it ends. Draughts, noughts and crosses, four in a row, reversi, chess and pegs hopped off a board are each only what the program says of these; how it is laid out, pressed, answered by a rival who looks ahead, ended and drawn is this piece's
 //  needs: scene, particles, ease, floor
 //  The program's own functions, each a line: initial() { return game.begin(this.course()); }  update(s, e) { game.step(s, e, this); }  draw(s, g) { game.draw(s, g, this); }  score(s) { return s.score; }  over(s) { return game.over(s); }  hud(s) { return game.hud(s); }  targets(s) { return game.targets(s); }
-//  course() returns { columns, rows, sides: 1 (played alone) or 2 (against a rival), depth (how many moves the rival looks ahead; where not said, as many as still lets the player win), checkered, kinds: [{ name, picture, worth, royal (never left where it can be taken), moves: [{ how: "step|slide|leap|hop", dirs: "orthogonal|diagonal|all|forward|backward|sideways|forward diagonal|backward diagonal" or a list of them, by: [a, b] (a leap, turned every way), n (how far a step goes), to: "empty|rival|either", first (a piece's first move only), over: "rival|any" (what a hop goes over), takes (false where a hop takes nothing), again (a hop may go on) }], becomes (what it is on reaching the far row) }], start: [{ kind, side: 0|1|"both", at: [[column, row counted from that side's own back row]], rows (that many rows nearest the side filled), squares: "all|dark|light" }], adds: [{ kind, drop (it falls to the lowest free square of its column), flank (only where it closes a line of the rival's pieces, which turn to its side) }], must_take, ends: [{ when: "line|no moves|taken|left|reach|full|holds", term and said (for holds: a floor term, given the board as each side sees it now and as it began, game.reading), n (for reach, how many of a side's pieces, or "all"), kind, at (for reach: "far row", "rival's start", { rows: n } nearest the rival, or squares counted from the rival's back row), then: "wins|loses|draws|most", safe (for no moves: what it is where no royal piece can be taken) }], faces: [each side's picture], table: "#rrggbb" }
+//  course() returns { columns, rows, sides: 1 (played alone) or 2 (against a rival), depth (how many moves the rival looks ahead; where not said, as many as still lets the player win), checkered, kinds: [{ name, picture, worth, royal (never left where it can be taken), moves: [{ how: "step|slide|leap|hop", dirs: "orthogonal|diagonal|all|forward|backward|sideways|forward diagonal|backward diagonal" or a list of them, by: [a, b] (a leap, turned every way), n (how far a step goes), to: "empty|rival|either", first (a piece's first move only), over: "rival|any" (what a hop goes over), takes (false where a hop takes nothing), again (a hop may go on) }], becomes (what it is on reaching the far row) }], start: [{ kind, side: 0|1|"both", at: [[column, row counted from that side's own back row]], rows (that many rows nearest the side filled), squares: "all|dark|light" }], adds: [{ kind, drop (it falls to the lowest free square of its column), flank (only where it closes a line of the rival's pieces, which turn to its side) }], must_take, ends: [{ when: "line|no moves|taken|left|reach|full|holds|count|repeats", term and said (for holds: a floor term, given the board as each side sees it now and as it began, game.reading), n (for reach, how many of a side's pieces, or "all"; for count, how many moves in a row, either side's, that could each be undone; for repeats, how many times the same position), kind, at (for reach: "far row", "rival's start", { rows: n } nearest the rival, or squares counted from the rival's back row), then: "wins|loses|draws|most", safe (for no moves: what it is where no royal piece can be taken) }], faces: [each side's picture], table: "#rrggbb" }
 //  Side 0 is whoever plays, at the bottom, and forward is up for it; the rival is side 1. Where the side to play can do nothing and no end says what that is, its turn passes.
 //  game.moves(s) -> every move the side to play may make: { from: [c, r] or null, to: [c, r], takes: [[c, r]], flips: [[c, r]] }; game.play(s, m) -> the state after it, the one given unchanged; game.result(s) -> null while it goes on, or { winner: 0|1|null, say }
 const game = {
@@ -139,10 +139,30 @@ const game = {
     t.cells[m.to[1]][m.to[0]] = p;
     for (const [c, r] of m.flips || []) t.cells[r][c] = { ...t.cells[r][c], side: m.side };
     t.moves = (s.moves || 0) + (m.side === 0 ? 1 : 0); t.board = game.letters(t.cells);
+    // How many moves in a row could each be undone, and where the pieces stood after each: a move that takes, puts a piece
+    // down, changes a piece's kind or moves one of a kind that only goes forward cannot be, and nothing before it can stand
+    // again. What "count" and "repeats" ends read.
+    const once = m.takes.length || m.add || m.becomes || (m.flips || []).length || game.onlyForward(s.course.kinds[p.k]);
+    t.quiet = once ? 0 : (s.quiet || 0) + 1;
+    t.back = once ? null : { at: game.where(s), prev: s.back || null };
     // A hop that may go on keeps the turn while the piece has another to make.
     if (m.again && game.movesFrom(t, m.to[0], m.to[1]).some((x) => x.again)) { t.chain = m.to; return t; }
     t.turn = game.other(t, s.turn);
     return t;
+  },
+  // Where the pieces stand, which have not moved yet and whose turn it is, as one string: the same string is the same position.
+  where(s) {
+    const still = [];
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) if (s.cells[r][c] && !s.cells[r][c].moved) still.push(`${c},${r}`);
+    return `${s.turn}:${s.board || game.letters(s.cells)}:${still.join(";")}`;
+  },
+  // How many times the pieces have stood as they stand now, this time too, since the last move that cannot be undone.
+  times(s) { let n = 1; const now = game.where(s); for (let b = s.back; b; b = b.prev) if (b.at === now) n++; return n; },
+  // Whether every way a kind moves takes it further forward, so that none of its moves can be undone.
+  onlyForward(kind) {
+    const ms = (kind && kind.moves) || [];
+    return ms.length > 0 && ms.every((m) => m.how !== "leap" && [].concat(m.dirs || "all").every((d) => game.DIRS[String(d).toLowerCase()]
+      && game.DIRS[String(d).toLowerCase()].every(([, dr]) => dr < 0)));
   },
   // What is on the board as plain words, a row each: a letter for each piece, by its kind, a capital for the player's, and a dot
   // for an empty square. Nothing is played from it; it is there so that what is on the board can be seen at a glance, and told
@@ -192,6 +212,8 @@ const game = {
     if (e.when === "left") for (const side of sides) if (n[side] <= (e.n || 0) && peak[side] > (e.n || 0)) return of(side, `${n[side]} left`);
     if (e.when === "reach") for (const side of sides) { const got = game.reached(s, e, side); if (got) return of(side, got); }
     if (e.when === "full" && s.cells.every((row) => row.every(Boolean))) return of(null, "no square left");
+    if (e.when === "count" && e.n > 0 && (s.quiet || 0) >= e.n) return of(null, `${s.quiet} moves that could each be undone`);
+    if (e.when === "repeats" && e.n > 1 && s.back && game.times(s) >= e.n) return of(null, `the same position ${game.times(s)} times`);
     if (e.when === "holds" && e.term) for (const side of sides) {
       try { if (floor.holds(e.term, [floor.value(game.reading(s, side)), floor.value(game.reading(s, side, s.first || s.cells))], e.fuel || 100000)) return of(side, e.said || "it holds"); }
       catch (err) { s.stuck = `${e.said || "an end"}: ${err && err.message ? err.message : err}`; }
@@ -222,7 +244,8 @@ const game = {
   said(e) {
     const n = e.n, at = e.at == null || e.at === "far row" ? "the far side" : e.at === "rival's start" ? "the squares the rival began on" : e.at.rows ? `the ${e.at.rows} rows nearest the rival` : "the squares to be reached";
     const what = { line: `${n || 3} in a row`, "no moves": "the side to play cannot move", taken: `the ${e.kind} taken`, left: `${n || 0} or fewer pieces left`, full: "no square left",
-      reach: `${n === "all" ? "every piece" : Number(n) > 1 ? `${n} pieces` : "a piece"}${e.kind ? ` (${e.kind})` : ""} on ${at}`, holds: e.said || "what it is told holds" }[e.when] || String(e.when);
+      reach: `${n === "all" ? "every piece" : Number(n) > 1 ? `${n} pieces` : "a piece"}${e.kind ? ` (${e.kind})` : ""} on ${at}`, holds: e.said || "what it is told holds",
+      count: `${n} moves in a row with nothing taken and no move that cannot be undone`, repeats: `the same position ${n} times` }[e.when] || String(e.when);
     return `${what}: ${e.then === "most" ? "most pieces win" : e.then || "wins"}`;
   },
   // The squares an end tells a side to reach: its far row; the rows nearest the rival ({ rows: n }); where the rival began
@@ -428,6 +451,7 @@ const game = {
 //? (() => { const s = game.begin({ columns: 8, rows: 8, kinds: [{ name: "knight", moves: [{ how: "leap", by: [1, 2] }] }], start: [{ kind: "knight", side: 0, at: [[1, 0]] }], ends: [] }); return game.moves(s).length === 3; })()
 //? (() => { const s = game.begin({ columns: 8, rows: 8, kinds: [{ name: "pawn", moves: [{ how: "step", dirs: "forward", to: "empty" }, { how: "step", dirs: "forward", n: 2, to: "empty", first: true }, { how: "step", dirs: "forward diagonal", to: "rival" }], becomes: "queen" }, { name: "queen", moves: [{ how: "slide", dirs: "all" }] }] }); s.cells[6][3] = { k: 0, side: 0, id: 1, moved: false }; s.cells[5][4] = { k: 0, side: 1, id: 2, moved: true }; s.cells[1][0] = { k: 0, side: 0, id: 3, moved: true }; const ms = game.moves(s).filter((m) => m.from[0] === 3), up = game.moves(s).find((m) => m.from[0] === 0); return ms.length === 3 && ms.some((m) => m.takes.length === 1) && up.becomes === "queen" && game.play(s, up).cells[0][0].k === 1; })()
 //? (() => { const s = game.begin({ columns: 7, rows: 7, sides: 1, kinds: [{ name: "peg", moves: [{ how: "hop", dirs: "orthogonal", over: "any" }] }], start: [{ kind: "peg", side: 0, at: [[3, 3], [3, 4]] }], ends: [{ when: "left", n: 1, then: "wins" }, { when: "no moves", then: "loses" }] }); const ms = game.moves(s); const t = game.play(s, ms[0]); return ms.length === 2 && game.count(t)[0] === 1 && game.result(t).winner === 0 && t.turn === 0; })()
+//? (() => { const o = { columns: 4, rows: 4, kinds: [{ name: "king", moves: [{ how: "step", dirs: "orthogonal", to: "empty" }] }], start: [{ kind: "king", side: 0, at: [[0, 0]] }, { kind: "king", side: 1, at: [[0, 0]] }] }; const back = (s, m) => game.moves(s).find((x) => x.from && x.from.join() === m.to.join() && x.to.join() === m.from.join()); const round = (s0) => { const a = game.moves(s0)[0], s1 = game.play(s0, a), b = game.moves(s1)[0], s2 = game.play(s1, b), s3 = game.play(s2, back(s2, a)); return game.play(s3, back(s3, b)); }; const four = round(game.begin({ ...o, ends: [{ when: "count", n: 4, then: "draws" }] })), once = round(game.begin({ ...o, ends: [{ when: "repeats", n: 2, then: "draws" }] })), twice = round(once), five = round(game.begin({ ...o, ends: [{ when: "count", n: 5, then: "draws" }] })); return four.quiet === 4 && game.result(four).winner === null && /4 moves/.test(game.result(four).say) && game.result(once) === null && /same position 2 times/.test(game.result(twice).say) && game.result(five) === null && game.onlyForward({ moves: [{ how: "step", dirs: "forward" }] }) && !game.onlyForward(o.kinds[0]); })()
 //? (() => { const s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "counter" }], adds: [{ kind: "counter" }], ends: [{ when: "line", n: 3, then: "wins" }, { when: "full", then: "draws" }] }); return game.beatable(s, 1) === true && game.beatable(s, 2) === false && game.depth(s) === 1 && game.depth({ ...s, course: { ...s.course, depth: 3 } }) === 3; })()
 //? (() => { seed = 4; const s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "counter" }], adds: [{ kind: "counter" }], ends: [{ when: "line", n: 3, then: "wins" }, { when: "full", then: "draws" }] }); for (let i = 0; i < 9 && !s.ended; i++) { if (s.turn === 0) { const m = pick(game.moves(s)); const at = game.centre(s, m.to[0], m.to[1]); game.step(s, { type: "pointer", down: true, x: at.x, y: at.y }); } else for (let k = 0; k < 10 && s.turn === 1; k++) game.step(s, { type: "tick", dt: 0.1 }); } return !!s.ended && game.result(s) !== null; })()
 //? painted((g) => game.draw(game.begin({ columns: 8, rows: 8, checkered: true, kinds: [{ name: "man" }], start: [{ kind: "man", side: "both", rows: 3, squares: "dark" }] }), g)).colours > 6
