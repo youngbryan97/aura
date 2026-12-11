@@ -434,7 +434,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
     from interface.routes.chat_http_shapes import observed_capability_response
-    from interface.routes.chat_operation_continuation import inquiry_snapshot
+    from interface.routes.chat_operation_continuation import inquiry_snapshot, pending_inquiry_receipt
     from interface.routes.chat_pending_arguments import serve_pending_arguments
 
     if not _active_owner(said):
@@ -446,6 +446,12 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
         return await chat_no_reply.no_reply_response(
             why=the_runtimes_notice(why=why), status=status, user_message=said,
             awaiting_input=status == "inquiry_arguments_open",
+        )
+
+    async def ask(name: str, registration: Any, source: str, pending: PendingArguments) -> JSONResponse:
+        continuation = await asyncio.to_thread(pending_inquiry_receipt, registration, source, pending, scope.session_id)
+        return await serve_pending_arguments(
+            name, pending, said=said, status="inquiry_arguments_open", continuation=continuation,
         )
 
     if bound is None:
@@ -479,10 +485,10 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
             question = "What would you like Aura to search for?"
             sources = tuple(_source_registrations("auraOptionalInquirySource"))
             if len(sources) == 1:
-                name, _, query_name, _ = sources[0]
-                return await serve_pending_arguments(name, PendingArguments(
+                name, registration, query_name, source = sources[0]
+                return await ask(name, registration, source, PendingArguments(
                     "search", {}, frozenset({query_name}), question,
-                ), said=said, status="inquiry_arguments_open")
+                ))
             return await notice(question, "inquiry_arguments_open")
 
     if len(bound) != 1:
@@ -490,7 +496,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     name, registration, identity, arguments, gap = bound[0]
     if arguments is None:
         if isinstance(gap, PendingArguments):
-            return await serve_pending_arguments(name, gap, said=said, status="inquiry_arguments_open")
+            return await ask(name, registration, identity, gap)
         detail = gap if isinstance(gap, str) else gap.question
         return await notice(detail, "inquiry_arguments_open")
     snapshot = await asyncio.to_thread(inquiry_snapshot, registration, identity, arguments, scope.session_id)

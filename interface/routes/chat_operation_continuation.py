@@ -92,6 +92,8 @@ def _operation_snapshot(
         declaration = asdict(observation)
         if not observation.source_predicate:
             declaration.pop("source_predicate")
+        if not observation.request_predicate:
+            declaration.pop("request_predicate")
         result_contract = {
             "observation": declaration,
             "result_schema": canonical_request_hash(output.model_json_schema()),
@@ -132,6 +134,59 @@ def inquiry_snapshot(
         "implementation": getattr(registration, "source_sha256", ""),
         "inquiry_source": source, "observed": dict(arguments),
     }
+
+
+def pending_inquiry_receipt(
+    registration: Any, source: str, pending: PendingArguments, session_id: str,
+) -> dict[str, Any] | None:
+    """Keep the exact source and settings while waiting for its topic."""
+    from core.cognition.inquiry_sources import registered_inquiry_sources
+    from interface.routes.chat_inquiry_clarification import _query_field
+
+    fields = {field for annotation in ("auraInquirySource", "auraOptionalInquirySource")
+              if (declaration := _query_field(registration, annotation)) is not None
+              for field, identity in (declaration,) if identity == source}
+    if len(fields) != 1 or fields != pending.missing or pending.operation_options:
+        return None
+    target = resolve_skill_target(registration)
+    if getattr(target, "inquiry_object_operation", None) != pending.operation:
+        return None
+    observed = dict(pending.observed)
+    snapshot = inquiry_snapshot(registration, source, observed, session_id)
+    if snapshot is None:
+        return None
+    matched = [candidate for candidate in registered_inquiry_sources(target)
+               if candidate.identity == source and candidate.available
+               and all(observed.get(key) == value for key, value in candidate.parameters)]
+    if not matched:
+        return None
+    specificity = max(len(candidate.parameters) for candidate in matched)
+    scopes = [{
+        "root": candidate.root, "access": candidate.access, "parameters": dict(candidate.parameters),
+    } for candidate in matched if len(candidate.parameters) == specificity]
+    if len(scopes) != 1:
+        return None
+    return {**snapshot, "operation": pending.operation, "missing": sorted(fields), "source_scope": scopes[0]}
+
+
+def _advance_inquiry(
+    registration: Any, pending: PendingArguments, said: str,
+) -> tuple[dict[str, Any] | None, str]:
+    from core.cognition.invoking_herself import _validate_bound_read
+    from core.cognition.what_each_input_is import _written_in
+
+    topic = said.strip()
+    written = _written_in(topic)
+    if len(written) == 1 and written[0][0] == "quoted words" and written[0][2:] == (0, len(topic)):
+        topic = written[0][1]
+    if not 0 < len(topic) <= 4096 or not topic.strip():
+        return None, "Enter the topic you want to look up."
+    field, = pending.missing
+    arguments = dict(pending.observed) | {field: topic}
+    result, detail = _validate_bound_read(registration, arguments, include_defaults=False)
+    if result is None or result != arguments:
+        return None, detail or "The answer does not fit the original source’s query contract."
+    return result, ""
 
 
 def _inquiry_snapshot(reading: _OperationReading, session_id: str) -> dict[str, Any] | None:
@@ -349,6 +404,24 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
         observation = OperationObservation(**saved["observation"]) if "observation" in saved else None
     except (KeyError, TypeError, ValueError):
         return await unavailable("The original operation has no usable argument record.")
+    if "inquiry_source" in saved:
+        from interface.routes.chat_inquiry_clarification import run_bound_inquiry
+
+        source = saved["inquiry_source"]
+        if not isinstance(source, str) or await asyncio.to_thread(
+            pending_inquiry_receipt, registration, source, pending, scope.session_id,
+        ) != saved:
+            return await unavailable("The original source or its query contract changed. Please restate the request.")
+        arguments, problem = await asyncio.to_thread(_advance_inquiry, registration, pending, said)
+        if arguments is None:
+            return await serve_pending_arguments(
+                name, replace(pending, question=problem), said=said, status="inquiry_arguments_open", continuation=saved,
+            )
+        turn.record_receipt("inquiry_arguments_continued", {
+            "original_turn_id": record.turn_id, "source": source, "answered_fields": sorted(pending.missing),
+            "reply_digest": sha256(said.encode()).hexdigest(),
+        }, once=True)
+        return await run_bound_inquiry(said, bound=[(name, registration, source, arguments, "")])
     if await asyncio.to_thread(continuation_receipt, registration, pending, scope.session_id, observation=observation) != saved:
         return await unavailable("The capability contract changed. Please restate the full request.")
 

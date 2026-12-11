@@ -19,6 +19,22 @@ _PATH = "/tmp/aura-file-binding/report.txt"
 _DESTINATION = "/tmp/aura-file-binding/archive.txt"
 
 
+@pytest.mark.asyncio
+async def test_file_observations_grade_actual_reads_and_absence(tmp_path):
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    sample = tmp_path / "segment.txt"
+    sample.write_text("outside\nrequested\nend\n", encoding="utf-8")
+    read = await skill.execute(FileOpInput(action="read", path=str(sample), start_line=2, end_line=2))
+    assert read["verification"] == "observed" and read["content"] == "0002: requested\n"
+    listing = await skill.execute(FileOpInput(action="list", path=str(tmp_path)))
+    assert listing["verification"] == "observed" and listing["files"] == ["segment.txt"]
+    absent = await skill.execute(FileOpInput(action="exists", path=str(tmp_path / "missing")))
+    assert absent["verification"] == "observed" and absent["exists"] is False
+    failed = await skill.execute(FileOpInput(action="read", path=str(tmp_path / "missing")))
+    assert failed["ok"] is False and "verification" not in failed
+
+
 def _required(*conditions):
     return RequestedEffects(required=tuple(Precondition(key, kind, value) for key, kind, value in conditions))
 

@@ -3004,6 +3004,71 @@ async def test_named_endpoint_continuation_requires_a_read_method_and_an_address
 
 
 @pytest.mark.asyncio
+async def test_pending_local_inquiry_answers_keep_collection_and_delivery_custody(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+
+    store = LocalCorpusStore(tmp_path / "field-notes.sqlite3")
+    store.add_documents([
+        ("Basalt in the tidal zone", "Basalt columns can retain sharp edges.", "Field Notes"),
+        ("Other basalt", "Basalt is dark.", "Other Notes"),
+    ])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    registration = _registration(LocalReferenceSearchSkill, "read_only")
+    catalog = _registry(monkeypatch, registration)
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    calls = []
+
+    async def execute(name, arguments, **context):
+        assert name == registration.name and context["extra_context"]["required_inquiry_source"] == "local_corpus"
+        calls.append(arguments)
+        return await LocalReferenceSearchSkill().execute(arguments, {})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    session = f"local-topic-{uuid4().hex}"
+    reply_key = f"{session}-initial"
+
+    async def submit(text, suffix, reply_to=None, *, thread=session):
+        body = chat.ChatRequest(message=text, session_id=thread, binding_reply_to=reply_to)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": f"{thread}-{suffix}"}, client=SimpleNamespace(host="test"))
+        return json.loads((await chat.api_chat(body, request, None, None)).body)
+
+    initial = await submit("Find that in the Field Notes collection.", "initial")
+    assert initial["binding_missing"] == ["query"] and not calls
+    assert initial["binding_continuation"]["observed"] == {"collection": "Field Notes"}
+    journal_path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
+    answer = "‘Basalt columns’"
+    foreign = await submit(answer, "foreign", reply_key, thread=f"{session}-other")
+    assert foreign["status"] == "binding_reply_unavailable" and not calls
+
+    replacement = LocalCorpusStore(tmp_path / "other.sqlite3")
+    replacement.add_documents([("Different source", "Basalt columns.", "Other Notes")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: replacement)
+    gone = await submit(answer, "unavailable", reply_key)
+    assert gone["status"] == "binding_reply_unavailable" and not calls
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    completed = await submit(answer, "continuation", reply_key)
+    assert completed["status"] == "bound_inquiry_observed"
+    assert "Basalt in the tidal zone" in completed["response"] and "Other basalt" not in completed["response"]
+    assert completed["live_turn_contract"]["model_generation_used"] is False
+    retry = await submit(answer, "continuation", reply_key)
+    assert retry["turn_id"] == completed["turn_id"]
+    assert calls == [{"collection": "Field Notes", "query": "Basalt columns"}]
+
+
+@pytest.mark.asyncio
 async def test_a_named_resource_with_unproved_transport_only_requests_custody(monkeypatch):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.skills.http_request import HttpRequestSkill

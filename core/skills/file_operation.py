@@ -542,7 +542,7 @@ class FileOperationSkill(BaseSkill):
                 # same truncated whole file back, twice, and concluded the
                 # section was empty (LIVE 2026-09-21).
                 data, truncated, bounds = await asyncio.to_thread(_read_indexed_text, full_path, params.start_line, params.end_line)
-                result = {"ok": True, "content": data, "truncated": truncated, "path": path}
+                result = {"ok": True, "verification": "observed", "content": data, "truncated": truncated, "path": path}
                 if bounds is not None:
                     result["lines"] = bounds
                     if bounds["from"] > bounds["to"]:
@@ -591,7 +591,7 @@ class FileOperationSkill(BaseSkill):
                     return {"ok": False, "error": "Path is not a directory", "path": path}
                 except OSError as exc:
                     return {"ok": False, "error": str(exc), "path": path}
-                return {"ok": True, "files": entries, "truncated": truncated, "path": path}
+                return {"ok": True, "verification": "observed", "files": entries, "truncated": truncated, "path": path}
 
             elif action == "exists":
                 try:
@@ -611,6 +611,7 @@ class FileOperationSkill(BaseSkill):
                     summary = f"{path} exists." if kind == "other" else f"{path} is a {kind}."
                 return {
                     "ok": True,
+                    "verification": "observed",
                     "path": path,
                     "exists": exists,
                     "kind": kind,
