@@ -45,6 +45,7 @@ def _resolve_allowed_root() -> Path:
 
 class TerminalInput(BaseModel):
     literal_property_clauses: ClassVar[bool] = True
+    generic_command_operand: ClassVar[str] = "command"
 
     action: Literal["execute", "open_app", "open_file", "view_file", "cd"] = Field(
         "execute", description="Run a command, open an app or file, view a text file in the terminal pane, or change directory.",
@@ -72,6 +73,7 @@ class TerminalInput(BaseModel):
     cwd: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, ArgumentRole("working directory"),
         PrepositionalOperand("inside", anchor="command"), PrepositionalOperand("in", anchor="command"),
+        PrepositionalOperand("from", anchor="command"),
     ] = Field(None, description="Current working directory for execution or 'cd'.")
     timeout: Annotated[
         int, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),

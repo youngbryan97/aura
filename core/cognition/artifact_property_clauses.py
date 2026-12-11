@@ -686,6 +686,9 @@ def read_artifact_property_assignment(
             if len(articles) != 1:
                 return None
             covered.update((scope.i, item.i, articles[0].i))
+            medium = getattr(form, "literal_artifact_medium", None)
+            covered.update(word.i for word in item.children if word.dep_ in {"amod", "compound"}
+                           and word.lemma_ == medium and not tuple(word.children))
         else:
             possessors = [word for word in role.children if word.dep_ == "poss" and word.pos_ == "PRON"
                           and "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")

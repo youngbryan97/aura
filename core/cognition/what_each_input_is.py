@@ -2636,7 +2636,8 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
         return ()
     start, stop = nominal.span(1)
     name = clause[start:stop]
-    quoted = next((value for sort, value, lo, hi in literals if sort == "quoted words" and lo == start and hi >= stop), None)
+    quoted = next((value for sort, value, lo, hi in literals if sort == "quoted words" and lo == start
+                   and (hi >= stop or not clause[hi:stop].strip(".?!,"))), None)
     if quoted is not None:
         name = quoted
         stop = next(hi for sort, _, lo, hi in literals if sort == "quoted words" and lo == start)
@@ -2722,15 +2723,18 @@ def _instrumented_command(
             and using.dep_ in {"advcl", "acl"} and tuple(using.subtree) == (using, using.right_edge)
             and using.right_edge.dep_ in {"obj", "dobj"} and named_instrument(using.right_edge)
             and (using.head == root or using.head.idx - ahead in positions)
-            and _back(written, using.idx - ahead) > written[0][3]
+            and _back(written, using.idx - ahead) >= written[0][3]
             and all(word.is_space or word.is_punct for word in document[using.right_edge.i + 1:])
         ]
         if len(adjuncts) == 1:
             using, = adjuncts
             start = _back(written, using.idx - ahead)
-            stop = _back(written, using.right_edge.idx + len(using.right_edge.text) - ahead)
-            projected = said[:start] + " " * (stop - start) + said[stop:]
-            operand, _ = _declared_resource_operand(projected, operation, role, info)
+            projected = said[:start].rstrip()
+            operation_start = _back(written, root.idx - ahead)
+            readings = _command_operand(projected, operation_start, (), hashlib.sha256(said.encode()).hexdigest())
+            operand = readings[0] if len(readings) == 1 and _has_the_semantic_type(readings[0], kind) else None
+            if operand is None:
+                operand, _ = _declared_resource_operand(projected, operation, role, info)
             if operand is None:
                 operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
             if operand is not None:
@@ -2818,9 +2822,12 @@ def _wrapped_command(said: str, command: CommandOperand, role: ArgumentRole) -> 
     if len(written) != 1 or written[0][0] != "quoted words":
         return None
     _, literal, begin, end = written[0]
-    switches = tuple(re.finditer(r"\S+", literal))[:len(command.introducer)]
-    if tuple(term[0].casefold() for term in switches) != command.introducer:
+    tokens = tuple(re.finditer(r"\S+", literal))
+    form = next((prefix for prefix in command.executable_forms
+                 if tuple(term[0].casefold() for term in tokens[:len(prefix)]) == prefix), None)
+    if form is None:
         return None
+    switches = tokens[:len(form)]
     plain, positions = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
     sentences = tuple(doc.sents) if doc is not None else ()
@@ -4309,6 +4316,23 @@ def _independent_operation_denial(
         if reading := affirmative_excluding(separator, denied):
             return reading
 
+    for denied in root.children:
+        if positive is None or denied.dep_ not in {"dep", "conj", "xcomp"} or denied.pos_ != "VERB":
+            continue
+        terms = tuple(word for word in denied.subtree if not (word.is_punct or word.is_space))
+        if len(terms) != 3 or terms[1] != denied or not denies_an_excluded_effect(denied):
+            continue
+        denial, _, reference = terms
+        if (denial.dep_ != "neg" or reference.dep_ not in {"obj", "dobj"} or reference.head != denied
+                or reference.pos_ != "PRON" or "Neut" not in reference.morph.get("Gender")
+                or "Sing" not in reference.morph.get("Number") or denial.i <= first.start
+                or doc[denial.i - 1].text != ","
+                or any(word.i not in {part.i for part in terms} and not (word.is_punct or word.is_space)
+                       for word in doc[denial.i:])):
+            continue
+        if reading := affirmative_excluding(doc[denial.i - 1], declared[denied.lemma_]):
+            return reading
+
     # A complete substitution adjunct excludes its exact complement.
     # It does not make the affirmative surface operation any more complete.
     for relation in root.children:
@@ -5028,7 +5052,20 @@ def _literal_option_tokens(
         if value.utterance_digest != content.utterance_digest or value.clause_at != content.clause_at:
             return set()
         begin, end = value.construction_span
-        return {word.i for word in doc if begin <= _back(written, word.idx - ahead) < end}
+        terms = {word.i for word in doc if begin <= _back(written, word.idx - ahead) < end}
+        labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
+        designations = [
+            (edge, noun) for word in (root, *(doc[index] for index in sorted(terms))) for edge in word.children
+            if edge.dep_ == "prep" and edge.lemma_ == "as" and edge.i == max(terms, default=-2) + 1
+            for noun in edge.children if noun.dep_ == "pobj" and _role_label(noun) in labels
+        ]
+        if len(designations) == 1:
+            (edge, noun), = designations
+            named = {edge.i, *(word.i for word in _role_words(noun)),
+                     *(word.i for word in noun.children if word.dep_ == "det" and "Def" in word.morph.get("Definite"))}
+            if named == {word.i for word in edge.subtree if not word.is_punct}:
+                terms.update(named)
+        return terms
     labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
     locators = {role.preposition for role in metadata if isinstance(role, PrepositionalOperand)}
     if value.role_label not in labels:

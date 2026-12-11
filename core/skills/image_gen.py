@@ -79,6 +79,7 @@ class ImageGenInput(BaseModel):
         str, ArtifactSubject("of", operation="draw"),
         LiteralAction("generate", object_kind="image"), LiteralAction("create", object_kind="image"),
         LiteralAction("make", object_kind="image"), LiteralAction("draw", object_kind="image"),
+        LiteralAction("generate", requires_option="width"),
         LiteralAction("draw", requires_option=("width", "seed")),
         LiteralAction("illustrate", requires_option=("width", "seed")),
     ] = Field(..., description="Description of the image to generate or edit.")

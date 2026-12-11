@@ -73,6 +73,15 @@ def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path,
         "query": "renewal notices at public libraries", "num_results": 2, "require_uncached": True,
     }
     bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput,
+        "Give me two recent results from the web about ‘revised ferry timetables’.", scope=scope,
+    )
+    assert bound is None and "registered source" in problem
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, "Could you look that up on the web?", scope=scope,
+    )
+    assert bound is None and problem.missing == {"query"}
+    bound, problem = bind_registered_inquiry_arguments(
         LocalReferenceSearchSkill, LocalReferenceInput,
         "Find one entry in the Geomorphology collection on ‘glaciers carrying debris’.", scope=scope,
     )

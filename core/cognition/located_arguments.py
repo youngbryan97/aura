@@ -9,6 +9,7 @@ from core.cognition.what_each_input_is import (
     _back,
     _caller_beneficiary_terms,
     _could_be,
+    _covered_quantity_clause,
     _in_plain_words,
     _literal_option_tokens,
     _read_as_asked,
@@ -214,8 +215,17 @@ def _read_recent_collection(
             continue
         (prep, noun), = windows
         counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
-        edges = [word for word in noun.children if word.dep_ == "amod" and not tuple(word.children)
-                 and (word.lemma_ == "last" or word.tag_ == "JJS" and word.lemma_ == "late")]
+        edges = []
+        for word in noun.children:
+            if word.dep_ != "amod":
+                continue
+            modifiers = tuple(word.children)
+            if not modifiers and (word.lemma_ == "last" or word.tag_ == "JJS" and word.lemma_ == "late"):
+                edges.append({word.i})
+            elif (word.lemma_ == spec.order_property and len(modifiers) == 1 and modifiers[0].dep_ == "advmod"
+                  and modifiers[0].lemma_ == "most" and "Sup" in modifiers[0].morph.get("Degree")
+                  and not tuple(modifiers[0].children)):
+                edges.append({word.i, modifiers[0].i})
         restriction = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == spec.restriction]
         order_counts = {0, 1} if spec.ordered_by_default else {1}
         if len(counts) != 1 or len(edges) not in order_counts or len(restriction) != bool(spec.restriction):
@@ -224,7 +234,8 @@ def _read_recent_collection(
         size = _count_value(count.text)
         if size is None or not 1 <= size <= spec.maximum:
             continue
-        covered = {root.i, source.i, prep.i, noun.i, count.i, *(word.i for word in edges + restriction)}
+        covered = {root.i, source.i, prep.i, noun.i, count.i, *(word.i for word in restriction)}
+        covered.update(*edges)
         covered.update(word.i for parent in (source, noun) for word in parent.children
                        if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
         covered.update(word.i for word in source.children if word.dep_ == "poss" and word.pos_ in {"DET", "PRON"}
@@ -353,10 +364,17 @@ def read_located_action(
                 if (not inputs.ready or source is None or source.at != literal[2:]
                         or inputs.given.get(field) != args[field]):
                     continue
-                options = {
-                    name: _literal_option_tokens(document, ahead, written, root, source, part, form.model_fields[name])
-                    for name, part in inputs.came_from.items() if name != field
-                }
+                options = {}
+                for name, part in inputs.came_from.items():
+                    if name == field:
+                        continue
+                    option = form.model_fields[name]
+                    quantity = _covered_quantity_clause(part, option, root, written, ahead, inputs.came_from)
+                    if quantity is not None:
+                        start, stop = quantity
+                        options[name] = {word.i for word in root.sent if start <= _back(written, word.idx - ahead) < stop}
+                    else:
+                        options[name] = _literal_option_tokens(document, ahead, written, root, source, part, option)
                 if not options or any(not tokens or tokens & covered for tokens in options.values()):
                     continue
                 covered.update(*options.values())

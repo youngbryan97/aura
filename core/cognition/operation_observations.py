@@ -80,6 +80,7 @@ def _read_property_request(
     if not sentences:
         return None
     root = sentences[0].root
+    imperative = any(rule.request_predicate == root.lemma_ for _, rule in declarations)
     if root.lemma_ == "be":
         questions = [word for word in root.children if word.tag_ == "WP" and word.lemma_ == "what" and word.dep_ == "attr"]
         properties = [word for word in root.children if word.dep_ == "nsubj" and word.pos_ == "NOUN"]
@@ -95,6 +96,21 @@ def _read_property_request(
             for edge in property_head.children if edge.dep_ == "prep" and edge.lemma_ == rule.relation
             for operand in edge.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
         ]
+    elif imperative:
+        properties = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.pos_ == "NOUN"]
+        if len(properties) != 1:
+            return None
+        property_head, = properties
+        property_words = _role_words(property_head)
+        label = " ".join(word.lemma_.casefold() for word in property_words)
+        courtesy = {word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"}}
+        candidates = [
+            (field, rule, operand, {edge.i, *courtesy})
+            for field, rule in declarations if rule.label == label and rule.request_predicate == root.lemma_
+            for edge in property_head.children if edge.dep_ == "prep" and edge.lemma_ == rule.relation
+            for operand in edge.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
+        ]
+        predicate_matches = True
     else:
         auxiliaries = [word for word in root.children if word.dep_ == "aux"]
         subjects = [word for word in root.children if word.dep_ == "nsubj" and word.idx - ahead in positions]
@@ -136,7 +152,8 @@ def _read_property_request(
     if not admitted:
         return None
     owned_rules = tuple(dict.fromkeys(candidate[1] for candidate in admitted))
-    compatible = [candidate for candidate in admitted if root.lemma_ in {"be", candidate[1].source_predicate}]
+    compatible = [candidate for candidate in admitted
+                  if root.lemma_ in {"be", candidate[1].source_predicate, candidate[1].request_predicate}]
     if root.lemma_ == "be":
         # Distinct lexical descriptions of the same read operation say
         # the same thing when the question uses a copula.
@@ -153,7 +170,7 @@ def _read_property_request(
         word.i for noun in (property_head, operand) for word in noun.children
         if word.dep_ == "det" and "Art" in word.morph.get("PronType")
     )
-    if (len(sentences) != 1 or not said.rstrip().endswith("?")
+    if (len(sentences) != 1 or not (imperative or said.rstrip().endswith("?"))
             or requested_predicates(document) != {root.i}
             or any(word.i not in covered and not (word.is_punct or word.is_space)
                    for word in document if word.idx >= ahead)):

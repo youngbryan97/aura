@@ -1084,6 +1084,7 @@ def test_property_questions_use_registered_observations_across_domains():
         (f"What headers does {resource} return?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         (f"What headers does {resource} report?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         (f"What is the status code of {resource}?", HttpRequestSkill.name, {"method": "GET", "url": resource}),
+        (f"Get the status code for {resource}.", HttpRequestSkill.name, {"method": "GET", "url": resource}),
         ("What is the width of 'cedar panel'?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
         ("What width does 'cedar panel' have?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
     ):
@@ -1999,6 +2000,7 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     command = "printf proofs"
     for request in (
         f"Run `{command}` with `{path}` as the working directory.",
+        f"Run `{command}` from `{path}` as the working directory.",
         f"Use the terminal to execute `{command}` inside `{path}`.",
     ):
         (binding,) = _read_operations(request, catalog)
@@ -2756,7 +2758,10 @@ def test_a_bounded_collection_inherits_only_its_declared_order():
     assert read_located_action(OrderedPallets, "Inspect the depot for the latest two available pallets.") == (
         {"count": 2}, "inspect", None,
     )
-    for unsupported in ("the first two available", "two missing", "eleven available"):
+    assert read_located_action(OrderedPallets, "Inspect the depot for the most recent two available pallets.") == (
+        {"count": 2}, "inspect", None,
+    )
+    for unsupported in ("the first two available", "the least recent two available", "two missing", "eleven available"):
         arguments, operation, pending = read_located_action(MissingPallets, f"Inspect the depot for {unsupported} pallets.")
         assert arguments is None and operation == "inspect"
         assert pending.missing == {"collection_window"}
@@ -2805,6 +2810,13 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
     assert bind_registered_command(
         registration, "Please run `pip install plotkit` to install the distribution.",
     ) == ({"package_name": "plotkit"}, "install", "")
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
+    from interface.routes.chat_bound_operation import _read_operations
+
+    terminal = _registration(SovereignTerminalSkill, "privileged_mutation")
+    catalog = {item.name: item for item in (terminal, registration)}
+    (managed,) = _read_operations("Run `python -m pip install plotkit`.", catalog)
+    assert managed.registration is registration and managed.arguments == {"package_name": "plotkit"}
     for said in (
         "Install the plotkit package, please.",
         "Can you get the plotkit package installed?",
@@ -2816,6 +2828,7 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Please install `plotkit` for me.",
         "Get the plotkit package installed for Python.",
         "Use pip to install the Python package `plotkit`.",
+        "Install `plotkit` using pip.",
     ):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
     for said in (

@@ -167,6 +167,7 @@ class HttpRequestInput(OperationInput):
         OperationObservation("header", "HEAD", result_field="headers", source_predicate="report"),
         OperationObservation("status code", "GET", result_field="status_code", source_predicate="return"),
         OperationObservation("status code", "GET", result_field="status_code", source_predicate="report"),
+        OperationObservation("status code", "GET", relation="for", result_field="status_code", request_predicate="get"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )

@@ -8,6 +8,7 @@ from core.cognition.what_each_input_is import (
     Held,
     _argument_metadata,
     _back,
+    _caller_beneficiary_terms,
     _could_be,
     _semantic_type,
     held_in,
@@ -356,6 +357,8 @@ def read_artifact_description(
     covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
     if caller is not None:
         covered.add(caller.i)
+    if action.object_kind:
+        covered.update(_caller_beneficiary_terms(artifact))
     for word in root.children:
         if word.dep_ not in {"iobj", "dative", "prep"}:
             continue

@@ -444,7 +444,8 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
         return None
     async def notice(why: str, status: str) -> JSONResponse:
         return await chat_no_reply.no_reply_response(
-            why=the_runtimes_notice(why), status=status, user_message=said,
+            why=the_runtimes_notice(why=why), status=status, user_message=said,
+            awaiting_input=status == "inquiry_arguments_open",
         )
 
     if bound is None:

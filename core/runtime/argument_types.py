@@ -143,14 +143,24 @@ class CommandOperand:
     """A one-operand command grammar exposed by a capability contract."""
 
     introducer: tuple[str, ...]
+    module_launcher: str | None = None
 
     def __post_init__(self) -> None:
         if (type(self.introducer) is not tuple or len(self.introducer) < 2
                 or any(type(word) is not str or not word.isidentifier() for word in self.introducer)):
             raise ValueError("a command operand needs an executable and a subcommand")
+        if self.module_launcher is not None and not self.module_launcher.isidentifier():
+            raise ValueError("a module launcher needs a named interpreter")
+
+    @property
+    def executable_forms(self) -> tuple[tuple[str, ...], ...]:
+        if self.module_launcher is None:
+            return (self.introducer,)
+        return self.introducer, (self.module_launcher, "-m", *self.introducer)
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        return {**handler(schema), "auraCommandOperand": list(self.introducer)}
+        return {**handler(schema), "auraCommandOperand": list(self.introducer),
+                **({"auraModuleLauncher": self.module_launcher} if self.module_launcher else {})}
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,10 +332,12 @@ class RecentCollection:
     selection: tuple[str, str] | None = None
     restriction: str = ""
     ordered_by_default: bool = False
+    order_property: str = "recent"
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold()
-               for term in (self.predicate, self.collection, self.preposition, self.member, self.restriction or self.member)):
+               for term in (self.predicate, self.collection, self.preposition, self.member,
+                            self.restriction or self.member, self.order_property)):
             raise ValueError("a collection read needs canonical grammatical terms")
         if not self.operation.isidentifier() or type(self.maximum) is not int or self.maximum < 1:
             raise ValueError("a collection read needs a named operation and a positive result bound")
@@ -489,14 +501,15 @@ class OperationObservation:
     relation: str = "of"
     result_field: str = ""
     source_predicate: str = ""
+    request_predicate: str = ""
 
     def __post_init__(self) -> None:
         if (not self.operation or not self.relation.isalpha() or not self.label
                 or " ".join(self.label.split()) != self.label
                 or any(not word.isalpha() or word.casefold() != word for word in self.label.split())
                 or self.relation.casefold() != self.relation
-                or (self.source_predicate and (not self.source_predicate.isalpha()
-                                               or self.source_predicate.casefold() != self.source_predicate))
+                or any(word and (not word.isalpha() or word.casefold() != word)
+                       for word in (self.source_predicate, self.request_predicate))
                 or (self.result_field and not self.result_field.isidentifier())):
             raise ValueError("an observation requires a canonical property and operand relation")
 
@@ -505,6 +518,7 @@ class OperationObservation:
         observations = [*result.get("auraOperationObservations", ()), {
             "property": self.label, "operation": self.operation, "relation": self.relation,
             **({"sourcePredicate": self.source_predicate} if self.source_predicate else {}),
+            **({"requestPredicate": self.request_predicate} if self.request_predicate else {}),
             **({"resultField": self.result_field} if self.result_field else {}),
         }]
         return {**result, "auraOperationObservations": observations}

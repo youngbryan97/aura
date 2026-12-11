@@ -572,9 +572,16 @@ def _read_open_source_topic(
         return ""
     delivery = any(isinstance(rule, InquiryResultCount) and root.lemma_ in {rule.delivery, rule.delivery_to_caller}
                    for info in form.model_fields.values() for rule in info.metadata)
+    particles = [word for word in root.children if word.dep_ == "prt" and
+                 (root.lemma_, word.lemma_) in contract.topic_particles]
+    if len(particles) > 1:
+        return ""
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj", "iobj", "dative"}]
-    references = [word for word in objects if word.dep_ in {"dobj", "obj"} and word.pos_ == "PRON"
-                  and "3" in word.morph.get("Person") and not tuple(word.children)]
+    references = [word for word in objects if word.dep_ in {"dobj", "obj"}
+                  and (word.pos_ == "PRON" and "3" in word.morph.get("Person")
+                       or particles and word.tag_ == "IN" and word.i + 1 == particles[0].i
+                       and not tuple(word.morph))
+                  and not tuple(word.children)]
     if delivery:
         if objects:
             return ""
@@ -582,7 +589,7 @@ def _read_open_source_topic(
         return ""
 
     locators = [
-        (edge, noun) for edge in root.children if edge.dep_ == "prep"
+        (edge, noun) for governor in (root, *particles) for edge in governor.children if edge.dep_ == "prep"
         and (admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
              or delivery and edge.lemma_ == "from" and edge.right_edge.i < root.i)
         for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
@@ -590,7 +597,7 @@ def _read_open_source_topic(
     if len(locators) != 1:
         return ""
     (locator, noun), = locators
-    covered = {root.i, *(word.i for word in references), *(word.i for word in locator.subtree)}
+    covered = {root.i, *(word.i for word in (*references, *particles, *locator.subtree))}
     covered.update(word.i for word in root.children if word.dep_ in {"intj", "aux", "nsubj"})
     if any(word.i not in covered and not (word.is_punct or word.is_space)
            for word in document if word.idx >= ahead):
@@ -620,7 +627,7 @@ def _read_open_source_topic(
     return PendingArguments(operation, settings, frozenset({field}), question)
 
 
-def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
+def _unsettled_catalog_locator(owner: Any, form: type, request: str, identity: str) -> bool:
     """Recognize ownership when a source attaches to either the act or its topic."""
     written = _written_in(request)
     plain, _ = _in_plain_words(request, written)
@@ -628,6 +635,8 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
     if document is None:
         return False
     mentions = []
+    results = [rule for info in form.model_fields.values() for rule in info.metadata
+               if isinstance(rule, InquiryResultCount)]
     requested = requested_predicates(document)
     if not requested:
         # A fronted source can make an imperative's root read as a noun.
@@ -642,15 +651,29 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
     for position in requested:
         predicate = document[position]
         for locator in predicate.subtree:
-            if locator.dep_ != "prep" or not admits_inquiry_relation(
-                owner, ("", predicate.lemma_.casefold(), locator.lemma_.casefold()),
-            ):
+            if locator.dep_ != "prep":
+                continue
+            result = locator.head
+            delivery = [rule for rule in results if predicate.lemma_ in {rule.delivery, rule.delivery_to_caller}
+                        and result.head == predicate and result.dep_ in {"dobj", "obj"}
+                        and rule.names_unit(result.lemma_)
+                        and locator.lemma_ in {"from", getattr(owner, "inquiry_locator", None)}]
+            if not delivery and not admits_inquiry_relation(owner, ("", predicate.lemma_, locator.lemma_)):
                 continue
             for argument in locator.children:
                 if argument.dep_ != "pobj" or argument.pos_ not in {"NOUN", "PROPN"}:
                     continue
-                words = [word for word in argument.subtree
-                         if word.dep_ != "det" or word.head != argument]
+                # A separately delimited topic can attach to the source in
+                # the parse. Retain source ownership even when some other
+                # part of the binding, such as a result qualifier, is open.
+                quoted_topic_terms = {word.i for edge in argument.children if edge.dep_ == "prep"
+                                      and any(rule.marks_topic(edge.lemma_) for rule in delivery)
+                                      and any(begin <= _back(written, word.idx - ahead) < stop
+                                              for word in edge.children if word.dep_ == "pobj"
+                                              for sort, _, begin, stop in written if sort == "quoted words")
+                                      for word in edge.subtree}
+                words = [word for word in argument.subtree if word.i not in quoted_topic_terms
+                         and (word.dep_ != "det" or word.head != argument)]
                 if not words or any(word.pos_ in {"VERB", "AUX"} for word in words):
                     continue
                 start = _back(written, words[0].idx - ahead)
@@ -1237,7 +1260,7 @@ def bind_registered_inquiry_arguments(
     ):
         return None, open_topic
     if (reading is None or reading[0] is None) and _unsettled_catalog_locator(
-        owner, request, contract.source_identity or contract.qualified_source_identity,
+        owner, form, request, contract.source_identity or contract.qualified_source_identity,
     ):
         return None, "The request names a registered source. Aura still needs its topic or qualifiers clarified."
     if reading is None:

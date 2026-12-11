@@ -48,6 +48,7 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
 
     readings = []
+    managed_commands = []
     for name, registration in catalog.items():
         if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
             continue
@@ -79,6 +80,25 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
         readings.append(_OperationReading(
             name, registration, operation, scope, arguments, gap, pending[0] if len(pending) == 1 else None,
         ))
+        if (arguments is not None or len(pending) == 1) and isinstance(schema, Mapping):
+            for field in schema.get("properties", {}).values():
+                if not isinstance(field, Mapping) or not field.get("auraCommandOperand"):
+                    continue
+                prefix = tuple(field["auraCommandOperand"])
+                managed_commands.append(prefix)
+                if launcher := field.get("auraModuleLauncher"):
+                    managed_commands.append((launcher, "-m", *prefix))
+    if managed_commands:
+        # A proved registered operation owns its exact executable form. A
+        # generic executor cannot bypass its identity and scope checks.
+        readings = [
+            reading for reading in readings if not (
+                reading.arguments
+                and (operand := getattr(form_of(reading.registration), "generic_command_operand", None))
+                and isinstance(command := reading.arguments.get(operand), str)
+                and any(tuple(command.casefold().split()[:len(prefix)]) == prefix for prefix in managed_commands)
+            )
+        ]
     return readings
 
 
