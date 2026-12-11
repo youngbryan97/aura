@@ -5516,21 +5516,21 @@ def _operation_carrier(
     if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
         return None
     carriers = getattr(form, "operation_carriers", frozenset({"do", "make", "perform"}))
-    if root.lemma_ not in carriers:
-        return None
     selector_info = form.model_fields[selector]
+    roles = {rule.label for rule in _argument_metadata(selector_info) if isinstance(rule, ArgumentRole)}
     # A qualified operation can be the direct object itself. The caller has
     # located the declared protocol and its exact following operator in the
     # original text. The parse must still put that operator under this verb.
     nominal_operator = next((word for word in root.children if word.dep_ in {"obj", "dobj"}
                              and word.idx == protocol_operator_offset), None)
+    if root.lemma_ not in carriers and (nominal_operator is None or root.lemma_ not in roles):
+        return None
     mention = _operation_mentions(said, selector_info, operations, document=document,
                                   nominal_operator=nominal_operator)
     if mention.conflicted or mention.choice is None:
         return None
     if nominal_operator is not None:
         return root, nominal_operator, nominal_operator, mention.choice
-    roles = {rule.label for rule in _argument_metadata(selector_info) if isinstance(rule, ArgumentRole)}
     nouns = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ in roles]
     if len(nouns) != 1:
         return None
@@ -5618,6 +5618,19 @@ def _nominal_operation(
                 # Remove only the namespace for parsing. Preserve all offsets.
                 plain = plain[:match.start()] + " " * len(protocol) + plain[match.end():]
     doc, ahead = _read_as_asked(plain)
+    if protocol and protocol_operator_at is None:
+        # A form's event name can also be a verb that takes its literal
+        # operation as the object. Preserve the source spelling and require
+        # the alternate parse to put that operator in the declared role.
+        head = re.match(r"([A-Za-z]+)[ 	]+([A-Z]+)(?!\w)", plain)
+        roles = {rule.label for rule in _argument_metadata(form.model_fields[selector])
+                 if isinstance(rule, ArgumentRole)}
+        if head is not None and head[1].casefold() in roles and head[2] in operations:
+            start, stop = head.span(2)
+            phrase = plain[:start].lower() + plain[start:stop].lower() + plain[stop:]
+            doc = parse(_ASKED_AS + phrase)
+            ahead = len(_ASKED_AS)
+            protocol_operator_at = start
     if protocol and protocol_operator_at is None and doc is not None:
         direct = [
             word for sentence in doc.sents for word in sentence.root.children

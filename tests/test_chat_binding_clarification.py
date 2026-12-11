@@ -1096,6 +1096,20 @@ def test_nominal_operation_retains_its_source_spans_and_requires_full_coverage()
     )[0] is None
 
 
+    for method in ("HEAD", "DELETE"):
+        request = f"Request {method} on https://example.org/tide."
+        result, detail = bind_exact_operation_request(HttpRequestInput, request, eligible={method.lower()})
+        assert result is not None, detail
+        assert result.given == {"method": method, "url": "https://example.org/tide"}
+        assert request[slice(*result.came_from["method"].at)] == method
+        for unresolved in (
+            f"Do not request {method} on https://example.org/tide.",
+            f"Request {method} on https://example.org/tide if the owner confirms.",
+            f"Request {method} or GET on https://example.org/tide.",
+        ):
+            assert bind_exact_operation_request(HttpRequestInput, unresolved, eligible={"head", "get", "delete"})[0] is None
+
+
 @pytest.mark.parametrize(("said", "method", "spelling"), (
     ("Please do an HTTP GET on https://example.org/tide with a timeout of 8 seconds.", "GET", "8 seconds"),
     ("Issue an HTTP HEAD against https://example.org/tide with a timeout of 8 seconds.", "HEAD", "8 seconds"),
