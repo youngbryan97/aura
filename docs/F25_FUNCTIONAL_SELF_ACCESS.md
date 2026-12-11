@@ -206,3 +206,36 @@ leave shared inputs fixed. Tests of saved and restored behavior must
 identify the same record without inventing observations. That closes the
 specified functional claim. The evidence ledger can carry the
 theory-dependent predictions separately.
+
+## Native forecast checks, 11 December 2026
+
+The recurrent model keeps the forecast it issued before the next
+observation arrives. It uses each measured residual to correct the
+corresponding output. The correction is normalized by the norm of the
+hidden state and its bias. On the feature vector that issued the
+forecast, the step moves the predicted value toward the observation
+without overshooting. The paired test advanced two copies from the same
+native readings and disconnected only learning in one copy. Repeated
+small misses improved a later forecast in the intact copy. Missing
+coordinates left their output rows untouched.
+[Recurrent implementation](../core/consciousness/crsm.py) and
+[paired test](../tests/test_her_actions_reach_her_selfhood.py).
+
+The body forecast distinguishes a measured zero from an unavailable
+channel and uses acquisition timestamps to avoid scoring a repeated
+reading as a new observation. An empty allostasis poll can advance the
+poll clock while the measurement clock stays put. Threshold calibration
+uses the observation time and records coverage gaps explicitly.
+[Body measurements](../core/being/aura_now.py) and
+[allostasis calibration](../core/autonomic/allostasis.py).
+
+The chat recovery tests delivered a checked result through the
+original exchange when a draft failed the final output check. The
+recovered result had to belong to the current request and pass the
+declared output form. The paired tests withheld a result with a
+different request, a failing format, or a different declared contract.
+[Recovery tests](../tests/test_missing_bookkeeping_is_not_a_wrong_answer.py).
+
+These checks ran in isolated tests. The signed desktop was offline
+during this pass. The live action-and-learning intervention in the
+acceptance conditions remains open.
