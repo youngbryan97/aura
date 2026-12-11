@@ -1,0 +1,518 @@
+{
+  "runtime_revision": "998e3b79c8febaaa5759bd21ac8458928212f987",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Prospective requests authored by the implementation session after freezing runtime code. The first execution follows the fixture commit. The full fixture carries replay inventory and expected semantic handoffs.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Windward walls",
+      "source": "Survey Records",
+      "text": "Salt damage on stone can be tracked by surface loss and the spread of crust."
+    },
+    {
+      "title": "Wall surveys",
+      "source": "Survey Records",
+      "text": "Salt damage on stone is recorded differently from plant growth and spalling."
+    },
+    {
+      "title": "Gauge guides",
+      "source": "Survey Records",
+      "text": "Reading enclosed tide gauges requires compensating for trapped air pressure."
+    },
+    {
+      "title": "Survey of pier 4",
+      "source": "Survey Records",
+      "text": "Tracking silt near pilings requires depth readings tied to a stable datum."
+    },
+    {
+      "title": "Rope ends",
+      "source": "Workshop Records",
+      "text": "Protecting cut ends of rope usually involves binding laid fibres or fusing textile ends."
+    },
+    {
+      "title": "Prop tests",
+      "source": "Stage Archive",
+      "text": "Reading enclosed tide gauges is simulated using a motorized signboard."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Please move /tmp/quayside/config.json into /tmp/quayside/archive/, not copy it.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/quayside/config.json",
+        "destination": "/tmp/quayside/archive/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Read lines 12 to 15 from /tmp/quayside/wiring.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/quayside/wiring.txt",
+        "start_line": 12,
+        "end_line": 15
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append ‘Keep gasket 9, not gasket 10’ to /tmp/quayside/service.log.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/quayside/service.log",
+        "content": "Keep gasket 9, not gasket 10"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Is there a file at /tmp/quayside/approved.marker?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/quayside/approved.marker"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Would you move /tmp/quayside/awaiting.txt?",
+      "given": {
+        "action": "move",
+        "path": "/tmp/quayside/awaiting.txt"
+      },
+      "open_binding": {
+        "operation": "move",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Use HEAD, not GET, on https://dispatch.example.org/manifest.txt.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://dispatch.example.org/manifest.txt"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Can you get the status code for https://dispatch.example.org/shifts.svg?",
+      "given": {
+        "method": "GET",
+        "url": "https://dispatch.example.org/shifts.svg"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://dispatch.example.org/ports.json and time out after 11 seconds.",
+      "given": {
+        "method": "GET",
+        "url": "https://dispatch.example.org/ports.json",
+        "timeout_seconds": 11.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Please POST to https://dispatch.example.org/runs with the JSON body {\"sealed\":false,\"tallies\":[3,9]}.",
+      "given": {
+        "method": "POST",
+        "url": "https://dispatch.example.org/runs",
+        "json_body": {
+          "sealed": false,
+          "tallies": [
+            3,
+            9
+          ]
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Can you ping the metrics API? I haven't given you its address.",
+      "given": {},
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `tabulate` for me.",
+      "given": {
+        "package_name": "tabulate"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `attrs` using pip.",
+      "given": {
+        "package_name": "attrs"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please run `python -m pip install packaging`.",
+      "given": {
+        "package_name": "packaging"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Set up the setuptools package for Python.",
+      "given": {
+        "package_name": "setuptools"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you install a Python library?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the internet, find ‘how seed banks track germination’.",
+      "given": {
+        "query": "how seed banks track germination"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Return four results from the web about ‘dry-stone wall foundations’.",
+      "given": {
+        "query": "dry-stone wall foundations",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find three fresh results on the web about ‘town hall energy audits’.",
+      "given": {
+        "query": "town hall energy audits",
+        "num_results": 3,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘how tactile maps are made’.",
+      "given": {
+        "query": "how tactile maps are made"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you look it up on the internet?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From your local library, give me two entries about ‘salt damage on stone’.",
+      "given": {
+        "query": "salt damage on stone",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check the Survey Records collection for ‘reading enclosed tide gauges’.",
+      "given": {
+        "query": "reading enclosed tide gauges",
+        "collection": "Survey Records"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your local library, find ‘tracking silt near pilings’.",
+      "given": {
+        "query": "tracking silt near pilings"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find one entry in the Workshop Records collection on ‘protecting cut ends of rope’.",
+      "given": {
+        "query": "protecting cut ends of rope",
+        "collection": "Workshop Records",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find that in the Survey Records collection.",
+      "given": {
+        "collection": "Survey Records"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification: ‘Leave the purple tap closed’.",
+      "given": {
+        "message": "Leave the purple tap closed"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification titled ‘Stocktake’. Its message should be ‘Bench 3 is ready’.",
+      "given": {
+        "title": "Stocktake",
+        "message": "Bench 3 is ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Porte nord’ as the title of a desktop notification and ‘Le quai est ouvert’ as its message.",
+      "given": {
+        "title": "Porte nord",
+        "message": "Le quai est ouvert"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification titled ‘Workshop’ saying ‘Switch on the lamps’.",
+      "given": {
+        "title": "Workshop",
+        "message": "Switch on the lamps"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Remind me with a desktop notification.",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Leave bay C open, not bay D’ out loud.",
+      "given": {
+        "text": "Leave bay C open, not bay D"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Llegamos al embarcadero’ aloud in the Samantha voice.",
+      "given": {
+        "text": "Llegamos al embarcadero",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘Check the rope locker’ at 112 words per minute.",
+      "given": {
+        "text": "Check the rope locker",
+        "rate": 112
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘One kilometre east’ to me. Use Samantha as the voice.",
+      "given": {
+        "text": "One kilometre east",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The delivery is early’ to everyone.",
+      "given": {
+        "text": "The delivery is early"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send a message to scheduling@example.org by email. Subject: ‘Winch test’, body: ‘We have a spare’.",
+      "given": {
+        "mode": "send",
+        "to": "scheduling@example.org",
+        "subject": "Winch test",
+        "body": "We have a spare"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft to inventory@example.net saying ‘I found the replacement part’.",
+      "given": {
+        "mode": "draft",
+        "to": "inventory@example.net",
+        "body": "I found the replacement part"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the most recent four emails.",
+      "given": {
+        "mode": "check",
+        "limit": 4,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to cashier@example.org with the subject ‘Tuesday’ and body ‘All tills balanced’.",
+      "given": {
+        "mode": "draft",
+        "to": "cashier@example.org",
+        "subject": "Tuesday",
+        "body": "All tills balanced"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to duty@example.org saying ‘The vehicle is in bay six’.",
+      "given": {
+        "mode": "send",
+        "to": "duty@example.org",
+        "body": "The vehicle is in bay six"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an illustration of a lighthouse made of blue glass.",
+      "given": {
+        "prompt": "a lighthouse made of blue glass"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate ‘three spools of copper cord’ at 608 × 800 pixels.",
+      "given": {
+        "prompt": "three spools of copper cord",
+        "width": 608,
+        "height": 800
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make an image of ‘a brass key on a cutting mat’. Make it 736 pixels wide and 576 pixels tall.",
+      "given": {
+        "prompt": "a brass key on a cutting mat",
+        "width": 736,
+        "height": 576
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘a sail resting on an upturned canoe’ with seed 247.",
+      "given": {
+        "prompt": "a sail resting on an upturned canoe",
+        "seed": 247
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an illustration for me, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `printf '%s' 'blue shutter'` from `/tmp/quayside` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'blue shutter'",
+        "cwd": "/tmp/quayside"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `date` in the terminal with a timeout of 19 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "date",
+        "timeout": 19
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "In the terminal, show /tmp/quayside/machines.txt as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/quayside/machines.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Please execute `printf '%s' 'shift eight, not nine'` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'shift eight, not nine'"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Could you execute a shell command?",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
