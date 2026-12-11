@@ -2239,28 +2239,65 @@ def literal_transfer_disposition(
     if len(literals) != 2:
         return None
     origin, destination = literals
-    transfer, locator = origin.head, destination.head
+    locator = destination.head
+    transfer = locator.head
     declared = (transfers or {}).get(transfer.lemma_)
-    if (origin.dep_ not in {"dobj", "obj"} or transfer != sentences[0].root
-            or destination.dep_ != "pobj" or locator.dep_ != "prep" or locator.head != transfer
+    if (origin.dep_ not in {"dobj", "obj"}
+            or destination.dep_ != "pobj" or locator.dep_ != "prep"
             or locator.lemma_ not in ({"to", "into", "as"} if declared is not None else {"to"})
             or (declared is None and transfer.lemma_ != "send")):
         return None
+
+    def refers_back(word: Any) -> bool:
+        return (word.pos_ == "PRON" and "3" in word.morph.get("Person")
+                and "Neut" in word.morph.get("Gender")
+                and "Sing" in word.morph.get("Number"))
+
+    first = sentences[0].root
+    retention_first = origin.head == first and transfer != first
+    referents = []
+    if retention_first:
+        keep = first
+        original = origin
+        referents = [word for word in transfer.children if word.dep_ in {"dobj", "obj"}
+                     and refers_back(word)]
+        if len(referents) != 1 or transfer.i <= origin.i:
+            return None
+    else:
+        if transfer != origin.head or transfer != first:
+            return None
+        retention = ([sentences[1].root] if len(sentences) == 2 else
+                     [word for word in transfer.children if word.dep_ == "conj"])
+        if len(retention) != 1:
+            return None
+        keep, = retention
+        originals = [word for word in keep.children if word.dep_ in {"dobj", "obj"}
+                     and word.lemma_ == "original"]
+        if len(originals) != 1:
+            return None
+        original, = originals
+
+    second = transfer if retention_first else keep
     if len(sentences) == 2:
-        retention = [sentences[1].root]
+        if second != sentences[1].root:
+            return None
         conjunction = []
     else:
-        retention = [word for word in transfer.children if word.dep_ == "conj"]
-        conjunction = [word for word in transfer.children if word.dep_ == "cc" and word.lemma_ == "and"]
+        # A parser can attach coordination to the free-relative verb. The
+        # relative must itself belong to the retained source.
+        head = second.head
+        if second.dep_ != "conj" or (
+            head != first and not (
+                retention_first and head.head in (original, keep)
+                and head.dep_ in {"relcl", "advcl", "ccomp"}
+            )
+        ):
+            return None
+        conjunction = [word for word in head.children
+                       if word.dep_ == "cc" and word.lemma_ == "and"]
         if len(conjunction) != 1:
             return None
-    if len(retention) != 1:
-        return None
-    keep, = retention
-    originals = [word for word in keep.children if word.dep_ in {"dobj", "obj"} and word.lemma_ == "original"]
-    if len(originals) != 1:
-        return None
-    original, = originals
+
     definite = [word for word in original.children if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
     if len(definite) != 1:
         return None
@@ -2268,21 +2305,21 @@ def literal_transfer_disposition(
     auxiliary = [word for word in keep.children if word.dep_ == "aux" and word.lemma_ == "do"]
     if len(negation) > 1 or len(negation) != len(auxiliary):
         return None
+    if retention_first and negation:
+        return None
     location = set()
-    if keep.lemma_ == "leave" and not negation:
-        # The free relative locates the same source in its present place.
-        # Any other location or referent is another operation.
+    if keep.lemma_ in {"keep", "leave"} and not negation:
         for relative in (*original.children, *keep.children):
             if relative.dep_ not in {"relcl", "advcl", "ccomp"} or relative.lemma_ != "be" or "Pres" not in relative.morph.get("Tense"):
                 continue
-            members = tuple(relative.children)
+            members = tuple(word for word in relative.children if word != second and word not in conjunction)
             locatives = [word for word in members if word.tag_ == "WRB" and word.lemma_ == "where"]
-            subjects = [word for word in members if word.dep_ == "nsubj" and word.pos_ == "PRON"
-                        and "3" in word.morph.get("Person") and "Neut" in word.morph.get("Gender")
-                        and "Sing" in word.morph.get("Number")]
+            subjects = [word for word in members if word.dep_ == "nsubj" and refers_back(word)]
             if len(members) == 2 and len(locatives) == len(subjects) == 1:
                 location.update(word.i for word in (relative, *members))
-        if len(location) != 3:
+        if keep.lemma_ == "leave" and len(location) != 3:
+            return None
+        if retention_first and second.head != first and second.dep_ == "conj" and second.head.i not in location:
             return None
     elif keep.lemma_ != "keep":
         return None
@@ -2293,7 +2330,7 @@ def literal_transfer_disposition(
     if requested_predicates(doc) != expected:
         return None
     covered = {word.i for word in (origin, transfer, locator, destination, keep, original,
-                                  *conjunction, *definite, *negation, *auxiliary)}
+                                  *conjunction, *definite, *negation, *auxiliary, *referents)}
     covered.update(location)
     covered.update(word.i for word in transfer.children if word.dep_ in {"nsubj", "aux", "intj"})
     covered.update(word.i for word in transfer.children if word.dep_ == "prt" and word.lemma_ == "over")

@@ -335,6 +335,8 @@ def test_distinct_named_file_effect_must_exclude_the_denied_effect():
     ("Copy /tmp/source.txt into /tmp/reports/manifest. Leave the original where it is.", "endpoint"),
     ("Could you copy /tmp/source.txt as /tmp/reports/manifest and leave the original where it is?", "exact"),
     ("Copy /tmp/source.txt to /tmp/reports/manifest. Keep the original.", "endpoint"),
+    ("Keep /tmp/source.txt where it is and copy it as /tmp/reports/manifest.", "exact"),
+    ("Keep /tmp/source.txt. Copy it as /tmp/reports/manifest.", "exact"),
 ])
 def test_a_source_preservation_clause_does_not_rebind_the_destination(said, mode):
     inputs, _ = bind_exact_operation_request(FileOpInput, said, eligible={"copy", "move"})
@@ -353,6 +355,10 @@ def test_a_source_preservation_clause_does_not_rebind_the_destination(said, mode
     "Copy /tmp/source.txt as /tmp/manifest. Leave the original with Sam.",
     "Copy /tmp/source.txt as /tmp/manifest. Keep the original if I ask.",
     "Copy /tmp/source.txt as /tmp/manifest. Leave the original where they are.",
+    "Keep /tmp/source.txt where it is and move it to /tmp/manifest.",
+    "Keep /tmp/source.txt where it is and copy them as /tmp/manifest.",
+    "Keep /tmp/source.txt where it was and copy it as /tmp/manifest.",
+    "Keep /tmp/source.txt where it is and copy it as /tmp/manifest only if I ask.",
 ])
 def test_a_retention_clause_cannot_discharge_a_conflicting_or_other_effect(said):
     assert bind_exact_operation_request(FileOpInput, said, eligible={"copy", "move"})[0] is None
