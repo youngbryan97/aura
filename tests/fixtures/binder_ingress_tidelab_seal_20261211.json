@@ -1,0 +1,448 @@
+{
+  "runtime_revision": "9867e44cd0f90135104548f2b8ae8949ce546c90",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "The implementation session authored these requests, which were unused before sealing. The same owner ingress serves every stage. Package names were checked for local inventory availability before authoring these requests.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Read lines 17 through 23 of /tmp/tidelab/radio.log.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/tidelab/radio.log",
+        "start_line": 17,
+        "end_line": 23
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Do not move the original. Copy /tmp/tidelab/channel.txt as /tmp/tidelab/published/channel.txt.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/tidelab/channel.txt",
+        "destination": "/tmp/tidelab/published/channel.txt",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append ‘Le capteur fonctionne’ to /tmp/tidelab/inspection.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/tidelab/inspection.txt",
+        "content": "Le capteur fonctionne"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that directory, please.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/tidelab/retired",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/tidelab/retired"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Allow twelve seconds for the HEAD request to https://shoal.example.org/tide.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://shoal.example.org/tide",
+        "timeout_seconds": 12.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a POST request to https://shoal.example.org/transects with JSON body {\"depths\":[4,9],\"reported\":true}.",
+      "given": {
+        "method": "POST",
+        "url": "https://shoal.example.org/transects",
+        "json_body": {
+          "depths": [
+            4,
+            9
+          ],
+          "reported": true
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Request DELETE at https://shoal.example.org/sandbox/draft.",
+      "given": {
+        "method": "DELETE",
+        "url": "https://shoal.example.org/sandbox/draft"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check the hydrophone endpoint with an HTTP request.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python distribution ‘Jinja2’.",
+      "given": {
+        "package_name": "jinja2"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you use pip to install `scipy` for me?",
+      "given": {
+        "package_name": "scipy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Get the idna package installed for Python.",
+      "given": {
+        "package_name": "idna"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you use pip to install a distribution for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for ‘echo sounding calibration’. Show me three results.",
+      "given": {
+        "query": "echo sounding calibration",
+        "num_results": 3
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find fresh web results on ‘glass fishing floats from Hokkaido’.",
+      "given": {
+        "query": "glass fishing floats from Hokkaido",
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the internet, look up ‘restoring brass surveyor transits’.",
+      "given": {
+        "query": "restoring brass surveyor transits"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Would you look something up on the web for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Harbor Engineering collection, find two entries about ‘floating breakwater anchors’.",
+      "given": {
+        "query": "floating breakwater anchors",
+        "collection": "Harbor Engineering",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your library, look up ‘reed-bed filtration’ in the Field Ecology collection.",
+      "given": {
+        "query": "reed-bed filtration",
+        "collection": "Field Ecology"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Show me an entry on ‘floating breakwater anchors’ from your local library.",
+      "given": {
+        "query": "floating breakwater anchors",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Field Ecology collection for the search.",
+      "given": {
+        "collection": "Field Ecology"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "reed-bed filtration",
+          "given": {
+            "query": "reed-bed filtration",
+            "collection": "Field Ecology"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Make a desktop notification for me with title ‘Drydock’ and message ‘The blocks are in place’.",
+      "given": {
+        "title": "Drydock",
+        "message": "The blocks are in place"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Marée’ in the title of a notification and ‘La rampe est ouverte’ in its message.",
+      "given": {
+        "title": "Marée",
+        "message": "La rampe est ouverte"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification titled ‘Late return’ saying ‘Leave the side light on’.",
+      "given": {
+        "title": "Late return",
+        "message": "Leave the side light on"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification titled ‘Drydock notice’.",
+      "given": {
+        "title": "Drydock notice"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Leave a gap of two metres’ out loud.",
+      "given": {
+        "text": "Leave a gap of two metres"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Using the Alex voice, say ‘Radio check complete’.",
+      "given": {
+        "voice": "Alex",
+        "text": "Radio check complete"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Apri la finestra’ at a rate of 143.",
+      "given": {
+        "text": "Apri la finestra",
+        "rate": 143
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The last ferry has left’ aloud to somebody.",
+      "given": {
+        "text": "The last ferry has left"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to liaison@example.org with the body ‘The inspection will be on Tuesday’.",
+      "given": {
+        "mode": "draft",
+        "to": "liaison@example.org",
+        "body": "The inspection will be on Tuesday"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email harbor@example.net with subject ‘Berth 12’ and message ‘The mooring line has been replaced’.",
+      "given": {
+        "mode": "send",
+        "to": "harbor@example.net",
+        "subject": "Berth 12",
+        "body": "The mooring line has been replaced"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘bilge pump’ in November 2024.",
+      "given": {
+        "mode": "search",
+        "query": "bilge pump",
+        "search_field": "TEXT",
+        "received_month": 11,
+        "received_year": 2024
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘valve receipt’ from February.",
+      "given": {
+        "mode": "search",
+        "query": "valve receipt",
+        "search_field": "TEXT",
+        "received_month": 2
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘a signal lamp on a stone quay’, 640 pixels wide and 448 pixels high.",
+      "given": {
+        "prompt": "a signal lamp on a stone quay",
+        "width": 640,
+        "height": 448
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘a raincoat hanging on an empty pier’ and use seed 813.",
+      "given": {
+        "prompt": "a raincoat hanging on an empty pier",
+        "seed": 813
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a silver mullet above a bed of eelgrass’ in watercolor. Keep ‘text’ out of the image.",
+      "given": {
+        "prompt": "a silver mullet above a bed of eelgrass",
+        "style": "watercolor",
+        "negative_prompt": "text"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Would you draw an image for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `git status --short` in the terminal with working directory /tmp/tidelab/test.",
+      "given": {
+        "action": "execute",
+        "command": "git status --short",
+        "cwd": "/tmp/tidelab/test"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Give `printf '%s' 'latch inspected'` twelve seconds in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'latch inspected'",
+        "timeout": 12
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/tidelab/notes/watch.txt in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/tidelab/notes/watch.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Please execute a command in the terminal.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "Anchor loading at slack water",
+      "source": "Harbor Engineering",
+      "text": "Floating breakwater anchors must resist uplift as well as horizontal forces."
+    },
+    {
+      "title": "Mooring line intervals",
+      "source": "Harbor Engineering",
+      "text": "Spacing floating breakwater anchors can change the peak load on each mooring line."
+    },
+    {
+      "title": "Beds and flow",
+      "source": "Field Ecology",
+      "text": "Reed-bed filtration uses a planted gravel bed with controlled water flow."
+    }
+  ]
+}
