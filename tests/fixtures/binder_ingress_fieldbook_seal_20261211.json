@@ -1,0 +1,447 @@
+{
+  "runtime_revision": "754f6dd77e713ceb083375e8722b2614deda547f",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Prospective requests authored by the implementation session after freezing runtime code. The first execution follows the fixture commit. The full fixture carries replay inventory and expected semantic handoffs.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Sampling guide",
+      "source": "Field Manual",
+      "text": "Density measurement at sea uses a laboratory thermometer."
+    },
+    {
+      "title": "Three density instruments",
+      "source": "Field Manual",
+      "text": "Density measurement at sea depends on calibration and temperature corrections."
+    },
+    {
+      "title": "Salinity notes",
+      "source": "Field Manual",
+      "text": "Calibrating a conductivity probe requires well-stored reference standards."
+    },
+    {
+      "title": "Caves and bridges",
+      "source": "Regional Guide",
+      "text": "Winter bat shelters include buildings and deep caves."
+    },
+    {
+      "title": "Teaching hydrometers",
+      "source": "School Handout",
+      "text": "Density measurement at sea can be simulated with jars."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Move /tmp/fieldbook/notes.tmp into /tmp/fieldbook/complete/. Do not copy it.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/fieldbook/notes.tmp",
+        "destination": "/tmp/fieldbook/complete/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Read lines 4 through 18 from /tmp/fieldbook/salinity.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/fieldbook/salinity.txt",
+        "start_line": 4,
+        "end_line": 18
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append ‘Probe one passed. Probe two needs calibration.’ to /tmp/fieldbook/report.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/fieldbook/report.txt",
+        "content": "Probe one passed. Probe two needs calibration."
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Could you move /tmp/fieldbook/stranded.csv for me?",
+      "given": {
+        "action": "move",
+        "path": "/tmp/fieldbook/stranded.csv"
+      },
+      "open_binding": {
+        "operation": "move",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "HEAD https://weatherboard.example.net/instruments",
+      "given": {
+        "method": "HEAD",
+        "url": "https://weatherboard.example.net/instruments"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Please get the status code for https://weatherboard.example.net/capsule.",
+      "given": {
+        "method": "GET",
+        "url": "https://weatherboard.example.net/capsule"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://weatherboard.example.net/readings. Time out after 8 seconds.",
+      "given": {
+        "method": "GET",
+        "url": "https://weatherboard.example.net/readings",
+        "timeout_seconds": 8.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://weatherboard.example.net/batches with the JSON body {\"sample\":\"α\",\"valid\":false}.",
+      "given": {
+        "method": "POST",
+        "url": "https://weatherboard.example.net/batches",
+        "json_body": {
+          "sample": "α",
+          "valid": false
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Could you ping the telemetry endpoint? I haven't shared its address yet.",
+      "given": {},
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install `numpy`.",
+      "given": {
+        "package_name": "numpy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `packaging` using pip, please.",
+      "given": {
+        "package_name": "packaging"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Run `python -m pip install jinja2`.",
+      "given": {
+        "package_name": "jinja2"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Can you install a Python distribution for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "From the web, return three fresh results for ‘cleaning a prism’.",
+      "given": {
+        "query": "cleaning a prism",
+        "num_results": 3,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look online for ‘how a reversing thermometer works’.",
+      "given": {
+        "query": "how a reversing thermometer works"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me seven results from the web about ‘urban bat surveys’.",
+      "given": {
+        "query": "urban bat surveys",
+        "num_results": 7
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look that up on the web, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries in the Field Manual collection on ‘density measurement at sea’.",
+      "given": {
+        "query": "density measurement at sea",
+        "collection": "Field Manual",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your local library, look up ‘calibrating a conductivity probe’.",
+      "given": {
+        "query": "calibrating a conductivity probe"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From your local library, give me one entry on ‘winter bat shelters’.",
+      "given": {
+        "query": "winter bat shelters",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Could you look for that in the Field Manual collection?",
+      "given": {
+        "collection": "Field Manual"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me: ‘No hay corriente en esta sala’.",
+      "given": {
+        "message": "No hay corriente en esta sala"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Depth’ as the title of a notification and ‘The line is forty metres long’ as its message.",
+      "given": {
+        "title": "Depth",
+        "message": "The line is forty metres long"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification titled ‘Sampling’. The message should be ‘Seal the third bottle’.",
+      "given": {
+        "title": "Sampling",
+        "message": "Seal the third bottle"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Can you remind me with a notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Raise the blue sail’ aloud at 184 words per minute.",
+      "given": {
+        "text": "Raise the blue sail",
+        "rate": 184
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Pressure is falling, not rising’ aloud. Use Samantha as the voice.",
+      "given": {
+        "text": "Pressure is falling, not rising",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read out ‘Le troisième engin est prêt’ in the Samantha voice.",
+      "given": {
+        "text": "Le troisième engin est prêt",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘The field station is quiet now’ to someone.",
+      "given": {
+        "text": "The field station is quiet now"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft to permits@example.org saying ‘We surveyed the eastern bank’.",
+      "given": {
+        "mode": "draft",
+        "to": "permits@example.org",
+        "body": "We surveyed the eastern bank"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send a message to stores@example.net by email. Subject ‘Sample jars’, body ‘Please count the lids’.",
+      "given": {
+        "mode": "send",
+        "to": "stores@example.net",
+        "subject": "Sample jars",
+        "body": "Please count the lids"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the most recent five emails.",
+      "given": {
+        "mode": "check",
+        "limit": 5,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to sampling@example.net saying ‘Probe eleven is back in use’.",
+      "given": {
+        "mode": "send",
+        "to": "sampling@example.net",
+        "body": "Probe eleven is back in use"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of an otter holding a clay cup.",
+      "given": {
+        "prompt": "an otter holding a clay cup"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate ‘a stitched map of a river delta’ at 864 × 672 pixels.",
+      "given": {
+        "prompt": "a stitched map of a river delta",
+        "width": 864,
+        "height": 672
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make an image of ‘a shelter under a rock ledge’. Make it 608 pixels wide and 832 pixels high.",
+      "given": {
+        "prompt": "a shelter under a rock ledge",
+        "width": 608,
+        "height": 832
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘seven triangles pressed into terracotta’ with seed 113.",
+      "given": {
+        "prompt": "seven triangles pressed into terracotta",
+        "seed": 113
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you create an illustration for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` from `/tmp/fieldbook` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/fieldbook"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `printf '%s' 'stopwatch'` in the terminal with a timeout of 18 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'stopwatch'",
+        "timeout": 18
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Show /tmp/fieldbook/transcript.txt in the terminal as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/fieldbook/transcript.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Please run a shell command in the terminal.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
