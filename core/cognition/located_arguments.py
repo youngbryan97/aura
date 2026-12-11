@@ -21,6 +21,7 @@ from core.cognition.what_each_input_is import (
     the_verbs_asked_of_her,
     what_each_input_is,
 )
+from core.language.english_grammar import LARGE
 from core.runtime.argument_types import (
     ArgumentRole, ArgumentType, DeliveryAudience, LiteralAction, LocatedAction, NamedOperation,
     OwnedCollectionQuery, PrepositionalOperand, QuotedProperty, RecentCollection,
@@ -572,7 +573,17 @@ def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
     root = next(doc.sents).root
     requested = requested_predicates(doc)
     if written:
-        return _quoted_audience_gap(form, root, contracts, requested, ahead, written, begins)
+        if len(written) != 1 or written[0][0] != "quoted words" or requested != {root.i}:
+            return None
+        if all(rule.delivery != root.lemma_ for _, rule in contracts):
+            return None
+        if pending := _quoted_audience_gap(form, root, contracts, requested, ahead, written, begins):
+            return pending
+        alternative, offset = _read_as_asked(plain, grammar=LARGE)
+        if alternative is None or len(tuple(alternative.sents)) != 1:
+            return None
+        return _quoted_audience_gap(form, next(alternative.sents).root, contracts,
+                                    requested_predicates(alternative), offset, written, begins)
     addresses = [
         (contract, word) for _, contract in contracts if root.lemma_ == contract.delivery
         for word in root.children if word.dep_ == "conj" and word.lemma_ == contract.address
@@ -616,14 +627,30 @@ def _quoted_audience_gap(
     sort, value, start, end = written[0]
     operands = [word for word in root.children if word.dep_ in {"obj", "dobj"}
                 and begins.get(word.idx - ahead) == 0]
-    receivers = [(edge, word) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "to"
-                 for word in edge.children if word.dep_ == "pobj" and "Ind" in word.morph.get("PronType")
-                 and not tuple(word.children)]
-    if sort != "quoted words" or len(operands) != 1 or len(receivers) != 1:
+    if sort != "quoted words" or len(operands) != 1:
         return None
     operand, = operands
+    info = form.model_fields[field]
+    manners = {spec.manner for spec in _argument_metadata(info) if isinstance(spec, LiteralAction)
+               and spec.predicate == root.lemma_ and spec.manner and not spec.particle}
+    patterns = []
+    for declared in manners:
+        words = tuple(root.doc[operand.i + 1:operand.i + 1 + len(declared)])
+        if tuple(word.lemma_ for word in words) == declared and all(
+            word.pos_ == "ADV" and word.head in {root, operand, *words} for word in words
+        ):
+            patterns.append(words)
+    if len(patterns) > 1:
+        return None
+    manner = patterns[0] if patterns else ()
+    receivers = [(edge, word) for owner in (root, operand, *manner) for edge in owner.children
+                 if edge.dep_ == "prep" and edge.lemma_ == "to"
+                 for word in edge.children if word.dep_ == "pobj" and "Ind" in word.morph.get("PronType")
+                 and not tuple(word.children)]
+    if len(receivers) != 1:
+        return None
     edge, recipient = receivers[0]
-    covered = {root.i, operand.i, edge.i, recipient.i}
+    covered = {root.i, operand.i, edge.i, recipient.i, *(word.i for word in manner)}
     covered.update(word.i for word in operand.children
                    if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
@@ -631,7 +658,6 @@ def _quoted_audience_gap(
            for word in root.sent if word.idx >= ahead):
         return None
     held = Held(value, sort, "quoted content", "what was said", (start, end))
-    info = form.model_fields[field]
     valid, typed = _could_be(held, info, _semantic_type(info))
     if not valid:
         return None

@@ -2120,15 +2120,19 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     (binding,) = _read_operations("Speak 'The archive is open' to everyone.", catalog)
     assert binding.registration is speech and binding.arguments is None and binding.pending is not None
     assert binding.pending.observed == {"text": "The archive is open"} and binding.pending.missing == {"audience"}
-    (binding,) = _read_operations("Say ‘The weather is clearing’ to someone.", catalog)
-    assert binding.registration is speech and binding.arguments is None and binding.pending is not None
-    assert binding.pending.operation == "speak"
-    assert binding.pending.observed == {"text": "The weather is clearing"} and binding.pending.missing == {"audience"}
+    for manner in ("", "aloud ", "out loud "):
+        (binding,) = _read_operations(f"Say ‘The weather is clearing’ {manner}to someone.", catalog)
+        assert binding.registration is speech and binding.arguments is None and binding.pending is not None
+        assert binding.pending.operation == "speak"
+        assert binding.pending.observed == {"text": "The weather is clearing"} and binding.pending.missing == {"audience"}
     assert bind_exact_literal_action(
         speech.input_model, "Say ‘Station four, not five’ to me. Use Samantha as the voice.",
     )[0] == {"text": "Station four, not five", "voice": "Samantha"}
     assert not any(item.pending is not None for item in _read_operations(
         "Say 'The archive is open' to someone if we get approval.", catalog,
+    ))
+    assert not any(item.pending is not None or item.arguments is not None for item in _read_operations(
+        "Say 'The archive is open' out loud to someone if we get approval.", catalog,
     ))
     for recipient in ("the audience", "Alice", "the people in the front row"):
         (binding,) = _read_operations(f"Speak up and tell {recipient} that we are ready.", catalog)
