@@ -1055,13 +1055,33 @@ def read_property_clause(
             ) or not add_nominal(target):
                 return None
             covered.add(relation.i)
-    elif root.lemma_ == "exclude":
+    elif root.lemma_ == "exclude" or (same_artifact and root.lemma_ == "keep"):
         fields_with_exclusion = [name for name, info in fields.items()
                                  if ClauseContent.EXCLUSION in _argument_metadata(info)]
         objects = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
         if len(fields_with_exclusion) != 1 or len(objects) != 1:
             return None
         value, = objects
+        if root.lemma_ == "keep":
+            from core.language.concepts import object_class_of
+
+            targets = [(out, of, target) for out in root.children if out.dep_ == "prep" and out.lemma_ == "out"
+                       for of in out.children if of.dep_ == "prep" and of.lemma_ == "of"
+                       for target in of.children if target.dep_ == "pobj"]
+            if len(targets) != 1:
+                return None
+            out, of, target = targets[0]
+            artifact_kinds = {rule.object_kind for info in fields.values() for rule in _argument_metadata(info)
+                              if isinstance(rule, LiteralAction) and rule.object_kind is not None}
+            articles = tuple(target.children)
+            pronoun = (target.pos_ == "PRON" and target.lemma_ == "it" and not articles)
+            named = (len(artifact_kinds) == 1 and any(
+                target.lemma_ in (object_class_of(kind) or {kind}) for kind in artifact_kinds
+            ) and len(articles) == 1 and articles[0].dep_ == "det" and
+                "Art" in articles[0].morph.get("PronType") and "Def" in articles[0].morph.get("Definite"))
+            if not (pronoun or named):
+                return None
+            covered.update((out.i, of.i, target.i, *(word.i for word in articles)))
         terms = tuple(value.subtree)
         literal = positions.get(value.idx - ahead)
         if (literal is not None and written[literal][0] == "quoted words"

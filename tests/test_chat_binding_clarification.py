@@ -2228,6 +2228,14 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
     assert bind_exact_literal_action(
         ImageGenInput, "Make an image of ‘five cut oranges on enamel’. Make it 512 pixels wide and 640 pixels high.",
     )[0] == {"prompt": "five cut oranges on enamel", "width": 512, "height": 640}
+    for target in ("the image", "it"):
+        assert bind_exact_literal_action(
+            ImageGenInput, f"Make an image of ‘oranges on enamel’ in watercolor style. Keep ‘letters’ out of {target}.",
+        )[0] == {"prompt": "oranges on enamel", "style": "watercolor", "negative_prompt": "letters"}
+    for target in ("another image", "the old image", "the image after I arrive"):
+        assert bind_exact_literal_action(
+            ImageGenInput, f"Make an image of ‘oranges on enamel’. Keep ‘letters’ out of {target}.",
+        )[0] is None
     assert bind_exact_literal_action(
         ImageGenInput, "Make an image of ‘five cut oranges on enamel’. Make it 512 pixels wide and 640 inches high.",
     )[0] is None
