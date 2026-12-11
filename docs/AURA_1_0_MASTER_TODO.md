@@ -10227,9 +10227,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     before. Each is tried as the thing itself is (`maker.what_else_it_could_be`): on its page, and for a game by her own
     player, and one holds where every check of any program on its kit holds. Trying the first variants found a fault of
     the kits: any game changed through its program raised KeyError where it was taken back, for its kinds of piece were
-    all known by None. Open: nothing offers a variant that held among what she could do on her own time; the record of
-    what came of each kind of change is not kept between runs; what is new to her is counted in values that differ, and
-    not yet in what came of playing it.
+    all known by None. Her own time offers "imagine what else it could be" for each program she made for herself on a kit,
+    chosen as anything is, by what came of imagining before. It tries a change at a time in the program's workspace for as
+    long as a turn at making takes, stops between changes where somebody's work waits, keeps every change tried beside the
+    program, and keeps what came of each kind of change with what has worked. A change that held is offered as going on
+    making the thing so, and is kept as the program only where it holds again. Her model is asked nothing. Open: her own
+    makes are seldom made on a kit, so there is seldom anything to imagine; what is new to her is counted in values that
+    differ, and not yet in what came of playing it; it has not run live.
 
 ## Live session 2026-09-07: what the runtime showed
 
