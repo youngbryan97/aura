@@ -10062,7 +10062,11 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The [new-schema transfer regression](F25_SYMBOLIC_REASONING_PLAN.md#new-schema-transfer-regression-with-durable-groups)
     records the remaining property declaration gap and verified owner-ingress group continuation.
   - The [register owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#register-owner-ingress-assessment-11-december-2026)
-    keeps the ten-family gate open and records the first-run receipt and signed desktop checks.
+    records the failed register gate and its first-run receipt.
+  - The [observatory owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#observatory-owner-ingress-assessment-11-december-2026)
+    passed the ten-family gate on first execution. Its sealed suite contains 30 fully specified requests and 10
+    intentionally open requests. Every handoff or clarification met its expectation, with no wrong dispatch,
+    model generation, or attempted network retrieval. The wider F25 programme remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

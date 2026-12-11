@@ -1050,3 +1050,22 @@ unconfirmed. Incomplete local inquiry `e763be759ef446bb8125af36a600df57`
 asked for its missing topic and preserved local source custody. Its notice
 offered no bound reply action, so a subsequent bare topic entered the
 ordinary conversation path and the test turn was cancelled.
+
+### Observatory owner-ingress assessment, 11 December 2026
+
+The [observatory suite](../tests/fixtures/binder_ingress_observatory_seal_20261211.json)
+was committed and pushed at `3f8daddb03816fe542e918cce001111187461008` before
+its first execution. It pinned runtime `ed72640cf740b328642b8f7342928bef48d6784b`
+and the parser assets. The suite SHA-256 is
+`a5384f64985b4564c1b641bbd7f878401672ded6d123331937f46ff18a8a3ead`.
+The [first-run receipt](evidence/F25_BINDER_OBSERVATORY_SEALED_2026-12-11.json)
+has SHA-256 `9c12ca19bc5b07b91c5d44c8e16874d38ef2d98f5df9a8142d4ff35a6191167c`.
+
+All 30 fully specified requests bound exactly. All 10 intentionally
+incomplete requests preserved the expected typed gap. There were zero wrong
+handoffs, attempted network calls, or missing zero-generation receipts.
+Every request entered the same owner `/api/chat` handler across ten
+capability families. The harness intercepted external effects. The
+implementation session authored the fixture before its first execution.
+The ten-family gate passed. Earlier assessed suites keep their first-run
+verdicts.
