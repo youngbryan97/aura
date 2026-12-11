@@ -47,9 +47,9 @@ def test_the_marker_channels_are_named_rather_than_matched_by_word():
 # -------------------------------------------------------- what it now reads
 
 
-def test_with_no_trials_the_answer_is_false_and_says_what_would_change_it():
+def test_with_no_trials_the_answer_is_unmeasured_and_names_the_required_trials():
     causal, why = _causal_by_intervention()
-    assert causal is False
+    assert causal is None
     assert "no paired trials" in why
     assert "treatment and the null" in why
 
@@ -105,7 +105,7 @@ def test_a_channel_measured_inert_is_not_treated_as_unmeasured(monkeypatch):
     assert "enough power to see an effect" in why
 
 
-def test_an_inert_result_does_read_as_epiphenomenal(monkeypatch):
+def test_inert_interventions_are_reported_even_when_the_aggregate_is_unavailable(monkeypatch):
     from core.verify.causal_influence import Verdict
 
     class ALedger:
@@ -122,7 +122,7 @@ def test_an_inert_result_does_read_as_epiphenomenal(monkeypatch):
     monkeypatch.setattr(influence, "get_influence_ledger", lambda: ALedger())
     falsifier = PhenomenalFalsifier()
     verdict = falsifier.assess_live().verdict
-    assert "epiphenomenal" in verdict
+    assert "found no detectable effect" in verdict
 
 
 def test_a_ledger_that_cannot_be_reached_says_so_rather_than_guessing(monkeypatch):
@@ -133,7 +133,7 @@ def test_a_ledger_that_cannot_be_reached_says_so_rather_than_guessing(monkeypatc
 
     monkeypatch.setattr(influence, "get_influence_ledger", angry)
     causal, why = _causal_by_intervention()
-    assert causal is False
+    assert causal is None
     assert "no influence ledger" in why or "no paired trials" in why
 
 
