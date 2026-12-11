@@ -281,3 +281,31 @@ def test_a_draw_by_the_same_position_is_read_with_its_number_and_a_count_of_move
     assert {"when": "repeats", "n": 3, "then": "draws"} in got.course["ends"], got.course["ends"]
     assert not [e for e in got.course["ends"] if e["when"] == "count"], got.course["ends"]
     assert board_game._NUMBER_WORDS["fifty"] == 50 and board_game._NUMBER_WORDS["threefold"] == 3
+
+
+def test_a_rule_is_read_from_the_sentences_nearest_it_in_words_as_well_as_in_meaning(monkeypatch):
+    """LIVE 11 December 2026 Chess's fifty-move rule ranked 17th of 515 sentences by meaning for a draw after so many moves,
+    behind sentences about other ends, and only the six nearest are read. Ranked by its words as well and the two fused, as
+    her search fuses its rankings, a sentence that says what is asked about in its words is among those read."""
+    import numpy as np
+
+    from core.language import learned_matcher
+
+    filler = [f"Players often discuss opening number {i} at length in their clubs." for i in range(40)]
+    rule = "If during the previous 50 moves no pawn has been moved and no capture has been made, either player can claim a draw."
+    page = " ".join([*filler, rule])
+    # Meaning that puts the rule last, so only its words can bring it among those read.
+    monkeypatch.setattr(learned_matcher, "embed_sentences", lambda texts: np.asarray(
+        [[0.0, 1.0] if ("50 moves" in t or "without a capture" in t) else [1.0, 0.0] for t in texts]))
+    near = board_game._Rules("Make me a game", [page])._near(["The game is a draw after some moves in a row without a capture."])
+    assert any(rule in w for w in near), near
+
+
+def test_those_who_play_are_not_pieces_whatever_the_rules_say_they_do(follows):
+    """LIVE 11 December 2026 Kōnane's "a player captures an enemy piece by hopping over it with their own piece" was read as a
+    player that hops, and its pieces were never tried. The reader's own word for those who play is read from its own
+    sentences of who plays, by grammar."""
+    assert board_game._who_plays() == {"player", "person"}
+    follows += [("hopping over", "jumps over a piece next to it")]
+    got = board_game._named(board_game._Rules("A player captures an enemy piece by hopping over it with their own piece."))
+    assert "player" not in got and "piece" in got, got

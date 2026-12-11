@@ -78,3 +78,24 @@ def test_a_name_finds_its_article_by_the_words_said_with_it_in_one_search(tmp_pa
     city = store.documents(index.articles_titled("Kobe", ["harbour", "beef", "ferry"], limit=5))
     assert [player[0].title, city[0].title] == ["Kobe Bryant", "Kobe"]
     assert index.articles_titled("Nagoya", ["harbour"], limit=5) == []
+
+
+def test_a_few_texts_are_ranked_by_their_words_as_the_index_ranks_paragraphs():
+    """BM25 over texts held in memory: the text holding the rare words asked about comes first, a word every text has counts
+    for nothing, and a text is not ahead for saying a word over and over."""
+    from core.knowledge.passage_index import WordIndex
+
+    texts = ["The rook moves any number of squares along a rank or file.",
+             "The game is drawn by stalemate when the player to move has no legal move.",
+             "The the the the the the game game game.",
+             "If during the previous 50 moves no pawn has been moved and no capture has been made, either player can claim a draw."]
+    index = WordIndex(texts)
+    assert index.ranked(["How does the rook move?"])[0] == 0
+    assert index.ranked(["The game is a draw after some moves in a row without a capture."])[0] == 3
+    assert index.ranked(["the"]) and WordIndex([]).ranked(["anything"]) == []
+
+
+def test_rankings_of_any_items_are_fused():
+    from core.knowledge.passage_index import fused
+
+    assert fused([[1, 2, 3], [3, 1, 2]], limit=2) == [1, 3]

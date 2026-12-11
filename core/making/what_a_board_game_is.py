@@ -25,6 +25,7 @@ Nothing here knows a game, a piece or a word of one.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from collections.abc import Sequence
@@ -177,6 +178,7 @@ class _Rules:
             said = [_by(s) for s in _sentences(text)]
             self.windows.extend(f"{a} {b}".strip() for a, b in zip(["", *said], said, strict=False))
         self._vectors: Any = None
+        self._words: Any = None
         self._cache: dict[tuple[str, str], float] = {}
 
     def _near(self, hypotheses: Sequence[str], most: int = NEAREST) -> list[str]:
@@ -193,14 +195,27 @@ class _Rules:
             self._vectors = np.asarray(vectors, dtype=np.float64) if len(vectors) == len(self.windows) else False
             if self._vectors is not False:
                 self._vectors /= np.linalg.norm(self._vectors, axis=1, keepdims=True) + 1e-12
+        by_words = self._by_words().ranked(hypotheses)
         if self._vectors is False:
-            return [*own, *self.windows[:most]]
+            return [*own, *(self.windows[i] for i in by_words[:most])]
         asked = np.asarray(embed_sentences(list(hypotheses)), dtype=np.float64)
         if asked.ndim != 2 or len(asked) != len(hypotheses):
-            return [*own, *self.windows[:most]]
+            return [*own, *(self.windows[i] for i in by_words[:most])]
         asked /= np.linalg.norm(asked, axis=1, keepdims=True) + 1e-12
         near = (self._vectors @ asked.T).max(axis=1)
-        return [*own, *(self.windows[i] for i in np.argsort(-near)[:most])]
+        # Nearest in meaning and nearest in words, fused as her search fuses its rankings: a sentence that names the piece or
+        # the end asked about is read, where meaning alone ranked it 17th of 515 (LIVE 11 December 2026, Chess's
+        # fifty-move rule) behind sentences about other ends.
+        from core.knowledge.passage_index import fused
+
+        return [*own, *(self.windows[i] for i in fused([[int(i) for i in np.argsort(-near)], by_words], limit=most))]
+
+    def _by_words(self) -> Any:
+        from core.knowledge.passage_index import WordIndex
+
+        if self._words is None:
+            self._words = WordIndex(self.windows)
+        return self._words
 
     def likely(self, hypotheses: Sequence[str]) -> list[float] | None:
         """For each hypothesis, the most likely it follows from any of the rules nearest it; None without her reader."""
@@ -345,7 +360,25 @@ def _named(rules: _Rules) -> list[str]:
             if (token.pos_ == "NOUN" and lemma.isalpha() and len(lemma) > 1 and lemma not in names
                     and (token.dep_ in {"nsubj", "nsubjpass"} or (token.dep_ in {"dobj", "obj"} and token.head.pos_ == "VERB"))):
                 names.append(lemma)
-    return [n for n in names if n not in OWN_WORDS] + [n for n in names if n in OWN_WORDS]
+    who = _who_plays()
+    return [n for n in names if n not in OWN_WORDS and n not in who] + [n for n in names if n in OWN_WORDS and n not in who]
+
+
+@functools.cache
+def _who_plays() -> frozenset[str]:
+    """The reader's own word for those who play, read by her grammar from its own sentences of who plays: what does the
+    playing in them. Those who play are not pieces, whatever a game's rules say they do: LIVE 11 December 2026 Kōnane's "a
+    player captures an enemy piece by hopping over it with their own piece" made the player a piece that hops, and its
+    pieces were never tried."""
+    from core.language.english_grammar import LARGE, parse
+
+    who: set[str] = set()
+    for sentence in SIDES_SAID.values():
+        doc = parse(sentence, LARGE)
+        for token in (doc if doc is not None else []):
+            if token.dep_ in {"nsubj", "nsubjpass"} and token.head.lemma_.lower() == "play":
+                who.add(token.lemma_.lower())
+    return frozenset(who)
 
 
 def _plural(name: str) -> str:

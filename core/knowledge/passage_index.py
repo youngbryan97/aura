@@ -24,12 +24,15 @@ records the last article committed, so an interrupted build resumes there.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
+import math
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Iterator
+from collections import Counter
+from collections.abc import Callable, Hashable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -246,16 +249,60 @@ class PassageIndex:
         return found
 
 
-def fused(rankings: list[list[tuple[str, str]]], *, limit: int) -> list[tuple[str, str]]:
-    """Reciprocal rank fusion (Cormack, Clarke and Buettcher 2009) of several best-first lists of (title, paragraph).
+def fused[Item: Hashable](rankings: list[list[Item]], *, limit: int) -> list[Item]:
+    """Reciprocal rank fusion (Cormack, Clarke and Buettcher 2009) of several best-first lists, such as of (title, paragraph).
 
     Its constant 60 is the paper's, which it found robust across collections.
     """
-    score: dict[tuple[str, str], float] = {}
+    score: dict[Item, float] = {}
     for ranking in rankings:
         for rank, item in enumerate(ranking, start=1):
             score[item] = score.get(item, 0.0) + 1.0 / (60 + rank)
     return sorted(score, key=lambda item: -score[item])[:max(1, limit)]
 
 
-__all__ = ["POSITION_BITS", "Passage", "PassageIndex", "build", "default_passage_index_path", "fused"]
+#: BM25's constants, the literature's defaults (Robertson and Zaragoza 2009): how soon a word said again counts for no
+#: more, and how far a long text is discounted for being long.
+BM25_K1, BM25_B = 1.2, 0.75
+_WORD = re.compile(r"\w+", re.UNICODE)
+
+
+@functools.cache
+def _stemmer() -> Any:
+    import snowballstemmer
+
+    return snowballstemmer.stemmer("english")
+
+
+def _stems(text: str) -> list[str]:
+    """A text's words, each cut to its stem by the Snowball English stemmer, as the index's ``en_stem`` cuts them: "moves"
+    and "move" are one word."""
+    return _stemmer().stemWords(_WORD.findall(str(text).lower()))
+
+
+class WordIndex:
+    """A few texts ranked by their words against a query, by BM25: a word most of them have counts for little, a word said
+    again counts for less each time, and a long text is not ahead for being long. The same ranking, on the same stems, the
+    paragraph index gives her whole corpus, for texts held in memory, such as one article's sentences."""
+
+    def __init__(self, texts: Sequence[str]) -> None:
+        self._words = [Counter(_stems(text)) for text in texts]
+        self._lengths = [sum(words.values()) for words in self._words]
+        self._mean = (sum(self._lengths) / len(self._lengths)) if self._lengths else 0.0
+        having = Counter(word for words in self._words for word in words)
+        n = len(self._words)
+        self._idf = {word: math.log(1 + (n - k + 0.5) / (k + 0.5)) for word, k in having.items()}
+
+    def _score(self, i: int, query: set[str]) -> float:
+        words, discount = self._words[i], 1 - BM25_B + BM25_B * self._lengths[i] / (self._mean or 1.0)
+        return sum(self._idf[w] * words[w] * (BM25_K1 + 1) / (words[w] + BM25_K1 * discount) for w in query if w in words)
+
+    def ranked(self, queries: Sequence[str]) -> list[int]:
+        """The texts' places, best first, each by the query it matches best."""
+        asked = [set(_stems(q)) for q in queries]
+        best = [max((self._score(i, q) for q in asked), default=0.0) for i in range(len(self._words))]
+        return sorted(range(len(best)), key=lambda i: -best[i])
+
+
+__all__ = ["BM25_B", "BM25_K1", "POSITION_BITS", "Passage", "PassageIndex", "WordIndex", "build", "default_passage_index_path",
+           "fused"]

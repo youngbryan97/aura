@@ -28,6 +28,8 @@ include_rules = [
     "+core.governance_context",
     # Her library and the web, which she consults as she makes (consulting.py): what they say is advice, read and weighed.
     "+core.knowledge.local_corpus",
+    # Her search's rankings (passage_index.py): a rule is read from the sentences nearest it in meaning and in words, fused.
+    "+core.knowledge.passage_index",
     # The grammar of English (english_grammar.py): what a request, a rule or a picture's words say is done, and to what, read
     # by its parse (inquiry.py, pictures.py), and never by her model.
     "+core.language.english_grammar",
