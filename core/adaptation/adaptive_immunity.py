@@ -622,6 +622,7 @@ class ImmuneResponse:
     coverage_report: dict[str, Any] = field(default_factory=dict)
     verification_report: dict[str, Any] = field(default_factory=dict)
     diagnostic_verdict: dict[str, Any] = field(default_factory=dict)
+    _recent_summary: dict[str, Any] | None = field(default=None, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1950,7 +1951,7 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                     for lineage_id, stats in top_lineages
                 ],
                 "tissue": hot_tissue,
-                "recent_responses": list(self._recent_responses)[-6:],
+                "recent_responses": [dict(row) for row in list(self._recent_responses)[-6:]],
                 "state_writer": writer_stats,
             }
 
@@ -2098,17 +2099,16 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 tissue_snapshot=self._tissue.snapshot(),
                 dream_consolidated=dream_consolidated,
             )
-            self._recent_responses.append(
-                {
-                    "subsystem": antigen.subsystem,
-                    "danger": round(float(antigen.danger), 4),
-                    "recurrence_pressure": round(float(antigen.recurrence_pressure), 4),
-                    "selected_artifact": (
-                        selected_artifact.kind.value if selected_artifact else None
-                    ),
-                    "suppression": round(float(regulatory_suppression), 4),
-                }
-            )
+            summary = {
+                "antigen_id": antigen.antigen_id,
+                "subsystem": antigen.subsystem,
+                "danger": round(float(antigen.danger), 4),
+                "recurrence_pressure": round(float(antigen.recurrence_pressure), 4),
+                "selected_artifact": selected_artifact.kind.value if selected_artifact else None,
+                "suppression": round(float(regulatory_suppression), 4),
+            }
+            response._recent_summary = summary
+            self._recent_responses.append(summary)
             self._save_state()
         return response, top_cell
 
@@ -3084,9 +3084,11 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
 
     def _record_response_summary(self, response: ImmuneResponse) -> None:
         with self._lock:
-            if self._recent_responses:
-                self._recent_responses[-1].update(
+            if response._recent_summary is not None:
+                artifact = response.selected_artifact
+                response._recent_summary.update(
                     {
+                        "selected_artifact": artifact.kind.value if artifact is not None else None,
                         "coverage_ratio": response.coverage_report.get("coverage_ratio", 0.0),
                         "verdict": response.diagnostic_verdict.get("status"),
                         "verification": response.verification_report.get("status"),

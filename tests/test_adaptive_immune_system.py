@@ -61,6 +61,44 @@ def test_async_observation_runs_evolution_and_persistence_off_owner_loop(
     assert observed_threads["summary"] != owner_thread
 
 
+def test_concurrent_observations_finalize_only_their_own_summary(tmp_path, monkeypatch):
+    immune = AdaptiveImmuneSystem(state_dir=tmp_path, rng_seed=33)
+    waiting, release = threading.Event(), threading.Event()
+    original_summary = immune._record_response_summary
+
+    def summarize_after_other_observation(response):
+        if response.antigen.subsystem == "first":
+            waiting.set()
+            assert release.wait(timeout=5)
+        original_summary(response)
+
+    monkeypatch.setattr(immune, "_record_response_summary", summarize_after_other_observation)
+    monkeypatch.setattr(immune, "_execution_candidates", lambda response: ())
+    monkeypatch.setattr(
+        immune, "_build_diagnostic_verdict",
+        lambda antigen, *args, **kwargs: {
+            "status": f"verdict for {antigen.subsystem}", "all_clear": antigen.subsystem == "second",
+        },
+    )
+
+    async def observe_in_reverse_completion_order():
+        first = asyncio.create_task(immune.observe_event({"type": "error_signature", "subsystem": "first"}))
+        try:
+            assert await asyncio.to_thread(waiting.wait, 5)
+            second = await immune.observe_event({"type": "error_signature", "subsystem": "second"})
+        finally:
+            release.set()
+        return await first, second
+
+    observed = run(observe_in_reverse_completion_order())
+    rows = immune.get_status()["recent_responses"]
+    assert [row["antigen_id"] for row in rows] == [response.antigen.antigen_id for response in observed]
+    assert [row["verdict"] for row in rows] == ["verdict for first", "verdict for second"]
+    assert [row["all_clear"] for row in rows] == [False, True]
+    rows[1]["verdict"] = "external mutation"
+    assert immune.get_status()["recent_responses"][1]["verdict"] == "verdict for second"
+
+
 @dataclass
 class _RepairResult:
     success: bool = True
