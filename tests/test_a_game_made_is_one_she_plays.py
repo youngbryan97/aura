@@ -50,11 +50,11 @@ def _played(course: dict[str, Any], lines: int, plies: int) -> list[dict[str, An
         for (let i = 0; i < plies && !s.ended; i++) {
           const ms = game.moves(s);
           if (!s.chain) seen.push({ cells: s.cells.map((row) => row.map((p) => (p ? { k: p.k, side: p.side, moved: p.moved } : null))), turn: s.turn,
-                                     moves: ms.filter((m) => m.from).map((m) => [m.from, m.to]) });
+                                     moves: ms.filter((m) => m.from).map((m) => [m.from, m.to]), peak: s.peak });
           if (!ms.length) break;
           s = game.play(s, ms[Math.floor(rnd() * ms.length)]); game.ends(s); }
         if (s.ended) seen.push({ cells: s.cells.map((row) => row.map((p) => (p ? { k: p.k, side: p.side, moved: p.moved } : null))), turn: s.turn,
-                                 moves: [], ended: true, winner: s.ended.winner, held: game.conditions(s).map((c) => c.holds) }); }
+                                 moves: [], ended: true, winner: s.ended.winner, held: game.conditions(s).map((c) => c.holds), peak: s.peak }); }
       return seen; }""")
 
     async def run() -> list[dict[str, Any]]:
@@ -185,7 +185,7 @@ def test_an_end_written_as_a_floor_term_ends_her_games_where_it_ends_the_page_s(
     """An end the board engine has no form for is written as a term of her floor, and the page runs it on the board as each
     side sees it (core/making/pieces/floor.js). Her player's games run the same term on the same reading, in Python."""
     from core.agency.a_game_made_and_played import ends_written_as_terms
-    from core.agency.playing_what_she_made import _held_by_term, played_by_her
+    from core.agency.playing_what_she_made import _held_apart, played_by_her
     from core.cognition.the_floor_she_stands_on import (
         BELOW,
         FST,
@@ -215,11 +215,68 @@ def test_an_end_written_as_a_floor_term_ends_her_games_where_it_ends_the_page_s(
     assert len(ended) >= 4 and any(at["held"][0] for at in ended), "some of the page's games end by the term"
     for at in seen:
         position = position_of(family, at["cells"], at["turn"])
-        held = _held_by_term(course, family, position)
+        held = _held_apart(course, family, position, [1, 1])
         assert (held is not None) == bool(at.get("held", [False])[0]), at
         if held is not None:
             assert held[0] == f"won:{at['winner']}", (held, at["winner"])
     test = played_by_her(course, seconds=0.0, rounds=1)
     assert all(any(g.end is e for e in course["ends"]) for g in test.games if g.ended), [(g.ended, g.end) for g in test.games]
-    assert test.unforeseen == ["a piece on the far row"], "her search does not look ahead for an end written as a term, and it is said"
+    assert test.unforeseen == [course["ends"][0]], "her search does not look ahead for an end written as a term, and it is said"
     assert any(g.end is course["ends"][0] for g in test.games), "her games end by the term where it holds"
+
+
+KING = {"name": "king", "moves": [{"how": "step", "dirs": "all"}]}
+HELD_APART = {
+    "a kind taken, or so few left": {
+        "columns": 6, "rows": 6, "kinds": [KING, {"name": "rook", "moves": [{"how": "slide", "dirs": "orthogonal"}]}, {"name": "knight", "moves": [{"how": "leap", "by": [1, 2]}]}],
+        "start": [{"kind": "king", "side": "both", "at": [[3, 0]]}, {"kind": "rook", "side": "both", "at": [[0, 0], [5, 0]]}, {"kind": "knight", "side": "both", "at": [[1, 0], [4, 0]]}],
+        "ends": [{"when": "taken", "kind": "king", "then": "loses"}, {"when": "left", "n": 2, "then": "loses"}, {"when": "no moves", "then": "loses"}]},
+    "so many in a row": {
+        "columns": 5, "rows": 5, "kinds": [{"name": "stone", "moves": [{"how": "step", "dirs": "all", "to": "empty"}]}],
+        "start": [{"kind": "stone", "side": "both", "at": [[0, 0], [2, 0], [4, 0], [1, 1]]}],
+        "ends": [{"when": "line", "n": 3, "then": "wins"}, {"when": "no moves", "then": "draws"}]},
+}
+
+
+@pytest.mark.parametrize("name", list(HELD_APART))
+def test_her_games_end_where_the_page_s_do_by_ends_her_rules_do_not_hold(name):
+    """An end told of the board as it stands (so many left, a kind taken, so many in a row) is held to after each of her moves
+    as the board engine holds it, and decides the game as the engine decides it."""
+    from core.agency.playing_what_she_made import _held_apart, played_by_her
+
+    course = HELD_APART[name]
+    family, gaps = family_of(course, apart=True)
+    assert family is not None and not gaps, gaps
+    seen = _played(course, lines=12, plies=120)
+    ended = [at for at in seen if at.get("ended")]
+    assert len(ended) >= 3, len(ended)
+    for at in seen:
+        position = position_of(family, at["cells"], at["turn"])
+        held = _held_apart(course, family, position, list(at["peak"]))
+        judged = held[0] if held is not None else rules.outcome(family, position)
+        if not at.get("ended"):
+            assert held is None, (held, at)
+            continue
+        assert judged == (f"won:{at['winner']}" if at["winner"] is not None else judged), (judged, at["winner"])
+        assert judged.startswith("won:") == (at["winner"] is not None), (judged, at["winner"])
+    test = played_by_her(course, seconds=0.0, rounds=1)
+    assert all(any(g.end is e for e in course["ends"]) for g in test.games if g.ended), "each of her games that ended came to one of its ends"
+    assert test.unforeseen == [e for e in course["ends"] if e["when"] != "no moves"]
+
+
+def test_a_first_step_of_two_beside_a_step_of_one_is_her_player_s_step_of_up_to_two():
+    pawn = {"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "either"},
+                                      {"how": "step", "dirs": "forward", "n": 2, "to": "empty", "first": True}]}
+    course = {"columns": 5, "rows": 6, "kinds": [pawn], "start": [{"kind": "pawn", "side": "both", "rows": 1}], "ends": [{"when": "no moves", "then": "loses"}]}
+    family, gaps = family_of(course)
+    assert family is not None and not gaps, gaps
+    alone = {**course, "kinds": [{"name": "pawn", "moves": [pawn["moves"][1]]}]}
+    assert any("exactly 2 squares" in g for g in family_of(alone)[1]), "with nothing to cover its first square, it is not hers"
+    seen = _played(course, lines=4, plies=40)
+    for at in seen:
+        if at.get("ended"):
+            continue
+        position = position_of(family, at["cells"], at["turn"])
+        hers = {(m.start, m.end) for m in rules.moves(family, position)}
+        engine = {((family.rows - 1 - f[1], f[0]), (family.rows - 1 - t[1], t[0])) for f, t in at["moves"]}
+        assert hers == engine, (sorted(hers - engine), sorted(engine - hers))
