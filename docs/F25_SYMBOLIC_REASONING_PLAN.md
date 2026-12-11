@@ -1278,3 +1278,17 @@ prompt and dispatched nothing. The file deletion clarification accepted its
 linked path. Several fresh formulations remained open or fell through
 without binding, including ordered file constraints, terminal settings,
 source qualifiers, and notification fields.
+
+### Tidelab owner-ingress assessment, 11 December 2026
+
+The implementation session sealed the [fixture](../tests/fixtures/binder_ingress_tidelab_seal_20261211.json)
+at `9f5b4eb226e3c005662cf82e51c788582192c8b2` before running it against `9867e44cd0f90135104548f2b8ae8949ce546c90`.
+The suite SHA-256 is `51cffb97ffa3e5c04186433755a212a48cc6ba017292f276999538f96cb9a8ec`. Every stage used the same isolated owner chat ingress.
+
+The [first-run receipt](evidence/F25_BINDER_TIDELAB_SEALED_2026-12-11.json)
+has SHA-256 `aa1148432324d29d58a0d5647be71b7e028df0bc214e0fa73e5e81bdb938f4a5`.
+The run had 28 exact and 4 short specified stages.
+It preserved 9 typed gaps and missed 1 typed gap.
+It made 0 wrong handoffs, 0 network attempts, and reached every linked stage.
+The gate failed because the modal request to look something up on the web identified its source
+without returning the missing query as a typed gap.
