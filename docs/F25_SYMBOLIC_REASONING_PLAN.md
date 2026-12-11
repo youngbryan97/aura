@@ -1201,3 +1201,20 @@ while background remarks arrived. When a new exchange crossed that limit,
 the oldest pair left together. The bootstrap regression also verifies that
 a pending older in-memory turn does not displace a newer saved exchange
 when both stores contribute to the visible window.
+
+### Work outcomes after a held step (2026-12-11)
+
+Work records the exact confirmation card on the step that asked for it.
+A checked effect releases that step's ready dependents. A result requiring
+manual reconciliation stays unresolved and does not unlock any dependent.
+The carrier uses the original saved steps for the continuation. A checked
+step's output reaches the matching owner Work exchange as literal text.
+Open steps and a conversation about different work receive no such content.
+Cancellation during preparation also records an interruption before a
+carrier runs, so the ledger does not retain a phantom running attempt.
+
+The chat renderer no longer registers commitments from reply prose. The
+native owner acknowledgement and checked Work ledger are the records of
+what was accepted and what happened. This removes a source of obligations
+that could expire in the commitment ledger even though no carrier ever
+owned them.

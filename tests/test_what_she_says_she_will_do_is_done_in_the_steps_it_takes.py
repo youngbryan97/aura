@@ -540,6 +540,42 @@ def test_she_is_closed_as_it_is_done_and_it_is_not_done_again(her):
     assert [step.stands for step in request.steps] == [DONE, MAY_BE_DONE, OPEN] and her.asked == [] and her.acts.waiting() == []
 
 
+@pytest.mark.parametrize("requires_reconciliation", [False, True])
+def test_approval_continues_only_from_a_checked_effect(her, monkeypatch, requires_reconciliation):
+    request = _waiting(her)
+    (act,) = her.acts.waiting()
+    assert request.steps[1].held_act_id == act.id
+    assert RequestsOfHer(her.path).get(request.id).steps[1].held_act_id == act.id
+    told = []
+
+    async def execute(_skill, _params, **_scope):
+        return {"ok": True, "result": {
+            "summary": "it was sent", "manual_reconciliation_required": requires_reconciliation,
+        }}
+
+    async def tell(current):
+        told.append(current.stands)
+
+    def resume(current):
+        return carrying_out.begin(
+            current, tell=lambda _line: None, told=tell, ledger=her.ledger, carrier=word.do_what_she_said,
+        )
+
+    monkeypatch.setattr(invoking, "do_as_held", execute)
+
+    async def approve():
+        taken = await her.acts.take(act.id, act.digest)
+        done = await doing.he_said_yes(taken, tell, resume=resume)
+        if task := carrying_out._UNDER_WAY.get(request.id):
+            await task
+        return done
+
+    assert asyncio.run(approve()) is not requires_reconciliation
+    expected = [DONE, MAY_BE_DONE, OPEN] if requires_reconciliation else [DONE, DONE, DONE]
+    assert [step.stands for step in request.steps] == expected
+    assert told == ([PARTLY] if requires_reconciliation else [MET])
+
+
 def test_on_her_own_time_she_leaves_one_with_no_step_she_could_take(her, monkeypatch):
     import time
 

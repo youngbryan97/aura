@@ -423,7 +423,8 @@ def cards(held, monkeypatch):
             await said.hold_up()
         return said.yes
 
-    async def does(act, _told):
+    async def does(act, _told, *, resume):
+        assert callable(resume)
         said.done.append((act.id, act.params))
         await held.acts.came(act, True)
         return True

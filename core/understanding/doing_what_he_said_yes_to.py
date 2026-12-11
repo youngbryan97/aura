@@ -13,6 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 from core.runtime.errors import record_degradation
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.understanding.acts_held import HeldAct, get_acts_held
 from core.understanding.requests_of_her import SET_ASIDE, Request, Step, Try, get_requests_of_her
 
@@ -25,14 +26,22 @@ def _request_of(act: HeldAct) -> Request | None:
     return get_requests_of_her().get(act.request_id) if act.request_id else None
 
 
-async def he_said_yes(act: HeldAct, told: Callable[[Request], Awaitable[None]]) -> bool:
+async def he_said_yes(
+    act: HeldAct,
+    told: Callable[[Request], Awaitable[None]],
+    *,
+    resume: Callable[[Request], bool] | None = None,
+) -> bool:
     """Do an act that has been taken, and say what it came to; whether it came back done."""
     from core.cognition.invoking_herself import do_as_held
     from core.skills.where_it_goes import Place, let_into
     from core.understanding.carriers.turning_to_herself import SAYS, TURNED_TO, _came_back
-    from core.understanding.carrying_out import stands_by
-    from core.understanding.steps_of_a_promise import DONE, MAY_BE_DONE, OPEN, WAITS, as_parts
+    from core.understanding.carrying_out import stands_by, wait_for_attempt
+    from core.understanding.steps_of_a_promise import DONE, MAY_BE_DONE, OPEN, WAITS, as_parts, can_be_taken
 
+    request = await asyncio.to_thread(_request_of, act)
+    if request is not None:
+        await wait_for_attempt(request)
     began, says = time.time(), ""
     done: bool | None = None  # not known, where it breaks off
     into = tuple(Place(**place) for place in act.into)
@@ -41,7 +50,9 @@ async def he_said_yes(act: HeldAct, told: Callable[[Request], Awaitable[None]]) 
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("doing_what_he_said_yes_to", exc, severity="warning", action="she asks again about a place he said yes to")
     try:
-        done, says = _came_back(await do_as_held(act.skill, act.params, no_more_than=act.scope, into=into))
+        result = await do_as_held(act.skill, act.params, no_more_than=act.scope, into=into)
+        if not tool_requires_reconciliation(result):
+            done, says = _came_back(result)
     except asyncio.CancelledError:
         # It may have been done. Left as it is, it is read after a restart as one that may have been.
         raise
@@ -50,24 +61,34 @@ async def he_said_yes(act: HeldAct, told: Callable[[Request], Awaitable[None]]) 
     await get_acts_held().came(act, done)
     came_to = "broke off, and may have been done" if done is None else "came back done" if done else "did not come back done"
     logger.info("An act he said yes to %s: %s", came_to, act.skill)
-    request = await asyncio.to_thread(_request_of, act)
-    if request is None:
+    if request is None or request.removed_at:
+        return done is True
+    waiting = [step for step in request.steps if step.stands == WAITS]
+    exact = [step for step in waiting if step.held_act_id == act.id]
+    if len(exact) == 1:
+        step = exact[0]
+    elif len(waiting) == 1 and not waiting[0].held_act_id:
+        step = waiting[0]
+    elif not request.steps:
+        # Legacy cards predating the saved step ledger.
+        step = Step("")
+        request.steps = [step]
+    else:
         return done is True
     request.tries.append(Try(at=began, how=f"{TURNED_TO}{act.skill}, with their yes", came_to=came_to))
-    # The step that waited for it, or all of it where it was held before its steps were kept.
-    step = next((one for one in request.steps if one.stands == WAITS), None)
-    if step is None:
-        request.steps = request.steps or [Step("")]
-        step = request.steps[-1]
     step.way, step.says = act.skill, says[:SAYS] if done else ""
     step.stands = MAY_BE_DONE if done is None else DONE if done else OPEN
+    step.held_act_id = ""
     if not done:
         step.tried.append(act.skill)
-    if says:
-        request.made["what came back"] = says[:SAYS]
+    if done:
+        request.made["what came back"] = "\n\n".join(
+            one.says for one in request.steps if one.stands == DONE
+        )[:SAYS]
     request.parts = as_parts(request.steps)
     await get_requests_of_her().changed(request, stands=stands_by(request.parts), now="")
-    await told(request)
+    if not (done and resume is not None and can_be_taken(request.steps) and resume(request)):
+        await told(request)
     return done is True
 
 

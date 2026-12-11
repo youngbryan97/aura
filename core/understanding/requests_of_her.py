@@ -74,6 +74,8 @@ class Step:
     reaches: bool = False
     #: Typed calls supplied by a trusted caller when it creates this step.
     skill_arguments: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Exact owner confirmation card for this step, when the runtime has issued one.
+    held_act_id: str = ""
 
 
 @dataclass

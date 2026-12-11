@@ -1,10 +1,6 @@
-"""What she said she would do, where it is none of the kinds of work she has a way of carrying out.
+"""Carry out a request whose admitted steps turn to registered capabilities.
 
-Her reply is read for what it undertakes (core/understanding/what_she_says_she_does.py), and what it undertakes is begun.
-Until 29 November 2026 that was so of four kinds: a program, a change to one, things found, a document read. Anything
-else she said she would do was read, logged as "not hers to begin from here", and dropped. Bryan: "IF Aura says 'I'm
-going to look into that' ... autonomously come back and follow up without being prompted. And I mean to build that not
-as a specific 'talk, research, and come back' module. I mean granting Aura the GENERAL autonomy and capability".
+The Work record supplies the request and any typed arguments. A rendered reply does not admit a request or provide its inputs.
 
 So it is carried out by whatever in her addresses it. Which of her skills and her ways of thinking that is, her whole
 mind decides (core/cognition/invoking_herself.py). Where it takes several steps, each is turned to a part of her once what
@@ -132,6 +128,7 @@ async def _take(request: Request, step: Step) -> None:
     elif isinstance(turned.found, HeldAct):
         # Nothing has come of it, so nothing is told of it yet. It was the way she turned to, and it waits.
         step.way = turned.way
+        step.held_act_id = turned.found.id
         step.stands, step.says = WAITS, f"{turned.found.skill} waits for their word, on its card with the code {turned.found.code}"
         logger.info("Request %s: %s waits for their word.", request.id, turned.way)
     else:

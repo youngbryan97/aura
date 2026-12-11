@@ -668,7 +668,20 @@ def resume_held_work(request: Request) -> bool:
 
 async def tell_what_it_came_to(request: Request) -> None:
     """Deliver the recorded result to a conversation currently about the work."""
-    await _show_in_its_conversation(the_message(request), request)
+    from core.runtime.tool_result_contracts import literal_tool_output
+    from core.understanding.carriers.turning_to_herself import SAYS
+    from core.understanding.steps_of_a_promise import DONE
+
+    message = the_message(request)
+    if (request.his and request.conversation != HERSELF and request.stands in {MET, PARTLY}
+            and not request.made.get("told")):
+        # Only the owner can receive the checked steps, and only in the
+        # matching Work exchange. Keep the text out of general grounding.
+        outputs = "\n\n".join(step.says for step in request.steps if step.stands == DONE and step.says)
+        if outputs:
+            literal = outputs if len(outputs) <= SAYS else f"{outputs[:SAYS]}…"
+            message += f"\n\n{literal_tool_output(literal)}"
+    await _show_in_its_conversation(message, request)
 
 
 def the_message(request: Request) -> str:

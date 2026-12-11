@@ -710,19 +710,34 @@ def test_met_only_when_every_part_is(tmp_path):
     assert request.stands == MET and "/Applications/Tide Clock.app" in "\n".join(request.account())
 
 
-def test_stopped_work_is_cut_short(tmp_path):
+@pytest.mark.parametrize("before_carrier", [False, True])
+def test_stopped_work_is_cut_short(tmp_path, monkeypatch, before_carrier):
+    from core.understanding.requests_of_her import WORKING
+
     async def run():
         ledger = RequestsOfHer(tmp_path / "r.json")
         request = ledger.asked("Make it.", effect="program", conversation="c")
+        reached = asyncio.Event()
+        changed = ledger.changed
+
+        async def persist(current, **state):
+            await changed(current, **state)
+            if before_carrier and state.get("stands") == WORKING:
+                reached.set()
+                await asyncio.Future()
 
         async def carrier(request, tell):
-            await asyncio.sleep(60)
+            assert not before_carrier
+            reached.set()
+            await asyncio.Future()
 
+        monkeypatch.setattr(ledger, "changed", persist)
         task = asyncio.create_task(carrying_out.carry_out(request, carrier, tell=lambda line: None, ledger=ledger))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(reached.wait(), timeout=10)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        assert RequestsOfHer(tmp_path / "r.json").get(request.id).stands == CUT_SHORT
         return request
 
     assert asyncio.run(run()).stands == CUT_SHORT

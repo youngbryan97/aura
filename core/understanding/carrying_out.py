@@ -116,6 +116,13 @@ def is_under_way(request: Request) -> bool:
     return task is not None and not task.done()
 
 
+async def wait_for_attempt(request: Request) -> None:
+    """Allow the owning Work attempt to finish recording the step it held."""
+    task = _UNDER_WAY.get(request.id)
+    if task is not None and task is not asyncio.current_task():
+        await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+
+
 def is_held(request: Request) -> bool:
     """Use the request control when present and the saved Work state for older records."""
     if request.user_held is not None:
@@ -164,10 +171,14 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
     prior_basis = ""
     away = 0
     while not request.removed_at:
-        request.chat_admission = None
-        await ledger.changed(request, stands=WORKING, now="")
         began = time.time()
-        basis = await asyncio.to_thread(retry_basis, request)
+        try:
+            request.chat_admission = None
+            await ledger.changed(request, stands=WORKING, now="")
+            basis = await asyncio.to_thread(retry_basis, request)
+        except asyncio.CancelledError:
+            await _record_interruption(ledger, request, began, this_work())
+            raise
         tried_before = _tried_capabilities(request)
         try:
             came = await carrier(request, tell)

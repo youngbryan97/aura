@@ -85,9 +85,11 @@ async def approve(act_id: str, named: Named, request: Request) -> dict[str, Any]
         raise HTTPException(status_code=409, detail="That act isn't waiting any more, or isn't the one its card showed.")
     from core.understanding.doing_what_he_said_yes_to import he_said_yes
     from core.utils.task_tracker import get_task_tracker
-    from interface.routes.chat_carrying_out import tell_what_it_came_to
+    from interface.routes.chat_carrying_out import resume_held_work, tell_what_it_came_to
 
-    get_task_tracker().create_task(he_said_yes(taken, tell_what_it_came_to), name=f"held_act.{taken.id}")
+    get_task_tracker().create_task(
+        he_said_yes(taken, tell_what_it_came_to, resume=resume_held_work), name=f"held_act.{taken.id}",
+    )
     return {"confirmed": True, "stands": DOING}
 
 

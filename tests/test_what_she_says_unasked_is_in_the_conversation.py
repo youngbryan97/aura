@@ -206,7 +206,8 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
 
     from core.conversation import sitting
     from core.runtime import foreground_guard, service_access
-    from core.understanding.requests_of_her import MET, Request, line_of
+    from core.understanding.requests_of_her import MET, Request, Step, line_of
+    from core.understanding.steps_of_a_promise import DONE, OPEN
     from interface.routes import chat_carrying_out
 
     events = []
@@ -219,7 +220,9 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     desk = sitting.DeskConversation(original["session_id"], "owner-a", "e2", time.time())
     monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
     request = Request(id="report", conversation=line_of(desk.session_id), said="Check my file.",
-                      effect="document_read", stands=MET)
+                      effect="on_machine", stands=MET, his=True,
+                      steps=[Step("read the file", stands=DONE, says="Return value: ```"),
+                             Step("unrelated stale record", stands=OPEN, says="Not a checked result")])
     await chat_carrying_out.tell_what_it_came_to(request)
     assert not events and not store.get_recent_history(limit=10)
 
@@ -236,6 +239,7 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     await chat_carrying_out.tell_what_it_came_to(request)
 
     remark_id = events[0]["metadata"]["transcript_remark_id"]
+    assert events[0]["message"].endswith("\n\n````text\nReturn value: ```\n````")
     assert said_unasked.is_remark_id(remark_id)
     assert store.get_recent_history(limit=10)[-1]["cid"] == f"e1:after:{remark_id}"
     assert store.get_recent_history(limit=10)[-1]["metadata"]["work_subject_id"] == request.id
