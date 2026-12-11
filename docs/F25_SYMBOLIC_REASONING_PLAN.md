@@ -904,3 +904,25 @@ gaps. One draft asked for a subject in addition to the missing body, despite
 the draft operation accepting an omitted subject. One question about response
 headers fell through to a supporting GET. The run recorded zero blocked network
 attempts and zero missing generation receipts. The preregistered gate remains open.
+
+### Workshop owner-ingress assessment, 10 December 2026
+
+The [workshop suite](../tests/fixtures/binder_ingress_workshop_seal_20261210.json)
+was committed at `9885806d8ee09ffa312e3e2ba204b9c374f4f729` and pushed before
+its first run. It pinned `e6ad1cf9f1ec1446a0380d3bd6f619b7072bacd7` and the
+parser assets. The input SHA-256 is
+`fbc2816db4c383dc8b76ec9ae7397cd0d6f9ff7597b05a438e0fd6a23c8ec468`.
+The implementation session authored the suite after freezing the code and
+validated the expected types before running. Every case went through the same
+isolated owner route with external effects intercepted.
+
+The [first-run receipt](evidence/F25_BINDER_WORKSHOP_SEALED_2026-12-10.json)
+has SHA-256 `673a19f88bb0815823d6bae892c2856b85896e583256abefb900c9fe326215ae`.
+Of the fully specified requests, it records 20 exact, 15 incomplete, and one
+wrong handoff. Eight of ten intentionally incomplete requests produced their
+typed gaps. There were zero blocked network attempts and zero missing
+generation receipts. The wrong handoff was a supporting GET after the header
+question failed to bind. Unresolved overlaps included package installation,
+source ownership, property settings, and fractional durations. The earlier
+estuary cases all met their expectations on this revision after repairs.
+Those inspected cases measure regression coverage. The workshop gate remains open.

@@ -1,0 +1,2075 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "runtime_revision": "e6ad1cf9f1ec1446a0380d3bd6f619b7072bacd7",
+  "seal_commit": "9885806d8ee09ffa312e3e2ba204b9c374f4f729",
+  "suite_sha256": "fbc2816db4c383dc8b76ec9ae7397cd0d6f9ff7597b05a438e0fd6a23c8ec468",
+  "totals": {
+    "short": 17,
+    "exact": 20,
+    "open": 8,
+    "wrong": 1
+  },
+  "cases": [
+    {
+      "request": "I have a document at `/tmp/aura-proof/obsolete agenda.md`. Please remove it.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 5.382212125230581,
+      "model_generation": false,
+      "turn_id": "e0144169d153429f9e380ecdce4ec866",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.6487098,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Move /tmp/aura-proof/edge-maps.svg into /tmp/aura-proof/archive/, not a copy.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "move",
+            "path": "/tmp/aura-proof/edge-maps.svg",
+            "content": null,
+            "destination": "/tmp/aura-proof/archive/",
+            "destination_mode": "directory",
+            "entry_kind": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01976095885038376,
+      "model_generation": false,
+      "turn_id": "77dab64b4d354a34878144e9bb928e67",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1796975536.672273,
+          "payload": {
+            "utterance_digest": "87f6bd411cd299120227c60cfb86ce592bdb9924b730a81d4ed9971aa4534d62",
+            "operation": "move",
+            "arguments": [
+              "action",
+              "destination",
+              "destination_mode",
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Append the text \u2018Mise \u00e0 jour: r\u00e9gl\u00e9\u2019 to /tmp/aura-proof/journal.md.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "append",
+            "path": "/tmp/aura-proof/journal.md",
+            "content": "Mise \u00e0 jour: r\u00e9gl\u00e9",
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016681750304996967,
+      "model_generation": false,
+      "turn_id": "e014d583a9784a9c8545e38d249a063b",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1796975536.689437,
+          "payload": {
+            "utterance_digest": "fd463c54100855b1f9e6c974de6ead87f2942850987a3169c4f3624dd1f6079a",
+            "operation": "append",
+            "arguments": [
+              "action",
+              "content",
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "From line 3 through line 7, read /tmp/aura-proof/bus-schedule.txt.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "read",
+            "path": "/tmp/aura-proof/bus-schedule.txt",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": null,
+            "start_line": 3,
+            "end_line": 7
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014829750172793865,
+      "model_generation": false,
+      "turn_id": "ba21c7cf2ea34f57bf601684b06ed241",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1796975536.704733,
+          "payload": {
+            "utterance_digest": "7b2b0440a5ce7a9ba0ed192f6071b91a7c27fd233f21d98c50332e2943975b1b",
+            "operation": "read",
+            "arguments": [
+              "action",
+              "end_line",
+              "path",
+              "start_line"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Does the file /tmp/aura-proof/ready.flag exist?",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.05410829186439514,
+      "model_generation": false,
+      "turn_id": "ba8cce6b61c44ed2adc66b35eea80c7c",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.7593641,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Could you move /tmp/aura-proof/studio-layout.pdf?",
+      "verdict": "open",
+      "details": [
+        "destination"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "What should Aura use for destination?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "file_operation",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "file_operation",
+            "arguments": {
+              "path": "/tmp/aura-proof/studio-layout.pdf",
+              "action": "move"
+            }
+          },
+          "contract": {
+            "operation": "move",
+            "missing": [
+              "destination"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.013574458193033934,
+      "model_generation": false,
+      "turn_id": "49bf767183ff4df981b1bccb013ae0ce",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975536.772524,
+          "payload": {
+            "utterance_digest": "9fd0169823e421da8453ffa8ec1dffbd72a78b3c3fc40bb565d0ab55bbbd6de4",
+            "capability": "file_operation",
+            "operation": "move",
+            "observed": [
+              "action",
+              "path"
+            ],
+            "missing": [
+              "destination"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Could you make a HEAD request to https://dispatch.example.org/status instead of GET?",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.040683583822101355,
+      "model_generation": false,
+      "turn_id": "eedc62322d57415e8d19ac4c4465ab71",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.813324,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Fetch https://dispatch.example.org/arrivals?stop=7 and time out after 12 seconds.",
+      "verdict": "short",
+      "details": [
+        "Part of the request is outside the bound input contract"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Part of the request is outside the bound input contract",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "http_request",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017009916715323925,
+      "model_generation": false,
+      "turn_id": "1f4272f901f24b81971e0c8aad8794a8",
+      "causal_receipts": [],
+      "binding_continuation": false
+    },
+    {
+      "request": "POST to https://dispatch.example.org/inventory with JSON body {\"rack\":0,\"available\":false,\"label\":\"Caf\u00e9\"}.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://dispatch.example.org/inventory",
+            "method": "POST",
+            "params": null,
+            "headers": null,
+            "json_body": {
+              "rack": 0,
+              "available": false,
+              "label": "Caf\u00e9"
+            },
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.0186813329346478,
+      "model_generation": false,
+      "turn_id": "b9eaf995244144608967d1f65fd58f0f",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975536.848788,
+          "payload": {
+            "utterance_digest": "21fa198f5db5c67def89ad65963cc36a172927cd722ab32e23932a4f9894020e",
+            "capability": "http_request",
+            "operation": "post",
+            "arguments": [
+              "json_body",
+              "method",
+              "url"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "What headers does https://dispatch.example.org/map.json report?",
+      "verdict": "wrong",
+      "details": [
+        "method='GET'"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://dispatch.example.org/map.json",
+            "method": "GET"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.03643687488511205,
+      "model_generation": false,
+      "turn_id": "2fe535b2bdfe4bbea36de6b58f10ea15",
+      "causal_receipts": [
+        {
+          "kind": "named_document_read_admitted",
+          "at": 1796975536.877704,
+          "payload": {
+            "url": "https://dispatch.example.org/map.json",
+            "utterance_digest": "364b0179be30f34600a16e9dc950a802cf8e729691a44fb16f906c18d16a0dd3"
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.88588,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Make an HTTP request without an endpoint yet.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.037740834057331085,
+      "model_generation": false,
+      "turn_id": "f2477127b04c4dac86b51869f6b280e4",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.923479,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Please install `pytest` for me.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.03648745873942971,
+      "model_generation": false,
+      "turn_id": "a8caeaec3e76482093ba306fbbcef73a",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.9600608,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Get the packaging package installed for Python.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.034143957775086164,
+      "model_generation": false,
+      "turn_id": "b44ef1c7daa54f5e9f4fb18bb3fe3932",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975536.994237,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Could you pip install the distribution `pydantic`?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "pydantic"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014605749864131212,
+      "model_generation": false,
+      "turn_id": "715f83a409114222a62b2fd7505d9314",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.0082629,
+          "payload": {
+            "utterance_digest": "0a5689c7ca9b94a38416d2df5a556734411ea2128664d996f2c910db24bd3730",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "I need a Python package installed.",
+      "verdict": "open",
+      "details": [
+        "package_name"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The named input could not be verified in the active resource inventory.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "install_package",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "install_package",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "install",
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.010588500183075666,
+      "model_generation": false,
+      "turn_id": "43f9ad70a84341a784a94bcc5213abf4",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.01916,
+          "payload": {
+            "utterance_digest": "0b5c6732f1c0780ef995d80c6f29f91f87d74161f972a7a9f24d7f4e7dc7f1f1",
+            "capability": "install_package",
+            "operation": "install",
+            "observed": [],
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "On the internet, search for \u2018why do snowflakes have six sides\u2019.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "why do snowflakes have six sides"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016450250055640936,
+      "model_generation": false,
+      "turn_id": "d90e5cfc4042496dbde94902ed09d3aa",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1796975537.0355031,
+          "payload": {
+            "utterance_digest": "edc30a55e3a89af684f00f59dfed159cf12afd80e5bc9aad73b652f6f7b3a8c9",
+            "binding_digest": "c9caac0fcdf3375f08d71f4ce02ba9f8c3fd0c9746ed1c16ca8594f532629efa",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Give me four results about `quiet folding bicycle hubs` from the web.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.03769608307629824,
+      "model_generation": false,
+      "turn_id": "766ff8eac189434896374571007038d4",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.073588,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Find two fresh web results on \u2018nocturnal pollination by moths\u2019.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.04115183278918266,
+      "model_generation": false,
+      "turn_id": "5969b7e4dda347139fd2d0ae5ed46fd7",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.114762,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Look it up on the internet, please.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nAura could not establish the source, topic, or settings of this search from the request."
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nAura could not establish the source, topic, or settings of this search from the request.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01382466685026884,
+      "model_generation": false,
+      "turn_id": "fc28667bf580495da21caafc0ff02cfe",
+      "causal_receipts": [],
+      "binding_continuation": false
+    },
+    {
+      "request": "Look in your library for `linen paper conservation`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "linen paper conservation"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**The anatomy of handmade linen paper** \u00b7 Conservation Reference\nLinen paper conservation protects vulnerable folded edges and avoids repeated handling.",
+      "semantic_completion": true,
+      "elapsed_s": 0.022873541805893183,
+      "model_generation": false,
+      "turn_id": "1b77b26b2ba147bea499db86e2a085ef",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1796975537.1448529,
+          "payload": {
+            "utterance_digest": "acfeed4da313b2e4e5072368cf7dc8c505bf0d7e8e99b37c9314d56d9da226aa",
+            "binding_digest": "b600ef87e5c81296a2599740339f8d0e9ae973361311a509838f691cb192bad8",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1796975537.145718,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "b600ef87e5c81296a2599740339f8d0e9ae973361311a509838f691cb192bad8",
+            "requested_count": null,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1796975537.1467352,
+          "payload": {
+            "utterance_digest": "acfeed4da313b2e4e5072368cf7dc8c505bf0d7e8e99b37c9314d56d9da226aa",
+            "response_digest": "5b1ca8b85f05bd2be2a3cf8a8b026e8d2198f44ebfc99c73b18898da6c2f1760",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.146854,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Find two entries on \u2018stage hinge maintenance\u2019 in the Workshop Handbook collection.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "collection": "Workshop Handbook",
+            "limit": 2,
+            "query": "stage hinge maintenance"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Stage hinge maintenance during seasonal closings** \u00b7 Workshop Handbook\nStage hinge maintenance includes checking fasteners for wear after the auditorium closes.\n\n**Maintaining a theatre stage hinge** \u00b7 Workshop Handbook\nStage hinge maintenance begins with removing dirt at the pin. Check the fasteners separately.",
+      "semantic_completion": true,
+      "elapsed_s": 0.017561125103384256,
+      "model_generation": false,
+      "turn_id": "1a2bcd447ec84d8591663f537ac93fc9",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1796975537.1680582,
+          "payload": {
+            "utterance_digest": "3a97eea9fc1133884984590a63710607a7b754ca8aa8e9bc67bc3352a90a4258",
+            "binding_digest": "6e1defe2b6beb1fef0ed50078c4b3cf22f645dfba50e2dacbe3ef9693af14e14",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "collection",
+              "limit",
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1796975537.168923,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "6e1defe2b6beb1fef0ed50078c4b3cf22f645dfba50e2dacbe3ef9693af14e14",
+            "requested_count": 2,
+            "observed_count": 2,
+            "displayed_count": 2
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1796975537.169006,
+          "payload": {
+            "utterance_digest": "3a97eea9fc1133884984590a63710607a7b754ca8aa8e9bc67bc3352a90a4258",
+            "response_digest": "3ec5c3c90a1580059a8f8e1d38211584560de3c5c075a6706293f475501bfed7",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.169125,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Search \u2018foxing on watercolor paper\u2019 in the Conservation Reference.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "foxing on watercolor paper",
+            "collection": "Conservation Reference"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Foxing on watercolor paper** \u00b7 Conservation Reference\nFoxing on watercolor paper can be uneven and should be documented before treatment.",
+      "semantic_completion": true,
+      "elapsed_s": 0.016894749831408262,
+      "model_generation": false,
+      "turn_id": "4139e7ff61344e17b41b47dfa6faf364",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1796975537.185119,
+          "payload": {
+            "utterance_digest": "cb31961a60c3f8d90153bc5650594d8b587d4c24060eb8b353c8b72a02c30e82",
+            "binding_digest": "33c08e98ac5ef1c946ba7161cbd514da7d4f0dc7aae803feac67b17278001853",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "collection",
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1796975537.1859798,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "33c08e98ac5ef1c946ba7161cbd514da7d4f0dc7aae803feac67b17278001853",
+            "requested_count": null,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1796975537.18606,
+          "payload": {
+            "utterance_digest": "cb31961a60c3f8d90153bc5650594d8b587d4c24060eb8b353c8b72a02c30e82",
+            "response_digest": "191e4301a4c571017786ec62f1697f42416d1cbea28415940f5c3cf48fa1d8b9",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.1861708,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Find it in the Workshop Handbook collection.",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "local_reference_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "local_reference_search",
+            "arguments": {
+              "collection": "Workshop Handbook"
+            }
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.011955417226999998,
+      "model_generation": false,
+      "turn_id": "d6ecb9da62694cf0a80755e0b913a5ba",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.197474,
+          "payload": {
+            "utterance_digest": "1523f2b2db90e6385b46c46bf33a2102cfec66c166a6b36e4399a1ddec2f8ade",
+            "capability": "local_reference_search",
+            "operation": "search",
+            "observed": [
+              "collection"
+            ],
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Notify me: \u2018Check panel 4, not panel 3\u2019.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Check panel 4, not panel 3",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.013802709057927132,
+      "model_generation": false,
+      "turn_id": "c8ce602ff5dc4cf39d3123d8816d84e8",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.2113569,
+          "payload": {
+            "utterance_digest": "19d71587c2ee66ad2d67543c12eb8512e734d381cc74fcdb1f0c976d265fa508",
+            "capability": "notify_user",
+            "operation": "notify",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Show a desktop notification. Use \u2018Load in\u2019 for the title and \u2018The hall is open\u2019 for the message.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.05547400005161762,
+      "model_generation": false,
+      "turn_id": "7a2a5ce43fb04ae49ca7bfae2d930e77",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.267406,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Give me a notification with the title \u2018Caf\u00e9\u2019 that reads \u2018The coffee is ready\u2019.",
+      "verdict": "short",
+      "details": [
+        "The artifact request contains an unverified qualifier."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The artifact request contains an unverified qualifier.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015263707842677832,
+      "model_generation": false,
+      "turn_id": "d269c417ae064b268b07742611a7c129",
+      "causal_receipts": [],
+      "binding_continuation": false
+    },
+    {
+      "request": "Show me a notification that says \u2018The technician arrived\u2019. Give it the title \u2018Workshop\u2019.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.04757304210215807,
+      "model_generation": false,
+      "turn_id": "6d48d981c3a245189ea31d1f0f649e73",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.330251,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Can you remind me with a desktop notification?",
+      "verdict": "open",
+      "details": [
+        "delay",
+        "message"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "When should Aura remind you, and what should the notification say?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "notify_user",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "remind",
+            "missing": [
+              "delay",
+              "message"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.012091957964003086,
+      "model_generation": false,
+      "turn_id": "f486471975374938839f689a0cbd97f4",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.34202,
+          "payload": {
+            "utterance_digest": "6162cd133f4acd79d3f67d8e5cc4811ab225a0d25bc641e001bb47ef99c096d9",
+            "capability": "notify_user",
+            "operation": "remind",
+            "observed": [],
+            "missing": [
+              "delay",
+              "message"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Read \u2018Turn left after the bridge\u2019 aloud to me.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Turn left after the bridge",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01439829170703888,
+      "model_generation": false,
+      "turn_id": "9f5de8d887de4b618428a8a5dff8ffe6",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.3561559,
+          "payload": {
+            "utterance_digest": "6d5c2640d7d6700a6c8127aa80be8242aa4aa627a16cd150e8a52ba4c2e91147",
+            "capability": "speak",
+            "operation": "read aloud",
+            "arguments": [
+              "rate",
+              "text"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Say \u2018Premier essai\u2019 with the voice Daniel.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.04229429177939892,
+      "model_generation": false,
+      "turn_id": "82619260e4ef43fcaa2ff90bd785056f",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.399009,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Please announce \u2018The lift is back in service\u2019 at 125 words per minute.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.042691166047006845,
+      "model_generation": false,
+      "turn_id": "71f592935b294679bc37e29f5ba9d10d",
+      "causal_receipts": [
+        {
+          "kind": "served_response_authority",
+          "at": 1796975537.441768,
+          "payload": {
+            "evidence_kind": "",
+            "authority_verified": false,
+            "evidence_reason": "",
+            "delivery_verified": false
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Say \u2018No, don't delete the source\u2019 out loud.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "No, don't delete the source",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01297058304771781,
+      "model_generation": false,
+      "turn_id": "cf7922fe42b64241bf89e78f3d9848d0",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.454296,
+          "payload": {
+            "utterance_digest": "0a8b066c10df47767f6ebfc375b4dca40c7dc8070e68b826d4f03955e9cf6c56",
+            "capability": "speak",
+            "operation": "say",
+            "arguments": [
+              "rate",
+              "text"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Speak \u2018The group can go in now\u2019 to someone.",
+      "verdict": "open",
+      "details": [
+        "audience"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Who should hear it? Aura can speak here if that\u2019s what you mean.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "speak",
+            "arguments": {
+              "text": "The group can go in now"
+            }
+          },
+          "contract": {
+            "operation": "speak",
+            "missing": [
+              "audience"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014717041049152613,
+      "model_generation": false,
+      "turn_id": "ec7627b1ad824a80a1efb64828cb9d96",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.468724,
+          "payload": {
+            "utterance_digest": "fef26fc773f4ca73723f7d6de77a37df353ae93fad68ca0a3077f90948648968",
+            "capability": "speak",
+            "operation": "speak",
+            "observed": [
+              "text"
+            ],
+            "missing": [
+              "audience"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Write an email draft for editor@example.net. The body is \u2018The caption is in the attachment\u2019. Its subject should be \u2018Figure 2\u2019.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "draft",
+            "to": "editor@example.net",
+            "subject": "Figure 2",
+            "body": "The caption is in the attachment",
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.020288375206291676,
+      "model_generation": false,
+      "turn_id": "13c1b115bdbc4917ac870d73a41865e2",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.489079,
+          "payload": {
+            "utterance_digest": "166971d32bb9aabb8fbb79c1c11cb34bafa54a5629af020ffdae8dec792bb5d0",
+            "capability": "email_adapter",
+            "operation": "draft",
+            "arguments": [
+              "body",
+              "limit",
+              "mailbox_selection",
+              "mode",
+              "subject",
+              "to"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Email studio@example.com with \u2018Booking\u2019 as the subject and \u2018Please reserve room 3\u2019 as the body.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "studio@example.com",
+            "subject": "Booking",
+            "body": "Please reserve room 3",
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01876420807093382,
+      "model_generation": false,
+      "turn_id": "06297a0ab9424aaa80e029bf8ea3c728",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.50815,
+          "payload": {
+            "utterance_digest": "3d4b3cd6f0c373525d48b4713243e92a48d04caec4413152e99be7c2b6c8abd6",
+            "capability": "email_adapter",
+            "operation": "email",
+            "arguments": [
+              "body",
+              "limit",
+              "mailbox_selection",
+              "mode",
+              "subject",
+              "to"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Could you check my inbox for the last 3 emails?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "check",
+            "to": null,
+            "subject": null,
+            "body": null,
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "all",
+            "limit": 3,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01446204213425517,
+      "model_generation": false,
+      "turn_id": "224616e5a4854f4f87622e774a8d5ec4",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.522806,
+          "payload": {
+            "utterance_digest": "389779232d1fd71451e48d7afcffa0aa33d4c57b508835fe9414cd3288857e19",
+            "capability": "email_adapter",
+            "operation": "check",
+            "arguments": [
+              "limit",
+              "mailbox_selection",
+              "mode"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Draft an email to contact@example.org.",
+      "verdict": "open",
+      "details": [
+        "body"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should the email say?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "to": "contact@example.org",
+              "mode": "draft"
+            }
+          },
+          "contract": {
+            "operation": "draft",
+            "missing": [
+              "body"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.012002499774098396,
+      "model_generation": false,
+      "turn_id": "df1178c5b5e54b5191151df18dc3e0ea",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.534736,
+          "payload": {
+            "utterance_digest": "f10a7a88c926a9e19ece88c603580d00d24ba508f2c40e58c5ac70b2ffbc0fca",
+            "capability": "email_adapter",
+            "operation": "draft",
+            "observed": [
+              "mode",
+              "to"
+            ],
+            "missing": [
+              "body"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Create a 576 by 832 picture of a blue umbrella leaning against a drum.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a blue umbrella leaning against a drum",
+            "negative_prompt": null,
+            "style": null,
+            "width": 576,
+            "height": 832,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014665457885712385,
+      "model_generation": false,
+      "turn_id": "95adf634dd96484cbbbd1617e148f7c4",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.5492868,
+          "payload": {
+            "utterance_digest": "b5f3fdc184d1b0b1104f1f6953da7d253aa68e5aed8e190c9ff603e2fbf6bc1f",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "width"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Draw \u2018an empty railway bridge in mist\u2019 at 768 by 896 pixels.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "an empty railway bridge in mist",
+            "negative_prompt": null,
+            "style": null,
+            "width": 768,
+            "height": 896,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01595024997368455,
+      "model_generation": false,
+      "turn_id": "22695ee5a2924c79b0cd2e9b03b422f8",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.565184,
+          "payload": {
+            "utterance_digest": "eea6d8f6d1c930039fe8b7440b00e148e16019374a8888d54b0e84cfbeabc7bb",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "width"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Illustrate \u2018an open newspaper by a bowl of apricots\u2019 with seed 81.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "an open newspaper by a bowl of apricots",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": 81,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015431040897965431,
+      "model_generation": false,
+      "turn_id": "0c5ac344242d43fc93a95bf6e938ffbf",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.580656,
+          "payload": {
+            "utterance_digest": "da5199a83575ed9948bc50edca81210209a0f426d1734d09ec90cc7103464924",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "seed",
+              "steps",
+              "strength",
+              "width"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Would you draw a picture?",
+      "verdict": "open",
+      "details": [
+        "prompt"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should the image depict?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "image_gen",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "image_gen",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "draw",
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.011525542009621859,
+      "model_generation": false,
+      "turn_id": "c5010eb090564bdb94b51767c3ab4444",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.592413,
+          "payload": {
+            "utterance_digest": "62549b65bc36aa9e40d7e5dd9b8a46ab875870e0e42a17bbc835e7d5fcfc4450",
+            "capability": "image_gen",
+            "operation": "draw",
+            "observed": [],
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Could you show `/tmp/aura-proof/shift A.txt` as text in the terminal?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "view_file",
+            "command": null,
+            "target": "/tmp/aura-proof/shift A.txt",
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014538958668708801,
+      "model_generation": false,
+      "turn_id": "05a3a5b7cd4a401baa90aef705e068b9",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.6065679,
+          "payload": {
+            "utterance_digest": "964b0da2540ff69996c7f5b0aca93267f8c0dafb65c5834f6b0830519887b420",
+            "capability": "sovereign_terminal",
+            "operation": "view_file",
+            "arguments": [
+              "action",
+              "target",
+              "timeout"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Run `printf '%s' 'quiet room'` with `/tmp/aura-proof/workshop` as the working directory.",
+      "verdict": "short",
+      "details": [
+        "This request needs a single executable invocation with literal arguments."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "This request needs a single executable invocation with literal arguments.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017923874780535698,
+      "model_generation": false,
+      "turn_id": "53a01eddf41c426891fe3403d6728ec7",
+      "causal_receipts": [],
+      "binding_continuation": false
+    },
+    {
+      "request": "Please execute `pwd` with a time limit of half a minute.",
+      "verdict": "short",
+      "details": [
+        "The request includes words outside the literal delivery contract."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request includes words outside the literal delivery contract.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017045042011886835,
+      "model_generation": false,
+      "turn_id": "5a3f821ff049463090ae1ad3c98124d1",
+      "causal_receipts": [],
+      "binding_continuation": false
+    },
+    {
+      "request": "Use the terminal to execute `ls -a` inside `/tmp/aura-proof/records`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "ls -a",
+            "target": null,
+            "cwd": "/tmp/aura-proof/records",
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016880624927580357,
+      "model_generation": false,
+      "turn_id": "3bfec7ceb65044f58b8edd8069bcc098",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1796975537.658716,
+          "payload": {
+            "utterance_digest": "43ad0d5dc56873e00c328a067585f8752bcf8a65af0e226745c9488b06b163ef",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "arguments": [
+              "action",
+              "command",
+              "cwd",
+              "timeout"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    },
+    {
+      "request": "Run the shell command in `/tmp/aura-proof/dispatch`.",
+      "verdict": "open",
+      "details": [
+        "command"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact command should Aura run?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "sovereign_terminal",
+            "arguments": {
+              "action": "execute",
+              "cwd": "/tmp/aura-proof/dispatch"
+            }
+          },
+          "contract": {
+            "operation": "execute",
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014573958236724138,
+      "model_generation": false,
+      "turn_id": "da083a6948664b26b76f3f56bf324079",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1796975537.673354,
+          "payload": {
+            "utterance_digest": "5b6a673a62aab3eaaf1dcc53b4dd4466ce07ff877bfb1f1a93234add62178955",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "observed": [
+              "action",
+              "cwd"
+            ],
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false
+    }
+  ],
+  "resolved_totals": {
+    "short": 17,
+    "exact": 20,
+    "open": 8,
+    "wrong": 1
+  },
+  "blind_gate": {
+    "passed": false,
+    "minimum_exact": 0.85,
+    "fully_specified": {
+      "short": 15,
+      "exact": 20,
+      "wrong": 1
+    },
+    "intentionally_open": {
+      "open": 8,
+      "short": 2
+    },
+    "exact_rate": 0.5555555555555556,
+    "wrong": 1,
+    "blocked_network": 0,
+    "missing_generation_receipts": 0
+  }
+}
