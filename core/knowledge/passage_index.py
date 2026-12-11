@@ -297,6 +297,10 @@ class WordIndex:
         words, discount = self._words[i], 1 - BM25_B + BM25_B * self._lengths[i] / (self._mean or 1.0)
         return sum(self._idf[w] * words[w] * (BM25_K1 + 1) / (words[w] + BM25_K1 * discount) for w in query if w in words)
 
+    def has(self, i: int, word: str) -> bool:
+        """Whether text ``i`` holds ``word``, by its stem."""
+        return all(stem in self._words[i] for stem in _stems(word)) if 0 <= i < len(self._words) else False
+
     def ranked(self, queries: Sequence[str]) -> list[int]:
         """The texts' places, best first, each by the query it matches best."""
         asked = [set(_stems(q)) for q in queries]

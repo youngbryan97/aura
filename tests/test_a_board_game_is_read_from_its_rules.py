@@ -309,3 +309,26 @@ def test_those_who_play_are_not_pieces_whatever_the_rules_say_they_do(follows):
     follows += [("hopping over", "jumps over a piece next to it")]
     got = board_game._named(board_game._Rules("A player captures an enemy piece by hopping over it with their own piece."))
     assert "player" not in got and "piece" in got, got
+
+
+def test_only_what_speaks_of_a_thing_as_a_thing_says_it_is_a_piece(follows, monkeypatch):
+    """LIVE 11 December 2026 "an ability is one of the playing pieces" followed 0.93 from a sentence of Russian draughts on
+    offering a draw, which says nothing of an ability, and "a taking is" 0.98 from Arimaa's "taking an opponent's camel
+    hostage", which says "taking" as a doing. That a thing is a piece is read only from what says it, by her grammar, as a
+    noun."""
+    import numpy as np
+
+    from core.language import learned_matcher
+
+    monkeypatch.setattr(learned_matcher, "embed_sentences", lambda texts: np.ones((len(texts), 2)))
+    follows += [("draw", "one of the playing pieces"), ("hostage", "one of the playing pieces"),
+                ("camel moves", "a camel is one of the playing pieces")]
+    page = ("If a player offers a draw and the other accepts, the game is drawn. Players often talk about their openings. "
+            "One powerful tactic is taking an opponent's camel hostage. Clubs meet on Tuesdays. Games last an hour. "
+            "A camel moves one square up, down, left or right.")
+    rules = board_game._Rules("Make me a game", [page])
+    taking = [board_game.PIECE_SAID.format("taking")]
+    assert rules.likely(taking) == [0.9], "read from anything near, it follows from what says nothing of it"
+    assert rules.likely(taking, about="taking") == [0.0]
+    assert rules.likely([board_game.PIECE_SAID.format("camel")], about="camel") == [0.9]
+    assert board_game._speaks_of("Hostage-taking occurs near a trap.", "taking")

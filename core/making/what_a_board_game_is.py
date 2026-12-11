@@ -181,11 +181,29 @@ class _Rules:
         self._words: Any = None
         self._cache: dict[tuple[str, str], float] = {}
 
-    def _near(self, hypotheses: Sequence[str], most: int = NEAREST) -> list[str]:
-        """What was asked, and the ``most`` of the page's sentences nearest any of ``hypotheses`` in meaning."""
+    def _near(self, hypotheses: Sequence[str], most: int = NEAREST, about: str = "") -> list[str]:
+        """What was asked, and the ``most`` of the page's sentences nearest any of ``hypotheses`` in meaning and in words;
+        where ``about`` is given, only those that speak of it as a thing."""
         own = [self.asked, *(s for s in self.sentences if s != self.asked)] if len(self.sentences) > 1 else [self.asked]
+        if about:
+            own = [s for s in own if _speaks_of(s, about)]
         if not self.windows:
             return own
+        order = self._order(hypotheses)
+        if about:
+            words = self._by_words()
+            order = [i for i in order if words.has(i, about)]
+            found: list[int] = []
+            for i in order:
+                if len(found) >= most:
+                    break
+                if _speaks_of(self.windows[i], about):
+                    found.append(i)
+            return [*own, *(self.windows[i] for i in found)]
+        return [*own, *(self.windows[i] for i in order[:most])]
+
+    def _order(self, hypotheses: Sequence[str]) -> list[int]:
+        """Every sentence of the page, nearest ``hypotheses`` first."""
         import numpy as np
 
         from core.language.learned_matcher import embed_sentences
@@ -197,10 +215,10 @@ class _Rules:
                 self._vectors /= np.linalg.norm(self._vectors, axis=1, keepdims=True) + 1e-12
         by_words = self._by_words().ranked(hypotheses)
         if self._vectors is False:
-            return [*own, *(self.windows[i] for i in by_words[:most])]
+            return by_words
         asked = np.asarray(embed_sentences(list(hypotheses)), dtype=np.float64)
         if asked.ndim != 2 or len(asked) != len(hypotheses):
-            return [*own, *(self.windows[i] for i in by_words[:most])]
+            return by_words
         asked /= np.linalg.norm(asked, axis=1, keepdims=True) + 1e-12
         near = (self._vectors @ asked.T).max(axis=1)
         # Nearest in meaning and nearest in words, fused as her search fuses its rankings: a sentence that names the piece or
@@ -208,7 +226,7 @@ class _Rules:
         # fifty-move rule) behind sentences about other ends.
         from core.knowledge.passage_index import fused
 
-        return [*own, *(self.windows[i] for i in fused([[int(i) for i in np.argsort(-near)], by_words], limit=most))]
+        return fused([[int(i) for i in np.argsort(-near)], by_words], limit=len(self.windows))
 
     def _by_words(self) -> Any:
         from core.knowledge.passage_index import WordIndex
@@ -217,10 +235,11 @@ class _Rules:
             self._words = WordIndex(self.windows)
         return self._words
 
-    def likely(self, hypotheses: Sequence[str]) -> list[float] | None:
-        """For each hypothesis, the most likely it follows from any of the rules nearest it; None without her reader."""
+    def likely(self, hypotheses: Sequence[str], *, about: str = "") -> list[float] | None:
+        """For each hypothesis, the most likely it follows from any of the rules nearest it; None without her reader. Where
+        the hypotheses are of a thing, ``about``, only what speaks of it as a thing can bear them out."""
         best = [0.0] * len(hypotheses)
-        for premise in self._near(hypotheses):
+        for premise in self._near(hypotheses, about=about):
             if not premise.strip():
                 continue
             got = self.given(premise, hypotheses)
@@ -381,6 +400,16 @@ def _who_plays() -> frozenset[str]:
     return frozenset(who)
 
 
+@functools.lru_cache(maxsize=8192)
+def _speaks_of(text: str, name: str) -> bool:
+    """Whether ``text`` speaks of ``name`` as a thing: says it, by her grammar, as a noun. "Taking an opponent's camel" says
+    "taking" as a doing, and "hostage-taking occurs" as a thing."""
+    from core.language.english_grammar import LARGE, parse
+
+    doc = parse(text, LARGE)
+    return any(t.lemma_.lower() == name and t.pos_ in {"NOUN", "PROPN"} for t in (doc if doc is not None else []))
+
+
 def _plural(name: str) -> str:
     return f"{name}es" if name.endswith(("s", "x", "ch", "sh")) else f"{name}s"
 
@@ -508,7 +537,11 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
     # a way it moves or takes.
     own = set(_clauses(rules, name, own=True)) if name != A_PIECE else None
     if own is not None:
-        typed = rules.likely([PIECE_SAID.format(name)])
+        # Only a sentence that speaks of the thing as a thing can say it is a piece. LIVE 11 December 2026 "an ability is one
+        # of the playing pieces" followed 0.93 from a sentence of Russian draughts on offering a draw, which says nothing of
+        # an ability, and "a taking is" 0.98 from Arimaa's "taking an opponent's camel hostage", which says "taking" as a
+        # doing.
+        typed = rules.likely([PIECE_SAID.format(name)], about=name)
         if not own or not typed or typed[0] <= 0.5:
             return {"name": name, "moves": []}, "", None
     by_own = False
