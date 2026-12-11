@@ -1,0 +1,459 @@
+{
+  "runtime_revision": "9717323c1492c4a4cce235a4f8e5e9f8457e2996",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "The implementation session authored the requests. The fixture and runtime are committed before the first replay.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Could you show lines 57 through 65 of /tmp/loom/survey.log?",
+      "given": {
+        "action": "read",
+        "path": "/tmp/loom/survey.log",
+        "start_line": 57,
+        "end_line": 65
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Keep /tmp/loom/loom-guide.md where it is and copy it as /tmp/loom/public/loom-guide.md.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/loom/loom-guide.md",
+        "destination": "/tmp/loom/public/loom-guide.md",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append 'Rack empty; measure again' to /tmp/loom/shift.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/loom/shift.txt",
+        "content": "Rack empty; measure again"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Remove the superseded folder, please.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/loom/superseded",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/loom/superseded"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Use HEAD on https://rail.example.net/stops with a timeout of 7 seconds.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://rail.example.net/stops",
+        "timeout_seconds": 7.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://rail.example.net/forms with the JSON body {\"draft\":true,\"seats\":3}.",
+      "given": {
+        "method": "POST",
+        "url": "https://rail.example.net/forms",
+        "json_body": {
+          "draft": true,
+          "seats": 3
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "DELETE https://rail.example.net/stops/example.",
+      "given": {
+        "method": "DELETE",
+        "url": "https://rail.example.net/stops/example"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Could you ping the timetable API for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "method",
+          "url"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "http",
+          "said": "GET https://rail.example.net/timetable",
+          "given": {
+            "method": "GET",
+            "url": "https://rail.example.net/timetable"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "package",
+      "said": "Would you install the Python package packaging?",
+      "given": {
+        "package_name": "packaging"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please use pip to install srsly.",
+      "given": {
+        "package_name": "srsly"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the distribution 'pydantic' with pip for me.",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Would you install a Python package? I'll name it in a moment.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find three results on the web about ‘observing noctilucent clouds’.",
+      "given": {
+        "query": "observing noctilucent clouds",
+        "num_results": 3
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the internet for ‘historical ship launch photography’.",
+      "given": {
+        "query": "historical ship launch photography"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, give me two fresh results for ‘recycled glass aggregate in footpaths’.",
+      "given": {
+        "query": "recycled glass aggregate in footpaths",
+        "num_results": 2,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you search the web for that for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look up ‘surveying canal towpaths’ in the Cartography collection. Return two entries.",
+      "given": {
+        "query": "surveying canal towpaths",
+        "collection": "Cartography",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From your local library, bring me one entry on ‘indigo vat maintenance’.",
+      "given": {
+        "query": "indigo vat maintenance",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Workshop collection, find ‘tensioning a loom’ in your library.",
+      "given": {
+        "query": "tensioning a loom",
+        "collection": "Workshop"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Could you look for that in the Cartography collection?",
+      "given": {
+        "collection": "Cartography"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "surveying canal towpaths",
+          "given": {
+            "collection": "Cartography",
+            "query": "surveying canal towpaths"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification titled ‘Packing list’ that says ‘Check locker 7’.",
+      "given": {
+        "title": "Packing list",
+        "message": "Check locker 7"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Notas’ as the title of a desktop notification and ‘Faltan dos piezas’ as the message.",
+      "given": {
+        "title": "Notas",
+        "message": "Faltan dos piezas"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification. Its message should be ‘Do not unplug the spindle’ and its title should be ‘Evening round’.",
+      "given": {
+        "title": "Evening round",
+        "message": "Do not unplug the spindle"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Can you remind me with a desktop notification, please?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The bench is clear; use the smaller vice’ aloud.",
+      "given": {
+        "text": "The bench is clear; use the smaller vice"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Use the Samantha voice to say ‘Ready for the morning run’ to me.",
+      "given": {
+        "text": "Ready for the morning run",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘Zwei Schritte nach links’ at a rate of 142 words per minute.",
+      "given": {
+        "text": "Zwei Schritte nach links",
+        "rate": 142
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The practice room is free’ out loud to someone.",
+      "given": {
+        "text": "The practice room is free"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to catalog@example.org saying ‘The blue sample is in box 5’.",
+      "given": {
+        "mode": "draft",
+        "to": "catalog@example.org",
+        "body": "The blue sample is in box 5"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send a message to rota@example.net by email. Use ‘Friday rota’ as its subject and ‘I can cover the first hour’ as its body.",
+      "given": {
+        "mode": "send",
+        "to": "rota@example.net",
+        "subject": "Friday rota",
+        "body": "I can cover the first hour"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for delivery invoices from April 2026.",
+      "given": {
+        "mode": "search",
+        "query": "delivery invoices",
+        "received_month": 4,
+        "received_year": 2026,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to bookings@example.net saying ‘We can use the side entrance’.",
+      "given": {
+        "mode": "send",
+        "to": "bookings@example.net",
+        "body": "We can use the side entrance"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate ‘a railway carriage made from folded paper’ at 896 × 640 pixels.",
+      "given": {
+        "prompt": "a railway carriage made from folded paper",
+        "width": 896,
+        "height": 640
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘a footbridge under new snow’ with seed 1827.",
+      "given": {
+        "prompt": "a footbridge under new snow",
+        "seed": 1827
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of a tied bundle of reeds in watercolor style, without any text.",
+      "given": {
+        "prompt": "a tied bundle of reeds",
+        "style": "watercolor",
+        "negative_prompt": "any text"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Can you make me an illustration?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` from `/tmp/loom` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/loom"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `printf '%s' 'Tension OK'` in the terminal with a timeout of 12 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'Tension OK'",
+        "timeout": 12
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Show /tmp/loom/status.txt in the terminal as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/loom/status.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Could you execute a command in the terminal? I haven't chosen it.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "Glasshouse reach",
+      "source": "Cartography",
+      "text": "Surveying canal towpaths requires a reference chainage and notes about obstructions."
+    },
+    {
+      "title": "Wharf corner",
+      "source": "Cartography",
+      "text": "Surveying canal towpaths requires recording steps, sight lines and gaps in public access."
+    },
+    {
+      "title": "Winter vat",
+      "source": "Workshop",
+      "text": "Indigo vat maintenance includes checking temperature and alkalinity before a dye session."
+    },
+    {
+      "title": "Warp notes",
+      "source": "Workshop",
+      "text": "Tensioning a loom requires applying a consistent force along the warp."
+    }
+  ]
+}
