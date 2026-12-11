@@ -317,7 +317,7 @@ class PromptCacheLRU:
         bounds the MEMORY. The user-surface lane is drained last so a
         conversation keeps its prefix while internal lanes give theirs up.
         """
-        if self.max_total_tokens <= 0:
+        if self.max_total_tokens <= 0 and self.max_total_bytes <= 0:
             return
         lanes_by_drain_order = sorted(
             self._lru.keys(), key=lambda lane: (lane == "user_surface", lane)
@@ -325,7 +325,7 @@ class PromptCacheLRU:
         byte_budget = self.max_total_bytes
         if byte_budget <= 0 and self.max_total_tokens > 0 and self.kv_bytes_per_token > 0:
             byte_budget = self.max_total_tokens * self.kv_bytes_per_token
-        while self.retained_tokens() > self.max_total_tokens or (
+        while (self.max_total_tokens > 0 and self.retained_tokens() > self.max_total_tokens) or (
             byte_budget > 0 and self.retained_bytes() > byte_budget
         ):
             # The conversation keeps its newest entry, the one its next turn extends; its older ones go before another
@@ -399,6 +399,7 @@ class PromptCacheLRU:
         self._lru.clear()
         self._resume_bindings.clear()
         self._reused.clear()
+        self._diverged_at.clear()
 
     #: The share of the budget entries may keep by having once served a hit. Past it the oldest of them goes first:
     #: LIVE 8 November 2026, 24,480 tokens of prefixes reused in earlier steps held the budget, every new prompt was
@@ -500,6 +501,7 @@ class PromptCacheLRU:
         still use ``clear()`` because those events invalidate every entry.
         """
 
+        self._diverged_at.pop(model_key, None)
         lane = self._lane_of(model_key)
         queue_for_lane = self._lru.get(lane)
         if queue_for_lane is not None:
@@ -626,18 +628,6 @@ class PromptCacheLRU:
             return None, [], [], "context_mismatch"
         tokens = list(binding.tokens)
         prompt_cache = binding.prompt_cache
-        if not can_trim_prompt_cache(prompt_cache):
-            rewound, rewind_failure = rewind_hybrid_prompt_cache_one_token(
-                prompt_cache,
-                binding.one_token_rollback,
-            )
-            if not rewound:
-                self.insert_cache(model_key, tokens, prompt_cache)
-                return None, [], [], rewind_failure
-            resume_kind = "hybrid recurrent/KV"
-        else:
-            trim_prompt_cache(prompt_cache, 1)
-            resume_kind = "KV"
         appended = [int(token) for token in (append_tokens or [])]
         if append_tokens is not None:
             if not appended:
@@ -650,6 +640,20 @@ class PromptCacheLRU:
             # prove it is the same token the cache ended on. ``tokens`` already
             # owns it; after the one-token rewind it is replayed exactly once.
             appended = appended[1:]
+        if not can_trim_prompt_cache(prompt_cache):
+            rewound, rewind_failure = rewind_hybrid_prompt_cache_one_token(
+                prompt_cache,
+                binding.one_token_rollback,
+            )
+            if not rewound:
+                if rewind_failure != "trimmable_cache_rewind_failed":
+                    self.insert_cache(model_key, tokens, prompt_cache)
+                return None, [], [], rewind_failure
+            resume_kind = "hybrid recurrent/KV"
+        else:
+            if trim_prompt_cache(prompt_cache, 1) != 1:
+                return None, [], [], "cache_rewind_incomplete"
+            resume_kind = "KV"
         logical_tokens = [*tokens, *appended]
         replay_tokens = [tokens[-1], *appended]
         logger.info(
@@ -743,14 +747,16 @@ class PromptCacheLRU:
             exact_cache = self._get(model_key, result.exact).prompt_cache
             if can_trim_prompt_cache(exact_cache):
                 cache_entry = self._extract(model_key, result.exact)
-                trim_prompt_cache(cache_entry.prompt_cache, 1)
-                logger.info(
-                    "[PROMPT CACHE] exact hit — reused %d/%d tokens, 1 to prefill.",
-                    len(tokens) - 1,
-                    len(tokens),
-                )
-                return cache_entry.prompt_cache, tokens[-1:]
-            refused = f"; the entry holding them refuses to trim ({_why_it_will_not_trim(exact_cache)})"
+                if trim_prompt_cache(cache_entry.prompt_cache, 1) == 1:
+                    logger.info(
+                        "[PROMPT CACHE] exact hit — reused %d/%d tokens, 1 to prefill.",
+                        len(tokens) - 1,
+                        len(tokens),
+                    )
+                    return cache_entry.prompt_cache, tokens[-1:]
+                refused = "; the exact entry did not rewind by one token"
+            else:
+                refused = f"; the entry holding them refuses to trim ({_why_it_will_not_trim(exact_cache)})"
         # Every longer match trims back to the same token boundary. Check the
         # bounded list of retained paths and prefer the smallest trim. This
         # avoids rebuilding a growing list at every node of a long trie branch.
@@ -773,7 +779,11 @@ class PromptCacheLRU:
                         refused = f"; the entry holding them refuses to trim ({_why_it_will_not_trim(cache)})"
                     continue
                 trimmed = self._extract(model_key, path)
-                trim_prompt_cache(trimmed.prompt_cache, len(path) - prefix)
+                requested_trim = len(path) - prefix
+                if trim_prompt_cache(trimmed.prompt_cache, requested_trim) != requested_trim:
+                    if not refused:
+                        refused = "; the longer entry did not reach the required prefix"
+                    continue
                 logger.info(
                     "[PROMPT CACHE] trimmed hit — reused %d/%d tokens, %d to prefill.",
                     prefix, len(tokens), len(tokens) - prefix,

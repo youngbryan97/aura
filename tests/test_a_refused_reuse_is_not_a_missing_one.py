@@ -55,13 +55,18 @@ def test_a_trimmable_prefix_is_reused(caplog) -> None:
     lru.insert_cache("model", stored, held)
 
     trimmed: list[int] = []
+
+    def record_trim(_cache, count):
+        trimmed.append(count)
+        return count
+
     asked = [1, 2, 3, 9, 9, 9]
     with caplog.at_level(logging.INFO):
         cache, remainder = lru.fetch_nearest_cache(
             "model",
             asked,
             can_trim_prompt_cache=lambda _c: True,
-            trim_prompt_cache=lambda _c, n: trimmed.append(n),
+            trim_prompt_cache=record_trim,
         )
     assert cache is not None
     assert remainder == [9, 9, 9]
@@ -78,9 +83,14 @@ def test_a_longer_trimmable_match_wins_over_a_shorter_snapshot() -> None:
     lru.insert_cache(key, [1, 2, 3, 4, 9, 9], longer)
     trims = []
 
+    def record_trim(value, count):
+        trims.append((value, count))
+        return count
+
+
     cache, remaining = lru.fetch_nearest_cache(
         key, [1, 2, 3, 4, 5], can_trim_prompt_cache=lambda value: value is longer,
-        trim_prompt_cache=lambda value, count: trims.append((value, count)),
+        trim_prompt_cache=record_trim,
     )
 
     assert cache is longer and remaining == [5]

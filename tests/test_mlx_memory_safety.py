@@ -851,7 +851,7 @@ def test_prompt_cache_scopes_are_partitioned_and_entries_capped():
     hit, remaining = lru.fetch_nearest_cache(
         surface_key, [1, 2, 3],
         can_trim_prompt_cache=lambda _pc: False,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, _count: None,
     )
     assert hit is None and remaining == [1, 2, 3], (
         "user-surface fetch must not see default-scope KV"
@@ -859,7 +859,7 @@ def test_prompt_cache_scopes_are_partitioned_and_entries_capped():
     hit, remaining = lru.fetch_nearest_cache(
         default_key, [1, 2, 3],
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     assert hit == fake_cache and remaining == [3], (
         "an exact hit replays the final token; mlx_lm cannot decode from an "
@@ -870,7 +870,7 @@ def test_prompt_cache_scopes_are_partitioned_and_entries_capped():
     hit, _ = lru.fetch_nearest_cache(
         surface_key, [1, 2, 3, 4, 5],
         can_trim_prompt_cache=lambda _pc: False,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, _count: None,
     )
     assert hit is None, "an over-cap prompt must not be retained"
 
@@ -889,7 +889,7 @@ def test_prompt_cache_prefix_reuse_shrinks_the_next_turns_prefill():
     hit, remaining = lru.fetch_nearest_cache(
         key, turn2_tokens,
         can_trim_prompt_cache=lambda _pc: False,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, _count: None,
     )
     assert hit == ["kv-turn1"]
     assert remaining == list(range(1000, 1040)), (
@@ -940,7 +940,7 @@ def test_internal_lane_churn_cannot_evict_the_user_conversation():
     hit, remaining = lru.fetch_nearest_cache(
         surface_key, turn1 + list(range(5000, 5030)),
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     assert hit == ["kv-conversation"], (
         "internal-lane churn evicted the user conversation's KV"
@@ -965,13 +965,13 @@ def test_clean_retry_only_clears_the_failing_prompt_cache_scope():
         default_key,
         [800, 801, 802, 803],
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     surface_hit, remaining = lru.fetch_nearest_cache(
         surface_key,
         surface_tokens + [999],
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
 
     assert internal_hit is None
@@ -1410,7 +1410,7 @@ def test_volatile_grounding_rides_behind_the_conversation_not_ahead_of_it():
     _, remaining = lru.fetch_nearest_cache(
         key, turn_n_plus_1,
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     reused_last = len(turn_n_plus_1) - len(remaining)
 
@@ -1422,7 +1422,7 @@ def test_volatile_grounding_rides_behind_the_conversation_not_ahead_of_it():
     _, old_remaining = lru_old.fetch_nearest_cache(
         key, old_turn_n_plus_1,
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     reused_first = len(old_turn_n_plus_1) - len(old_remaining)
 
@@ -1745,7 +1745,7 @@ def test_prompt_cache_reuse_survives_a_volatile_tail_but_not_a_volatile_head():
     hit, remaining = lru.fetch_nearest_cache(
         key, stable + [9003, 9004],
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     assert hit == ["kv"]
     assert len(remaining) <= 2, (
@@ -1758,7 +1758,7 @@ def test_prompt_cache_reuse_survives_a_volatile_tail_but_not_a_volatile_head():
     hit, remaining = lru.fetch_nearest_cache(
         key, [9003, 9004] + stable,
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     assert len(remaining) >= len(stable), (
         "a volatile HEAD must be shown to destroy reuse — that is why the rule exists"
@@ -1827,7 +1827,7 @@ def test_total_token_budget_evicts_and_drains_internal_lanes_before_the_conversa
     hit, _ = lru.fetch_nearest_cache(
         surface, list(range(1, 501)) + [77],
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     assert hit == ["kv-conversation"], (
         "internal-lane pressure drained the user conversation's KV first"
@@ -1860,6 +1860,11 @@ def test_prompt_cache_resume_capability_is_exact_scoped_and_one_use():
     key = (7, "user_surface")
     tokens = [10, 20, 30, 40]
     trimmed = []
+
+    def record_trim(_cache, count):
+        trimmed.append(count)
+        return count
+
     lru.insert_cache(key, tokens, ["exact-kv"])
 
     handle = lru.bind_resume(key, tokens)
@@ -1867,7 +1872,7 @@ def test_prompt_cache_resume_capability_is_exact_scoped_and_one_use():
         handle,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, count: trimmed.append(count),
+        trim_prompt_cache=record_trim,
     )
 
     assert cache == ["exact-kv"]
@@ -1880,7 +1885,7 @@ def test_prompt_cache_resume_capability_is_exact_scoped_and_one_use():
         handle,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
     )
     assert cache is None
     assert failure == "unknown_or_expired_handle"
@@ -1899,7 +1904,7 @@ def test_prompt_cache_resume_appends_new_turn_tokens_after_exact_replay():
         handle,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
         append_tokens=[40, 50, 60],
         context_digest="authority-v1",
     )
@@ -1923,7 +1928,7 @@ def test_prompt_cache_resume_refuses_an_append_from_a_different_chat_boundary():
         handle,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
         append_tokens=[99, 50, 60],
         context_digest="wire-v1",
     )
@@ -1948,7 +1953,7 @@ def test_prompt_cache_resume_refuses_changed_authority_context():
         handle,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
         append_tokens=[50],
         context_digest="authority-v2",
     )
@@ -1973,7 +1978,7 @@ def test_prompt_cache_resume_capability_refuses_cross_lane_and_clear_invalidates
         handle,
         (9, "default"),
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
     )
     assert cache is None
     assert failure == "model_or_lane_mismatch"
@@ -1984,7 +1989,7 @@ def test_prompt_cache_resume_capability_refuses_cross_lane_and_clear_invalidates
         handle,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
     )
     assert cache is None
     assert failure == "unknown_or_expired_handle"
@@ -2009,7 +2014,7 @@ def test_prompt_cache_resume_capability_remains_fetchable_at_binding_limit():
         first,
         key,
         can_trim_prompt_cache=lambda _cache: True,
-        trim_prompt_cache=lambda _cache, _count: None,
+        trim_prompt_cache=lambda _cache, count: count,
     )
 
     assert cache == ["kv"]
@@ -2512,7 +2517,7 @@ def test_distinct_internal_prompt_families_stop_evicting_each_other():
         hit, remaining = lru.fetch_nearest_cache(
             internal, tokens + [99_999],
             can_trim_prompt_cache=lambda _pc: True,
-            trim_prompt_cache=lambda _pc, _n: None,
+            trim_prompt_cache=lambda _pc, count: count,
         )
         assert hit is not None, f"{name} was evicted by its siblings"
         assert len(remaining) <= 2, (
@@ -2537,7 +2542,7 @@ def test_the_conversation_lane_keeps_its_own_reserved_slots():
     hit, _ = lru.fetch_nearest_cache(
         surface, conversation + [7777],
         can_trim_prompt_cache=lambda _pc: True,
-        trim_prompt_cache=lambda _pc, _n: None,
+        trim_prompt_cache=lambda _pc, count: count,
     )
     assert hit == ["kv-conversation"], "internal churn took the conversation's slot"
     assert lru._lane_budget("user_surface") >= 1
@@ -2627,3 +2632,55 @@ def test_prose_under_the_same_pressure_is_still_capped():
     controlled = _apply_memory_pressure_generation_controls({"max_tokens": 1044}, SimpleNamespace(max_token_cap=384))
 
     assert controlled["max_tokens"] == 384
+
+
+def test_rejected_resume_append_never_reinserts_a_rewound_cache():
+    from core.brain.llm.prompt_cache import PromptCacheLRU
+
+    lru = PromptCacheLRU(max_size=4)
+    key = (8, "user_surface")
+    tokens = [1, 2, 3, 4]
+    held = [{"length": len(tokens)}]
+    handle = lru.bind_resume(key, tokens, prompt_cache=held)
+
+    def trim(cache, count):
+        cache[0]["length"] -= count
+        return count
+
+    result = lru.fetch_resume(
+        handle, key, can_trim_prompt_cache=lambda _: True,
+        trim_prompt_cache=trim, append_tokens=[8, 9],
+    )
+    assert result == (None, [], [], "append_boundary_final_token_mismatch")
+    cache, remaining = lru.fetch_nearest_cache(
+        key, [*tokens, 5], can_trim_prompt_cache=lambda _: True, trim_prompt_cache=trim,
+    )
+    assert cache == [{"length": len(tokens)}]
+    assert remaining == [5]
+
+
+def test_incomplete_rewind_is_discarded_and_tries_a_strict_prefix():
+    from core.brain.llm.prompt_cache import PromptCacheLRU
+
+    lru = PromptCacheLRU(max_size=4)
+    key = (8, "user_surface")
+    lru.insert_cache(key, [1, 2], ["short"])
+    lru.insert_cache(key, [1, 2, 3, 4], ["long"])
+    cache, remaining = lru.fetch_nearest_cache(
+        key, [1, 2, 3, 4], can_trim_prompt_cache=lambda _: True,
+        trim_prompt_cache=lambda _, _count: 0,
+    )
+    assert cache == ["short"]
+    assert remaining == [3, 4]
+    assert lru.retained_entries() == 0
+
+
+def test_explicit_cache_byte_limit_applies_without_a_token_limit():
+    from core.brain.llm.prompt_cache import PromptCacheLRU
+
+    lru = PromptCacheLRU(max_size=4, fixed_bytes_per_entry=10, max_total_bytes=10)
+    lru.insert_cache("key", [1], ["one"])
+    lru.insert_cache("key", [2], ["two"])
+
+    assert lru.retained_bytes() == 10
+    assert lru.retained_entries() == 1

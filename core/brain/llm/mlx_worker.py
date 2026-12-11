@@ -7358,9 +7358,6 @@ def _mlx_worker_loop(
                                     from mlx_lm.models.cache import (
                                         make_prompt_cache as _mlx_make_cache,
                                     )
-                                    from mlx_lm.models.cache import (
-                                        trim_prompt_cache as _mlx_trim,
-                                    )
 
                                     def _can_trim(pc):
                                         try:
@@ -7370,7 +7367,12 @@ def _mlx_worker_loop(
                                             return False
 
                                     def _do_trim(pc, num):
-                                        _mlx_trim(pc, num)
+                                        try:
+                                            counts = [entry.trim(num) for entry in pc]
+                                        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                                            logger.debug("Prompt cache rewind failed: %s", type(exc).__name__)
+                                            return 0
+                                        return num if counts and all(count == num for count in counts) else 0
 
                                     # Scope-partitioned key: user-surface
                                     # turns only ever see user-surface
@@ -7801,7 +7803,7 @@ def _mlx_worker_loop(
                                         sequence breaks out of the consumer, and the
                                         passes never ask after a break.
                                         """
-                                        nonlocal answered_after_end_of_turn
+                                        nonlocal answered_after_end_of_turn, final_prompt_cache
                                         if not thinking or answered_after_end_of_turn:
                                             return
                                         # These three move with every token, and this is
@@ -7828,7 +7830,10 @@ def _mlx_worker_loop(
                                         # than a clean cache and better than nothing.
                                         if cache is not None and prompt_cache is not None:
                                             if _can_trim(prompt_cache):
-                                                _do_trim(prompt_cache, 1)
+                                                if _do_trim(prompt_cache, 1) != 1:
+                                                    final_prompt_cache = None
+                                                    logger.warning("End-of-turn cache rewind incomplete; stopping this generation.")
+                                                    return
                                             else:
                                                 from core.brain.llm.prompt_cache import (
                                                     rewind_hybrid_prompt_cache_one_token,
@@ -7837,6 +7842,10 @@ def _mlx_worker_loop(
                                                 rewound, why = rewind_hybrid_prompt_cache_one_token(
                                                     prompt_cache, rollback
                                                 )
+                                                if why == "trimmable_cache_rewind_failed":
+                                                    final_prompt_cache = None
+                                                    logger.warning("End-of-turn cache rewind incomplete; stopping this generation.")
+                                                    return
                                                 if not rewound:
                                                     logger.info(
                                                         "[WORKER] Could not rewind the end-of-turn "
