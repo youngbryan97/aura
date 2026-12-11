@@ -364,6 +364,26 @@ def _fronted_inquiry_source(root: Any) -> Any | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _source_selection_act(owner: Any, predicate: Any) -> bool:
+    """Recognize a catalog selection by the inquiry it explicitly serves."""
+    if predicate.lemma_ == getattr(owner, "inquiry_source_selection", None):
+        return True
+    if predicate.lemma_ != "use":
+        return False
+    operation = getattr(owner, "inquiry_object_operation", None)
+    objects = [word for word in predicate.children if word.dep_ in {"obj", "dobj"}]
+    if len(objects) != 1:
+        return False
+    purposes = [noun for head in (predicate, *objects) for edge in head.children
+                if edge.dep_ == "prep" and edge.lemma_ == "for"
+                for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ == operation
+                and noun.pos_ == "NOUN" and all(
+                    child.dep_ == "det" and "Art" in child.morph.get("PronType")
+                    for child in noun.children
+                )]
+    return len(purposes) == 1
+
+
 def _read_direct_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None,
@@ -392,9 +412,9 @@ def _read_direct_source(
             if acts == [root.lemma_.casefold()]:
                 requested = {root.i}
     carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
-    selection = getattr(owner, "inquiry_source_selection", None)
+    selections = {position for position in requested if _source_selection_act(owner, document[position])}
     location_acts = getattr(owner, "inquiry_locator_predicates", frozenset())
-    if not acts or not ({operation, selection} | carriers | location_acts).intersection(acts):
+    if not acts or not (selections or ({operation} | carriers | location_acts).intersection(acts)):
         return None, ""
     sources = None
     readings = []
@@ -432,7 +452,7 @@ def _read_direct_source(
         governing_act = predicate.lemma_.casefold()
         children = tuple(predicate.children)
         nouns = [(noun, None) for noun in children if noun.dep_ in {"dobj", "obj"}
-                 and governing_act in ({operation, selection} | carriers)]
+                 and (position in selections or governing_act in ({operation} | carriers))]
         for topic, _ in literal_subjects(predicate):
             nouns.extend((noun, edge) for edge in (*children, *topic.children)
                          if edge.dep_ == "prep" and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
@@ -518,7 +538,7 @@ def _read_direct_source(
                      and person.pos_ == "PRON" and "1" in person.morph.get("Person")
                      and "Sing" in person.morph.get("Number") and not tuple(person.children)}
     settings = {(edge, value) for edge, value in complements
-                if predicate.lemma_ == selection and value.lemma_ == operation
+                if predicate.i in selections and value.lemma_ == operation
                 and all(word == value or word.dep_ == "det" and word.head == value for word in value.subtree)}
     topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries | settings]
     particles = [word for word in predicate.children if word.dep_ == "prt"]
@@ -1099,15 +1119,12 @@ def _inquiry_with_separate_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
 ) -> tuple[dict[str, Any] | None, str]:
     """Compose a counted topic and a separately addressed source selection."""
-    selection = getattr(owner, "inquiry_source_selection", None)
-    if selection is None:
-        return None, ""
     written = _written_in(request)
     doc, ahead = _read_as_asked(_in_plain_words(request, written)[0])
     sentences = tuple(doc.sents) if doc is not None else ()
     if len(sentences) != 2 or {sentence.root.i for sentence in sentences} != requested_predicates(doc):
         return None, ""
-    selections = [sentence for sentence in sentences if sentence.root.lemma_ == selection]
+    selections = [sentence for sentence in sentences if _source_selection_act(owner, sentence.root)]
     if len(selections) != 1:
         return None, ""
     selected, = selections

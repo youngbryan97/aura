@@ -771,8 +771,13 @@ def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_refere
     assert bind("Find two entries on 'tidal deltas' in the Regional Maps collection.") == (
         known | {"query": "tidal deltas"}, "",
     )
+    assert bind("Return two entries on 'tidal deltas'. Use the Regional Maps collection for the search.") == (
+        known | {"query": "tidal deltas"}, "",
+    )
     for request, expected in (
         ("Find it in the Regional Maps collection.", {"collection": "Regional Maps"}),
+        ("Use the Regional Maps collection for the search.", {"collection": "Regional Maps"}),
+        ("Use the Regional Maps collection for a search.", {"collection": "Regional Maps"}),
         ("Search the Regional Maps collection and give me two entries.", known),
     ):
         arguments, pending = bind(request)
@@ -782,6 +787,9 @@ def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_refere
         "Find two entries on 'tidal deltas' in the Regional Maps collection if the connection is down.",
         "Search 'tidal deltas' in the Regional Maps if the connection is down.",
         "Search the Regional Maps collection and give them two entries.",
+        "Do not use the Regional Maps collection for the search.",
+        "Use the Regional Maps collection for the search if the connection is down.",
+        "Use the Regional Maps collection for printing.",
     ):
         arguments, pending = bind(request)
         assert arguments is None and not isinstance(pending, PendingArguments)
