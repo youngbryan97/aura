@@ -279,6 +279,8 @@ def test_a_program_that_works_is_seen_to(tmp_path):
     (("s.t += e.dt;", "s.t += undefined;"), "it runs without breaking, whatever is pressed"),
     (("g.sky(\"#11142a\", \"#1d1233\");", "nothing.there();"), "it is drawn"),
     (("lamp: 3, t: 0", "t: 0"), "its state is as it was designed"),
+    (("draw(s, g) { g.sky(", "draw(s, g) { const until = performance.now() + 20; while (performance.now() < until); g.sky("),
+     "it is quick enough"),
 ])
 def test_a_program_with_something_wrong_is_told_what(tmp_path, change, named):
     assert change[0] in GOOD
