@@ -4092,6 +4092,17 @@ def _independent_operation_denial(
         end = _back(written, first.end_char - ahead)
         return said[:end], positive
 
+    def affirmative_excluding(separator: Any, denied: str) -> tuple[str, str] | None:
+        affirmative = said[:_back(written, separator.idx - ahead)].rstrip(" ,")
+        operation = positive
+        if operation is None:
+            plain_prefix, _ = _in_plain_words(affirmative, _written_in(affirmative))
+            prefix, _ = _read_as_asked(plain_prefix)
+            carrier = _operation_carrier(form, selector, operations, prefix, affirmative)
+            if carrier is not None:
+                operation = carrier[3]
+        return (affirmative, operation) if operation is not None and excludes(operation, denied) else None
+
     # A trailing negative apposition can exclude an operation by its noun.
     # Require the whole apposition and a declaration that the effects cannot coincide.
     for noun in first:
@@ -4108,16 +4119,24 @@ def _independent_operation_denial(
         if (separator.text != "," or negation.dep_ != "neg" or negation.head != noun.head
                 or any(not word.is_punct and not word.is_space for word in doc[noun.i + 1:])):
             continue
-        affirmative = said[:_back(written, separator.idx - ahead)]
-        operation = positive
-        if operation is None:
-            plain_prefix, _ = _in_plain_words(affirmative, _written_in(affirmative))
-            prefix, _ = _read_as_asked(plain_prefix)
-            carrier = _operation_carrier(form, selector, operations, prefix, affirmative)
-            if carrier is not None:
-                operation = carrier[3]
-        if operation is not None and excludes(operation, denied):
-            return affirmative, operation
+        if reading := affirmative_excluding(separator, denied):
+            return reading
+
+    # A complete substitution adjunct excludes its exact complement.
+    # It does not make the affirmative surface operation any more complete.
+    for relation in root.children:
+        members = tuple(relation.subtree)
+        if (relation.dep_ != "prep" or relation.lemma_ != "of" or len(members) != 3
+                or any(not (word.is_punct or word.is_space) for word in doc[relation.right_edge.i + 1:])):
+            continue
+        contrast, edge, alternative = members
+        if (edge != relation or contrast.lemma_ != "instead" or contrast.dep_ != "advmod"
+                or alternative.dep_ != "pobj" or alternative.head != edge
+                or alternative.i - contrast.i != 2):
+            continue
+        denied = declared.get(alternative.text.casefold())
+        if denied is not None and (reading := affirmative_excluding(contrast, denied)):
+            return reading
 
     if positive is None:
         return None

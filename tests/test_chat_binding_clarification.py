@@ -922,6 +922,7 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
 def test_negative_apposition_uses_the_registered_effect_contract():
     from core.cognition.what_each_input_is import bind_exact_operation_request
     from core.skills.file_operation import FileOpInput
+    from core.skills.http_request import HttpRequestInput
 
     source = "/tmp/research/observations.txt"
     destination = "/tmp/research/archived.txt"
@@ -941,6 +942,13 @@ def test_negative_apposition_uses_the_registered_effect_contract():
             }
         else:
             assert bound is None
+
+    url = "https://example.net/health"
+    carrier = f"Could you make a HEAD request to {url}"
+    proof, _ = bind_exact_operation_request(HttpRequestInput, f"{carrier} instead of GET?", eligible={"head", "get"})
+    assert proof is not None and proof.given == {"method": "HEAD", "url": url}
+    for ending in ("instead of HEAD?", "instead of GET or POST?", "instead of GET if the site is ready?"):
+        assert bind_exact_operation_request(HttpRequestInput, f"{carrier} {ending}", eligible={"head", "get"})[0] is None
 
 
 def test_a_named_command_uses_its_declared_resource_role_and_current_identity():
