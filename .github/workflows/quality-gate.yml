@@ -46,8 +46,10 @@ jobs:
       # These gates are AST and regex over tracked source. They import no part
       # of Aura, so they need no runtime dependency set and are cheap enough
       # to gate every push.
+      # The ruff the repo's own gates run (make lint, the strict surface), pinned: a new release brings new rules,
+      # and on 11 December 2026 ruff 0.17.7 failed four files on the strict surface that nobody had touched.
       - name: Install linters
-        run: python -m pip install --disable-pip-version-check ruff
+        run: python -m pip install --disable-pip-version-check "ruff==0.15.12"
 
       - name: Compile
         run: python -m compileall -q core tests interface skills security tools
