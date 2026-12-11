@@ -1310,3 +1310,21 @@ The three short stages exposed an explicit source-retention exclusion,
 a command operand parsed as a verb, and an allocated duration in words.
 The replay recorded zero blocked network attempts and zero missing
 generation receipts.
+
+### Breakwater owner-ingress assessment, 11 December 2026
+
+The implementation session sealed the [fixture](../tests/fixtures/binder_ingress_breakwater_seal_20261211.json)
+at `ce5e0304df67a630b6d542321b4813dbe3b65816` before its first run. The
+suite SHA-256 is `5dcf5f14bdb2b5e2f24e9d58b2a3659a5aa21b2dc5aabb64298cd85cca01ed7d`.
+Every request used isolated owner chat ingress at
+`790d2b9477ec6609d04dd1527d3b9456c523977d`.
+
+The [first-run receipt](evidence/F25_BINDER_BREAKWATER_SEALED_2026-12-11.json)
+has SHA-256 `dd8ddee0d248ba355132f528a4d687d90e80b73158a437c5bec10d96b07fbf6e`.
+Of 32 specified stages, 28 bound exactly, two were short, and two linked
+answers were not reached. Eight of ten typed gaps were preserved. No wrong
+handoff, blocked network attempt, or missing generation receipt was recorded.
+The complete threshold was met and the overall gate failed. The four misses
+were a file deletion lacking its path, a nominal HTTP action with an
+explicit exclusion, a named local collection lacking its query, and an inbox
+request phrased without identifying the message channel.
