@@ -8,7 +8,8 @@ registers the keeper with core/conversation/said_unasked.py as before; the conve
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+import time
+from typing import TYPE_CHECKING, Any
 
 from core.container import ServiceContainer
 from core.conversation.said_unasked import is_remark_id
@@ -18,7 +19,42 @@ from core.runtime.errors import record_degradation
 from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
+if TYPE_CHECKING:
+    from core.understanding.requests_of_her import WorkChatAnchor
+
 __all__ = ["_keep_what_she_said_unasked", "_last_said_at", "_said_after"]
+
+
+async def keep_work_result(anchor: WorkChatAnchor, work_id: str, words: str, remark_id: str) -> bool:
+    """Save delayed Work without inserting it into the conversation on screen."""
+    from interface.routes import chat_memory_state as state
+
+    record = getattr(ServiceContainer.get("persistence", default=None), "record_work_notice", None)
+    if not callable(record):
+        return False
+    try:
+        kept = await asyncio.to_thread(
+            record, session_id=anchor.session_id, principal_digest=anchor.principal_digest,
+            exchange_id=anchor.exchange_id, work_id=work_id, occurrence_id=remark_id, text=words,
+        )
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.conversation_persistence", exc, action="the Work result remains available in Work")
+        return False
+    if not kept:
+        return False
+    async with state._get_convo_lock():
+        for entry in reversed(state._conversation_log):
+            metadata = entry.get("metadata")
+            if (entry.get("id") == anchor.exchange_id and entry.get("session_id") == anchor.session_id
+                    and entry.get("principal_surface") == "owner"
+                    and isinstance(metadata, dict) and metadata.get("work_subject_id") == work_id
+                    and anchor.belongs_to(str(entry.get("principal_id") or ""))):
+                remarks = entry.setdefault("said_after", [])
+                if not any(isinstance(remark, dict) and remark.get("id") == remark_id for remark in remarks):
+                    remarks.append({"words": words, "at": time.time(), "origin": WORK_ORIGIN,
+                                    "work_subject_id": work_id, "id": remark_id})
+                break
+    return True
 
 
 async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark_id: str = "") -> bool:

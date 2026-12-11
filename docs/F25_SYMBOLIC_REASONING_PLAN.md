@@ -1218,3 +1218,12 @@ native owner acknowledgement and checked Work ledger are the records of
 what was accepted and what happened. This removes a source of obligations
 that could expire in the commitment ledger even though no carrier ever
 owned them.
+
+### Delayed Work results in their original exchange (2026-12-11)
+
+The accepted owner turn now retains its exact transcript exchange on the
+Work record. Publication still requires that exchange to be the current
+subject. A result can be saved under the original acknowledgement after
+the chat moves on or after a restart. The transcript checks the owner,
+session, exchange, and Work identity before appending it. The same saved
+attempt restores the same notice once, with no effect on subsequent dialogue.

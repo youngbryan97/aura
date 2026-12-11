@@ -275,6 +275,7 @@ async def test_only_an_exact_sealed_work_admission_survives_the_start_gap(works,
                 "delivery_state": "completed",
                 "delivery_generation": record.generation + (kind == "different_generation"),
                 "work_admission": request.chat_admission.marker("unrelated" if kind == "different_work" else request.id),
+                "history_exchange_id": "owner-exchange",
             })
         if kind == "changed_inputs":
             request.added.append("Use a different design.")
@@ -302,6 +303,8 @@ async def test_only_an_exact_sealed_work_admission_survives_the_start_gap(works,
     (started,) = await recover()
     assert started.id == expected_id and started.stands == MET and started.told == "Queued in Work."
     assert started.chat_admission is None
+    restored = RequestsOfHer(works.ledger._where()).get(started.id)
+    assert restored.chat_anchor is not None and restored.chat_anchor.exchange_id == "owner-exchange"
     assert all(works.ledger.get(request_id).stands == "open" for request_id in no_start)
     assert await recover() == [] and reports == [expected_id] and works.looks == 1
 
@@ -361,6 +364,9 @@ async def test_owner_chat_admits_work_and_runs_it_without_waiting_on_the_respons
         await asyncio.wait_for(task, timeout=3)
     held = works.ledger.get(work_id)
     assert held.stands == MET and held.chat_admission is None and works.looks == 1
+    assert held.chat_anchor is not None
+    assert held.chat_anchor.exchange_id == payload["history_exchange_id"]
+    assert held.chat_anchor.belongs_to("work-probe-owner")
     chat_carrying_out.tell_what_it_came_to.assert_awaited_once_with(held)
     replay = await chat.api_chat(body, request, None, None)
     assert json.loads(replay.body)["turn_id"] == payload["turn_id"] and works.looks == 1

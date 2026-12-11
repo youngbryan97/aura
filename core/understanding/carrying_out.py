@@ -321,6 +321,7 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
     for request in ledger.all():
         admission = request.chat_admission
         sealed_reply = ""
+        sealed_payload: dict[str, Any] = {}
         if request.removed_at or request.conversation == HERSELF or is_held(request):
             continue
         if admission is not None:
@@ -334,7 +335,8 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
                 continue
             if delivery is None or not admission.is_sealed(delivery, request.id):
                 continue
-            sealed_reply = str((delivery.response or {})["response"])
+            sealed_payload = delivery.response or {}
+            sealed_reply = str(sealed_payload["response"])
         elif request.id not in interrupted:
             continue
         while not ready() or any(not task.done() for task in _UNDER_WAY.values()):
@@ -347,6 +349,7 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
         else:
             if admission.basis != request.admission_basis():
                 continue
+            request.chat_anchor = admission.chat_anchor(sealed_payload)
             if not request.tries and not request.told:
                 request.told = sealed_reply[:1600]
         if begin(request, tell=tell, told=told, asks=asks, ledger=ledger, by_them=False):

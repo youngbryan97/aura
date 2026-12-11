@@ -510,6 +510,8 @@ def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]
             if admission is not None:
                 delivered = (admission == request.chat_admission and request.admission_basis() == admission.basis
                              and admission.accepts_payload(payload, request_id))
+                if delivered:
+                    request.chat_anchor = admission.chat_anchor(payload)
             if delivered and not request.tries and not request.told:
                 request.told = reply[:1600]
             launch.set_result(None if delivered else held_back)
@@ -724,8 +726,20 @@ async def _show_in_its_conversation(message: str, request: Request, *, completio
     from core.runtime.service_access import resolve_orchestrator
 
     conversation = current_desk_conversation()
-    if (request.removed_at or conversation is None or conversation.work_subject_id != request.id
-            or request.conversation not in {line_of(conversation.session_id), HERSELF}):
+    if request.removed_at:
+        return
+    anchor = request.chat_anchor if completion_id else None
+    at_work = (conversation is not None and conversation.work_subject_id == request.id
+               and request.conversation in {line_of(conversation.session_id), HERSELF})
+    if anchor is not None:
+        from interface.routes.chat_unasked import keep_work_result
+
+        if not await keep_work_result(anchor, request.id, message, completion_id):
+            return
+        if (not at_work or conversation is None or anchor.session_id != conversation.session_id
+                or anchor.exchange_id != conversation.exchange_id or not anchor.belongs_to(conversation.principal)):
+            return
+    elif not at_work or conversation is None:
         return
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
@@ -735,7 +749,7 @@ async def _show_in_its_conversation(message: str, request: Request, *, completio
             conversation.exchange_id, work_subject_id=request.id,
         )):
             return
-        kept = await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
+        kept = anchor is not None or await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
         if (not kept or publish is None or request.removed_at
                 or not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id)):
             return

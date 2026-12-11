@@ -459,6 +459,8 @@ class ConversationPersistence:
         principal_id: str = "",
         principal_surface: str = "",
         metadata: dict[str, Any] | None = None,
+        *,
+        _work_anchor: tuple[str, str, str] | None = None,
     ) -> str:
         sid = _safe_text(session_id or self._current_session_id, max_chars=64)
         if not sid:
@@ -474,13 +476,20 @@ class ConversationPersistence:
         inserted = False
         with self._write_lock, connecting(self._connect()) as con:
             con.execute("BEGIN IMMEDIATE")
-            self._ensure_session_row(
-                con,
-                sid,
-                now,
-                principal_id=principal_id,
-                principal_surface=principal_surface,
-            )
+            if _work_anchor is not None:
+                exchange_id, principal_digest, work_id = _work_anchor
+                owner = self._owner_of_work_exchange(con, sid, exchange_id, principal_digest, work_id)
+                if owner is None:
+                    return ""
+                principal_id, principal_surface = owner, "owner"
+            else:
+                self._ensure_session_row(
+                    con,
+                    sid,
+                    now,
+                    principal_id=principal_id,
+                    principal_surface=principal_surface,
+                )
             if cid:
                 existing = con.execute(
                     "SELECT id, role, content, metadata_json FROM turns "
@@ -501,10 +510,11 @@ class ConversationPersistence:
                         existing_json=existing["metadata_json"],
                         expected_json=metadata_json,
                     )
-                    con.execute(
-                        "UPDATE sessions SET last_active = ? WHERE id = ?",
-                        (now, sid),
-                    )
+                    if _work_anchor is None:
+                        con.execute(
+                            "UPDATE sessions SET last_active = ? WHERE id = ?",
+                            (now, sid),
+                        )
                     self._commit_history(con)
                     return str(existing_id)
             con.execute(
@@ -513,9 +523,8 @@ class ConversationPersistence:
                 "VALUES (?,?,?,?,?,?,?,?)",
                 (turn_id, sid, role, content, origin, now, cid, metadata_json),
             )
-            con.execute(
-                "UPDATE sessions SET last_active = ? WHERE id = ?", (now, sid)
-            )
+            if _work_anchor is None:
+                con.execute("UPDATE sessions SET last_active = ? WHERE id = ?", (now, sid))
             self._commit_history(con)
             inserted = True
 
@@ -1404,6 +1413,43 @@ class ConversationPersistence:
                 include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
             )
+
+    def record_work_notice(
+        self, *, session_id: str, exchange_id: str, principal_digest: str, work_id: str,
+        occurrence_id: str, text: str,
+    ) -> bool:
+        """Append a result under its exact owner acknowledgement, idempotently."""
+        from core.conversation.said_unasked import is_remark_id
+        from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+        if (not is_remark_id(occurrence_id) or not text.strip()
+                or not all(isinstance(value, str) and value for value in (
+                    session_id, exchange_id, principal_digest, work_id,
+                ))
+                or len(session_id) > 64 or len(exchange_id) > 64):
+            return False
+        return bool(self.record_turn(
+            "aura", text, WORK_ORIGIN, f"{exchange_id}:after:{occurrence_id}", session_id,
+            metadata={"unasked": True, "work_subject_id": work_id},
+            _work_anchor=(exchange_id, principal_digest, work_id),
+        ))
+
+    @staticmethod
+    def _owner_of_work_exchange(
+        con: sqlite3.Connection, session_id: str, exchange_id: str, principal_digest: str, work_id: str,
+    ) -> str | None:
+        rows = con.execute(
+            "SELECT s.metadata AS session_metadata, a.metadata_json AS answer_metadata "
+            "FROM sessions s JOIN turns a ON a.session_id = s.id AND a.cid = ? AND a.role = 'aura' "
+            "JOIN turns u ON u.session_id = s.id AND u.cid = ? AND u.role = 'user' "
+            "WHERE s.id = ? AND u.rowid < a.rowid AND a.content <> '' LIMIT 2",
+            (f"{exchange_id}:aura", f"{exchange_id}:user", session_id),
+        ).fetchall()
+        if len(rows) != 1 or _turn_metadata(rows[0]["answer_metadata"]).get("work_subject_id") != work_id:
+            return None
+        principal, surface = _metadata_principal_binding(rows[0]["session_metadata"])
+        digest = hashlib.sha256(" ".join(principal.split()).encode()).hexdigest()
+        return principal if principal and surface == "owner" and digest == principal_digest else None
 
     def get_delivered_exchange_window(
         self,

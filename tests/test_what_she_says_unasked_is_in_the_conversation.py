@@ -252,6 +252,62 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
 
 
 @pytest.mark.asyncio
+async def test_delayed_work_result_stays_under_its_owner_acknowledgement(store, monkeypatch, tmp_path):
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.conversation import sitting
+    from core.runtime import service_access
+    from core.understanding import carrying_out
+    from core.understanding.requests_of_her import MET, Request, RequestsOfHer, Try, WorkChatAnchor, line_of
+    from interface.routes import chat_carrying_out, work
+
+    initial = _exchange("e1", "Check the invoice.", "Queued in Work.")
+    later = _exchange("e2", "What drives the tides?", "Gravity.")
+    session = initial["session_id"]
+    metadata = {"work_subject_id": "invoice-work"}
+    store.record_exchange(initial["user"], initial["aura"], cid="e1", session_id=session,
+                          principal_id="owner-a", principal_surface="owner", exchange_metadata=metadata)
+    store.record_exchange(later["user"], later["aura"], cid="e2", session_id=session,
+                          principal_id="owner-a", principal_surface="owner")
+    owner = sha256(b"owner-a").hexdigest()
+    for candidate in (
+        {"exchange_id": "e2", "principal_digest": owner, "work_id": "invoice-work"},
+        {"exchange_id": "e1", "principal_digest": sha256(b"other-owner").hexdigest(), "work_id": "invoice-work"},
+        {"exchange_id": "e1", "principal_digest": owner, "work_id": "different-work"},
+    ):
+        assert not store.record_work_notice(
+            session_id=session, occurrence_id="a" * 32, text="Wrong target", **candidate,
+        )
+
+    ledger = RequestsOfHer(tmp_path / "work.json")
+    request = Request(id="invoice-work", said=initial["user"], conversation=line_of(session), effect="document_read",
+                      his=True, stands=MET, tries=[Try(1.0, "read and checked")], made={"told": "The invoice was paid."},
+                      chat_anchor=WorkChatAnchor(session, owner, "e1"))
+    ledger._held[request.id], ledger._loaded = request, True
+    await ledger.keep()
+    events = []
+    monkeypatch.setattr(service_access, "resolve_orchestrator",
+                        lambda: SimpleNamespace(_publish_telemetry=events.append))
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", None)
+    monkeypatch.setattr(work, "get_requests_of_her", lambda: RequestsOfHer(ledger._where()))
+    monkeypatch.setattr(work, "get_workbench", lambda: None)
+    monkeypatch.setattr(carrying_out, "take_up_what_was_left", AsyncMock(return_value=[]))
+    await work.restore_owner_work()
+
+    chat_memory_state._conversation_log.extend([{**initial, "metadata": metadata}, later])
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION",
+                        sitting.DeskConversation(session, "owner-a", "e2", sitting.time.time()))
+    await chat_carrying_out.tell_what_it_came_to(request)
+    notices = [row for row in store.get_session_history(session) if ":after:" in row["cid"]]
+    assert len(notices) == 1 and notices[0]["cid"].startswith("e1:after:")
+    assert notices[0]["content"].endswith("The invoice was paid.")
+    assert chat_memory_state._conversation_log[0]["said_after"][0]["words"] == notices[0]["content"]
+    assert not events and "said_after" not in later
+
+
+@pytest.mark.asyncio
 async def test_work_notice_remains_visible_without_becoming_dialogue_after_restart(store):
     from core.understanding.her_model_between_turns import ORIGIN
 

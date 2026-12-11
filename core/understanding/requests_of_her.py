@@ -101,6 +101,18 @@ class Ask:
 
 
 @dataclass(frozen=True)
+class WorkChatAnchor:
+    """The owner exchange that acknowledged this work."""
+
+    session_id: str
+    principal_digest: str
+    exchange_id: str
+
+    def belongs_to(self, principal: str) -> bool:
+        return self.principal_digest == hashlib.sha256(" ".join(principal.split()).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
 class WorkAdmission:
     """A saved Work launch tied to one generation of its initiating chat."""
 
@@ -129,6 +141,13 @@ class WorkAdmission:
             return False
         return self.accepts_payload(delivery.response or {}, request_id)
 
+    def chat_anchor(self, payload: Mapping[str, Any]) -> WorkChatAnchor | None:
+        """Read the exact exchange attached to an already checked acknowledgement."""
+        exchange_id = payload.get("history_exchange_id")
+        if not isinstance(exchange_id, str) or not exchange_id or len(exchange_id) > 64:
+            return None
+        return WorkChatAnchor(self.identity.session_id, self.identity.principal_digest, exchange_id)
+
 
 @dataclass
 class Request:
@@ -156,6 +175,7 @@ class Request:
     #: The sealed reply accompanying admission, retained as conversation history.
     told: str = ""
     chat_admission: WorkAdmission | None = None
+    chat_anchor: WorkChatAnchor | None = None
     #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
     purpose: str = ""
@@ -304,6 +324,12 @@ class RequestsOfHer:
                     except (TypeError, KeyError, ValueError) as exc:
                         record_degradation("requests_of_her", exc, action="discarded an invalid work admission")
                         row["chat_admission"] = None
+                if (anchor := row.get("chat_anchor")) is not None:
+                    try:
+                        row["chat_anchor"] = WorkChatAnchor(**anchor)
+                    except (TypeError, ValueError) as exc:
+                        record_degradation("requests_of_her", exc, action="discarded an invalid Work exchange anchor")
+                        row["chat_anchor"] = None
                 frontier = {}
                 stored_frontier = row.get("sandbox_progress_frontier")
                 for run in stored_frontier.values() if isinstance(stored_frontier, dict) else ():

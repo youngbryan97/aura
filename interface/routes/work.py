@@ -48,10 +48,17 @@ async def restore_owner_work() -> None:
     from core.container import ServiceContainer
     from core.skills.screen_pursuit import _tell as tell_them
     from core.understanding.carrying_out import take_up_what_was_left
+    from core.understanding.requests_of_her import MET, PARTLY, UNMET
     from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
 
     ledger = await asyncio.to_thread(get_requests_of_her)
     await asyncio.to_thread(get_workbench)
+    # A process can end between recording the outcome and writing the notice.
+    # Reconciliation appends the same occurrence under its saved acknowledgement.
+    for completed in ledger.all():
+        if (completed.chat_anchor is not None and completed.tries and not completed.removed_at
+                and completed.stands in {MET, PARTLY, UNMET}):
+            await tell_what_it_came_to(completed)
     taken = await take_up_what_was_left(
         tell=tell_them, told=tell_what_it_came_to, asks=ask_them, ledger=ledger,
         ready=lambda: ServiceContainer.peek("capability_engine") is not None,
