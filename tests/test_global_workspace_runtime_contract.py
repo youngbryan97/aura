@@ -563,3 +563,68 @@ async def test_drive_bids_cannot_rebroadcast_a_consumed_or_superseded_reading(mo
     workspace.observe_reserve_need(DriveReserve("curiosity", 40, 100), resolution=0.001)
     assert await workspace.submit(CognitiveCandidate("A world observation", "perception", 0.1))
     assert (await workspace.run_competition()).source == "perception"
+
+
+@pytest.mark.asyncio
+async def test_workspace_measures_processor_writes_for_the_same_broadcast(monkeypatch):
+    from core.consciousness.broadcast_consumers import _counted, _wrote
+    from core.consciousness.global_workspace import CognitiveCandidate, GlobalWorkspace
+
+    _install_services(monkeypatch)
+    _install_auxiliary_feeds(monkeypatch, broken=False)
+    workspace = GlobalWorkspace()
+    assert workspace.latest_broadcast_reach() is None
+
+    async def updates_destination(event):
+        _wrote()
+
+    async def stays_quiet(event):
+        return
+
+    workspace.register_processor(_counted("updated", updates_destination))
+    workspace.register_processor(_counted("quiet", stays_quiet))
+
+    assert await workspace.submit(CognitiveCandidate("a percept", "perception", 0.9))
+    assert await workspace.run_competition() is not None
+    reach = workspace.latest_broadcast_reach()
+    assert reach is not None
+    assert reach.breadth == 0.5
+    assert reach.ignition == workspace.get_ignition_level()
+    assert {effect.consumer: effect.wrote for effect in reach.effects} == {
+        "updated": True,
+        "quiet": False,
+    }
+
+    workspace.register_processor(stays_quiet)
+    assert await workspace.submit(CognitiveCandidate("a memory", "memory", 0.7))
+    assert await workspace.run_competition() is not None
+    newer = workspace.latest_broadcast_reach()
+    assert newer is not None and newer.sequence > reach.sequence
+    assert newer.processors == 3
+    assert newer.breadth is None
+
+
+@pytest.mark.asyncio
+async def test_overlapping_broadcasts_keep_each_consumers_own_write():
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.consciousness.broadcast_consumers import _counted, _wrote
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def consumer(event):
+        if event.winners[0] == "pause":
+            entered.set()
+            await release.wait()
+        else:
+            _wrote()
+
+    wrapped = _counted("observed", consumer)
+    quiet = asyncio.create_task(wrapped(SimpleNamespace(winners=["pause"])))
+    await entered.wait()
+    write = await wrapped(SimpleNamespace(winners=["change"]))
+    release.set()
+    assert write.wrote is True
+    assert (await quiet).wrote is False

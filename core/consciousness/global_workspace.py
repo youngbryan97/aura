@@ -302,6 +302,31 @@ class BroadcastEvent:
     timestamp: float = field(default_factory=lambda: time.time())
 
 
+@dataclass(frozen=True)
+class BroadcastEffect:
+    """A processor's report of whether it wrote to its destination."""
+
+    consumer: str
+    wrote: bool
+
+
+@dataclass(frozen=True)
+class BroadcastReach:
+    """Receipt for the state writes reported for one completed broadcast."""
+
+    sequence: int
+    timestamp: float
+    ignition: float
+    processors: int
+    effects: tuple[BroadcastEffect, ...]
+
+    @property
+    def breadth(self) -> float | None:
+        if not self.processors or len(self.effects) != self.processors:
+            return None
+        return sum(effect.wrote for effect in self.effects) / self.processors
+
+
 @dataclass
 class BroadcastRecord:
     winner: CognitiveCandidate
@@ -623,6 +648,8 @@ class GlobalWorkspace:
         self._tie_impasses: int = 0
         self._last_tie: tuple[str, ...] = ()
         self._processors: list[ProcessorFn] = []
+        self._broadcast_sequence = 0
+        self._last_broadcast_reach: BroadcastReach | None = None
         # Retention comes from the shared working-history policy rather than a
         # hardcoded 100, and lives in a self-bounding buffer. Both were the
         # superseded core/global_workspace.py's design; absorbing them here is
@@ -1532,6 +1559,8 @@ class GlobalWorkspace:
             # holds for every writer rather than only for the ones that
             # remember to check.
             self._history.append(record)
+            self._broadcast_sequence += 1
+            sequence = self._broadcast_sequence
 
             self.last_winner = winner
             if winner.drive_reserve is not None:
@@ -1612,7 +1641,8 @@ class GlobalWorkspace:
         # stronger, zero when nothing was competing. `ignited` is unchanged: it
         # is still whether the winner cleared the bar.
         winner_priority = winner.effective_priority
-        self.ignition_level = _ignition_level(winner_priority, self._IGNITION_THRESHOLD)
+        ignition = _ignition_level(winner_priority, self._IGNITION_THRESHOLD)
+        self.ignition_level = ignition
         was_ignited = self.ignited
         self.ignited = _stood_out(
             winner_priority,
@@ -1701,12 +1731,19 @@ class GlobalWorkspace:
                 )
 
         # Broadcast to all registered processors (outside lock, concurrent)
-        if self._processors:
+        processors = tuple(self._processors)
+        if processors:
             event = BroadcastEvent(winners=[winner], timestamp=time.time())
-            await asyncio.gather(
-                *[self._safe_call(proc, event) for proc in self._processors],
-                return_exceptions=True
+            results = await asyncio.gather(
+                *(self._safe_call(proc, event) for proc in processors),
+                return_exceptions=True,
             )
+            reach = BroadcastReach(
+                sequence, event.timestamp, ignition, len(processors),
+                tuple(result for result in results if isinstance(result, BroadcastEffect)),
+            )
+            if self._last_broadcast_reach is None or self._last_broadcast_reach.sequence < sequence:
+                self._last_broadcast_reach = reach
 
         logger.debug(
             "GW tick %d: winner='%s' (pri=%.2f), inhibited=%s",
@@ -1718,12 +1755,11 @@ class GlobalWorkspace:
         self,
         fn: ProcessorFn,
         event: BroadcastEvent | CognitiveCandidate,
-    ) -> None:
+    ) -> Any:
         try:
             # Handle both legacy single-candidate and new broadcast-event formats
-            res = fn(event)
-            if res is not None and inspect.isawaitable(res):
-                await res
+            result = fn(event)
+            return await result if inspect.isawaitable(result) else result
         except _WORKSPACE_RECOVERABLE_ERRORS as e:
             processor_name = getattr(fn, "__qualname__", getattr(fn, "__name__", fn.__class__.__name__))
             self._processor_failures[processor_name] = self._processor_failures.get(processor_name, 0) + 1
@@ -1835,6 +1871,10 @@ class GlobalWorkspace:
     def is_ignited(self) -> bool:
         """Whether the workspace is currently in an ignited state."""
         return self.ignited
+
+    def latest_broadcast_reach(self) -> BroadcastReach | None:
+        """Read the latest completed broadcast and its per-event evidence."""
+        return self._last_broadcast_reach
 
     def get_ignition_level(self) -> float:
         """Current ignition intensity (0.0-1.0)."""

@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from core.consciousness.global_workspace import BroadcastEffect
 from core.runtime.errors import record_degradation
 from core.runtime.matched_progress import CHECK_PROGRESS_SCHEMA, CHECK_PROGRESS_SOURCE
 
@@ -228,8 +229,14 @@ _QUIET: dict[str, int] = {}
 
 #: Which consumer is running, so :func:`_wrote` needs no argument and the
 #: consumers keep the signature the workspace calls them with.
-_RUNNING: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "broadcast_consumer", default=""
+@dataclass
+class _ConsumerInvocation:
+    name: str
+    wrote: bool = False
+
+
+_RUNNING: contextvars.ContextVar[_ConsumerInvocation | None] = contextvars.ContextVar(
+    "broadcast_consumer", default=None,
 )
 
 
@@ -239,9 +246,10 @@ def _wrote() -> None:
     Called at the point the write lands, never before it. Everything this
     monitor reports rests on that being true.
     """
-    name = _RUNNING.get()
-    if name:
-        _WROTE[name] = _WROTE.get(name, 0) + 1
+    invocation = _RUNNING.get()
+    if invocation is not None:
+        invocation.wrote = True
+        _WROTE[invocation.name] = _WROTE.get(invocation.name, 0) + 1
 
 
 def _counted(name: str, consumer: Any) -> Any:
@@ -262,16 +270,17 @@ def _counted(name: str, consumer: Any) -> Any:
     import functools
 
     @functools.wraps(consumer)
-    async def counted(event: Any) -> None:
+    async def counted(event: Any) -> BroadcastEffect:
         _CALLED[name] = _CALLED.get(name, 0) + 1
-        before = _WROTE.get(name, 0)
-        token = _RUNNING.set(name)
+        invocation = _ConsumerInvocation(name)
+        token = _RUNNING.set(invocation)
         try:
             await consumer(event)
         finally:
             _RUNNING.reset(token)
-        if _WROTE.get(name, 0) == before and _winner(event) is not None:
+        if not invocation.wrote and _winner(event) is not None:
             _QUIET[name] = _QUIET.get(name, 0) + 1
+        return BroadcastEffect(name, invocation.wrote)
 
     return counted
 

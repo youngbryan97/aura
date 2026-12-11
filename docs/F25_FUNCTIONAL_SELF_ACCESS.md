@@ -79,6 +79,16 @@ unmediated. [Block](https://doi.org/10.1017/S0140525X00038188),
 [Seth](https://doi.org/10.1017/S0140525X25000032),
 [Hertwig and Erev](https://pubmed.ncbi.nlm.nih.gov/19836292/).
 
+The turn assumes phenomenal experience would have to be nonrepresentational.
+That premise is disputed. Some theories explain qualitative character partly
+or wholly through representation. They can allow a bodily state to be
+available before any explicit description of it is produced.
+For engineering purposes, direct access means the observation affects
+Aura's own recurrent control and is available for use without passing through
+the reporter. That definition gives an experiment a real target and leaves
+the rival theories free to disagree about qualitative character.
+[Representational theories of consciousness](https://plato.stanford.edu/entries/consciousness-representational/).
+
 Predictive interoception gives a concrete design for distinguishing a body
 reading, a forecast, and the error available for updating. Global workspace
 and attention schema accounts motivate checking whether that information is

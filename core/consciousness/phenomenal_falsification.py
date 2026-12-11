@@ -58,6 +58,7 @@ class MarkerSnapshot:
     self_coherence: float | None = None      # unified felt-state coherence (AST/active inference) [0,1]
     markers_causal: bool | None = None
     causal_basis: str = ""
+    broadcast_sampled_at: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +70,7 @@ class MarkerSnapshot:
             "self_coherence": _rounded(self.self_coherence),
             "markers_causal": self.markers_causal,
             "causal_basis": self.causal_basis,
+            "broadcast_sampled_at": self.broadcast_sampled_at,
         }
 
 
@@ -278,7 +280,7 @@ class PhenomenalFalsifier:
     # ── live reading ─────────────────────────────────────────────────────────
     def from_live(self) -> MarkerSnapshot:
         """Read available observations and retain missing measurements."""
-        phi = recurrence = ignition = breadth = coherence = None
+        phi = recurrence = ignition = breadth = coherence = broadcast_at = None
 
         try:
             from core.consciousness.phi_compute import get_phi_computer
@@ -301,8 +303,13 @@ class PhenomenalFalsifier:
 
             gw = ServiceContainer.get("global_workspace", default=None)
             if gw is not None and hasattr(gw, "get_ignition_level"):
-                ignition = _finite(gw.get_ignition_level())
-                breadth = _finite(getattr(gw, "broadcast_breadth", None))
+                reach = gw.latest_broadcast_reach() if hasattr(gw, "latest_broadcast_reach") else None
+                if reach is None:
+                    ignition = _finite(gw.get_ignition_level())
+                else:
+                    ignition = _finite(reach.ignition)
+                    breadth = _finite(reach.breadth)
+                    broadcast_at = _finite(reach.timestamp)
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("phenomenal_falsifier", exc, severity="debug")
         # Self-model coherence from the unified felt-state built earlier.
@@ -319,6 +326,7 @@ class PhenomenalFalsifier:
         return MarkerSnapshot(
             phi=phi, recurrence=recurrence, ignition=ignition, broadcast_breadth=breadth,
             self_coherence=coherence, markers_causal=causal, causal_basis=why,
+            broadcast_sampled_at=broadcast_at,
         )
 
     def why_the_causal_answer(self) -> str:
