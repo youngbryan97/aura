@@ -2094,6 +2094,77 @@ def test_nested_payload_can_supply_a_pending_operation_without_rebinding_its_des
 
 
 @pytest.mark.asyncio
+async def test_owner_chat_executes_a_schema_whose_only_operand_is_structured_data(monkeypatch):
+    from hashlib import sha256
+    from typing import Annotated, Literal
+    from uuid import uuid4
+
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.ethics.conscience import Verdict
+    from core.runtime.argument_types import OperationField, OperationInput, OperationPayload
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_capability_inventory
+    from tests.fixtures.binder_transfer_capabilities import SampleSet
+
+    class SampleTotalInput(OperationInput):
+        foreground_operation_binding = True
+        action: Literal["total", "count"]
+        samples: Annotated[SampleSet | None, OperationPayload("JSON"),
+                           OperationField("action", frozenset({"total"}), frozenset({"total"}))] = None
+        readings: Annotated[list[int] | None, OperationPayload("JSON"),
+                            OperationField("action", frozenset({"count"}), frozenset({"count"}))] = None
+
+    class SampleTotal:
+        name = "sample_total"
+        description = "Total the readings from supplied samples."
+        input_model = SampleTotalInput
+        effect_scope = "pure_compute"
+        ACTION_EFFECT_SCOPES = {"total": "pure_compute", "count": "pure_compute"}
+
+    skill = SampleTotal()
+    sent = []
+    _registry(monkeypatch, _registration(skill, "pure_compute"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == skill.name and extra_context["authorised_effect_scope"] == "pure_compute"
+        checked = SampleTotalInput.model_validate(arguments, strict=True)
+        sent.append(checked)
+        assert checked.samples is not None
+        return {"ok": True, "effect_verified": True, "message": str(sum(sum(sample.readings) for sample in checked.samples.samples))}
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    raw = '{"samples":[{"name":"well","readings":[10,4]},{"name":"sump","readings":[-1]}]}'
+    said = f"Total JSON: {raw}"
+    contained, detail = bind_exact_operation_request(SampleTotalInput, said, eligible={"total"})
+    assert not detail and contained.given == {"action": "total", "samples": json.loads(raw)}
+    assert said[slice(*contained.came_from["samples"].at)] == raw
+    assert {source.utterance_digest for source in contained.came_from.values()} == {sha256(said.encode()).hexdigest()}
+    counting, detail = bind_exact_operation_request(SampleTotalInput, "Count JSON: [1, 2, 3]", eligible={"count"})
+    assert not detail and counting.given == {"action": "count", "readings": [1, 2, 3]}
+    assert bind_exact_operation_request(SampleTotalInput, f"Count JSON: {raw}", eligible={"count"})[0] is None
+    for invalid in (
+        f"Do not total JSON: {raw}",
+        f"Total JSON for 'the north field': {raw}",
+        f"Total JSON: {raw} and count 'the north field'.",
+        'Total JSON: {"samples":[{"name":"well","readings":[true]}]}',
+        'Total JSON: {"samples":[{"name":"well","readings":[4],"missing":2}]}',
+    ):
+        assert bind_exact_operation_request(SampleTotalInput, invalid, eligible={"total"})[0] is None
+
+    session = f"total-{uuid4().hex}"
+    body = chat.ChatRequest(message=said, session_id=session)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": session}, client=SimpleNamespace(host="test"))
+    reply = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert reply["response"] == "13" and reply["status"] == "bound_operation_observed"
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
 async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monkeypatch):
     from uuid import uuid4
 

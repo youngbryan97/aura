@@ -484,13 +484,13 @@ class OperationPayload:
     """A structured operand introduced by a named, clause-local reference."""
 
     notation: Literal["JSON"]
-    destination_relation: str
+    destination_relation: str | None = None
     envelope: str | None = None
 
     def __post_init__(self) -> None:
-        if (self.notation != "JSON" or not self.destination_relation.isalpha()
+        if (self.notation != "JSON" or self.destination_relation is not None and not self.destination_relation.isalpha()
                 or self.envelope is not None and not self.envelope.isalpha()):
-            raise ValueError("a structured operand needs a supported notation and destination relation")
+            raise ValueError("a structured operand needs a supported notation and valid grammatical roles")
 
 
 @dataclass(frozen=True, slots=True)

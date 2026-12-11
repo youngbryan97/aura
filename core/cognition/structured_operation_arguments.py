@@ -38,6 +38,16 @@ def _finite_decimal(text: str) -> float:
 _JSON = json.JSONDecoder(object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite, parse_float=_finite_decimal)
 
 
+def _matches_payload_type(info: Any, body: Any) -> bool:
+    if not isinstance(body, (dict, list)):
+        return False
+    try:
+        TypeAdapter(info.rebuild_annotation()).validate_python(body, strict=True, extra="forbid")
+    except (ValidationError, ValueError, RecursionError):
+        return False
+    return True
+
+
 def read_payload_reply(form: type, said: str, *, missing: frozenset[str]) -> dict[str, Any]:
     """Supply one complete structured literal to a pending payload field."""
     literal = said.strip()
@@ -52,11 +62,9 @@ def read_payload_reply(form: type, said: str, *, missing: frozenset[str]) -> dic
     name, = fields
     try:
         document = _JSON.decode(literal)
-        if not isinstance(document, (dict, list)):
-            return {}
-        adapter = TypeAdapter(form.model_fields[name].rebuild_annotation())
-        adapter.validate_python(document, strict=True, extra="forbid")
-    except (ValidationError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
+        return {}
+    if not _matches_payload_type(form.model_fields[name], document):
         return {}
     # Keep the JSON wire shape so partial replies can survive the durable
     # journal and the completed operation can validate the entire input.
@@ -70,7 +78,7 @@ def bind_written_payload(
     fields = form.model_fields
     payloads = [(name, rule) for name, info in fields.items() for rule in _argument_metadata(info)
                 if isinstance(rule, OperationPayload)]
-    if len(payloads) != 1:
+    if not payloads:
         return None
     openings = tuple(re.finditer(r"(?P<separator>:\s*|\s+)(?P<payload>[{\[])", said))
     if not openings:
@@ -96,12 +104,11 @@ def bind_written_payload(
     if (requested_predicates(document) != {root.i}
             or the_verbs_asked_of_her(document.text) != [root.lemma_]):
         return None
-    field, rule = payloads[0]
     selected = next((name for name in operations if name.casefold() == root.lemma_.casefold()), None)
     operator = root
     owners = (root,)
     covered = {root.i}
-    if selected is None and rule.envelope:
+    if selected is None and any(rule.envelope for _, rule in payloads):
         modifiers = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.text in operations]
         nominal_at = modifiers[0].idx if len(modifiers) == 1 else None
         carrier = _operation_carrier(
@@ -116,8 +123,14 @@ def bind_written_payload(
     if selected is None or selected.casefold() not in eligible:
         return None
     fields_active = operations[selected]
-    if field not in fields_active.required | fields_active.optional:
+    active_payloads = [(name, rule) for name, rule in payloads if name in fields_active.required | fields_active.optional]
+    if not active_payloads:
         return None, "This operation does not accept a structured payload."
+    if len(active_payloads) != 1:
+        return None, "The structured operand has more than one possible argument role."
+    (field, rule), = active_payloads
+    if operator is not root and not rule.envelope:
+        return None
 
     markers = [({word.i}, True) for word in root.children if word.dep_ in {"dobj", "obj"}
                and word.text.upper() == rule.notation]
@@ -163,51 +176,58 @@ def bind_written_payload(
     ]
     if not colon_required:
         destinations.extend((None, operand) for operand in literal_endpoints if operand.dep_ in {"dobj", "obj"})
-    if len(destinations) != 1:
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    arguments = {selector: selected, field: body}
+    operator_span = (_back(written, operator.idx - ahead),
+                     _back(written, operator.idx + len(operator.text) - ahead))
+    sources = {
+        selector: Held(selected, "operation", "requested operation", "what was said", operator_span, utterance_digest=digest),
+        field: Held(body, "json", "exact structured payload", "what was said", (first, last), utterance_digest=digest),
+    }
+    if rule.destination_relation is not None:
+        if len(destinations) != 1:
+            return None
+        (preposition, operand), = destinations
+        if following_destination and (preposition is None or _back(written, preposition.idx - ahead) <= last):
+            return None
+        sort, literal, start, end = written[positions[operand.idx - ahead]]
+        datum = Held(literal, sort, "structured operation destination", "what was said", (start, end), utterance_digest=digest)
+        matching = []
+        for name in fields_active.required | fields_active.optional:
+            info = fields[name]
+            kind = _semantic_type(info)
+            metadata = _argument_metadata(info)
+            if kind is None or ClauseContent.DIRECT_OPERAND not in metadata:
+                continue
+            if preposition is not None and preposition.lemma_ != rule.destination_relation and (colon_required or not any(
+                isinstance(option, PrepositionalOperand) and option.anchor is None
+                and option.preposition == preposition.lemma_ for option in metadata
+            )):
+                continue
+            valid, value = _could_be(datum, info, kind)
+            if valid:
+                matching.append((name, value))
+        if len(matching) != 1:
+            return None
+        (destination, address), = matching
+        arguments[destination] = address
+        sources[destination] = Held(address, sort, datum.part, datum.source, datum.at, utterance_digest=digest)
+        covered.add(operand.i)
+        if preposition is not None:
+            covered.add(preposition.i)
+    elif destinations:
         return None
-    (preposition, operand), = destinations
-    sort, literal, start, end = written[positions[operand.idx - ahead]]
-    if following_destination and (preposition is None or _back(written, preposition.idx - ahead) <= last):
-        return None
-    datum = Held(literal, sort, "structured operation destination", "what was said", (start, end))
-    matching = []
-    for name, info in fields.items():
-        kind = _semantic_type(info)
-        metadata = _argument_metadata(info)
-        if kind is None or ClauseContent.DIRECT_OPERAND not in metadata:
-            continue
-        if preposition is not None and preposition.lemma_ != rule.destination_relation and (colon_required or not any(
-            isinstance(option, PrepositionalOperand) and option.anchor is None
-            and option.preposition == preposition.lemma_ for option in metadata
-        )):
-            continue
-        valid, value = _could_be(datum, info, kind)
-        if valid:
-            matching.append((name, value))
-    if len(matching) != 1:
-        return None
-    destination, address = matching[0]
-    covered.update((operand.i, *marker))
-    if preposition is not None:
-        covered.add(preposition.i)
+    covered.update(marker)
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
-    covered.update(word.i for word in document if word.head.i in {operand.i, *marker}
+    covered.update(word.i for word in document if word.head.i in covered
                    and word.dep_ == "det" and {"Art", "Dem"}.intersection(word.morph.get("PronType")))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, "The structured request still has an unresolved qualifier."
     if not isinstance(body, (dict, list)):
         return None, "The payload needs one complete JSON value with distinct keys."
-
-    arguments = {selector: selected, destination: address, field: body}
+    if not _matches_payload_type(fields[field], body):
+        return None, "The JSON payload does not match the operation's input contract."
     if fields_active.required - arguments.keys():
         return None, "The structured operation needs more required inputs."
-    digest = hashlib.sha256(said.encode()).hexdigest()
-    operator_span = (_back(written, operator.idx - ahead),
-                     _back(written, operator.idx + len(operator.text) - ahead))
-    sources = {
-        selector: Held(selected, "operation", "requested operation", datum.source, operator_span, utterance_digest=digest),
-        destination: Held(address, sort, datum.part, datum.source, datum.at, utterance_digest=digest),
-        field: Held(body, "json", "exact structured payload", datum.source, (first, last), utterance_digest=digest),
-    }
     return Inputs(arguments, sources), ""
