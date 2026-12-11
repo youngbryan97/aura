@@ -9546,6 +9546,17 @@ needs her 27B free (her app down, or her app's own influence trials).
         position so many times, a position being what stands where, which pieces have not moved and whose turn it is. On
         twenty random games of two courses, the engine and her player drew every game at the same move. Open: her reader
         reads neither end from a game's rules.
+      - What a game's rules only suppose is not read as a rule of it, and a draw by the same position is read (11 December,
+        F25). A clause put as the condition of another ("if ...") is supposed, not said to hold: where a rule follows from
+        that condition alone, the sentence is weighed by what it says apart from it. Hexapawn's captures are no longer
+        compulsory, and played as read, each of its three ends came about on the page and in her player's games, a pawn
+        arriving among them. The reader also reads how many times the same position draws, and Chess is now drawn at five,
+        the arbiter's draw in its article. On the 17 library articles graded against the sealed key, only those two
+        readings changed. Played as read, Chess still seldom ends: of nine of her games, three were drawn by the same
+        position and six went past 300 moves, since its pieces are read as a pawn, a bishop and a king, with no count of
+        moves. Open: a draw after so many moves is not read, because rules count each player's moves without
+        saying so and her reader takes "the previous 50 moves" for fifty in all (0.997, against 0.52 for fifty each); the
+        sentence that says it also ranked 17th of 515, past the six nearest that are read.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
