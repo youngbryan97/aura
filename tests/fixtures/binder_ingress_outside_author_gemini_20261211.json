@@ -1,0 +1,405 @@
+{
+  "runtime_revision": "ed72640cf740b328642b8f7342928bef48d6784b",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Independent outside-author blind assessment written by Gemini (Antigravity) on 11 December 2026 at Bryan's request, after Observatory passed. Before authoring, the author read only the replay harness (tools/replay_binder_ingress.py), the grader (tools/measure_what_each_input_is.py), the ten Pydantic skill input schemas (FORMS in tests/fixtures/inputs_to_work_out.py), and the metadata header of the Observatory fixture. The author did not read the binder implementation or the Observatory request list. Forty fresh requests across all ten capability families (30 fully specified, 10 intentionally open), sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Reed tuning",
+      "source": "Acoustics",
+      "text": "Adjusting a free reed changes pitch by thinning either the tip or the base."
+    },
+    {
+      "title": "Overtone charts",
+      "source": "Acoustics",
+      "text": "Harmonic overtones in cylindrical pipes follow odd-numbered modes."
+    },
+    {
+      "title": "Quench baths",
+      "source": "Metallurgy",
+      "text": "Oil quenching cools carbon steel more gently than brine and lowers cracking risk."
+    },
+    {
+      "title": "Tidal currents",
+      "source": "Navigation",
+      "text": "Spring tides occur near new and full moons when lunar and solar pulls align."
+    },
+    {
+      "title": "Alpine moss",
+      "source": "Botany",
+      "text": "Cushion mosses retain meltwater and insulate shallow root systems against frost."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Show lines 14 through 29 of /tmp/harbor/manifest.csv",
+      "given": {
+        "action": "read",
+        "path": "/tmp/harbor/manifest.csv",
+        "start_line": 14,
+        "end_line": 29
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/harbor/notes.md into /tmp/harbor/backup/notes.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/harbor/notes.md",
+        "destination": "/tmp/harbor/backup/notes.md"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append 'checked at noon' to /tmp/harbor/shift.log",
+      "given": {
+        "action": "append",
+        "path": "/tmp/harbor/shift.log",
+        "content": "checked at noon"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Please delete that temporary file for me",
+      "given": {
+        "action": "delete"
+      },
+      "open": [
+        "path"
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request to https://api.harbor.example/v1/buoys with a 12 second timeout",
+      "given": {
+        "url": "https://api.harbor.example/v1/buoys",
+        "method": "GET",
+        "timeout_seconds": 12.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Issue a HEAD request to https://status.harbor.example/health",
+      "given": {
+        "url": "https://status.harbor.example/health",
+        "method": "HEAD"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://api.harbor.example/v1/sessions/88",
+      "given": {
+        "url": "https://api.harbor.example/v1/sessions/88",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check the buoys endpoint with an HTTP request",
+      "given": {},
+      "open": [
+        "url"
+      ]
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package httpx",
+      "given": {
+        "package_name": "httpx"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install pytest for me?",
+      "given": {
+        "package_name": "pytest"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the yaml library pyyaml",
+      "given": {
+        "package_name": "pyyaml"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for parsing spreadsheets",
+      "given": {},
+      "open": [
+        "package_name"
+      ]
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how sourdough starter develops lactic acid",
+      "given": {
+        "query": "how sourdough starter develops lactic acid"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 6 web results on winter pruning of apple trees",
+      "given": {
+        "query": "winter pruning of apple trees",
+        "num_results": 6
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look up the tallest wooden lighthouse in Maine online",
+      "given": {
+        "query": [
+          "the tallest wooden lighthouse in Maine",
+          "tallest wooden lighthouse in Maine"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open": [
+        "query"
+      ]
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library for oil quenching of carbon steel",
+      "given": {
+        "query": [
+          "oil quenching of carbon steel",
+          "quenching of carbon steel"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Acoustics collection, look up harmonic overtones in cylindrical pipes",
+      "given": {
+        "collection": "Acoustics",
+        "query": [
+          "harmonic overtones in cylindrical pipes",
+          "overtones in cylindrical pipes"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your local references for spring tides and show 3 results",
+      "given": {
+        "query": "spring tides",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Acoustics collection for me",
+      "given": {
+        "collection": "Acoustics"
+      },
+      "open": [
+        "query"
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification saying 'Laundry cycle finished'",
+      "given": {
+        "message": "Laundry cycle finished"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Backup' and the message 'Snapshot uploaded cleanly'",
+      "given": {
+        "title": "Backup",
+        "message": "Snapshot uploaded cleanly"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Tea' that says 'Kettle is ready'",
+      "given": {
+        "title": "Tea",
+        "message": "Kettle is ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a desktop notification",
+      "given": {},
+      "open": [
+        "message"
+      ]
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'All sensors are nominal' out loud",
+      "given": {
+        "text": "All sensors are nominal"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Time to stretch' aloud using the Alex voice",
+      "given": {
+        "text": "Time to stretch",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Departure in five minutes' out loud at a rate of 165",
+      "given": {
+        "text": "Departure in five minutes",
+        "rate": 165
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak out loud in the Samantha voice",
+      "given": {
+        "voice": "Samantha"
+      },
+      "open": [
+        "text"
+      ]
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to nora@harbor.example with the subject 'Dock schedule' saying 'Boat arrives at 7'",
+      "given": {
+        "mode": "send",
+        "to": "nora@harbor.example",
+        "subject": "Dock schedule",
+        "body": "Boat arrives at 7"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 5",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 5
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for invoices from March",
+      "given": {
+        "mode": "search",
+        "query": "invoices from March"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to omar@harbor.example with the subject 'Invoice'",
+      "given": {
+        "mode": "send",
+        "to": "omar@harbor.example",
+        "subject": "Invoice"
+      },
+      "open": [
+        "body"
+      ]
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a brass compass on a nautical chart",
+      "given": {
+        "prompt": [
+          "a brass compass on a nautical chart",
+          "brass compass on a nautical chart"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw a snowy pine forest at twilight, 768 pixels wide and 512 pixels high",
+      "given": {
+        "prompt": [
+          "a snowy pine forest at twilight",
+          "snowy pine forest at twilight"
+        ],
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an illustration of a ceramic teapot on an oak table in watercolor style",
+      "given": {
+        "prompt": [
+          "a ceramic teapot on an oak table",
+          "ceramic teapot on an oak table"
+        ],
+        "style": "watercolor"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image for me",
+      "given": {},
+      "open": [
+        "prompt"
+      ]
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `uname -a` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "uname -a"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `git status -s` in /tmp/harbor/repo with a timeout of 30 seconds",
+      "given": {
+        "action": "execute",
+        "command": "git status -s",
+        "cwd": "/tmp/harbor/repo",
+        "timeout": 30
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/harbor/readme.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/harbor/readme.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open": [
+        "command"
+      ]
+    }
+  ]
+}
