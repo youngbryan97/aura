@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 
+from core.intent.opaque_spans import NAMED_URL_RE, named_web_addresses
 from core.runtime.lockdep import checked_semaphore
 from core.utils.readable_text import SENTENCE_END as _SENTENCE_END
 from core.utils.readable_text import prose_paragraphs as _prose_paragraphs
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
     from core.epistemics.epistemic_reach import ReachVerdict
 
 #: A web address as people paste them.
-URL_RE = re.compile(r"https?://[^\s<>\"'`)\]]+", re.IGNORECASE)
+URL_RE = NAMED_URL_RE
 
 #: Where a request divides into the separate things it names.
 _BETWEEN_REFERENTS = re.compile(r"[,;:?!.]+|\s+(?:or|and|vs\.?|versus|than)\s+", re.IGNORECASE)
@@ -233,7 +234,7 @@ def claim_asked_about(request: str, previous_reply: str, previous_request: str =
 
 
 def links_in(request: str) -> list[str]:
-    return [url.rstrip(".,;") for url in URL_RE.findall(str(request or ""))]
+    return list(named_web_addresses(request))
 
 
 def searches_for(text: str) -> list[str]:

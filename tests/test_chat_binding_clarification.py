@@ -2690,12 +2690,17 @@ def test_a_bounded_collection_inherits_only_its_declared_order():
 
     plain = "Inspect the depot for two available pallets."
     assert read_located_action(MissingPallets, plain) == ({"count": 2}, "inspect", None)
-    assert read_located_action(OrderedPallets, plain) == (None, "", None)
+    assert read_located_action(OrderedPallets, plain)[2].missing == {"collection_window"}
     assert read_located_action(OrderedPallets, "Inspect the depot for the last two available pallets.") == (
         {"count": 2}, "inspect", None,
     )
+    assert read_located_action(OrderedPallets, "Inspect the depot for the latest two available pallets.") == (
+        {"count": 2}, "inspect", None,
+    )
     for unsupported in ("the first two available", "two missing", "eleven available"):
-        assert read_located_action(MissingPallets, f"Inspect the depot for {unsupported} pallets.") == (None, "", None)
+        arguments, operation, pending = read_located_action(MissingPallets, f"Inspect the depot for {unsupported} pallets.")
+        assert arguments is None and operation == "inspect"
+        assert pending.missing == {"collection_window"}
 
 
 def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):

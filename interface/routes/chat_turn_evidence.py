@@ -616,12 +616,9 @@ async def _read_named_document(user_message: str, url: str) -> dict[str, Any]:
     """Read one address selected from the original message's observed literals."""
     from core.cognition.invoking_herself import document_read_arguments
 
-    # The first address and later evidence reads use different entry points.
-    # Each must still own an exact literal admitted by one of those readers.
-    from core.conversation.what_the_world_says import links_in
-    from core.intent.opaque_spans import first_named_url
+    from core.intent.opaque_spans import named_web_addresses
 
-    if url != first_named_url(user_message) and url not in links_in(user_message):
+    if url not in named_web_addresses(user_message):
         return {"ok": False, "url": url, "error": "This address was not supplied in the request."}
 
     arguments = await asyncio.to_thread(document_read_arguments, user_message, url)

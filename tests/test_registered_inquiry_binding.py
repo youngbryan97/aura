@@ -52,11 +52,31 @@ def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path,
         "From your local library, give me 2 entries on saline lakes.", scope=scope,
     )
     assert not problem and bound == {"query": "saline lakes", "limit": 2}
+    for request, expected in (
+        ("From your local library, give", {}),
+        ("Find it in the Geomorphology collection, please.", {"collection": "Geomorphology"}),
+    ):
+        bound, pending = bind_registered_inquiry_arguments(
+            LocalReferenceSearchSkill, LocalReferenceInput, request, scope=scope,
+        )
+        assert bound is None and pending.missing == {"query"} and pending.observed == expected
     bound, problem = bind_registered_inquiry_arguments(
         EnhancedWebSearchSkill, WebSearchInput,
         "From the web, return 3 fresh results for brine channels.", scope=scope,
     )
     assert not problem and bound == {"query": "brine channels", "num_results": 3, "require_uncached": True}
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput,
+        "Find two fresh results on the web about ‘renewal notices at public libraries’.", scope=scope,
+    )
+    assert not problem and bound == {
+        "query": "renewal notices at public libraries", "num_results": 2, "require_uncached": True,
+    }
+    bound, problem = bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput,
+        "Find one entry in the Geomorphology collection on ‘glaciers carrying debris’.", scope=scope,
+    )
+    assert not problem and bound == {"query": "glaciers carrying debris", "collection": "Geomorphology", "limit": 1}
     for request in (
         "From your local library, give me 2 fresh entries on saline lakes.",
         "From your local library, give me 2 entries on saline lakes and email them.",

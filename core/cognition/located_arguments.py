@@ -193,11 +193,12 @@ def _unresolved_located_literal(
 
 def _read_recent_collection(
     form: Any, root: Any, ahead: int, declarations: list[tuple[str, RecentCollection]],
-) -> tuple[dict[str, Any], str] | None:
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None] | None:
     """Prove the collection, ordering boundary and number belonging to one act."""
     from core.conversation.request_coverage import _count_value
 
     matches = []
+    owned = set()
     for field, spec in declarations:
         if root.lemma_ != spec.predicate:
             continue
@@ -205,6 +206,7 @@ def _read_recent_collection(
         if len(sources) != 1:
             continue
         source, = sources
+        owned.add(spec.operation)
         windows = [(prep, noun) for owner in (root, source) for prep in owner.children
                    if prep.dep_ == "prep" and prep.lemma_ == spec.preposition
                    for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ == spec.member]
@@ -212,7 +214,8 @@ def _read_recent_collection(
             continue
         (prep, noun), = windows
         counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
-        edges = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == "last"]
+        edges = [word for word in noun.children if word.dep_ == "amod" and not tuple(word.children)
+                 and (word.lemma_ == "last" or word.tag_ == "JJS" and word.lemma_ == "late")]
         restriction = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == spec.restriction]
         order_counts = {0, 1} if spec.ordered_by_default else {1}
         if len(counts) != 1 or len(edges) not in order_counts or len(restriction) != bool(spec.restriction):
@@ -235,8 +238,16 @@ def _read_recent_collection(
             if selection == field or selection not in form.model_fields:
                 continue
             arguments[selection] = value
-        matches.append((arguments, spec.operation))
-    return matches[0] if len(matches) == 1 else None
+        matches.append((arguments, spec.operation, None))
+    if len(matches) == 1:
+        return matches[0]
+    if len(owned) == 1:
+        operation, = owned
+        return None, operation, PendingArguments(
+            operation, {}, frozenset({"collection_window"}),
+            "Which entries from that collection should Aura read? Specify the ordering, count, and any filters.",
+        )
+    return None
 
 
 def read_located_action(
@@ -260,8 +271,7 @@ def read_located_action(
     if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
         return None, "", None
     if recent and (window := _read_recent_collection(form, root, ahead, recent)):
-        arguments, operation = window
-        return arguments, operation, None
+        return window
     if root.lemma_ == "use":
         return _instrumental_literal_action(form, said, root, ahead, written, declarations)
     observed = held_in(said)

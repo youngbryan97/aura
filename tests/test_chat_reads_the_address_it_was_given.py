@@ -25,6 +25,18 @@ def test_no_address_means_nothing_to_read():
     assert asyncio.run(_collect_named_url_evidence("what is 2 + 2?")) is None
 
 
+def test_evidence_readers_agree_on_literal_address_boundaries():
+    from core.conversation.what_the_world_says import links_in
+    from core.intent.opaque_spans import first_named_url
+
+    url = "https://example.org/station"
+    assert links_in(f"What status did {url} return? Did {url}?") == [url]
+    assert first_named_url(f"What is the status code of {url}?") == links_in(
+        f"What is the status code of {url}?",
+    )[0]
+    assert links_in(f"Read `{url}?` and {url}?") == [url + "?", url]
+
+
 @pytest.mark.parametrize("message", [
     "Do a HEAD request on https://example.invalid/page",
     "PUT https://example.invalid/page with a 10 second timeout",

@@ -33,6 +33,7 @@ from core.utils.opaque_addresses import OPAQUE_SPAN_RE
 __all__ = [
     "OPAQUE_SPAN_RE",
     "first_named_url",
+    "named_web_addresses",
     "without_absolute_paths",
     "without_opaque_spans",
     "without_web_addresses",
@@ -40,7 +41,22 @@ __all__ = [
 
 #: A URL somebody typed. Trailing punctuation ends the sentence, not the
 #: address, and a closing bracket belongs to whatever opened it.
-NAMED_URL_RE = re.compile(r"""https?://[^\s<>"'\]})]+""", re.IGNORECASE)
+NAMED_URL_RE = re.compile(r"""https?://[^\s<>"'`‘’“”\]})]+""", re.IGNORECASE)
+
+
+def named_web_addresses(text: object) -> tuple[str, ...]:
+    """Read each named address once and preserve explicitly delimited literals."""
+    source = str(text or "")
+    delimiters = {'"': '"', "'": "'", "`": "`", "‘": "’", "“": "”", "<": ">"}
+    addresses = {}
+    for match in NAMED_URL_RE.finditer(source):
+        address = match.group()
+        before = source[match.start() - 1] if match.start() else ""
+        after = source[match.end():match.end() + 1]
+        if not after or delimiters.get(before) != after:
+            address = address.rstrip(".,;:!?")
+        addresses.setdefault(address, None)
+    return tuple(addresses)
 
 
 def first_named_url(text: object) -> str:
@@ -49,8 +65,7 @@ def first_named_url(text: object) -> str:
     A named address is the opposite of an opaque span: the rest of the
     sentence should ignore it, and one caller needs exactly it.
     """
-    match = NAMED_URL_RE.search(str(text or ""))
-    return match.group(0).rstrip(".,;:!?") if match else ""
+    return next(iter(named_web_addresses(text)), "")
 
 #: A web address: a scheme that is reached over the network, or a bare www.
 _WEB_ADDRESS_RE = re.compile(r"\b(?:https?|ftp)://\S+|\bwww\.\S+", re.IGNORECASE)

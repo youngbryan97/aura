@@ -554,6 +554,72 @@ def _read_open_particle_topic(
     )
 
 
+def _read_open_source_topic(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
+) -> str | PendingArguments:
+    """Keep an identified source when the requested topic has no bound value."""
+    from core.cognition.what_each_input_is import directed_predicates
+
+    if _written_in(request):
+        return ""
+    document, ahead = _read_as_asked(request)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1:
+        return ""
+    sentence, = sentences
+    root = sentence.root
+    if directed_predicates(document) != {root.i} or requested_predicates(document) != {root.i}:
+        return ""
+    delivery = any(isinstance(rule, InquiryResultCount) and root.lemma_ in {rule.delivery, rule.delivery_to_caller}
+                   for info in form.model_fields.values() for rule in info.metadata)
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj", "iobj", "dative"}]
+    references = [word for word in objects if word.dep_ in {"dobj", "obj"} and word.pos_ == "PRON"
+                  and "3" in word.morph.get("Person") and not tuple(word.children)]
+    if delivery:
+        if objects:
+            return ""
+    elif len(objects) != 1 or objects != references:
+        return ""
+
+    locators = [
+        (edge, noun) for edge in root.children if edge.dep_ == "prep"
+        and (admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
+             or delivery and edge.lemma_ == "from" and edge.right_edge.i < root.i)
+        for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
+    ]
+    if len(locators) != 1:
+        return ""
+    (locator, noun), = locators
+    covered = {root.i, *(word.i for word in references), *(word.i for word in locator.subtree)}
+    covered.update(word.i for word in root.children if word.dep_ in {"intj", "aux", "nsubj"})
+    if any(word.i not in covered and not (word.is_punct or word.is_space)
+           for word in document if word.idx >= ahead):
+        return ""
+    if any(word.dep_ not in {"det", "amod", "compound", "poss"} for word in noun.subtree if word != noun):
+        return ""
+    mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
+    identity = contract.source_identity or contract.qualified_source_identity
+    matches = _matching_sources(mention, (source for source in registered_inquiry_sources(owner)
+                                          if source.identity == identity))
+    if len(matches) != 1:
+        return ""
+    source, = matches
+    scope = scope or _active_scope()
+    if scope is None or not scope.principal_id or not scope.session_id or not source.available:
+        return "The selected source is unavailable for this turn."
+    settings = dict(source.parameters)
+    if field in settings:
+        return "The inquiry conflicts with the selected source's settings."
+    operation = getattr(owner, "inquiry_object_operation")
+    question = "What should Aura look up in that source?"
+    if references:
+        reference, = references
+        location = reference.idx - ahead
+        return ReferencedInquiry(operation, settings, frozenset({field}), question,
+                                 (location, location + len(reference.text)))
+    return PendingArguments(operation, settings, frozenset({field}), question)
+
+
 def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
     """Recognize ownership when a source attaches to either the act or its topic."""
     written = _written_in(request)
@@ -951,10 +1017,19 @@ def _read_counted_source_inquiry(
         return None, ""
     name, amount, covered = count
     rules = [rule for rule in form.model_fields[name].metadata if isinstance(rule, InquiryResultCount)]
+    location_word = getattr(owner, "inquiry_locator", None)
+    results = [word for word in root.children if word.i in covered and word.dep_ in {"obj", "dobj"}]
+    identity = contract.source_identity or contract.qualified_source_identity
+    catalog = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
+    source_objects = [
+        (result, noun) for result in results for owner_token in (root, result)
+        for edge in owner_token.children if edge.dep_ == "prep" and edge.lemma_ in {location_word, "from"}
+        for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
+    ]
     topics = [
         (result, edge, topic)
-        for result in root.children if result.i in covered and result.dep_ in {"obj", "dobj"}
-        for governor in (result, root)
+        for result in results
+        for governor in (result, root, *(noun for anchor, noun in source_objects if anchor == result))
         for edge in governor.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
         for topic in edge.children if topic.dep_ == "pobj" and (
             governor == result or (
@@ -963,13 +1038,22 @@ def _read_counted_source_inquiry(
             )
         )
     ]
+    if len(topics) > 1:
+        # One preposition can introduce either a catalog or a subject.
+        # Separate them when a distinct quoted subject has its own boundary.
+        quoted_topics = [topic for _, _, topic in topics if (index := positions.get(topic.idx - ahead)) is not None
+                         and written[index][0] == "quoted words"]
+        if len(quoted_topics) == 1:
+            topics = [
+                (result, edge, topic) for result, edge, topic in topics
+                if topic in quoted_topics or edge.lemma_ != location_word or not _matching_sources(
+                    " ".join(word.text for word in topic.subtree if word.dep_ != "det" or word.head != topic), catalog,
+                )
+            ]
     if len(topics) != 1:
         return None, ""
     (result, marker, topic), = topics
-    identity = contract.source_identity or contract.qualified_source_identity
-    catalog = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
     locators = []
-    location_word = getattr(owner, "inquiry_locator", None)
     for governor in (root, result, topic):
         for edge in governor.children:
             # The declared result noun licenses a source of acquisition. The
@@ -979,7 +1063,11 @@ def _read_counted_source_inquiry(
             for noun in edge.children:
                 if noun.dep_ != "pobj" or noun.pos_ not in {"NOUN", "PROPN"}:
                     continue
-                mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
+                # A quoted topic has its own boundary even when the parser
+                # attached its introducer to the preceding collection noun.
+                topic_terms = set(marker.subtree) if marker.head == noun else set()
+                mention = " ".join(word.text for word in noun.subtree if word not in topic_terms
+                                   and (word.dep_ != "det" or word.head != noun))
                 locators.extend((edge, mention, source) for source in _matching_sources(mention, catalog))
     if not locators and acts == {root.i}:
         # A modifier of the counted result names the collection directly.
@@ -997,7 +1085,8 @@ def _read_counted_source_inquiry(
     (locator, mention, source), = locators
     if not acts and locator != fronted[0]:
         return None, ""
-    locator_terms = {word.i for word in locator.subtree}
+    nested_topic_terms = set(marker.subtree) if marker.head in locator.subtree else set()
+    locator_terms = {word.i for word in locator.subtree if word not in nested_topic_terms}
     ambiguous_attachment = False
     literal = positions.get(topic.idx - ahead)
     if literal is not None and written[literal][0] == "quoted words":
@@ -1143,7 +1232,8 @@ def bind_registered_inquiry_arguments(
         topic_particles=contract.topic_particles,
     )
     if (reading is None or reading[0] is None) and (
-        open_topic := _read_open_particle_topic(owner, field, contract, request, scope)
+        open_topic := (_read_open_particle_topic(owner, field, contract, request, scope)
+                       or _read_open_source_topic(owner, form, field, contract, request, scope))
     ):
         return None, open_topic
     if (reading is None or reading[0] is None) and _unsettled_catalog_locator(
