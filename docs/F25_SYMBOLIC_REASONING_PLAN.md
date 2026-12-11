@@ -888,3 +888,19 @@ were present in the durable delivery journal.
 
 The binder change for parameters in separate sentences was pushed after
 these desktop checks. Its application to unseen requests remains open.
+
+### Sealed ten-family owner-ingress assessment, 10 December 2026
+
+The [input suite](../tests/fixtures/binder_ingress_estuary_seal_20261210.json)
+was sealed at `0c04cbfe8fc01a846ff3e6e6c5d50f07e5aadf7a` before its first run.
+It pinned runtime `0c33fcf7548c872c036ddb44e7a2ddb928d9016f` and the parser assets.
+The input SHA-256 is `1a42ddd9e8c2f054aa3209e81af50629ddd1b5056f535dae5e13c0dca589ee8d`.
+Every case entered the owner `/api/chat` route with external effects intercepted.
+
+The [first-run receipt](evidence/F25_BINDER_ESTUARY_SEALED_2026-12-10.json)
+records 20 exact, 11 incomplete, and one wrong handoff among fully specified
+requests. Nine intentionally incomplete requests produced the expected typed
+gaps. One draft asked for a subject in addition to the missing body, despite
+the draft operation accepting an omitted subject. One question about response
+headers fell through to a supporting GET. The run recorded zero blocked network
+attempts and zero missing generation receipts. The preregistered gate remains open.
