@@ -1,0 +1,430 @@
+{
+  "runtime_revision": "ed72640cf740b328642b8f7342928bef48d6784b",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Prospective requests authored by the implementation session after freezing runtime code. The first execution follows the fixture commit. The full fixture carries replay inventory and expected semantic handoffs.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Clock adjustment",
+      "source": "Timekeeping",
+      "text": "Regulating pendulum clocks is a repeated series of rate readings and small adjustments."
+    },
+    {
+      "title": "Regulator chart",
+      "source": "Timekeeping",
+      "text": "Regulating pendulum clocks requires allowing for temperature and consistent observations."
+    },
+    {
+      "title": "Raku",
+      "source": "Ceramics",
+      "text": "Ceramic glazes and cone firing require judging heatwork, not temperature alone."
+    },
+    {
+      "title": "Street lichens",
+      "source": "Ecology",
+      "text": "Reading lichen surveys helps track pollution and moisture exposure."
+    },
+    {
+      "title": "Clock puzzles",
+      "source": "Education",
+      "text": "Regulating pendulum clocks appears in some classroom exercises."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Can you read lines 22 to 24 from /tmp/observatory/ledger.txt?",
+      "given": {
+        "action": "read",
+        "path": "/tmp/observatory/ledger.txt",
+        "start_line": 22,
+        "end_line": 24
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/observatory/guide.md to /tmp/observatory/public/guide.md, not move it.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/observatory/guide.md",
+        "destination": "/tmp/observatory/public/guide.md",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Is there a file at /tmp/observatory/queue.flag?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/observatory/queue.flag"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Could you move /tmp/observatory/unfiled.txt for me?",
+      "given": {
+        "action": "move",
+        "path": "/tmp/observatory/unfiled.txt"
+      },
+      "open_binding": {
+        "operation": "move",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Get the status code for https://museum.example.org/astronomy/map.",
+      "given": {
+        "method": "GET",
+        "url": "https://museum.example.org/astronomy/map"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Use HEAD, not GET, on https://museum.example.org/astronomy/archive.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://museum.example.org/astronomy/archive"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://museum.example.org/astronomy with the JSON body {\"published\":false,\"notes\":\"solstice\"}.",
+      "given": {
+        "method": "POST",
+        "url": "https://museum.example.org/astronomy",
+        "json_body": {
+          "published": false,
+          "notes": "solstice"
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Can you ping the inventory API? I haven't shared its address yet.",
+      "given": {},
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `pytest` using pip, please.",
+      "given": {
+        "package_name": "pytest"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python distribution `orjson`.",
+      "given": {
+        "package_name": "orjson"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you run `python -m pip install thinc`?",
+      "given": {
+        "package_name": "thinc"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python package for me, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "From the web, return two fresh results for ‘high-altitude observatory power systems’.",
+      "given": {
+        "query": "high-altitude observatory power systems",
+        "num_results": 2,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘calibrating a marine chronometer’.",
+      "given": {
+        "query": "calibrating a marine chronometer"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me four results from the web about ‘municipal shelter signage’.",
+      "given": {
+        "query": "municipal shelter signage",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you look that up on the internet, please?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries in the Timekeeping collection on ‘regulating pendulum clocks’.",
+      "given": {
+        "query": "regulating pendulum clocks",
+        "collection": "Timekeeping",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your local library, look up ‘ceramic glazes and cone firing’.",
+      "given": {
+        "query": "ceramic glazes and cone firing"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From your local library, give me one entry on ‘reading lichen surveys’.",
+      "given": {
+        "query": "reading lichen surveys",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Could you look for that in the Timekeeping collection?",
+      "given": {
+        "collection": "Timekeeping"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification titled ‘Prism bench’ saying ‘Move the stand one mark to the left’.",
+      "given": {
+        "title": "Prism bench",
+        "message": "Move the stand one mark to the left"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Avis’ as the title of a desktop notification and ‘La fenêtre est fermée’ as its message.",
+      "given": {
+        "title": "Avis",
+        "message": "La fenêtre est fermée"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification. Its title should be ‘Lens log’ and its message should be ‘Image centred’.",
+      "given": {
+        "title": "Lens log",
+        "message": "Image centred"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Would you remind me with a desktop notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Use the left eyepiece, not the right one’ out loud.",
+      "given": {
+        "text": "Use the left eyepiece, not the right one"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Les panneaux sont propres’ to me. Use Samantha as the voice.",
+      "given": {
+        "text": "Les panneaux sont propres",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘Four turns, then check the mark’ at 166 words per minute.",
+      "given": {
+        "text": "Four turns, then check the mark",
+        "rate": 166
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The lift is out of service’ to someone.",
+      "given": {
+        "text": "The lift is out of service"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft to optics@example.net saying ‘I can return the spare tube tomorrow’.",
+      "given": {
+        "mode": "draft",
+        "to": "optics@example.net",
+        "body": "I can return the spare tube tomorrow"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send a message to education@example.org by email. Subject ‘Visit’, body ‘We can fit one more group’.",
+      "given": {
+        "mode": "send",
+        "to": "education@example.org",
+        "subject": "Visit",
+        "body": "We can fit one more group"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the most recent six emails.",
+      "given": {
+        "mode": "check",
+        "limit": 6,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to notes@example.net saying ‘The visitor book is at reception’.",
+      "given": {
+        "mode": "send",
+        "to": "notes@example.net",
+        "body": "The visitor book is at reception"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate ‘a lamp behind a papercut skyline’ at 768 × 864 pixels.",
+      "given": {
+        "prompt": "a lamp behind a papercut skyline",
+        "width": 768,
+        "height": 864
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make an image of ‘a grey telescope on a snow-covered hill’. Make it 800 pixels wide and 640 pixels high.",
+      "given": {
+        "prompt": "a grey telescope on a snow-covered hill",
+        "width": 800,
+        "height": 640
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘a museum gallery after closing’ with seed 397.",
+      "given": {
+        "prompt": "a museum gallery after closing",
+        "seed": 397
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you draw an illustration for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` from `/tmp/observatory` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/observatory"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `printf '%s' 'one clean lens'` in the terminal with a timeout of 24 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'one clean lens'",
+        "timeout": 24
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Show /tmp/observatory/angles.txt in the terminal as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/observatory/angles.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Can you execute a shell command in the terminal for me?",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
