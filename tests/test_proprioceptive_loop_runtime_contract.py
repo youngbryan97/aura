@@ -220,3 +220,22 @@ async def test_platform_heat_reaches_homeostasis_and_the_world_model_in_its_actu
     from core.world_model.observe_cycle import observation_of
 
     assert observation_of(state)[5] == 1.0
+
+
+async def test_her_bodys_load_is_the_work_that_competes_with_her(monkeypatch):
+    """The machine at 80% with 5% of it competing with her: her body carries the 5%. Work at a lower priority yields to
+    her (core/runtime/cpu_sampler.py), and what affect, the workspace and executive closure read as her load is this."""
+    from dataclasses import replace
+
+    from core.phases.proprioceptive_loop import ProprioceptiveLoop
+    from core.runtime.resource_observation import SimulatedResourceObserver, resource_observer_scope
+    from core.state.aura_state import AuraState
+
+    class MostlyYielding(SimulatedResourceObserver):
+        def compute(self, *args, **kwargs):
+            return replace(super().compute(*args, **kwargs), cpu_percent_competing=5.0)
+
+    with resource_observer_scope(MostlyYielding(scenario_id="yielding-work", cpu_percent=80.0, memory_percent=40.0)):
+        state = await ProprioceptiveLoop(DictContainer({"feedback_processor": HealthyFeedbackProcessor()})).execute(
+            AuraState.default())
+    assert state.soma.hardware["cpu_usage"] == 5.0

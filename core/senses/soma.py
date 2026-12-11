@@ -90,7 +90,7 @@ class Soma:
                 # the host for the rest of the system, and a second timer
                 # reading the machine behind it is a second body.
                 if not self._host_is_observed():
-                    cpu, ram = await asyncio.to_thread(lambda: (psutil.cpu_percent(), psutil.virtual_memory().percent))
+                    cpu, ram = await asyncio.to_thread(lambda: (psutil.competing_cpu_percent(), psutil.virtual_memory().percent))
                     if not self._host_is_observed():
                         self.state.cpu_percent, self.state.ram_percent = cpu, ram
                 
