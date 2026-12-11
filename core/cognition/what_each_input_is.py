@@ -4214,6 +4214,27 @@ def _independent_operation_denial(
         end = _back(written, first.end_char - ahead)
         return said[:end], positive
 
+    # A parenthetical exclusion can sit between the declared operator and
+    # its operand. Replace it with spaces so every positive span stays put.
+    for operator in root.children:
+        positive_name = declared.get(operator.text.casefold())
+        if (operator.dep_ not in {"obj", "dobj"} or not operator.text.isupper()
+                or positive_name is None or operator.i + 4 >= first.end):
+            continue
+        opening, negation, alternative, closing = doc[operator.i + 1:operator.i + 5]
+        denied_name = declared.get(alternative.text.casefold())
+        nominal_negation = alternative.dep_ == "appos" and alternative.head == operator and negation.head == operator
+        clause_negation = alternative.dep_ == "xcomp" and alternative.head == root and negation.head == alternative
+        if (opening.text != "," or closing.text != "," or negation.dep_ != "neg"
+                or denied_name is None or not excludes(positive_name, denied_name)
+                or not (nominal_negation or clause_negation)
+                or any(word not in (alternative, negation) and not word.is_punct for word in alternative.subtree)):
+            continue
+        start, stop = (_back(written, opening.idx - ahead), _back(written, closing.idx + len(closing.text) - ahead))
+        projected = said[:start] + " " * (stop - start) + said[stop:]
+        if _nominal_operation(form, selector, operations, projected) is not None:
+            return projected, positive_name
+
     def affirmative_excluding(separator: Any, denied: str) -> tuple[str, str] | None:
         affirmative = said[:_back(written, separator.idx - ahead)].rstrip(" ,")
         operation = positive
@@ -5762,6 +5783,16 @@ def _operation_grammar(plain: str, operations: Iterable[Any]) -> str:
         # The parser can read acronym typography as a proper name. Changing
         # only its case preserves the operator and every argument offset.
         return first[0].capitalize() + plain[first.end():]
+    if not any(match[0] in operations for match in re.finditer(r"\b[A-Z]+\b", plain)):
+        return plain
+    document = parse(plain)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) == 1:
+        root = sentences[0].root
+        if (root.pos_ not in {"VERB", "AUX"} and root.text.isupper() and root.text in operations
+                and all(word.is_space or word.is_punct or word.dep_ == "intj" and word.head == root
+                        for word in document[:root.i])):
+            return plain[:root.idx] + root.text.lower() + plain[root.idx + len(root.text):]
     return plain
 
 

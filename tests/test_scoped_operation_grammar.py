@@ -90,6 +90,7 @@ def test_a_boundary_address_alone_does_not_authorize_an_append():
     ("Send a GET request to https://example.org/notes.", {"method": "GET"}),
     ("Make an HTTP GET request to https://example.org/notes.", {"method": "GET"}),
     ("HEAD https://example.org/notes with a 2-second timeout.", {"method": "HEAD", "timeout_seconds": 2.0}),
+    ("Use HEAD, not GET, on https://example.org/notes.", {"method": "HEAD"}),
     ("GET https://example.org/notes, but do not POST to it.", {"method": "GET"}),
 ])
 def test_named_http_method_covers_its_endpoint_and_attached_options(said, want):
@@ -169,8 +170,12 @@ def test_a_nominal_endpoint_cannot_drop_another_requirement(said):
     assert unresolved_endpoint_request(HttpRequestInput, said) is None
 
 
-def test_structured_operation_binds_the_complete_payload_at_its_owned_span():
-    request = 'PATCH this JSON to https://example.org/labels/7: {"label":"ink","batch":[2,3]}.'
+@pytest.mark.parametrize("directive", [
+    "PATCH this JSON to https://example.org/labels/7:",
+    "Please PATCH to https://example.org/labels/7 with the JSON body",
+])
+def test_structured_operation_binds_the_complete_payload_at_its_owned_span(directive):
+    request = directive + ' {"label":"ink","batch":[2,3]}.'
     result, detail = bind_exact_operation_request(HttpRequestInput, request, eligible={"patch"})
     assert not detail and result is not None
     assert result.given == {
@@ -188,6 +193,7 @@ def test_structured_operation_binds_the_complete_payload_at_its_owned_span():
     'PATCH this JSON to https://example.org/labels/7: {"batch":NaN}.',
     'PATCH this JSON to https://example.org/labels/7: {"label":"ink"}. Then open the link.',
     'Do not PATCH this JSON to https://example.org/labels/7: {"label":"ink"}.',
+    'Please do not PATCH to https://example.org/labels/7 with the JSON body {"label":"ink"}.',
 ])
 def test_payload_as_text_cannot_supply_a_different_effect(request_text):
     assert bind_exact_operation_request(HttpRequestInput, request_text, eligible={"get", "patch"})[0] is None
