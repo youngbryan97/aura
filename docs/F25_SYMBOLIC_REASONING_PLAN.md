@@ -1258,3 +1258,23 @@ pre-verbal access to current self-state, its verified effect on native
 decisions and learning, and evidence of recurrence and restoration. They
 also describe the separate, theory-dependent evidence needed to address
 subjective experience.
+
+
+### Greenhouse owner-ingress assessment, 11 December 2026
+
+The [fixture](../tests/fixtures/binder_ingress_greenhouse_seal_20261211.json)
+was pushed at `c99370aa9ef09be132087f5eaeb3f0987fa94238` before the first replay.
+Its SHA-256 is `4d2cc6955eddfcb8af6708c380c2842bbbd42cfbfd870fbd36028445b3d77b64`. It pins
+`3e70de545892cdc4f18663cc48c3e8f3ef114401` and the installed parser assets.
+The implementation session authored the requests. The run used the same
+owner chat ingress for every case and intercepted external effects.
+
+The [first-run receipt](evidence/F25_BINDER_GREENHOUSE_SEALED_2026-12-11.json)
+has SHA-256 `2024d45d7e90888bf287eb986280408ad76cc0296ae12ef26ee6e8466c14c25d`.
+The gate failed. The receipt preserves every stage, including the image
+clarification graded wrong because the fixture expected `create` and the
+runtime recorded its canonical operation `draw`. It asked for the missing
+prompt and dispatched nothing. The file deletion clarification accepted its
+linked path. Several fresh formulations remained open or fell through
+without binding, including ordered file constraints, terminal settings,
+source qualifiers, and notification fields.
