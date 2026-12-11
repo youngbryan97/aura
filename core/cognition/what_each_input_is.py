@@ -2003,7 +2003,7 @@ def literal_ordered_selection(
     if doc is None or len(tuple(doc.sents)) != 1:
         return None
     root = next(doc.sents).root
-    if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
+    if requested_predicates(doc) != {root.i} or directed_predicates(doc) != {root.i}:
         return None
     if root.lemma_ not in {"read", "show"}:
         return None
@@ -2022,7 +2022,7 @@ def literal_ordered_selection(
         and ((word.head == root and word.dep_ in {"dative", "iobj"})
              or (word.head == axis and axis.dep_ == "ccomp" and word.dep_ == "nsubj" and word.i + 1 == axis.i))
     ]
-    if root.lemma_ == "show" and len(recipients) != 1:
+    if len(recipients) > 1:
         return None
     sort, value, begin, end = written[starts[place.idx - ahead]]
     digest = hashlib.sha256(said.encode()).hexdigest()
@@ -2261,7 +2261,9 @@ def ambiguous_replica_addresses(said: str, kind: ArgumentType) -> tuple[str, str
     return None
 
 
-def literal_resource_revision(said: str, kind: ArgumentType) -> ResourceRevision | None:
+def literal_resource_revision(
+    said: str, kind: ArgumentType, *, transfers: Mapping[str, bool] | None = None,
+) -> ResourceRevision | None:
     """Read a complete resource revision with typed, literal participants.
 
     Renaming changes the address of the same resource. Duplication creates a
@@ -2347,6 +2349,9 @@ def literal_resource_revision(said: str, kind: ArgumentType) -> ResourceRevision
         covered.add(particle[0].i)
         retains = True
         destination_mode = "directory"
+    elif transfers is not None and act.lemma_ in transfers and locator.lemma_ in {"to", "into", "as"}:
+        retains = transfers[act.lemma_]
+        destination_mode = None
     else:
         return None
     covered.add(locator.i)
@@ -2890,6 +2895,36 @@ def _prenominal_resource_name(
     return (observation, owned) if _has_the_semantic_type(observation, kind) else None
 
 
+def _directed_command(said: str, command: CommandOperand) -> Held | None:
+    """Read a declared executable and its subcommand inside an addressed request."""
+    tokens = tuple(re.finditer(r"\S+", said))
+    forms = [tokens[start:start + len(form)] for form in command.executable_forms
+             for start in range(1, len(tokens) - len(form))
+             if tuple(token[0].casefold() for token in tokens[start:start + len(form)]) == form]
+    if not forms:
+        return None
+    written = _written_in(said)
+    document, ahead = _read_as_asked(_in_plain_words(said, written)[0])
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1:
+        return None
+    root = sentences[0].root
+    if requested_predicates(document) != {root.i} or directed_predicates(document) != {root.i}:
+        return None
+    position = _back(written, root.idx - ahead)
+    starts = {form[0].start() for form in forms if form[-1].start() == position}
+    if len(starts) != 1:
+        return None
+    begin, = starts
+    if any(word.idx >= ahead and _back(written, word.idx - ahead) < begin
+           and not (word.is_space or word.is_punct or word.head == root and (
+               word.dep_ in {"aux", "intj"} or word.dep_ == "nsubj" and "2" in word.morph.get("Person")
+           )) for word in document[:root.i]):
+        return None
+    operands = _command_operand(said, position, (), hashlib.sha256(said.encode()).hexdigest())
+    return operands[0] if len(operands) == 1 else None
+
+
 def _declared_resource_operand(
     said: str, operation: str, role: ArgumentRole, info: Any, *, grammar: str = PARSER,
 ) -> tuple[Held | None, bool]:
@@ -2906,15 +2941,26 @@ def _declared_resource_operand(
             or directed_predicates(doc) != {root.i}):
         return None, False
     labels = (object_class_of(role.label) or {role.label}) | {role.designation}
-    nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ in labels]
-    if len(nouns) != 1:
-        return None, False
-    noun, = nouns
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+    nouns = [word for word in objects if word.lemma_ in labels]
+    if len(nouns) > 1:
+        return None, True
+    if not nouns:
+        # A typed classifier can modify the name instead of heading the
+        # object phrase. They must still be adjacent and cover the clause.
+        classified = [(head, word) for head in objects for word in head.children
+                      if word.dep_ == "compound" and word.i + 1 == head.i and word.lemma_ in labels]
+        if len(classified) != 1:
+            return None, bool(classified)
+        head, noun = classified[0]
+    else:
+        noun, = nouns
+        head = noun
     environments = {rule.environment[1] for rule in _argument_metadata(info)
                     if isinstance(rule, CommandOutcome) and rule.environment}
     covered = {root.i, noun.i}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
-    covered.update(word.i for word in noun.children if word.dep_ == "det"
+    covered.update(word.i for word in (*noun.children, *head.children) if word.dep_ == "det"
                    or (word.dep_ in {"amod", "compound"} and word.lemma_.casefold() in environments))
     # Either an adjacent appositive or an adjacent identifying modifier
     # ties the literal to the role noun. Every other word still needs coverage.
@@ -2934,11 +2980,30 @@ def _declared_resource_operand(
         covered.update((word.i, *(part.i for part in word.children if part.dep_ == "det")))
         observation = Held(value, "words", "declared resource name", "what was said", (begin, end),
                            utterance_digest=hashlib.sha256(said.encode()).hexdigest())
-    elif not names and (reading := _prenominal_resource_name(said, noun, written, ahead, _semantic_type(info))):
+    elif not names and (reading := _prenominal_resource_name(said, noun, written, ahead, _semantic_type(info))) and not covered & reading[1]:
         observation, name_terms = reading
-        if covered & name_terms:
-            return None, True
         covered.update(name_terms)
+    elif not names:
+        # A typed class followed by one atomic name is a complete nominal
+        # even when the parser leaves its unfamiliar name unattached.
+        remaining = [word for word in root.sent if word.idx >= ahead and word.i not in covered
+                     and not (word.is_punct or word.is_space)]
+        if len(remaining) != 1:
+            return None, True
+        word, = remaining
+        if word.i != noun.i + 1 or (word != head and word.head not in {root, noun}) or any(
+            child.i not in covered for child in word.children
+        ):
+            return None, True
+        begin = _back(written, word.idx - ahead)
+        end = begin + len(word.text)
+        if any(begin < stop and start < end for _, _, start, stop in written):
+            return None, True
+        observation = Held(said[begin:end], "words", "declared resource name", "what was said", (begin, end),
+                           utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+        if not _has_the_semantic_type(observation, _semantic_type(info)):
+            return None, True
+        covered.add(word.i)
     else:
         return None, True
     if any(part.i not in covered and not (part.is_space or part.is_punct) for part in doc if part.idx >= ahead):
@@ -2965,6 +3030,8 @@ def bind_named_command(
     result = _named_command_outcome(said, info, roles[0])
     if result is None:
         result = _wrapped_command(said, command, roles[0])
+    if result is None:
+        result = _directed_command(said, command)
     instrumented = False
     if result is None:
         result, instrumented = _instrumented_command(said, command, roles[0], kind, info)

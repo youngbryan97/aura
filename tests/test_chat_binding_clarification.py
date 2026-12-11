@@ -914,6 +914,7 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
         (f"Read lines 21 through 28 in `{path}`.", {"action": "read", "start_line": 21, "end_line": 28}),
         (f"Read lines 12 to 15 from `{path}`.", {"action": "read", "start_line": 12, "end_line": 15}),
         (f"Show me lines 2 to 6 in `{path}`.", {"action": "read", "start_line": 2, "end_line": 6}),
+        (f"Show lines 14 through 29 of {path}", {"action": "read", "start_line": 14, "end_line": 29}),
         (f"Read the first 4 lines in `{path}`.", {"action": "read", "start_line": 1, "end_line": 4}),
         (f"Does anything exist at `{path}`?", {"action": "exists"}),
         (f"Is there a file at `{path}`?", {"action": "exists"}),
@@ -2752,7 +2753,7 @@ def test_a_bounded_collection_inherits_only_its_declared_order():
 
     class OrderedPallets(BaseModel):
         count: Annotated[int, RecentCollection(
-            "inspect", "depot", "for", "pallet", "inspect", 10, restriction="available",
+            "inspect", "depot", "for", "pallet", "inspect", 10, restriction="available", delivery="show",
         )]
 
     plain = "Inspect the depot for two available pallets."
@@ -2767,10 +2768,30 @@ def test_a_bounded_collection_inherits_only_its_declared_order():
     assert read_located_action(OrderedPallets, "Inspect the depot for the most recent two available pallets.") == (
         {"count": 2}, "inspect", None,
     )
+    assert read_located_action(OrderedPallets, "Inspect my available pallets and show the latest two.") == (
+        {"count": 2}, "inspect", None,
+    )
     for unsupported in ("the first two available", "the least recent two available", "two missing", "eleven available"):
         arguments, operation, pending = read_located_action(MissingPallets, f"Inspect the depot for {unsupported} pallets.")
         assert arguments is None and operation == "inspect"
         assert pending.missing == {"collection_window"}
+
+
+def test_private_collection_terms_stay_with_the_owner_even_when_the_read_is_open(monkeypatch):
+    from core.cognition.invoking_herself import bind_registered_located_action, has_registered_source_inquiry
+    from core.skills.email_adapter import EmailAdapterSkill
+
+    registration = _registration(EmailAdapterSkill, "external_io")
+    _registry(monkeypatch, registration)
+    for request in ("Check my unread emails and show the latest 5", "Check my unread emails. Show the latest five."):
+        arguments, operation, pending = bind_registered_located_action(registration, request)
+        assert operation == "check" and pending is None
+        assert arguments["limit"] == 5 and arguments["mailbox_selection"] == "unread"
+        assert has_registered_source_inquiry(request)
+    assert has_registered_source_inquiry("Search my inbox for invoices from March")
+    assert has_registered_source_inquiry("Do not check my unread emails")
+    assert not has_registered_source_inquiry("Look up the phrase 'my unread emails' on the web")
+    assert not has_registered_source_inquiry("Find the history of electronic mail")
 
 
 def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):
@@ -2828,6 +2849,8 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Can you get the plotkit package installed?",
         "I need the plotkit library installed.",
         "Install the Python package `plotkit`.",
+        "Install the Python package plotkit.",
+        "Could you pip install plotkit for me?",
         "Install `plotkit` for me, please.",
         "Please install the `plotkit` package.",
         "Install `plotkit` for me.",
@@ -2850,6 +2873,8 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Set up plotkit.",
         "Run `pip install plotkit` if the remote machine is ready.",
         "Don't install the Python package `plotkit`.",
+        "Could you not pip install plotkit?",
+        "Could you pip install plotkit for Morgan?",
         "Install the Java package `plotkit`.",
         "Install the Python package `plotkit` on a different machine.",
         "Install `plotkit` for Morgan.",

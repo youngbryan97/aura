@@ -273,7 +273,8 @@ def test_position_and_payload_prove_an_append_without_choosing_from_the_verb(sai
 @pytest.mark.parametrize(("relation", "exists_as_directory", "mode", "inside"), [
     ("to", False, "endpoint", False),
     ("to", True, "endpoint", True),
-    ("into", True, "directory", True),
+    ("into", True, None, True),
+    ("into", False, None, False),
     ("as", False, "exact", False),
 ])
 @pytest.mark.asyncio
@@ -294,9 +295,9 @@ async def test_a_bound_transfer_checks_the_destination_relation_against_the_file
     observed, detail = bind_exact_operation_request(FileOpInput, said, eligible={"copy"})
     assert observed is not None, detail
     args = FileOpInput.bound_execution_arguments(said, observed)
-    assert args is not None and args["destination_mode"] == mode
+    assert args is not None and args.get("destination_mode") == mode
 
-    params = {"op": args["action"], **{field: args[field] for field in ("path", "destination", "destination_mode")}}
+    params = {"op": args["action"], **{field: args[field] for field in ("path", "destination", "destination_mode") if field in args}}
     before = await capture_pre_action_state(ActionDomain.FILE_WRITE, params)
     expected = target / source.name if inside else target
     assert before["exact_destination"] == str(expected)

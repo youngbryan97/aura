@@ -90,7 +90,7 @@ async def capture_pre_action_state(
     return {
         **source_before,
         "expected_destination": _absolute(expected),
-        **({"exact_destination": _absolute(expected)} if mode in {"exact", "directory", "endpoint"} else {}),
+        **({"exact_destination": _absolute(expected)} if mode in {None, "exact", "directory", "endpoint"} else {}),
     }
 
 

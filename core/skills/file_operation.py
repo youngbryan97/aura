@@ -151,7 +151,7 @@ class FileOpInput(OperationInput):
             literal_resource_revision,
             literal_transfer_disposition,
         )
-        from core.skills.file_operation_effects import FileEdit, FileEffect, FileResult, file_operation_evidence
+        from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS, FileEdit, FileEffect, FileResult, file_operation_evidence
 
         presence = literal_existence_question(request, ArgumentType.FILESYSTEM_PATH, observed_kinds={"file", "directory"})
         readback = literal_content_readback(request, ArgumentType.FILESYSTEM_PATH) if presence is None else None
@@ -225,7 +225,9 @@ class FileOpInput(OperationInput):
             expected = RequestedEffects(required=(Precondition(FileEffect.TRANSFERRED_SOURCE, "boolean", True), retention))
             return file_operation_evidence(request, source=source.source, requested=expected,
                                            observed_arguments={"path": source.value, "destination": destination.value}), (source, destination)
-        revision = literal_resource_revision(request, ArgumentType.FILESYSTEM_PATH)
+        transfers = {name: not contract.removed_source for name, contract in FILE_OPERATION_CONTRACTS.items()
+                     if contract.transferred_source}
+        revision = literal_resource_revision(request, ArgumentType.FILESYSTEM_PATH, transfers=transfers)
         if revision is not None:
             source = revision.source
             arguments = {"path": source.value}
@@ -287,7 +289,9 @@ class FileOpInput(OperationInput):
             if relation.preposition == "as":
                 mode = "exact"
             elif relation.preposition == "into":
-                mode = "directory"
+                # A copy can name the replica itself. A slash or a declared
+                # container operation still requires an existing directory.
+                mode = "directory" if given["action"] == "move" or destination.value.endswith("/") else None
             elif relation.preposition == "to":
                 mode = "directory" if destination.value.endswith("/") else "endpoint"
             else:
@@ -295,9 +299,10 @@ class FileOpInput(OperationInput):
         else:
             return None
         stated = given.get("destination_mode")
-        if stated is not None and mode != "endpoint" and stated != mode:
+        if stated is not None and mode not in {None, "endpoint"} and stated != mode:
             return None
-        given["destination_mode"] = stated or mode
+        if stated is not None or mode is not None:
+            given["destination_mode"] = stated or mode
         return given
 
     @model_validator(mode="after")

@@ -333,11 +333,12 @@ class RecentCollection:
     restriction: str = ""
     ordered_by_default: bool = False
     order_property: str = "recent"
+    delivery: str = ""
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold()
                for term in (self.predicate, self.collection, self.preposition, self.member,
-                            self.restriction or self.member, self.order_property)):
+                            self.restriction or self.member, self.order_property, self.delivery or self.predicate)):
             raise ValueError("a collection read needs canonical grammatical terms")
         if not self.operation.isidentifier() or type(self.maximum) is not int or self.maximum < 1:
             raise ValueError("a collection read needs a named operation and a positive result bound")

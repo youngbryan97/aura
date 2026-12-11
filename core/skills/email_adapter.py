@@ -231,9 +231,9 @@ class EmailInput(BaseModel):
     mailbox_selection: Literal["unread", "all"] = Field("unread", description="Inbox messages eligible for previews")
     limit: Annotated[
         int, RecentCollection("check", "inbox", "for", "email", "check", _MAX_MAILBOX_RESULTS,
-                              ("mailbox_selection", "all"), ordered_by_default=True),
+                              ("mailbox_selection", "all"), ordered_by_default=True, delivery="show"),
         RecentCollection("check", "inbox", "for", "email", "check", _MAX_MAILBOX_RESULTS,
-                         ("mailbox_selection", "unread"), restriction="unread", ordered_by_default=True),
+                         ("mailbox_selection", "unread"), restriction="unread", ordered_by_default=True, delivery="show"),
     ] = Field(10, description="Max results for 'check' / 'search'")
     in_reply_to: str | None = Field(None, description="Message-ID to reply to (internal use)")
     references: str | None = Field(None, description="References header (internal use)")

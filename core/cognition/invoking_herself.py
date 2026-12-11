@@ -378,10 +378,18 @@ def bind_skill_arguments(
 
 def has_registered_source_inquiry(request: str) -> bool:
     """Whether the request already belongs to a registered source's read lane."""
+    from core.cognition.located_arguments import names_caller_collection
+
     for meta in discoverable_skills().values():
-        fields = getattr(meta, "schema_def", {})
+        fields = registered_argument_schema(meta)
         properties = fields.get("properties") if isinstance(fields, Mapping) else None
-        if not isinstance(properties, Mapping) or not any(
+        if not isinstance(properties, Mapping):
+            continue
+        if any(isinstance(field, Mapping) and "auraRecentCollection" in field for field in properties.values()):
+            form = form_of(meta)
+            if form is not None and names_caller_collection(form, request):
+                return True
+        if not any(
             isinstance(field, Mapping) and ("auraInquirySource" in field or "auraOptionalInquirySource" in field)
             for field in properties.values()
         ):

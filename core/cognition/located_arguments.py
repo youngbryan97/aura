@@ -192,29 +192,73 @@ def _unresolved_located_literal(
     return PendingArguments(spec.operation, arguments, frozenset({field}), spec.question)
 
 
+def _caller_possessor(noun: Any) -> Any | None:
+    possessors = [word for word in noun.children if word.dep_ == "poss"]
+    if len(possessors) == 1 and "1" in possessors[0].morph.get("Person") and "Sing" in possessors[0].morph.get("Number"):
+        return possessors[0]
+    return None
+
+
+def names_caller_collection(form: Any, said: str) -> bool:
+    """Keep an owned name out of a public lookup inferred by another reader."""
+    kinds = {kind for field in form.model_fields.values() for rule in _argument_metadata(field)
+             if isinstance(rule, RecentCollection) for kind in (rule.collection, rule.member)}
+    if not kinds:
+        return False
+    document, _ = _read_as_asked(_in_plain_words(said, _written_in(said))[0])
+    return document is not None and any(word.lemma_ in kinds and _caller_possessor(word) is not None for word in document)
+
+
+def _collection_result_window(document: Any, root: Any, source: Any, spec: RecentCollection,
+                              acts: frozenset[int], caller_owned: bool) -> tuple[Any, Any] | None:
+    if acts == {root.i}:
+        if source.lemma_ == spec.member:
+            return root, source
+        windows = [(prep, noun) for owner in (root, source) for prep in owner.children
+                   if prep.dep_ == "prep" and prep.lemma_ == spec.preposition
+                   for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ == spec.member]
+    elif caller_owned and spec.delivery and len(acts) == 2:
+        delivery, = acts - {root.i}
+        verb = document[delivery]
+        if verb.lemma_ != spec.delivery or not (verb.dep_ == "ROOT" or verb.dep_ == "conj" and verb.head == root):
+            return None
+        windows = [(verb, noun) for noun in verb.children if noun.dep_ in {"obj", "dobj"}
+                   and (noun.lemma_ == spec.member or noun.like_num and any(
+                       child.dep_ == "det" and "Def" in child.morph.get("Definite") for child in noun.children
+                   ))]
+    else:
+        return None
+    return windows[0] if len(windows) == 1 else None
+
+
 def _read_recent_collection(
-    form: Any, root: Any, ahead: int, declarations: list[tuple[str, RecentCollection]],
+    form: Any, document: Any, root: Any, ahead: int, declarations: list[tuple[str, RecentCollection]],
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None] | None:
     """Prove the collection, ordering boundary and number belonging to one act."""
     from core.conversation.request_coverage import _count_value
 
+    acts = requested_predicates(document)
+    if root.i not in acts:
+        return None
     matches = []
     owned = set()
     for field, spec in declarations:
         if root.lemma_ != spec.predicate:
             continue
-        sources = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ == spec.collection]
+        sources = [word for word in root.children if word.dep_ in {"obj", "dobj"}
+                   and word.lemma_ in {spec.collection, spec.member}]
         if len(sources) != 1:
             continue
         source, = sources
-        owned.add(spec.operation)
-        windows = [(prep, noun) for owner in (root, source) for prep in owner.children
-                   if prep.dep_ == "prep" and prep.lemma_ == spec.preposition
-                   for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ == spec.member]
-        if len(windows) != 1:
+        possessor = _caller_possessor(source)
+        if source.lemma_ == spec.member and possessor is None:
             continue
-        (prep, noun), = windows
-        counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+        owned.add(spec.operation)
+        window = _collection_result_window(document, root, source, spec, acts, possessor is not None)
+        if window is None:
+            continue
+        carrier, noun = window
+        counts = [noun] if noun.like_num else [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
         edges = []
         for word in noun.children:
             if word.dep_ != "amod":
@@ -226,7 +270,8 @@ def _read_recent_collection(
                   and modifiers[0].lemma_ == "most" and "Sup" in modifiers[0].morph.get("Degree")
                   and not tuple(modifiers[0].children)):
                 edges.append({word.i, modifiers[0].i})
-        restriction = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == spec.restriction]
+        restriction = [word for parent in {source, noun} for word in parent.children
+                       if word.dep_ == "amod" and word.lemma_ == spec.restriction]
         order_counts = {0, 1} if spec.ordered_by_default else {1}
         if len(counts) != 1 or len(edges) not in order_counts or len(restriction) != bool(spec.restriction):
             continue
@@ -234,14 +279,17 @@ def _read_recent_collection(
         size = _count_value(count.text)
         if size is None or not 1 <= size <= spec.maximum:
             continue
-        covered = {root.i, source.i, prep.i, noun.i, count.i, *(word.i for word in restriction)}
+        covered = {root.i, source.i, carrier.i, noun.i, count.i, *(word.i for word in restriction)}
         covered.update(*edges)
         covered.update(word.i for parent in (source, noun) for word in parent.children
                        if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
-        covered.update(word.i for word in source.children if word.dep_ == "poss" and word.pos_ in {"DET", "PRON"}
-                       and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number"))
+        if possessor is not None:
+            covered.add(possessor.i)
         covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
-        if any(word.i not in covered and not (word.is_space or word.is_punct) for word in root.sent if word.idx >= ahead):
+        if carrier.dep_ == "conj":
+            covered.update(word.i for word in root.children if word.dep_ == "cc" and word.i < carrier.i
+                           and "Cmp" in word.morph.get("ConjType"))
+        if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
             continue
         arguments = {field: size}
         if spec.selection is not None:
@@ -276,13 +324,16 @@ def read_located_action(
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
-    if document is None or len(tuple(document.sents)) != 1:
+    sentences = tuple(document.sents) if document is not None else ()
+    if not sentences:
         return None, "", None
-    root = next(document.sents).root
-    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
-        return None, "", None
-    if recent and (window := _read_recent_collection(form, root, ahead, recent)):
+    root = sentences[0].root
+    if recent and (window := _read_recent_collection(form, document, root, ahead, recent)):
         return window
+    if len(sentences) != 1 or requested_predicates(document) != {root.i} or (
+        the_verbs_asked_of_her(document.text) != [root.lemma_]
+    ):
+        return None, "", None
     if root.lemma_ == "use":
         return _instrumental_literal_action(form, said, root, ahead, written, declarations)
     observed = held_in(said)
