@@ -824,6 +824,15 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
     assert bind("Use web search for `river sediments`, not the internet.")[0] is None
     unresolved, gap = bind("Could you look up the one I remember on the internet?")
     assert unresolved is None and gap
+    said = "Look it up on the web, please."
+    from core.cognition.inquiry_sources import ReferencedInquiry
+
+    unresolved, topic = bind(said)
+    assert unresolved is None and isinstance(topic, ReferencedInquiry)
+    assert topic.missing == {"query"} and said[slice(*topic.topic_span)] == "it"
+    for said in ("Look it up on the web after noon.", "Do not look it up on the web, please."):
+        unresolved, topic = bind(said)
+        assert unresolved is None and not isinstance(topic, ReferencedInquiry)
 
 
 def test_the_same_document_only_counts_once_and_stays_with_its_collection():

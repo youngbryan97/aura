@@ -503,6 +503,57 @@ def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
             and predicate in getattr(owner, "inquiry_locator_predicates", ()))
 
 
+def _read_open_particle_topic(
+    owner: Any, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
+) -> str | PendingArguments:
+    """Keep a pronoun open when the particle and named source establish its role."""
+    if not contract.topic_particles or _written_in(request):
+        return ""
+    document, ahead = _read_as_asked(request)
+    if document is None or len(tuple(document.sents)) != 1:
+        return ""
+    root = next(document.sents).root
+    if root.tag_ != "VB" or requested_predicates(document):
+        return ""
+    pronouns = [word for word in root.children if word.dep_ == "nsubj" and word.pos_ == "PRON"
+                and "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")
+                and "Neut" in word.morph.get("Gender") and not tuple(word.children)
+                and word.i == root.i + 1]
+    if len(pronouns) != 1:
+        return ""
+    pronoun, = pronouns
+    particles = [word for word in root.children if word.dep_ == "prt" and word.i == pronoun.i + 1
+                 and (root.lemma_, word.lemma_) in contract.topic_particles and not tuple(word.children)]
+    locators = [(edge, noun) for edge in root.children if edge.dep_ == "prep" and edge.i == pronoun.i + 2
+                and admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
+                for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
+    if len(particles) != 1 or len(locators) != 1:
+        return ""
+    (locator, noun), = locators
+    covered = {root.i, pronoun.i, particles[0].i, *(word.i for word in locator.subtree)}
+    covered.update(word.i for word in root.children if word.dep_ == "intj")
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
+        return ""
+    if any(word.dep_ not in {"det", "amod", "compound", "poss"} for word in noun.subtree if word != noun):
+        return ""
+    name = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
+    identity = contract.source_identity or contract.qualified_source_identity
+    matches = _matching_sources(name, (source for source in registered_inquiry_sources(owner) if source.identity == identity))
+    if len(matches) != 1:
+        return ""
+    source, = matches
+    scope = scope or _active_scope()
+    if scope is None or not scope.principal_id or not scope.session_id or not source.available:
+        return "The selected source is unavailable for this turn."
+    if field in dict(source.parameters):
+        return "The inquiry conflicts with the selected source's settings."
+    location = pronoun.idx - ahead
+    return ReferencedInquiry(
+        getattr(owner, "inquiry_object_operation"), dict(source.parameters), frozenset({field}),
+        "What should Aura look up in that source?", (location, location + len(pronoun.text)),
+    )
+
+
 def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
     """Recognize ownership when a source attaches to either the act or its topic."""
     written = _written_in(request)
@@ -1091,6 +1142,10 @@ def bind_registered_inquiry_arguments(
         allow_reference_topic=True,
         topic_particles=contract.topic_particles,
     )
+    if (reading is None or reading[0] is None) and (
+        open_topic := _read_open_particle_topic(owner, field, contract, request, scope)
+    ):
+        return None, open_topic
     if (reading is None or reading[0] is None) and _unsettled_catalog_locator(
         owner, request, contract.source_identity or contract.qualified_source_identity,
     ):
