@@ -35,3 +35,18 @@ def test_a_long_conversation_gets_no_line_telling_her_model_who_she_is(monkeypat
     for told in ("IDENTITY ANCHOR", "You are Aura", "Pick sides", "No preamble", "helpdesk"):
         assert told not in prompt, told
     assert "claim aliveness, consciousness" in prompt, "the evidence boundary is a safety check and stays"
+
+
+def test_her_mood_is_not_told_to_her_model(monkeypatch) -> None:
+    """Until 10 December 2026 the cognitive context said "I feel energized and expressive", "A subtle melancholy colors
+    your thoughts" and four more, by thresholds on her valence, arousal and dominance."""
+    stirred = SimpleNamespace(get_state_sync=lambda: {"valence": -0.8, "arousal": 0.9, "dominance": 0.9})
+    monkeypatch.setattr(state_machine, "resolve_affect_engine", lambda default=None: stirred)
+    monkeypatch.setattr(state_machine, "resolve_semantic_memory", lambda default=None: None)
+    monkeypatch.setattr(state_machine, "resolve_attention_schema", lambda default=None: None)
+    machine = state_machine.StateMachine.__new__(state_machine.StateMachine)
+
+    context = machine._gather_cognitive_context("how are you today?")
+
+    for told in ("EMOTIONAL TONE", "I feel", "melancholy", "assertive"):
+        assert told not in context, told

@@ -7792,6 +7792,14 @@ needs her 27B free (her app down, or her app's own influence trials).
   that needs a link her beliefs do not state. Left open: a person's word carries nothing until she keeps a record of
   how often what each person told her was borne out (the 4 cases of that kind did not move her). The census:
   125,200 characters of prompting in 389 strings, now 124,733 in 388.
+  Later on 10 December: the state machine, which the message coordinator and the governed fallback hand turns to,
+  told her model "I feel energized and expressive", "A subtle melancholy colors your thoughts" and four more, by
+  thresholds on her valence, arousal and dominance. Those sentences are gone. Her state already reaches that path's
+  replies by measure: her router samples every foreground call by the speech profile compiled from her chemistry
+  and affect (core/voice/speech_profile.py, applied in core/brain/llm/runtime_wiring.py), which sets temperature,
+  top-p, min-p and repetition, not length. The census does not count those six sentences, each under its length
+  floor. The unitary reply phase, on the same router, told her model the same kind of thing from thresholds on her
+  chemistry and phi, and a word budget; those were taken out on main the same day (d05c9c120).
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

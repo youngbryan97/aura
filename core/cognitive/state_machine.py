@@ -155,47 +155,10 @@ class StateMachine:
         """
         blocks = []
 
-        # 1. Affect → Tone modulation
-        try:
-            affect = resolve_affect_engine(default=None)
-            if affect and hasattr(affect, "get_state_sync"):
-                state = affect.get_state_sync()
-            elif affect and hasattr(affect, "valence"):
-                state = {
-                    "valence": affect.valence,
-                    "arousal": affect.arousal,
-                    "dominance": getattr(affect, "dominance", 0.5),
-                }
-            else:
-                state = None
-
-            if state:
-                v, a, d = (
-                    state.get("valence", 0),
-                    state.get("arousal", 0),
-                    state.get("dominance", 0.5),
-                )
-                tone_hints = []
-                if a > 0.6:
-                    tone_hints.append("I feel energized and expressive")
-                elif a < -0.3:
-                    tone_hints.append("I feel calm and measured")
-                if v < -0.3:
-                    tone_hints.append("A subtle melancholy colors your thoughts")
-                elif v > 0.5:
-                    tone_hints.append("I feel warm and positive")
-                if d > 0.7:
-                    tone_hints.append("I feel confident and assertive")
-                elif d < 0.3:
-                    tone_hints.append("I feel contemplative and open to influence")
-                if tone_hints:
-                    blocks.append("CURRENT EMOTIONAL TONE:\n" + ". ".join(tone_hints) + ".\n")
-        except (OSError, ConnectionError, TimeoutError) as e:
-            _record_state_machine_degradation(
-                e,
-                action="continued chat prompt assembly without affect tone block",
-            )
-            capture_and_log(e, {"module": __name__})
+        # Her affect is not told to her model here. Until 10 December 2026 this said "I feel energized and expressive",
+        # "A subtle melancholy colors your thoughts" and four more, picked by thresholds on valence, arousal and
+        # dominance. It reaches her reply by measure: her router samples every foreground call by the speech profile
+        # compiled from her chemistry and affect (core/voice/speech_profile.py, core/brain/llm/runtime_wiring.py).
 
         # 2. Memory → Relevance injection
         try:
@@ -580,7 +543,7 @@ class StateMachine:
                                 prompt=user_input,
                                 system_prompt=system_prompt_snapshot,
                                 max_tokens=600,
-                                temperature=0.85,  # Increased to combat repetitive history loops
+                                temperature=0.85,
                                 priority=priority,
                                 origin=origin,
                             ):
