@@ -203,9 +203,9 @@ def _active_scope() -> SharedPastScope | None:
 
 
 def _requested_result_count(
-    form: type, root: Any, *, delivery: bool,
+    form: type, root: Any, *, delivery: bool, allow_implicit: bool = False,
 ) -> tuple[str, Any, set[int]] | str | None:
-    """Read a result count from the governing act's declared result noun."""
+    """Prove the governing result noun and the count specified for it."""
     from core.conversation.request_coverage import _count_value
 
     fields = [
@@ -217,7 +217,7 @@ def _requested_result_count(
         return None
     name, info, rule = fields[0]
     audience: set[int] = set()
-    if delivery and rule.delivery_to_caller == root.lemma_:
+    if delivery and root.lemma_ in (rule.delivery_to_caller, rule.presentation):
         recipients = [
             ({word.i}, word) for word in root.children if word.dep_ in {"dative", "iobj"} and word.pos_ == "PRON"
         ]
@@ -226,13 +226,18 @@ def _requested_result_count(
             if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "to"
             for word in edge.children if word.dep_ == "pobj" and word.pos_ == "PRON"
         )
-        if len(recipients) != 1:
+        if len(recipients) > 1 or (not recipients and root.lemma_ == rule.delivery_to_caller):
             return None
-        audience, recipient = recipients[0]
-        if ("1" not in recipient.morph.get("Person") or "Sing" not in recipient.morph.get("Number")
-                or tuple(recipient.children)):
-            return None
+        if recipients:
+            (audience, recipient), = recipients
+            if ("1" not in recipient.morph.get("Person") or "Sing" not in recipient.morph.get("Number")
+                    or tuple(recipient.children)):
+                return None
     noun, = nouns
+    if not rule.names_unit(noun.lemma_):
+        return None
+    tokens = {root.i, noun.i, *audience}
+    tokens.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     quantity = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
     if not quantity:
         # A sentence-initial imperative can pull the immediately following
@@ -240,7 +245,18 @@ def _requested_result_count(
         # unit only when there is no intervening argument or punctuation.
         quantity = [word for word in root.children if word.dep_ == "nummod" and word.like_num
                     and root.i < word.i == noun.left_edge.i - 1]
-    if not rule.names_unit(noun.lemma_) or not quantity:
+    if not quantity:
+        if not allow_implicit:
+            return None
+        articles = [word for word in noun.children if word.dep_ == "det"]
+        if not articles and "Plur" in noun.morph.get("Number"):
+            # An unquantified plural leaves the source's default in force.
+            return name, None, tokens
+        if (len(articles) == 1 and "Ind" in articles[0].morph.get("Definite")
+                and "Art" in articles[0].morph.get("PronType") and "Sing" in noun.morph.get("Number")):
+            valid, value = _could_be(Held(1, "number", rule.unit, "what was said"), info)
+            if valid:
+                return name, value, tokens | {articles[0].i}
         return None
     if len(quantity) != 1:
         return "The source needs one unambiguous result count."
@@ -258,9 +274,7 @@ def _requested_result_count(
     valid, value = _could_be(Held(count, "number", rule.unit, "what was said"), info)
     if not valid:
         return "The requested count is outside this source's supported range."
-    tokens = {root.i, noun.i, numeral.i, *audience, *(word.i for word in modifiers)}
-    tokens.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
-    return name, value, tokens
+    return name, value, tokens | {numeral.i, *(word.i for word in modifiers)}
 
 
 def _requested_result_conditions(
@@ -1142,7 +1156,7 @@ def _read_counted_source_inquiry(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None,
 ) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
-    """Bind a counted query and preserve an independently named collection."""
+    """Bind a typed query result and preserve its independently named collection."""
     written = _written_in(request)
     plain, positions = _in_plain_words(request, written)
     doc, ahead = _read_as_asked(plain)
@@ -1163,7 +1177,7 @@ def _read_counted_source_inquiry(
     if the_verbs_asked_of_her(directive) != [root.lemma_]:
         return None, ""
     delivery = root.lemma_ not in getattr(owner, "inquiry_locator_predicates", ())
-    count = _requested_result_count(form, root, delivery=delivery)
+    count = _requested_result_count(form, root, delivery=delivery, allow_implicit=True)
     if not isinstance(count, tuple):
         return None, ""
     name, amount, covered = count
@@ -1294,7 +1308,9 @@ def _read_counted_source_inquiry(
     valid, query = _could_be(observation, form.model_fields[field])
     if not valid:
         return None, ""
-    settings.update({name: amount, **conditions})
+    settings.update(conditions)
+    if amount is not None:
+        settings[name] = amount
     if not ambiguous_attachment:
         return settings | {field: query}, ""
 

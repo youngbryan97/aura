@@ -817,6 +817,19 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
     assert bind("Find two fresh web results on ‘nocturnal pollination by moths’.")[0] == {
         "query": "nocturnal pollination by moths", "num_results": 2, "require_uncached": True,
     }
+    assert bind("Find fresh web results on ‘copper hinges in salt air’.")[0] == {
+        "query": "copper hinges in salt air", "require_uncached": True,
+    }
+    assert bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput,
+        "Show me an entry on ‘glacial sediment’ from your local library.", scope=scope,
+    )[0] == {"limit": 1, "query": "glacial sediment"}
+    for request in (
+        "Find many fresh web results on ‘copper hinges in salt air’.",
+        "Find fresh results on ‘copper hinges in salt air’ from my inbox.",
+        "Show Lena fresh web results on ‘copper hinges in salt air’.",
+    ):
+        assert bind(request)[0] is None
     assert bind("Use web search for `river sediments`.")[0] == {"query": "river sediments"}
     assert bind("Look up `copper patina` online.")[0] == {"query": "copper patina"}
     assert bind("On the web, look up `copper patina`.")[0] == {"query": "copper patina"}
