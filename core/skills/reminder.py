@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.engineering.units import QuantityInput
 from core.runtime.argument_types import ArgumentRole, ArgumentType, ScheduledDelivery
@@ -25,23 +25,15 @@ from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 
 class ReminderInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["remind"] = "remind"
-    delay: Annotated[float | None, QuantityInput("s"), ArgumentRole("delay", designation="time")] = Field(
-        None, gt=0, allow_inf_nan=False,
+    delay: Annotated[float, QuantityInput("s"), ArgumentRole("delay", designation="time")] = Field(
+        gt=0, allow_inf_nan=False,
     )
     message: Annotated[
-        str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("message"), ScheduledDelivery("remind", "delay"),
-    ] = Field(None, min_length=1, max_length=400)
-    objective: str | None = None
-
-    @model_validator(mode="after")
-    def _complete_request(self) -> ReminderInput:
-        if self.objective:
-            if self.delay is not None or self.message is not None:
-                raise ValueError("a reminder must use one input contract")
-        elif self.delay is None or self.message is None:
-            raise ValueError("a reminder needs its delay and message")
-        return self
+        str, ArgumentType.QUOTED_TEXT, ArgumentRole("message"), ScheduledDelivery("remind", "delay"),
+    ] = Field(min_length=1, max_length=400)
 
 
 class ReminderSkill(BaseSkill):
@@ -53,9 +45,7 @@ class ReminderSkill(BaseSkill):
     name = "reminder"
     description = (
         "Set a reminder or timer for later — 'remind me in 20 minutes to check "
-        "the oven', 'set a timer for 5 minutes' — and list what is outstanding. "
-        "Reminders are stored durably and reported as due when asked what is "
-        "queued."
+        "the oven' or 'set a timer for 5 minutes'. Reminders are stored durably."
     )
     # It writes one reminder the person asked for into her own store and removes nothing: the effect of a request for
     # something to exist, which such a request may open. Declared state_mutation, it was offered on a request for a
@@ -64,7 +54,7 @@ class ReminderSkill(BaseSkill):
     retry_safe = False
     input_model = ReminderInput
     ACTION_EFFECT_SCOPES = {"remind": "read_write_artifacts"}
-    inputs = {"objective": "The reminder request, in the person's own words."}
+    inputs = {"delay": "The requested delay in seconds.", "message": "The requested reminder text."}
     output = "A confirmation naming the stored reminder, or a statement that it was not set."
 
     def match(self, goal: dict[str, Any]) -> bool:
@@ -73,51 +63,28 @@ class ReminderSkill(BaseSkill):
         return requested_reminder(str(goal.get("objective") or "")) is not None
 
     async def execute(self, goal: Any, context: dict[str, Any]) -> dict[str, Any]:
-        from core.agency.reminders import (
-            RequestedReminder,
-            add_reminder,
-            pending_reminders,
-            requested_reminder,
-            spoken_delay,
-        )
+        from core.agency.reminders import add_reminder, pending_reminders, spoken_delay
         from core.runtime.chat_delivery_journal import canonical_request_hash
         from core.runtime.turn_outcome import current_turn
 
-        if isinstance(goal, str):
-            goal = {"objective": goal}
         try:
-            supplied = goal if isinstance(goal, ReminderInput) else ReminderInput.model_validate(
-                goal or {}, strict=True, extra="forbid",
-            )
+            supplied = goal if isinstance(goal, ReminderInput) else ReminderInput.model_validate(goal, strict=True)
         except ValidationError:
             return {"ok": False, "error": "incomplete_reminder", "summary": "A reminder needs a delay and a message."}
-        if supplied.objective:
-            asked = await asyncio.to_thread(requested_reminder, supplied.objective)
-        else:
-            turn = current_turn()
-            digest = canonical_request_hash(supplied.model_dump())
-            if turn is None or not any(
-                row["kind"] == "operation_arguments_bound"
-                and row["payload"].get("capability") == self.name
-                and row["payload"].get("operation") == "remind"
-                and row["payload"].get("argument_digest") == digest
-                for row in turn.receipts()
-            ):
-                return {
-                    "ok": False, "error": "reminder_inputs_unverified",
-                    "summary": "The reminder's delay and message have no matching request receipt.",
-                }
-            asked = RequestedReminder(supplied.message, supplied.delay)
-        if asked is None:
+        turn = current_turn()
+        digest = canonical_request_hash(supplied.model_dump())
+        if turn is None or not any(
+            row["kind"] == "operation_arguments_bound"
+            and row["payload"].get("capability") == self.name
+            and row["payload"].get("operation") == supplied.action
+            and row["payload"].get("argument_digest") == digest
+            for row in turn.receipts()
+        ):
             return {
-                "ok": False,
-                "error": "no_reminder_requested",
-                "summary": (
-                    "That did not name a delay, so there is nothing to set. Ask "
-                    "when it should come back."
-                ),
+                "ok": False, "error": "reminder_inputs_unverified",
+                "summary": "The reminder's delay and message have no matching request receipt.",
             }
-        stored = await asyncio.to_thread(add_reminder, asked.text, asked.delay_s)
+        stored = await asyncio.to_thread(add_reminder, supplied.message, supplied.delay)
         if stored is None:
             return {
                 "ok": False,
@@ -133,7 +100,7 @@ class ReminderSkill(BaseSkill):
 
         ensure_reminders_are_delivered()  # what tells the person when it comes due
         summary = (
-            f"Reminder set: {stored.text} — in {spoken_delay(asked.delay_s)} "
+            f"Reminder set: {stored.text} — in {spoken_delay(supplied.delay)} "
             f"(id {stored.id}). {outstanding} outstanding."
         )
         return {

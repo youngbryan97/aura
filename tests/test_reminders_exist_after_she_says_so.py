@@ -103,12 +103,22 @@ def test_completing_one_removes_it_from_pending(store) -> None:
     assert not complete_reminder(stored.id), "completing twice must not succeed"
 
 
-def test_the_skill_reports_the_stored_reminder(store) -> None:
-    result = asyncio.run(
-        ReminderSkill().execute(
-            {"objective": "remind me in 20 minutes to check the oven"}, {}
-        )
-    )
+def _run_bound_reminder(goal: dict, *, bound: dict | None = None) -> dict:
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    turn = TurnOutcome("reminder-test", origin="desktop_ui")
+    turn.record_receipt("operation_arguments_bound", {
+        "capability": ReminderSkill.name, "operation": "remind",
+        "argument_digest": canonical_request_hash(goal if bound is None else bound),
+    })
+    with bind_turn(turn):
+        return asyncio.run(ReminderSkill().execute(goal, {}))
+
+
+def test_the_skill_reports_the_stored_reminder(monkeypatch, store) -> None:
+    monkeypatch.setattr("core.agency.reminders_delivered.ensure_reminders_are_delivered", lambda: None)
+    result = _run_bound_reminder({"action": "remind", "delay": 1200.0, "message": "check the oven"})
 
     assert result["ok"] is True
     assert result["effect_verified"] is True
@@ -118,16 +128,20 @@ def test_the_skill_reports_the_stored_reminder(store) -> None:
 
 def test_a_store_that_cannot_be_written_is_reported_as_not_set(monkeypatch) -> None:
     monkeypatch.setattr(module, "_save", lambda _reminders: False)
-
-    result = asyncio.run(
-        ReminderSkill().execute(
-            {"objective": "remind me in 20 minutes to check the oven"}, {}
-        )
-    )
+    result = _run_bound_reminder({"action": "remind", "delay": 1200.0, "message": "check the oven"})
 
     assert result["ok"] is False
     assert result["effect_verified"] is False
     assert "NOT set" in result["summary"]
+
+
+def test_effect_requires_the_exact_native_arguments_even_when_an_objective_sounds_complete(store) -> None:
+    generated = asyncio.run(ReminderSkill().execute({"objective": "Remind me in 20 minutes to check the oven."}, {}))
+    assert generated["ok"] is False
+    args = {"action": "remind", "delay": 1200.0, "message": "check the oven"}
+    rejected = _run_bound_reminder(args, bound={**args, "message": "take a walk"})
+    assert rejected["error"] == "reminder_inputs_unverified"
+    assert pending_reminders() == []
 
 
 def test_the_skill_is_discovered_without_being_wired() -> None:
