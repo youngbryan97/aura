@@ -252,7 +252,7 @@ async def read_what_the_turn_was_worth(
             # See memory_retrieval.settle_on_what_it_was_worth.
             from core.phases.memory_retrieval import settle_on_what_it_was_worth
 
-            settle_on_what_it_was_worth(state)
+            settle_on_what_it_was_worth(state, reading=reading)
             # And what it leaves her to work on. See core/soma/reserve.py.
             from core.affect.what_it_was_worth import dose
             from core.soma.reserve import get_reserve_ledger

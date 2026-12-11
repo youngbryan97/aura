@@ -147,11 +147,41 @@ def test_the_end_of_a_turn_settles_recall_on_its_worth(monkeypatch) -> None:
     from core.state.aura_state import AuraState
 
     settled: list[object] = []
-    monkeypatch.setattr(recall, "settle_on_what_it_was_worth", lambda state: settled.append(state) or False)
+    monkeypatch.setattr(recall, "settle_on_what_it_was_worth", lambda state, *, reading: settled.append(state) or False)
     state = AuraState()
     state.cognition.last_response = ""
     asyncio.run(read_what_the_turn_was_worth(state))
     assert settled == [state]
+
+
+@pytest.mark.parametrize("measured", [False, True])
+def test_recall_retains_its_turns_measurement_if_another_turn_finishes_while_teaching(monkeypatch, measured):
+    from core.phases.learning_phase import read_what_the_turn_was_worth
+
+    own = Worth(error={name: 2.0 for name in CHANNELS}, measured=measured)
+    other = Worth(error={name: -2.0 for name in CHANNELS}, measured=True)
+    ledger = worth.get_worth_ledger()
+    last = ledger.read()
+    monkeypatch.setattr(ledger, "_last", last)
+    monkeypatch.setattr(worth, "read_turn", lambda state: own)
+    monkeypatch.setattr(worth, "broadcast", lambda reading: "none")
+
+    def teach(reading):
+        assert reading is own
+        ledger._last = other
+        return {}
+
+    monkeypatch.setattr(worth, "teach_connections", teach)
+    pool = _pool(("the prize", GOOD), ("the loss", BAD))
+    initial = "[memory score=0.400] an earlier record"
+    state = _her(pool, [initial])
+    asyncio.run(read_what_the_turn_was_worth(state))
+    result, = state.cognition.long_term_memory
+    if measured:
+        assert result.endswith("the prize")
+    else:
+        assert result == initial
+    assert state.cognition.recall_pool == {}
 
 
 def test_the_control_cuts_the_worth_settle_too(monkeypatch) -> None:

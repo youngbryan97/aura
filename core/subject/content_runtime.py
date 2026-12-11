@@ -171,7 +171,7 @@ def memory_id(text: Any) -> str:
     return hashlib.sha1(_SCORE_MARK.sub("[memory] ", str(text)).encode("utf-8")).hexdigest()[:12]
 
 
-def _settle_reading(kind: str, state: Any) -> dict[str, Any]:
+def _settle_reading(kind: str, state: Any, *, worth_reading: Any = None) -> dict[str, Any]:
     cognition = getattr(state, "cognition", None)
     pool = dict(getattr(cognition, "recall_pool", {}) or {})
     reading: dict[str, Any] = {
@@ -189,9 +189,9 @@ def _settle_reading(kind: str, state: Any) -> dict[str, Any]:
         reading["emotions"] = {k: float(v) for k, v in (getattr(affect, "emotions", {}) or {}).items()}
         reading["baselines"] = {k: float(v) for k, v in (getattr(affect, "mood_baselines", {}) or {}).items()}
     else:
-        from core.memory.worth_at_encoding import worth_now
+        from core.memory.worth_at_encoding import worth_now, worth_of
 
-        now = worth_now()
+        now = worth_now() if worth_reading is None else worth_of(worth_reading)
         reading["worth_now"] = None if now is None else [float(v) for v in now]
     from core.consciousness.substrate_gates import get_substrate_gates
 
@@ -211,9 +211,9 @@ def _watch_the_settles() -> None:
         _SETTLES.append(_settle_reading("felt", state))
         return felt(state)
 
-    def watched_worth(state: Any) -> bool:
-        _SETTLES.append(_settle_reading("worth", state))
-        return worth(state)
+    def watched_worth(state: Any, *, reading: Any = None) -> bool:
+        _SETTLES.append(_settle_reading("worth", state, worth_reading=reading))
+        return worth(state, reading=reading)
 
     watched_felt._watched = watched_worth._watched = True  # type: ignore[attr-defined]
     recall.settle_on_what_she_feels = watched_felt

@@ -32,7 +32,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["WORTH_KEY", "decode", "encode", "near", "neutral_worth_canary", "stamp", "worth_now"]
+__all__ = ["WORTH_KEY", "decode", "encode", "near", "neutral_worth_canary", "stamp", "worth_now", "worth_of"]
 
 #: The metadata key a memory's worth travels under.
 WORTH_KEY: str = "worth"
@@ -41,7 +41,7 @@ WORTH_KEY: str = "worth"
 def worth_now() -> np.ndarray | None:
     """The latest measured turn's channel errors, in the ledger's channel order, or None."""
     try:
-        from core.affect.what_it_was_worth import CHANNELS, get_worth_ledger
+        from core.affect.what_it_was_worth import get_worth_ledger
 
         reading = get_worth_ledger().read()
     except (ImportError, AttributeError, RuntimeError) as exc:
@@ -49,6 +49,13 @@ def worth_now() -> np.ndarray | None:
 
         record_degradation("memory_worth", exc, action="read no worth for this memory or recall")
         return None
+    return worth_of(reading)
+
+
+def worth_of(reading: Any) -> np.ndarray | None:
+    """Use the channel errors from one specific payoff measurement."""
+    from core.affect.what_it_was_worth import CHANNELS
+
     return _measured_vector(reading, CHANNELS)
 
 

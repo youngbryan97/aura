@@ -461,7 +461,7 @@ def _cut_feeling_from_recall() -> None:
     def percept_cue_without_mood(candidates, felt_by_text, cue, salience, kind, affect=None):
         return original_percept_cue(candidates, {}, cue, salience, kind, None)
 
-    def settle_nothing(state):
+    def settle_nothing(state, **_kwargs):
         cognition = getattr(state, "cognition", None)
         if cognition is not None:
             cognition.recall_pool = {}

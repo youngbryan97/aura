@@ -435,7 +435,7 @@ def settle_on_what_she_feels(state: Any) -> bool:
     )
 
 
-def settle_on_what_it_was_worth(state: Any) -> bool:
+def settle_on_what_it_was_worth(state: Any, *, reading: Any = None) -> bool:
     """Weigh this turn's recall again by what the turn turned out to be worth.
 
     Her worth is read when the turn ends, after recall and after the affect
@@ -464,9 +464,9 @@ def settle_on_what_it_was_worth(state: Any) -> bool:
     salience = float(pool.get("salience") or 0.0)
     if not candidates or not held or salience <= 0.0:
         return False
-    from core.memory.worth_at_encoding import decode, near, worth_now
+    from core.memory.worth_at_encoding import decode, near, worth_now, worth_of
 
-    now = worth_now()
+    now = worth_now() if reading is None else worth_of(reading)
     stamps = {
         _unlabelled(str(entry["text"])): stamp
         for entry in candidates
