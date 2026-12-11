@@ -1110,6 +1110,7 @@ class PerceptualPump:
             sample = await asyncio.to_thread(_collect_system_state)
             self._system = sample
             self._ingest_system_state(self._system)
+            self._observe_device_field(sample)
             if confirming:
                 self._device_confirmation_pending = 0
                 self._device_confirmation_attempted_ns = confirming
@@ -1352,6 +1353,22 @@ class PerceptualPump:
             return False
         self._device_confirmation_pending = sampled_ns
         return True
+
+    def _observe_device_field(self, sample: SystemState) -> None:
+        runtime = ServiceContainer.peek("being_runtime", default=None)
+        max_age_s = self._synchronizer.policy.max_age_s.get(Modality.DEVICE)
+        if runtime is None or max_age_s is None:
+            return
+        readings = sample.observed_channels()
+        if readings:
+            readings["cpu_percent"] /= 100.0
+            readings["memory_percent"] /= 100.0
+        runtime.field.observe_device(
+            source=sample.source,
+            sampled_ns=sample.monotonic_ns,
+            max_age_s=max_age_s,
+            channels=readings,
+        )
 
     def _observe_device_dynamics(self, sample: SystemState) -> None:
         try:

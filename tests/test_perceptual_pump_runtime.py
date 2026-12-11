@@ -4,6 +4,8 @@ import asyncio
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from core.container import ServiceContainer
 from core.perception.multimodal_sync import Modality
 from core.perception.perceptual_pump import (
@@ -589,3 +591,48 @@ def test_substrate_injections_are_serialized_off_event_loop_and_shutdown_cleanly
     assert worker_status["ordered"] is True
     assert worker_status["active"] is False
     assert worker_status["last_ms"] > 0.0
+
+
+def test_device_acquisition_drives_the_native_field_until_its_observation_expires(monkeypatch):
+    import core.being.continuous_substrate as field_module
+    from core.perception import perceptual_pump as pump_module
+
+    field = field_module.ContinuousSelfField(dim=8)
+    control = field_module.ContinuousSelfField(dim=8)
+    native_clock = [100.0]
+    field.use_clock(lambda: native_clock[0])
+    control.use_clock(lambda: native_clock[0])
+    sampled_ns = 12_000_000_000
+    monkeypatch.setattr(field_module.time, "monotonic_ns", lambda: sampled_ns)
+    monkeypatch.setattr(
+        pump_module, "_collect_system_state",
+        lambda: pump_module.SystemState(
+            cpu_percent=25.0, memory_percent=90.0, available=True,
+            source="test device telemetry", monotonic_ns=sampled_ns,
+        ),
+    )
+    pump = PerceptualPump(collect_ambient=False)
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: (
+        SimpleNamespace(field=field) if name == "being_runtime" else default
+    ))
+
+    asyncio.run(pump._tick())
+    receipt = field.read().device_input
+    assert receipt is not None and receipt.sampled_ns == sampled_ns
+    assert receipt.channels == (("cpu_percent", 0.25), ("memory_percent", 0.9))
+
+    native_clock[0] += 1.0
+    active, blank = field.step(), control.step()
+    assert active.state[0] - blank.state[0] == pytest.approx(0.08 * 0.9 / 3.0, abs=1e-6)
+
+    native_clock[0] = receipt.expires_at + 1.0
+    expired, blank = field.step(), control.step()
+    # Two seconds of the final step remain inside the source's declared
+    # lifetime. The extra second after expiry adds no device stimulus.
+    assert expired.state[0] - blank.state[0] == pytest.approx(
+        (0.08 * 0.9 / 3.0) * (1.0 - 0.09 * 3.0 + 2.0), abs=2e-6,
+    )
+    assert expired.device_input is None
+    assert not field.observe_device(
+        source=receipt.source, sampled_ns=sampled_ns, max_age_s=3.0, channels={"memory_percent": 0.9},
+    )
