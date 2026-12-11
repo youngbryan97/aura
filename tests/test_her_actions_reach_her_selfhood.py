@@ -137,13 +137,13 @@ def test_a_forecast_is_scored_against_the_next_observation(tmp_path, monkeypatch
     bias = model._gru.bo.copy()
     forecast = np.tanh(weights @ hidden + bias)
     actual = np.asarray(next_state, dtype=np.float32)
-    gradient = (2 / actual.size) * (forecast - actual) * (1 - forecast ** 2)
+    correction = crsm.LR * (actual - forecast) / (1 + hidden @ hidden)
 
     snapshot = model.update(*next_state)
 
     assert np.isclose(snapshot.prediction_error, np.mean((forecast - actual) ** 2))
-    assert np.allclose(model._gru.Wo, weights - crsm.LR * np.outer(gradient, hidden))
-    assert np.allclose(model._gru.bo, bias - crsm.LR * gradient)
+    assert np.allclose(model._gru.Wo, weights + np.outer(correction, hidden))
+    assert np.allclose(model._gru.bo, bias + correction)
     updated_forecast = np.tanh(model._gru.Wo @ hidden + model._gru.bo)
     assert np.mean((updated_forecast - actual) ** 2) < snapshot.prediction_error
 
@@ -193,6 +193,34 @@ def test_a_missing_axis_cannot_train_its_output_row(tmp_path, monkeypatch):
     assert np.isclose(snapshot.prediction_error, (forecast + 0.99) ** 2)
     assert not np.array_equal(model._gru.Wo[0], before[0])
     assert np.array_equal(model._gru.Wo[1:], before[1:])
+
+
+def test_small_repeatable_misses_improve_later_native_forecasts(tmp_path, monkeypatch):
+    monkeypatch.setattr(crsm, "PERSIST_PATH", tmp_path / "crsm_state.json")
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    intact = crsm.ContinuousRecurrentSelfModel()
+    disconnected = crsm.ContinuousRecurrentSelfModel()
+    monkeypatch.setattr(disconnected._gru, "learn_prediction", lambda *_args: None)
+
+    # Identical native readings. Every label arrives after the forecast it
+    # scores. The control still advances its own hidden recurrence.
+    for i in range(120):
+        sample = {"valence": 0.22 + 0.04 * np.sin(i / 8.0)}
+        trained = intact.observe(sample)
+        control = disconnected.observe(sample)
+        assert np.array_equal(trained.vector, control.vector)
+        if control.prediction_error is not None:
+            assert control.prediction_error < 0.15
+
+    # Untrained inputs arrive only after this comparison forecast is made.
+    comparison = {"valence": 0.19, "arousal": 0.13}
+    weights_before = intact._gru.Wo[1:].copy()
+    target = np.array(tuple(comparison.values()), dtype=np.float32)
+    intact_error = np.mean((intact._next_prediction[:2] - target) ** 2)
+    control_error = np.mean((disconnected._next_prediction[:2] - target) ** 2)
+    assert intact_error < control_error
+    assert np.array_equal(weights_before, disconnected._gru.Wo[1:])
+    assert np.isclose(intact.observe(comparison).prediction_error, intact_error)
 
 
 def test_recurrent_checkpoint_advances_only_after_a_write_acknowledgment(tmp_path, monkeypatch):

@@ -19,7 +19,7 @@ Architecture:
   - Input:  [valence, arousal, curiosity, energy, surprise, dominance]  (6 dims)
   - Hidden: 32-dim GRU hidden state  (the "felt continuity" vector)
   - Output: predicted next input (6 dims) + current self-state summary
-  - Online learning: when prediction error > threshold, gradient step
+  - Online learning: observe → score the held forecast → correct measured outputs
 
 No torch dependency: pure numpy GRU cell for stability.
 """
@@ -46,8 +46,6 @@ _OBSERVED_AXES = ("valence", "arousal", "curiosity", "energy", "surprise", "domi
 INPUT_DIM   = len(_OBSERVED_AXES)
 HIDDEN_DIM  = 32   # size of the self-state vector
 LR          = 0.005
-CLIP_GRAD   = 1.0
-PRED_ERR_THRESHOLD = 0.15  # only learn when surprise is meaningful
 PERSIST_PATH = state_root() / "data" / "crsm_state.json"
 
 
@@ -89,14 +87,15 @@ class _NumpyGRU:
     def learn_prediction(
         self, hidden: np.ndarray, predicted: np.ndarray, actual: np.ndarray, measured: np.ndarray,
     ) -> None:
-        # Missing axes carry no loss or gradient for this observation.
-        gradient = np.zeros_like(predicted)
-        gradient[measured] = (
-            (2.0 / np.count_nonzero(measured)) * (predicted[measured] - actual[measured])
-            * (1.0 - predicted[measured] ** 2)
-        )
-        self.Wo -= LR * np.clip(np.outer(gradient, hidden), -CLIP_GRAD, CLIP_GRAD)
-        self.bo -= LR * np.clip(gradient, -CLIP_GRAD, CLIP_GRAD)
+        # Normalize by the full forecast feature vector, including its bias.
+        # On this sample each measured preactivation moves by LR * residual.
+        # Since tanh is monotone and 1-Lipschitz, that move cannot overshoot
+        # the observation or increase its squared error. Missing coordinates
+        # leave the corresponding weights and bias untouched.
+        remaining = actual[measured] - predicted[measured]
+        correction = (LR / (1.0 + float(hidden @ hidden))) * remaining
+        self.Wo[measured] += np.outer(correction, hidden)
+        self.bo[measured] += correction
 
     @staticmethod
     def _sigmoid(x: np.ndarray) -> np.ndarray:
@@ -214,9 +213,8 @@ class ContinuousRecurrentSelfModel:
                     exc,
                 )
 
-            # Online learning when prediction error is meaningful
-            if err > PRED_ERR_THRESHOLD:
-                self._gru.learn_prediction(self._h, pred, x, measured)
+            # Repeated small misses can carry systematic evidence too.
+            self._gru.learn_prediction(self._h, pred, x, measured)
 
         # Advance the GRU
         h_new, self._next_prediction = self._gru.step(x, self._h)
