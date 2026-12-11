@@ -135,16 +135,17 @@ class ProgramDNAReconstructSkill(BaseSkill):
                 return reverse
         # Any other program asked to be reconstructed is rebuilt as a working
         # one: a blueprint is not what a person asking for a program can use.
-        # Evidence handed in (its source files, what it was seen to do) is
-        # analysed as the evidence it is.
+        # What a person saw it do is a source her rebuilding reads beside what
+        # is written about it, and the features it reads from it are checked
+        # by doing them. Its source files are analysed as the evidence they
+        # are: a clean-room rebuild never reads the code it rebuilds.
         # The request said back is not evidence handed in: what was seen the program do is.
         request = " ".join(str(asked or "").split()).lower()
         seen = [b for b in params.observed_behaviors if " ".join(str(b).split()).lower() not in ("", request)]
-        handed_in = bool(params.source_paths or seen)
-        if params.analysis_mode == "reconstruct" and not handed_in and not engine._policy_blocks(
+        if params.analysis_mode == "reconstruct" and not params.source_paths and not engine._policy_blocks(
             str(params.authorization or "").strip().lower(), f"{asked} {params.target}".lower()
         ):
-            return await _rebuild_it(params, self.name, asked, context)
+            return await _rebuild_it(params, self.name, asked, context, seen=seen)
 
         result = await engine.reconstruct(params.model_dump())
         payload = result.to_dict() if hasattr(result, "to_dict") else dict(result)
@@ -260,10 +261,13 @@ async def the_program_named_in(asked: str) -> str:
     return await asyncio.to_thread(named_in, asked or "")
 
 
-async def _rebuild_it(params: ProgramDNAInput, skill: str, asked: str = "", context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Rebuild the program clean-room as a working one, open it where the person can use it, and say what works."""
+async def _rebuild_it(params: ProgramDNAInput, skill: str, asked: str = "", context: dict[str, Any] | None = None, *,
+                      seen: list[str] | None = None) -> dict[str, Any]:
+    """Rebuild the program clean-room as a working one, open it where the person can use it, and say what works.
+    ``seen`` is what the person saw the program do, read as a source beside what is written about it."""
     from core.rebuilding.her_model import ask_her_model
     from core.rebuilding.rebuilding_a_program import rebuild
+    from core.rebuilding.what_a_program_does import Source
     from core.runtime.payload_values import payload_path
     from core.skills.screen_pursuit import _tell
 
@@ -271,7 +275,8 @@ async def _rebuild_it(params: ProgramDNAInput, skill: str, asked: str = "", cont
     # a folder the caller names is a folder under it, never anywhere on disk.
     root = await asyncio.to_thread(lambda: (Path(__file__).resolve().parents[2] / "artifacts" / "rebuilt_programs").resolve())
     where = payload_path({"out_dir": str(params.output_dir or "")}, "out_dir", root=root, default=root)
-    rebuilt = await rebuild(params.target, ask_her_model, where, tell=_tell, asked=asked, read_online=its_guides_online)
+    given = [Source(f"what {params.target or 'it'} was seen to do", "\n".join(str(s) for s in seen), "handed in")] if seen else []
+    rebuilt = await rebuild(params.target, ask_her_model, where, tell=_tell, asked=asked, read_online=its_guides_online, given=given)
     opened = ""
     if rebuilt.built is not None and rebuilt.built.working():
         opened = await _open_for_the_person(rebuilt.built.path)

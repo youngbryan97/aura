@@ -176,3 +176,17 @@ async def test_opening_and_saving_a_document_are_the_frames(tmp_path):
     parts = [Part("work area", _WORK), *(g.part for g in given.values())]
     runs = await run_checks(ProgramAsBuilt("W", parts=parts).write(tmp_path / "p.html"), [c for g in given.values() for c in g.checks])
     assert all(r.held for r in runs), [r.why for r in runs if not r.held]
+
+
+@pytest.mark.asyncio
+async def test_what_a_person_saw_it_do_is_read_with_what_is_written_and_built(tmp_path):
+    """What a person handed in of the program, such as what they saw it do, is a source like any written about it: a format
+    they saw it save in is given by the frame, and the account says it was read."""
+    from core.rebuilding.rebuilding_a_program import rebuild
+    from core.rebuilding.what_a_program_does import Source
+    from tests.test_a_program_is_rebuilt_by_checking_it import _NoCorpus, _Script
+
+    seen = Source("what Writer was seen to do", "I saw it save my letter as a .docx file.", "handed in")
+    done = await rebuild("Writer", _Script(), tmp_path, corpus=_NoCorpus(), online=False, given=[seen])
+    assert "Save as Word Document (.docx)" in {o.feature.name for o in done.built.outcomes}
+    assert "what Writer was seen to do" in done.summary()

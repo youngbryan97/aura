@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from core.rebuilding.what_a_program_does import (
     FEATURES_AT_ONCE,
     Asker,
     Genome,
+    Source,
     checks_for,
     genome_of,
     what_is_written_about,
@@ -120,13 +122,16 @@ async def rebuild(
     deadline_s: float = 3 * 3600.0,
     asked: str = "",
     read_online: Any = None,
+    given: Sequence[Source] = (),
 ) -> Rebuilt:
     """Rebuild ``program`` from what is written about it into ``where``; see the module's account.
 
     With no program named, what is built is what ``asked`` specifies: the
     person's words are the only source, and everything after is the same.
     ``read_online(program)``, where the caller has the internet, gives the
-    program's own guides and help pages as sources besides.
+    program's own guides and help pages as sources besides. ``given`` is what
+    a person handed in of it, such as what they saw it do: a source like any
+    other, read and weighed with the rest.
     """
     began = time.monotonic()
     record: list[Path] = []
@@ -138,6 +143,7 @@ async def rebuild(
             sources += list(await read_online(program) or [])
         except (OSError, RuntimeError, ValueError, TimeoutError) as why:
             logger.info("rebuilding: nothing read online about %s: %s", program, why)
+    sources += [s for s in given if s.text.strip()]
     named = [what_was_read(sources)] if sources else []
     taken_up = await asyncio.to_thread(an_unfinished_build_of, program, asked, Path(where))
     if taken_up is not None and await asyncio.to_thread(_on_a_page_of_its_own, taken_up):

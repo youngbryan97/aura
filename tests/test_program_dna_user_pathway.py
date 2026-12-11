@@ -618,8 +618,9 @@ async def test_a_request_said_back_as_an_observation_still_rebuilds_the_program(
     asked = "Use your program DNA engine to do a clean-room reconstruction of Microsoft Word, then write a letter in it."
     rebuilt = []
 
-    async def _rebuild(params, name, request, context):
+    async def _rebuild(params, name, request, context, *, seen=None):
         rebuilt.append(request)
+        assert seen == [], "the request said back is not something seen the program do"
         return {"ok": True, "skill": name, "summary": "rebuilt"}
 
     async def _named(text):
@@ -652,3 +653,41 @@ async def test_a_program_rebuilt_and_working_is_answered_in_her_own_account(monk
         "Use your program DNA engine to do a clean-room reconstruction of Microsoft Word: a complete, polished word processor I can open "
         "from my Applications folder. Then prove it works by writing a one-page letter in it and exporting it to my Desktop.")
     assert result["ok"] is True and result["response"] == account
+
+
+@pytest.mark.asyncio
+async def test_what_a_person_saw_a_program_do_is_read_by_her_rebuilding_beside_what_is_written(monkeypatch, tmp_path):
+    """What was seen the program do was answered with a blueprint of templated prose, and no program. It is now a source her
+    rebuilding reads beside what is written about the program, so the features it reads from it are built and checked by
+    doing them. Its source files are still analysed, and never read by the rebuild."""
+    import core.rebuilding.rebuilding_a_program as rebuilding
+    import core.skills.program_dna_reconstruct as skill
+
+    got = []
+
+    class _Rebuilt:
+        built = None
+        def summary(self):
+            return "rebuilt"
+        sources: list = []
+        seconds = 0.0
+
+    async def _rebuild(program, ask, where, *, given=(), **_how):
+        got.append((program, list(given)))
+        return _Rebuilt()
+
+    async def _named(text):
+        return "Tally"
+
+    monkeypatch.setattr(rebuilding, "rebuild", _rebuild)
+    monkeypatch.setattr(skill, "the_program_named_in", _named)
+    monkeypatch.setattr("core.conversation.session_scope.the_request_in", lambda context: "Rebuild Tally for me.")
+    runner = skill.ProgramDNAReconstructSkill()
+    monkeypatch.setattr(runner, "_materialize_named_program", lambda engine, params: asyncio.sleep(0, result=None))
+    monkeypatch.setattr(runner, "_reverse_engineer_host", lambda engine, target: asyncio.sleep(0, result=None))
+    seen = ["Pressing plus adds one to the count.", "Reset puts the count back to nought."]
+    done = await runner.execute({"target": "Tally", "authorization": "user_owned", "analysis_mode": "reconstruct",
+                                 "observed_behaviors": seen, "output_dir": ""}, context={})
+    assert done["summary"].startswith("rebuilt") and len(got) == 1
+    program, given = got[0]
+    assert program == "Tally" and [s.text for s in given] == ["\n".join(seen)] and given[0].where == "handed in"
