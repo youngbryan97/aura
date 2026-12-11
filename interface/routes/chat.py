@@ -433,7 +433,6 @@ from interface.routes.chat_memory_state import (  # noqa: E402
 )
 from interface.routes.chat_preflight import (  # noqa: E402
     _CHAT_TURN_CONSCIOUSNESS_UPDATE_TIMEOUT_S,  # noqa: F401
-    _CHAT_TURN_MEMORY_LOG_BATCH_MAX,  # noqa: F401
     _CHAT_TURN_MEMORY_LOG_DRAIN_TASK_NAME,  # noqa: F401
     _CHAT_TURN_MEMORY_LOG_FOREGROUND_RECHECK_S,  # noqa: F401
     _CHAT_TURN_MEMORY_LOG_LEASE_RECHECK_S,  # noqa: F401

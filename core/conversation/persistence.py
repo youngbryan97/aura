@@ -1008,6 +1008,7 @@ class ConversationPersistence:
         *,
         limit: int = 16,
         lease_s: float = MEMORY_LOG_OUTBOX_LEASE_S,
+        exclusive: bool = False,
     ) -> list[dict[str, Any]]:
         """Lease durable memory-log work; expired claims become eligible again."""
 
@@ -1023,6 +1024,11 @@ class ConversationPersistence:
                 "WHERE state='processing' AND claimed_at IS NOT NULL AND claimed_at < ?",
                 (now, now - safe_lease_s),
             )
+            if exclusive and con.execute(
+                "SELECT 1 FROM conversation_memory_outbox WHERE state='processing' LIMIT 1"
+            ).fetchone() is not None:
+                con.commit()
+                return []
             rows = con.execute(
                 "SELECT * FROM conversation_memory_outbox "
                 "WHERE state='pending' AND available_at <= ? "
@@ -1065,6 +1071,7 @@ class ConversationPersistence:
         outcome: str,
         error: str = "",
         retry_delay_s: float = 0.0,
+        claimed_at: float | None = None,
     ) -> str:
         """Complete, reject, or durably retry one leased outbox item."""
 
@@ -1076,12 +1083,14 @@ class ConversationPersistence:
         with self._write_lock, connecting(self._connect()) as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute(
-                "SELECT state, attempts FROM conversation_memory_outbox "
+                "SELECT state, attempts, claimed_at FROM conversation_memory_outbox "
                 "WHERE operation_id=?",
                 (safe_operation_id,),
             ).fetchone()
             if row is None:
                 raise KeyError(f"unknown conversation memory outbox item: {safe_operation_id}")
+            if claimed_at is not None and row["claimed_at"] != claimed_at:
+                raise RuntimeError("conversation memory outbox lease changed")
             if str(row["state"] or "") in {"completed", "rejected", "failed"}:
                 con.commit()
                 return str(row["state"])
@@ -1116,7 +1125,9 @@ class ConversationPersistence:
             con.commit()
         return terminal_state
 
-    def mark_memory_log_stage(self, operation_id: str, *, stage: str) -> bool:
+    def mark_memory_log_stage(
+        self, operation_id: str, *, stage: str, claimed_at: float | None = None,
+    ) -> bool:
         """Durably checkpoint one idempotent outbox stage before settlement.
 
         A leased item can be replayed after process death or a settlement
@@ -1136,12 +1147,14 @@ class ConversationPersistence:
         with self._write_lock, connecting(self._connect()) as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute(
-                f"SELECT state, {column} FROM conversation_memory_outbox "
+                f"SELECT state, claimed_at, {column} FROM conversation_memory_outbox "
                 "WHERE operation_id=?",
                 (safe_operation_id,),
             ).fetchone()
             if row is None:
                 raise KeyError(f"unknown conversation memory outbox item: {safe_operation_id}")
+            if claimed_at is not None and row["claimed_at"] != claimed_at:
+                raise RuntimeError("conversation memory outbox lease changed")
             if int(row[column] or 0) == 1:
                 con.commit()
                 return False
@@ -1166,6 +1179,19 @@ class ConversationPersistence:
             state: counts.get(state, 0)
             for state in ("pending", "processing", "completed", "rejected", "failed")
         }
+
+    def memory_log_next_eligible_in(self) -> float | None:
+        """Return when the exclusive consumer can next lease an operation."""
+        with connecting(self._connect()) as con:
+            row = con.execute(
+                "SELECT COALESCE("
+                " (SELECT MIN(claimed_at) + ? FROM conversation_memory_outbox WHERE state='processing'),"
+                " (SELECT MIN(available_at) FROM conversation_memory_outbox WHERE state='pending')"
+                ") AS due_at",
+                (MEMORY_LOG_OUTBOX_LEASE_S,),
+            ).fetchone()
+        due = row["due_at"]
+        return None if due is None else max(0.0, due - time.time())
 
     def _publish_turn_regenerated(
         self,

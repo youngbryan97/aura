@@ -341,8 +341,6 @@ _CHAT_TURN_MEMORY_LOG_DRAIN_TASK_NAME = "ChatTurnMemoryLogDrain"
 
 _CHAT_TURN_MEMORY_LOG_RETRY_TASK_NAME = "ChatTurnMemoryLogRetry"
 
-_CHAT_TURN_MEMORY_LOG_BATCH_MAX = 16
-
 _CHAT_TURN_MEMORY_LOG_RUN_MAX = 128
 
 _CHAT_TURN_MEMORY_LOG_TIMEOUT_S = 20.0
@@ -976,6 +974,7 @@ async def _run_chat_turn_memory_log_item(
     principal_surface = str(payload.get("principal_surface") or "").strip().casefold()[:32]
     operation_id = str(payload.get("operation_id") or "")[:160]
     revision = int(payload.get("revision") or 1)
+    claimed_at = payload.get("claimed_at")
     exchange_id = str(payload.get("exchange_id") or "")[:128]
     try:
         window = ()
@@ -1042,7 +1041,7 @@ async def _run_chat_turn_memory_log_item(
             )
             if not logged:
                 return "retry", "episodic_memory_did_not_commit"
-            await _mark_chat_turn_memory_log_stage(operation_id, "episodic")
+            await _mark_chat_turn_memory_log_stage(operation_id, "episodic", claimed_at=claimed_at)
 
         # The experience fanout stays with this durable owner, so none of it depends on HTTP response time.
         from core.agency.gaps_she_names import hear_what_she_said_she_cannot  # F16 part 4: what she said she can't
@@ -1076,7 +1075,7 @@ async def _run_chat_turn_memory_log_item(
                     )
                 except _CHAT_RECOVERABLE_ERRORS as exc:
                     record_degradation("chat.shared_ground", exc, action="kept the transcript after phrase reuse could not be read")
-            await _mark_chat_turn_memory_log_stage(operation_id, "experience")
+            await _mark_chat_turn_memory_log_stage(operation_id, "experience", claimed_at=claimed_at)
 
         if not admission.ok:
             logger.warning(
@@ -1101,7 +1100,7 @@ async def _run_chat_turn_memory_log_item(
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.consciousness_update", exc)
             logger.debug("Consciousness update skipped: %s", exc)
-        await _mark_chat_turn_memory_log_stage(operation_id, "consciousness")
+        await _mark_chat_turn_memory_log_stage(operation_id, "consciousness", claimed_at=claimed_at)
         return "completed", ""
     except TimeoutError as exc:
         record_degradation("chat.memory_log_timeout", exc)
@@ -1116,12 +1115,14 @@ async def _run_chat_turn_memory_log_item(
         return "retry", f"{type(exc).__name__}:{exc}"
 
 
-async def _mark_chat_turn_memory_log_stage(operation_id: str, stage: str) -> None:
+async def _mark_chat_turn_memory_log_stage(
+    operation_id: str, stage: str, *, claimed_at: float | None = None,
+) -> None:
     persistence = ServiceContainer.get("persistence", default=None)
     mark = getattr(persistence, "mark_memory_log_stage", None)
     if not callable(mark):
         return
-    await asyncio.to_thread(mark, operation_id, stage=stage)
+    await asyncio.to_thread(mark, operation_id, stage=stage, claimed_at=claimed_at)
 
 
 def _chat_turn_memory_log_foreground_delay() -> float | None:
@@ -1173,6 +1174,7 @@ async def _drain_memory_log_pass(*, honor_foreground: bool) -> float | None:
     release = getattr(persistence, "release_unstarted_memory_log_item", None)
     settle = getattr(persistence, "settle_memory_log_item", None)
     status = getattr(persistence, "memory_log_outbox_status", None)
+    next_eligible = getattr(persistence, "memory_log_next_eligible_in", None)
     if not callable(claim) or not callable(settle):
         return None
 
@@ -1190,11 +1192,8 @@ async def _drain_memory_log_pass(*, honor_foreground: bool) -> float | None:
     while processed < _CHAT_TURN_MEMORY_LOG_RUN_MAX:
         if honor_foreground and (delay := _chat_turn_memory_log_foreground_delay()) is not None:
             return min(delay, recovery_delay_s) if recovery_delay_s is not None else delay
-        limit = 1 if honor_foreground else _CHAT_TURN_MEMORY_LOG_BATCH_MAX
         try:
-            items = await asyncio.to_thread(
-                claim, limit=min(limit, _CHAT_TURN_MEMORY_LOG_RUN_MAX - processed),
-            )
+            items = await asyncio.to_thread(claim, limit=1, exclusive=True)
         except (sqlite3.Error, OSError, RuntimeError) as exc:
             record_degradation("chat.memory_log_outbox_claim", exc)
             return 1.0
@@ -1217,6 +1216,7 @@ async def _drain_memory_log_pass(*, honor_foreground: bool) -> float | None:
             try:
                 terminal_state = await asyncio.to_thread(
                     settle, operation_id, outcome=outcome, error=error, retry_delay_s=delay_s,
+                    claimed_at=payload.get("claimed_at"),
                 )
             except (sqlite3.Error, OSError, RuntimeError) as exc:
                 record_degradation("chat.memory_log_outbox_settle", exc)
@@ -1226,6 +1226,11 @@ async def _drain_memory_log_pass(*, honor_foreground: bool) -> float | None:
             processed += 1
 
     try:
+        if callable(next_eligible):
+            due = await asyncio.to_thread(next_eligible)
+            if due is None:
+                return recovery_delay_s
+            return min(due, recovery_delay_s) if recovery_delay_s is not None else due
         outbox_status = await asyncio.to_thread(status) if callable(status) else {}
     except (sqlite3.Error, OSError, RuntimeError) as exc:
         record_degradation("chat.memory_log_outbox_status", exc)

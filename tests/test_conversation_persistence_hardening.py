@@ -974,3 +974,39 @@ def test_recent_history_preserves_legacy_owner_and_surface_boundaries(tmp_path):
     )] == ["paired_device"]
     with pytest.raises(ValueError, match="requires id and surface"):
         store.get_recent_history(principal_id="same")
+
+
+def test_memory_outbox_fences_superseded_leases_and_reports_when_work_is_due(tmp_path, monkeypatch):
+    from core.conversation import persistence
+
+    store = persistence.ConversationPersistence(tmp_path / "exclusive-outbox.db")
+    now = 1000.0
+    monkeypatch.setattr(persistence.time, "time", lambda: now)
+    for index in range(2):
+        store.record_exchange(
+            f"Prompt {index}", f"Answer {index}", session_id="chat",
+            cid=f"exchange-{index}", enqueue_memory_log=True,
+        )
+    now += 1.0
+    first, = store.claim_memory_log_batch(limit=1, exclusive=True)
+    assert store.memory_log_next_eligible_in() == 60.0
+    assert store.claim_memory_log_batch(limit=1, exclusive=True) == []
+
+    now += 61.0
+    replacement, = store.claim_memory_log_batch(limit=1, exclusive=True)
+    assert replacement["operation_id"] == first["operation_id"]
+    record_id = first["operation_id"]
+    with pytest.raises(RuntimeError, match="lease changed"):
+        store.mark_memory_log_stage(record_id, stage="experience", claimed_at=first["claimed_at"])
+    with pytest.raises(RuntimeError, match="lease changed"):
+        store.settle_memory_log_item(record_id, outcome="completed", claimed_at=first["claimed_at"])
+
+    assert store.mark_memory_log_stage(record_id, stage="experience", claimed_at=replacement["claimed_at"])
+    assert store.settle_memory_log_item(
+        record_id, outcome="retry", retry_delay_s=40, claimed_at=replacement["claimed_at"],
+    ) == "pending"
+    assert store.memory_log_next_eligible_in() == 0.0
+    second, = store.claim_memory_log_batch(limit=1, exclusive=True)
+    assert second["operation_id"] != record_id
+    store.settle_memory_log_item(second["operation_id"], outcome="completed", claimed_at=second["claimed_at"])
+    assert store.memory_log_next_eligible_in() == 40.0
