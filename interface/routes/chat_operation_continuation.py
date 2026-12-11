@@ -21,7 +21,7 @@ from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.runtime_notice import the_runtimes_notice
 from core.conversation.transcript_scope import desktop_transcript_host, is_desktop_epoch
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-from core.runtime.argument_types import OperationObservation
+from core.runtime.argument_types import OperationObservation, operation_argument_contracts
 from core.runtime.chat_delivery_journal import (
     ChatDeliveryJournalError,
     DeliveryIdentity,
@@ -57,21 +57,32 @@ def _continuation_scope(session_id: str) -> str:
 
 def _operation_snapshot(
     registration: Any, arguments: dict[str, Any], operation: str, missing: frozenset[str], session_id: str,
-    *, observation: OperationObservation | None = None,
+    *, observation: OperationObservation | None = None, options: frozenset[str] = frozenset(),
 ) -> dict[str, Any] | None:
-    """Keep a declared read or computation with an established selector."""
+    """Keep a declared read or computation, including open selector choices."""
     form = form_of(registration, load_class=False) or form_of(registration)
     target = resolve_skill_target(registration)
     registered_file = form is FileOpInput and (target is FileOperationSkill or isinstance(target, FileOperationSkill))
     if not getattr(form, "foreground_operation_binding", False) and not registered_file:
         return None
     selector, _ = action_field_and_default(target)
-    if (selector not in arguments or not missing <= form.model_fields.keys()
-            or declared_action_name(target, arguments) != operation):
+    if not selector or not (missing | arguments.keys()) <= form.model_fields.keys() or missing & arguments.keys():
         return None
-    scope = declared_action_scopes(target).get(operation)
-    if scope not in _RESUMABLE_EFFECTS:
-        return None
+    scopes = declared_action_scopes(target)
+    if options:
+        if selector not in missing or observation is not None:
+            return None
+        contracts = operation_argument_contracts(form, selector)
+        provided = missing | arguments.keys()
+        if any(choice not in contracts or scopes.get(choice.casefold()) not in _RESUMABLE_EFFECTS
+               or not contracts[choice].required <= provided or not contracts[choice].accepts_supplied(provided)
+               for choice in options):
+            return None
+        scope = None
+    else:
+        scope = scopes.get(operation)
+        if selector not in arguments or declared_action_name(target, arguments) != operation or scope not in _RESUMABLE_EFFECTS:
+            return None
     result_contract = {}
     if observation is not None:
         output = result_form_of(registration)
@@ -91,6 +102,7 @@ def _operation_snapshot(
         "scope": scope,
         "observed": arguments,
         "missing": sorted(missing),
+        **({"options": sorted(options)} if options else {}),
         **result_contract,
     }
 
@@ -100,7 +112,7 @@ def continuation_receipt(
 ) -> dict[str, Any] | None:
     return _operation_snapshot(
         registration, dict(pending.observed), pending.operation.casefold(), pending.missing, session_id,
-        observation=observation,
+        observation=observation, options=pending.operation_options,
     )
 
 
@@ -202,13 +214,15 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
             continue
         operation, observed = snapshot["operation"], snapshot["observed"]
         missing = frozenset(snapshot["missing"])
+        options = frozenset(snapshot.get("options", ()))
         observation = OperationObservation(**snapshot["observation"]) if "observation" in snapshot else None
-        if _operation_snapshot(registration, observed, operation, missing, session_id, observation=observation) != snapshot:
+        if _operation_snapshot(registration, observed, operation, missing, session_id,
+                               observation=observation, options=options) != snapshot:
             return None
         arguments = None
         pending = None
         if missing:
-            pending = PendingArguments(operation, observed, missing, row["question"])
+            pending = PendingArguments(operation, observed, missing, row["question"], operation_options=options)
         else:
             arguments, _ = _validated_skill_arguments(registration, given=observed, inquiry="")
             if arguments is None or not _same_constant(arguments, observed):
@@ -219,7 +233,7 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
     return tuple(readings)
 
 
-def _supplied_values(form: type, pending: PendingArguments, said: str) -> dict[str, Any]:
+def _supplied_values(form: type, pending: PendingArguments, said: str, *, selector: str = "") -> dict[str, Any]:
     from core.cognition.artifact_property_clauses import read_property_reply
     from core.cognition.structured_operation_arguments import read_payload_reply
     from core.cognition.what_each_input_is import _could_be, _semantic_type, held_in
@@ -231,20 +245,26 @@ def _supplied_values(form: type, pending: PendingArguments, said: str) -> dict[s
         return payload
     if properties := read_property_reply(form, said, allowed_fields=missing | pending.observed.keys()):
         return {name: source.value for name, source in properties.items()}
-    if len(missing) != 1:
+    if len(missing) != 1 and not pending.operation_options:
         return {}
-    name, = missing
     start = len(said) - len(said.lstrip())
     end = len(said.rstrip(" .!\t\r\n"))
-    info = form.model_fields[name]
-    answers = [
-        value for item in held_in(said)
+    choice = [value for value in pending.operation_options if value.casefold() == said[start:end].casefold()]
+    if len(choice) == 1 and selector in missing:
+        return {selector: choice[0]}
+    observations = tuple(
+        item for item in held_in(said)
         if item.at == (start, end) and not (item.asks or item.reference or item.outside)
-        for valid, value in [_could_be(item, info, _semantic_type(info))] if valid
-    ]
-    if not answers or any(type(answer) is not type(answers[0]) or answer != answers[0] for answer in answers):
+    )
+    candidates = {}
+    for name in missing - ({selector} if pending.operation_options else set()):
+        info = form.model_fields[name]
+        answers = [value for item in observations for valid, value in [_could_be(item, info, _semantic_type(info))] if valid]
+        if answers and all(type(answer) is type(answers[0]) and answer == answers[0] for answer in answers):
+            candidates[name] = answers[0]
+    if len(candidates) != 1:
         return {}
-    return {name: answers[0]}
+    return candidates
 
 
 def _advance_operation(reading: _OperationReading, said: str) -> tuple[_OperationReading | None, list[str], str]:
@@ -255,22 +275,41 @@ def _advance_operation(reading: _OperationReading, said: str) -> tuple[_Operatio
     form = form_of(reading.registration)
     if pending is None or form is None or not pending.missing <= form.model_fields.keys():
         return None, [], "The capability cannot accept the requested inputs."
-    supplied = _supplied_values(form, pending, said)
+    target = resolve_skill_target(reading.registration)
+    selector, _ = action_field_and_default(target)
+    supplied = _supplied_values(form, pending, said, selector=selector)
+    if not supplied and pending.operation_options:
+        from core.cognition.invoking_herself import bind_scoped_operation_arguments
+
+        complete, _ = bind_scoped_operation_arguments(reading.registration, said, scopes=_RESUMABLE_EFFECTS)
+        if complete is not None:
+            explicit = {name: value for name, value in complete.items() if value is not None}
+            if explicit.keys() <= pending.missing | pending.observed.keys():
+                supplied = explicit
     if any(name in supplied and not _same_constant(supplied[name], value) for name, value in pending.observed.items()):
         return None, [], "The answer changed an input the original request had already established."
     values = {name: value for name, value in supplied.items() if name in pending.missing}
     given = dict(pending.observed) | values
     missing = pending.missing - values.keys()
+    operation, scope, options = pending.operation, reading.effect_scope, pending.operation_options
+    if options and selector in values:
+        operation = declared_action_name(target, given)
+        scope = declared_action_scopes(target).get(operation)
+        if not isinstance(given[selector], str) or given[selector] not in options or scope not in _RESUMABLE_EFFECTS:
+            return None, [], "The answer must choose one of the offered operations."
+        options = frozenset()
     if missing:
         fields = ", ".join(field.replace("_", " ") for field in sorted(missing))
-        waiting = PendingArguments(pending.operation, given, missing, f"What should Aura use for {fields}?")
-        return replace(reading, pending=waiting), sorted(values), ""
+        question = f"What should Aura use for {fields}?"
+        if options and selector in missing:
+            question += " Choose " + " or ".join(sorted(options)) + "."
+        waiting = PendingArguments(operation, given, missing, question, operation_options=options)
+        return replace(reading, operation=operation, effect_scope=scope, pending=waiting), sorted(values), ""
     arguments, failure = _validated_skill_arguments(reading.registration, given=given, inquiry="")
-    target = resolve_skill_target(reading.registration)
-    if (arguments is None or declared_action_name(target, arguments) != pending.operation
-            or any(not _same_constant(arguments.get(key), value) for key, value in pending.observed.items())):
+    if (arguments is None or declared_action_name(target, arguments) != operation
+            or any(not _same_constant(arguments.get(key), value) for key, value in given.items())):
         return None, [], failure or "The answer changed an input the original request had already established."
-    return replace(reading, arguments=arguments, pending=None), sorted(values), ""
+    return replace(reading, operation=operation, effect_scope=scope, arguments=arguments, pending=None), sorted(values), ""
 
 
 async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -> JSONResponse:
@@ -302,7 +341,8 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
     if registration is None or name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
         return await unavailable("The original capability is no longer available.")
     try:
-        pending = PendingArguments(saved["operation"], saved["observed"], frozenset(saved["missing"]), response["notice"])
+        pending = PendingArguments(saved["operation"], saved["observed"], frozenset(saved["missing"]), response["notice"],
+                                   operation_options=frozenset(saved.get("options", ())))
         observation = OperationObservation(**saved["observation"]) if "observation" in saved else None
     except (KeyError, TypeError, ValueError):
         return await unavailable("The original operation has no usable argument record.")

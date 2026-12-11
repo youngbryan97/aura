@@ -29,5 +29,6 @@ async def serve_pending_arguments(
         why=the_runtimes_notice(why=request.question),
         status=status, user_message=said, awaiting_input=True, binding_capability=skill,
         binding_operation=request.operation, binding_missing=sorted(request.missing),
+        **({"binding_operation_options": sorted(request.operation_options)} if request.operation_options else {}),
         **({"binding_continuation": continuation} if continuation is not None else {}),
     )

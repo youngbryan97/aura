@@ -118,7 +118,7 @@ def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, st
         opens = {
             "Delete it": OpenBinding("delete", ("path",)),
             "Write something nice to /tmp/cases/card.txt": OpenBinding("write", ("content",)),
-            "Ping the weather API for me": OpenBinding("ping", ("url",)),
+            "Ping the weather API for me": OpenBinding("ping", ("method", "url")),
             "Could you install a plotting library?": OpenBinding("install", ("package_name",)),
             "Search that": OpenBinding("search", ("query",)),
             "Remind me with a notification": OpenBinding("remind", ("delay", "message")),

@@ -192,7 +192,7 @@ async def test_scope_clarification_competes_with_another_proved_capability(monke
 
 @pytest.mark.parametrize(("said", "skill", "operation", "observed", "missing"), [
     ("Can you ping the booking API? I haven't given you the address yet.",
-     "http_request", "ping", {}, {"url"}),
+     "http_request", "ping", {}, {"method", "url"}),
     ("Send an email to sam@example.com saying 'See you at 3'. I'll give you the subject later.",
      "email_adapter", "send", {"mode": "send", "to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
     ("Could you create an image? I'll tell you what to depict later.",
@@ -2724,6 +2724,69 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
     with _owned_turn(), bind_turn(TurnOutcome()):
         assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None
         assert await chat_bound_operation.run_bound_operation("Ping the diagnostics API after deleting the logs.") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_field", ["url", "method", "both"])
+async def test_named_endpoint_continuation_requires_a_read_method_and_an_address(monkeypatch, first_field):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+
+    registration = _registration(HttpRequestSkill, "external_io")
+    catalog = _registry(monkeypatch, registration)
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    attempted = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == registration.name and extra_context["authorised_effect_scope"] == "read_only"
+        attempted.append((arguments["method"], arguments["url"]))
+        return {"ok": True, "response_received": True, "status": 200,
+                "content_type": "text/plain", "text": "confirmed observation", "headers": {"X-State": "observed"}}
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    session = f"read-endpoint-{uuid4().hex}"
+    url = "https://station.example.org/gauges"
+
+    async def submit(text, suffix, reply_to=None):
+        body = chat.ChatRequest(message=text, session_id=session, binding_reply_to=reply_to)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": f"{session}-{suffix}"}, client=SimpleNamespace(host="test"))
+        return json.loads((await chat.api_chat(body, request, None, None)).body)
+
+    initial = await submit("Ping the river monitoring API.", "initial")
+    assert initial["binding_missing"] == ["method", "url"] and not attempted
+    assert initial["binding_operation_options"] == ["GET", "HEAD"]
+    assert initial["binding_continuation"]["scope"] is None
+    journal_path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
+    original = f"{session}-initial"
+    wrong = await submit(f"Send a POST request to {url}.", "mutation", original)
+    assert wrong["binding_missing"] == ["method", "url"] and not attempted
+
+    method = "HEAD"
+    if first_field == "both":
+        answer, prior = f"Make a HEAD request to {url}.", original
+    else:
+        partial = await submit(url if first_field == "url" else method, "partial", original)
+        missing = "method" if first_field == "url" else "url"
+        assert partial["binding_missing"] == [missing] and not attempted
+        assert partial["binding_continuation"]["observed"] == {first_field: url if first_field == "url" else method}
+        answer, prior = (method if first_field == "url" else url), f"{session}-partial"
+
+    completed = await submit(answer, "final", prior)
+    assert completed["status"] == "bound_operation_observed", completed
+    repeated = await submit(answer, "final", prior)
+    assert repeated["turn_id"] == completed["turn_id"]
+    assert attempted == [(method, url)]
 
 
 @pytest.mark.asyncio

@@ -92,8 +92,9 @@ def _read_scoped_operation(name: str, registration: Any, form: type, said: str) 
         unresolved_endpoint_request,
         unresolved_named_endpoint_request,
     )
-    from core.runtime.argument_types import ArgumentType, UnresolvedEndpoint
+    from core.runtime.argument_types import ArgumentType, UnresolvedEndpoint, operation_argument_contracts
     from core.skills.action_scope import (
+        action_field_and_default,
         declared_action_name,
         declared_action_scopes,
         resolve_skill_target,
@@ -115,7 +116,18 @@ def _read_scoped_operation(name: str, registration: Any, form: type, said: str) 
         partial = unresolved_named_endpoint_request(form, said, eligible=scopes)
         if partial is None and (endpoint := unresolved_endpoint_request(form, said)) is not None:
             operation, field = endpoint
-            partial = PendingArguments(operation, {}, frozenset({field}), f"Which {field.upper()} should Aura check?")
+            selector, _ = action_field_and_default(target)
+            options = frozenset(
+                action for action, contract in operation_argument_contracts(form, selector).items()
+                if contract.required == {field} and scopes.get(action.casefold()) == "read_only"
+            ) if selector else frozenset()
+            if options:
+                choices = " or ".join(sorted(options))
+                partial = PendingArguments(operation, {}, frozenset({field, selector}),
+                                           f"Which {field.upper()} should Aura check, and should she use {choices}?",
+                                           operation_options=options)
+            else:
+                partial = PendingArguments(operation, {}, frozenset({field}), f"Which {field.upper()} should Aura check?")
         return (_OperationReading(name, registration, partial.operation, None, None, partial.question, partial)
                 if partial is not None else None)
     pending: list[PendingArguments] = []
