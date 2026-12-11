@@ -14,13 +14,20 @@ from core.cognition.inquiry_sources import ReferencedInquiry, registered_inquiry
 from core.cognition.invoking_herself import (
     discoverable_skills,
     observe_read_arguments,
-    registered_argument_schema,
+)
+from core.cognition.registered_inquiries import (
+    InquiryReading,
+    inquiry_query_field as _query_field,
+    inquiry_registrations,
+    inquiry_requested_count,
+    read_registered_inquiries,
 )
 from core.cognition.what_each_input_is import InquiryScopeGap
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.search.inquiry_evidence import observed_inquiry_entries
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 from interface.routes.chat_http_shapes import OperationOutput
 
@@ -38,18 +45,6 @@ class BindingClarification:
     question: str
     choices: tuple[BindingChoice, ...]
     capability: str
-
-
-def _query_field(registration: Any, annotation: str) -> tuple[str, str] | None:
-    schema = registered_argument_schema(registration)
-    properties = schema.get("properties") if isinstance(schema, Mapping) else None
-    if not isinstance(properties, Mapping):
-        return None
-    fields = [
-        (field, contract[annotation]) for field, contract in properties.items()
-        if isinstance(contract, Mapping) and isinstance(contract.get(annotation), str) and contract[annotation]
-    ]
-    return fields[0] if len(fields) == 1 else None
 
 
 def _lookup_restatement(qualifier: str, topic: str) -> str:
@@ -72,13 +67,7 @@ def _active_owner(said: str) -> bool:
 def _source_registrations(
     annotation: str, *, catalog: Mapping[str, Any] | None = None,
 ) -> Iterator[tuple[str, Any, str, str]]:
-    from core.skills.action_scope import resolve_skill_target
-
-    for name, registration in (catalog if catalog is not None else discoverable_skills()).items():
-        if name not in NOT_OFFERED_TO_A_TURN and (query := _query_field(registration, annotation)):
-            owner = getattr(resolve_skill_target(registration), "inquiry_registration", name)
-            if owner == name:
-                yield name, registration, *query
+    yield from inquiry_registrations(catalog if catalog is not None else discoverable_skills(), annotation)
 
 
 def build_inquiry_clarification(
@@ -284,28 +273,13 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
     )
 
 
-InquiryReading = tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]
-
-
 def _bound_inquiries(
     said: str, *, catalog: Mapping[str, Any] | None = None, include_default_source: bool = True,
 ) -> list[InquiryReading]:
-    """Hold competing source interpretations until there is exactly one owner."""
-    registrations = tuple(
-        entry for annotation in ("auraInquirySource", "auraOptionalInquirySource")
-        for entry in _source_registrations(annotation, catalog=catalog)
+    return read_registered_inquiries(
+        said, catalog if catalog is not None else discoverable_skills(),
+        include_default_source=include_default_source,
     )
-    for allow_default_source in (False, True) if include_default_source else (False,):
-        interpretations = []
-        for name, registration, _, identity in registrations:
-            arguments, gap = observe_read_arguments(
-                registration, said, include_inquiry_defaults=False, allow_default_source=allow_default_source,
-            )
-            if arguments is not None or gap:
-                interpretations.append((name, registration, identity, arguments, gap))
-        if interpretations:
-            return interpretations
-    return []
 
 
 def _restore_inquiry(prior: Mapping[str, Any], session_id: str) -> list[InquiryReading]:
@@ -374,55 +348,6 @@ def _resolve_inquiry_topic(
         return None
     arguments, _ = _validate_bound_read(registration, dict(gap.observed) | {destination: value}, include_defaults=False)
     return (name, registration, source, arguments, "") if arguments is not None else None
-
-
-def _observed_entries(
-    result: Mapping[str, Any], identity: str, limit: int, collection: str, *, require_read_pages: bool = False,
-) -> list[str]:
-    """Present each observed document with its own provenance."""
-    from urllib.parse import urlsplit
-
-    rows = result.get("results")
-    if require_read_pages:
-        from core.search.page_text import observed_page_passages
-
-        rows = observed_page_passages(result.get("observed_documents"))
-    if not isinstance(rows, list):
-        return []
-    rendered: list[str] = []
-    seen: set[tuple[object, ...]] = set()
-    for row in rows:
-        if not isinstance(row, Mapping):
-            continue
-        title = " ".join(str(row.get("title") or "").split())[:180]
-        snippet = " ".join(str(row.get("snippet") or row.get("text") or "").split())
-        if len(snippet) > 220:
-            snippet = snippet[:220].rsplit(" ", 1)[0] + "…"
-        if identity == "public_web":
-            url = row.get("url")
-            if row.get("provenance") == "local_corpus" or not isinstance(url, str) or len(url) > 2048:
-                continue
-            try:
-                parsed = urlsplit(url)
-                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
-                    continue
-            except ValueError:
-                continue
-            source = parsed.hostname.removeprefix("www.")
-            key = (parsed._replace(fragment="").geturl(),)
-            title = f"[{title}]({url})" if title else ""
-        else:
-            if row.get("provenance") != identity or (collection and row.get("source") != collection):
-                continue
-            source = " ".join(str(row.get("source") or "").split())[:180]
-            doc_id = row.get("doc_id")
-            key = (identity, doc_id) if type(doc_id) is int else (identity, source, title)
-        if title and source and key not in seen:
-            seen.add(key)
-            rendered.append("\n".join(part for part in (f"**{title}** · {source}", snippet) if part))
-        if len(rendered) >= limit:
-            break
-    return rendered
 
 
 async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = None) -> JSONResponse | None:
@@ -506,7 +431,8 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
         return await notice("This turn already has an inquiry attempt.", "inquiry_attempt_exists")
 
     output = await execute_bound_inquiry(
-        said, name, identity, arguments, reference_exchange=reference_exchange, reference_span=reference_span,
+        said, name, identity, arguments, registration=registration,
+        reference_exchange=reference_exchange, reference_span=reference_span,
     )
     if output.status not in {"bound_inquiry_observed", "bound_inquiry_partial"}:
         return await notice(output.text, output.status)
@@ -519,7 +445,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
 
 
 async def execute_bound_inquiry(
-    said: str, name: str, identity: str, arguments: dict[str, Any], *,
+    said: str, name: str, identity: str, arguments: dict[str, Any], *, registration: Any,
     reference_exchange: str = "", reference_span: tuple[int, int] | None = None, body_limit: int = 12_000,
 ) -> OperationOutput:
     """Run one admitted inquiry without settling its enclosing turn."""
@@ -531,6 +457,9 @@ async def execute_bound_inquiry(
     turn = current_turn()
     if turn is None:
         raise ValueError("the inquiry requires turn custody")
+    if discoverable_skills().get(name) is not registration or not getattr(registration, "enabled", True):
+        return OperationOutput("The source registration changed. Send your request again to retry.",
+                               status="inquiry_registration_changed")
     utterance_digest = sha256(said.encode()).hexdigest()
     binding_digest = sha256(json.dumps(
         (utterance_digest, name, identity, arguments), sort_keys=True, allow_nan=False,
@@ -542,7 +471,7 @@ async def execute_bound_inquiry(
         **({"query_reference_span": reference_span} if reference_span else {}),
     }, once=True)
     route = "chat.required_search_evidence" if identity == "public_web" else "chat.bound_inquiry"
-    requested = arguments.get("limit", arguments.get("num_results"))
+    requested = inquiry_requested_count(registration, arguments)
     require_pages = identity == "public_web" and requested is not None
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": route, "authorised_effect_scope": "read_only",
@@ -558,14 +487,15 @@ async def execute_bound_inquiry(
         return OperationOutput("The web search did not return results from the requested source.",
                                status="inquiry_source_unverified")
 
-    entries = _observed_entries(result, identity, requested or 5, arguments.get("collection", ""),
-                                require_read_pages=require_pages)
+    entries = observed_inquiry_entries(result, identity, requested or 5, arguments.get("collection", ""),
+                                       require_read_pages=require_pages)
     displayed = []
     for entry in entries:
-        body_limit -= len(entry) + 2
+        rendered = entry.render()
+        body_limit -= len(rendered) + 2
         if body_limit < 0:
             break
-        displayed.append(entry)
+        displayed.append(rendered)
     truncated = len(displayed) < len(entries)
     observation = InquiryObservation(requested, len(entries))
     heading = "From the web" if identity == "public_web" else "From Aura’s local library"

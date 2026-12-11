@@ -40,6 +40,7 @@ from pydantic import BaseModel, ValidationError
 
 if TYPE_CHECKING:
     from core.cognition.what_each_input_is import InquiryScopeGap
+    from core.conversation.our_shared_past import SharedPastScope
     from core.runtime.argument_types import OperationObservation
     from core.runtime.pending_arguments import PendingArguments
 
@@ -53,6 +54,9 @@ _argument_schema_reads: ContextVar[dict[int, tuple[Any, Any, Any, Any]] | None] 
 @contextmanager
 def share_registered_argument_schemas() -> Iterator[None]:
     """Share schema materialization during one pass over a user's request."""
+    if _argument_schema_reads.get() is not None:
+        yield
+        return
     token = _argument_schema_reads.set({})
     try:
         yield
@@ -452,7 +456,7 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
 
 def observe_read_arguments(
     meta: Any, request: str, *, include_inquiry_defaults: bool = True,
-    allow_default_source: bool = True,
+    allow_default_source: bool = True, inquiry_scope: SharedPastScope | None = None,
 ) -> tuple[dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]:
     """Admit a declared read operation whose arguments are all owned by this request."""
     from core.conversation.request_coverage import markdown_fences
@@ -494,7 +498,7 @@ def observe_read_arguments(
 
         form = form_of(meta)
         args, detail = bind_registered_inquiry_arguments(
-            target, form, request, allow_default_source=allow_default_source,
+            target, form, request, allow_default_source=allow_default_source, scope=inquiry_scope,
         ) if form is not None else (None, "")
         if args is not None:
             return _validate_bound_read(meta, args, include_defaults=include_inquiry_defaults)
@@ -780,7 +784,8 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
     return use
 
 
-async def _used(name: str, meta: Any, params: Mapping[str, Any], *, origin: str, no_more_than: str, toward: str) -> Any:
+async def _used(name: str, meta: Any, params: Mapping[str, Any], *, origin: str, no_more_than: str, toward: str,
+                inquiry_source: str = "") -> Any:
     """One use of a skill, through her capability engine, where her Will, her permissions and the grants decide."""
     from core.skills.where_it_goes import as_found, goes_into
 
@@ -788,10 +793,26 @@ async def _used(name: str, meta: Any, params: Mapping[str, Any], *, origin: str,
     if engine is None or engine.skills.get(name) is not meta:
         logger.info("%s was not used because its registration changed", name)
         return None
+    context = {"origin": origin, "source": "invoking_herself", "objective": toward}
+    if no_more_than:
+        context["authorised_effect_scope"] = no_more_than
+    if inquiry_source:
+        context.update(evidence_only=True, supporting_evidence_read=True, required_inquiry_source=inquiry_source,
+                       read_result_pages=inquiry_source == "public_web")
     with as_found(name, goes_into(_its_class(meta), params)):
-        return await engine.execute(name, dict(params), {"origin": origin, "source": "invoking_herself",
-                                                            **({"authorised_effect_scope": no_more_than} if no_more_than else {}),
-                                                            "objective": toward})
+        return await engine.execute(name, dict(params), context)
+
+
+async def execute_work_inquiry(name: str, meta: Any, source: str, args: Mapping[str, Any], *, objective: str) -> Any:
+    """Use an owner-admitted inquiry with the permission of its exact read."""
+    from core.skills.where_it_goes import new_to_her, places_of
+
+    if not getattr(meta, "enabled", True) or not _stays_within(meta, args, "read_only"):
+        return {"ok": False, "error": "The source is no longer registered for this read."}
+    if await new_to_her(await places_of(_its_class(meta), args)):
+        return {"ok": False, "error": "The requested source needs separate destination approval."}
+    return await _used(name, meta, args, origin=WITH_HIS_YES, no_more_than="read_only", toward=objective[:300],
+                       inquiry_source=source)
 
 
 async def do_as_held(skill: str, params: Mapping[str, Any], *, no_more_than: str, into: tuple[Any, ...] = ()) -> Any:

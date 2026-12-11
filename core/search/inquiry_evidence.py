@@ -1,0 +1,84 @@
+"""Evidence shared by chat and Work when they count inquiry results."""
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+from core.search.page_text import observed_page_passages
+
+
+@dataclass(frozen=True, slots=True)
+class InquiryEntry:
+    title: str
+    source: str
+    excerpt: str
+    url: str = ""
+    document_id: int | None = None
+    digest: str = ""
+
+    @property
+    def witness(self) -> str:
+        if self.document_id is not None:
+            return f"{self.source}, document {self.document_id}, SHA-256 {self.digest}"
+        return f"{self.url}, SHA-256 {self.digest}" if self.digest else self.url
+
+    def render(self) -> str:
+        title = f"[{self.title}]({self.url})" if self.url else self.title
+        return f"**{title}** · {self.source}\n{self.excerpt}".rstrip()
+
+
+def _web_address(value: Any) -> tuple[str, str] | None:
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None:
+            return parsed._replace(fragment="").geturl(), parsed.hostname.removeprefix("www.")
+    except ValueError:
+        return None
+    return None
+
+
+def observed_inquiry_entries(
+    result: Mapping[str, Any], identity: str, limit: int, collection: str = "", *, require_read_pages: bool = False,
+) -> list[InquiryEntry]:
+    """Keep one entry per witnessed document within the requested source."""
+    if limit <= 0 or result.get("offline_fallback") is True:
+        return []
+    rows = observed_page_passages(result.get("observed_documents")) if require_read_pages else result.get("results")
+    if not isinstance(rows, list):
+        return []
+    found: dict[tuple[str, str | int], InquiryEntry] = {}
+    for row in rows:
+        if not isinstance(row, Mapping) or not isinstance(row.get("title"), str):
+            continue
+        title = " ".join(row["title"].split())[:180]
+        if not title:
+            continue
+        text = row.get("text") if require_read_pages else row.get("snippet") or row.get("text")
+        excerpt = " ".join(text.split()) if isinstance(text, str) else ""
+        if len(excerpt) > 220:
+            clip = excerpt[:220]
+            excerpt = (clip.rsplit(" ", 1)[0] if " " in clip else clip) + "…"
+        if identity == "public_web":
+            address = _web_address(row.get("url"))
+            if address is None or row.get("provenance") == "local_corpus":
+                continue
+            url, host = address
+            entry = InquiryEntry(title, host, excerpt, url, digest=row["document_sha256"] if require_read_pages else "")
+            key = (identity, url)
+        else:
+            source, doc, digest = row.get("source"), row.get("doc_id"), row.get("document_digest")
+            if (row.get("provenance") != identity or not isinstance(source, str) or not source.strip()
+                    or (collection and source != collection) or type(doc) is not int or doc <= 0
+                    or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+                continue
+            entry = InquiryEntry(title, " ".join(source.split())[:180], excerpt, document_id=doc, digest=digest)
+            key = (identity, doc)
+        found.setdefault(key, entry)
+        if len(found) >= limit:
+            break
+    return list(found.values())

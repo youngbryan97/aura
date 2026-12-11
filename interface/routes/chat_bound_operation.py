@@ -258,7 +258,8 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
 
         if effect_scope != "read_only":
             raise ValueError("an inquiry needs its registered read scope")
-        return await execute_bound_inquiry(said, name, reading.inquiry_source, arguments, body_limit=body_limit)
+        return await execute_bound_inquiry(said, name, reading.inquiry_source, arguments,
+                                           registration=reading.registration, body_limit=body_limit)
     if name == FileOperationSkill.name:
         from interface.routes.chat_file_binding import execute_bound_file_operation
 

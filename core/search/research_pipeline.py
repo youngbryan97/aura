@@ -1803,6 +1803,8 @@ class ResearchSearchPipeline:
     ) -> bool:
         if retain is not None:
             return retain
+        if context.get("evidence_only") is True:
+            return False
         origin = str(
             context.get("intent_source")
             or context.get("origin")

@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from core.runtime.wall_clock import monotonic_time
+from core.search.inquiry_evidence import InquiryEntry, observed_inquiry_entries
 from core.search.what_a_page_says_of_itself import PageSays, has_lapsed, page_says
 from core.understanding.carrying_out import CameTo, Tell
 from core.understanding.her_model_between_turns import ask as _ask
@@ -377,38 +378,71 @@ def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
     )
     if args is None and not gap:
         return None
-    how = "checked the requested local reference source"
     if args is None or scope is None:
         why = gap.question if isinstance(gap, (InquiryScopeGap, PendingArguments)) else str(gap)
         why = why or "This saved request has no owner admission for the local reference source."
-        return CameTo(how, [Part("Read the requested reference source", "unmet", why)],
-                      came_to=why, again=False, made={"told": why, "links": []})
+        return _source_unmet(why)
 
     inputs = LocalReferenceInput.model_validate(args, strict=True, extra="forbid")
     result = LocalReferenceSearchSkill._lookup(inputs)
-    rows = result.get("results", []) if result.get("success") is True else []
-    parts, entries = [], []
-    observed = set()
-    for row in rows:
-        doc = row.get("doc_id")
-        title = " ".join(str(row.get("title") or "").split())
-        collection = str(row.get("source") or "")
-        digest = str(row.get("document_digest") or "")
-        if (type(doc) is not int or doc in observed or len(digest) != 64 or not title or not collection
-                or row.get("provenance") != "local_corpus" or inputs.collection and inputs.collection != collection):
-            continue
-        observed.add(doc)
-        parts.append(Part(title, "met", f"{collection}, document {doc}, SHA-256 {digest}"))
-        excerpt = " ".join(str(row.get("snippet") or "").split())
-        entries.append(f"**{title}** · {collection}\n{excerpt}".rstrip())
+    entries = observed_inquiry_entries(result, "local_corpus", inputs.limit, inputs.collection) if (
+        result.get("success") is True
+    ) else []
+    return _source_outcome(entries, args.get("limit"), failure=str(result.get("message") or ""))
+
+
+def _source_unmet(why: str) -> CameTo:
+    return CameTo("read the requested source", [Part("Read the requested source", "unmet", why)],
+                  came_to=why, again=False, made={"told": why, "links": []})
+
+
+def _source_outcome(entries: list[InquiryEntry], wanted: int | None, *, failure: str = "") -> CameTo:
+    parts = [Part(entry.title, "met", entry.witness) for entry in entries]
     count = len(entries)
-    wanted = args.get("limit")
-    if count < (wanted or 1):
-        why = str(result.get("message") or f"The local source returned {count} of {wanted} requested entries.")
-        parts.append(Part("Remaining local entries", "unmet", why))
+    if not count:
+        return _source_unmet(failure or "The requested source returned no verifiable entries.")
+    if wanted is not None and count < wanted:
+        why = f"The requested source returned {count} of {wanted} requested entries."
+        parts.append(Part("Remaining entries from the requested source", "unmet", why))
     else:
-        why = f"{count} verified local entries."
-    return CameTo(how, parts, {"told": "\n\n".join(entries) or why, "links": []}, why, again=False)
+        why = f"{count} verified entries from the requested source."
+    return CameTo("read the requested source", parts, {"told": "\n\n".join(entry.render() for entry in entries),
+                  "links": [entry.url for entry in entries if entry.url]}, why, again=False)
+
+
+async def _registered_source_work(request: Request) -> CameTo | None:
+    """Send explicit source reads to the same typed registry used by chat."""
+    from core.cognition.invoking_herself import discoverable_skills, execute_work_inquiry
+    from core.cognition.registered_inquiries import inquiry_requested_count, read_registered_inquiries
+    from core.conversation.our_shared_past import SharedPastScope
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    conversation = request.conversation if request.his else ""
+    catalog = discoverable_skills()
+    if not catalog:
+        return await asyncio.to_thread(_local_reference_work, request.whole, conversation)
+    scope = SharedPastScope(conversation, "authenticated-local-owner", "owner") if conversation else None
+    readings = await asyncio.to_thread(read_registered_inquiries, request.whole, catalog,
+                                       include_default_source=False, scope=scope)
+    if not readings:
+        return None
+    if len(readings) != 1:
+        return _source_unmet("Which source should Aura use for this request?")
+    capability, registration, source, args, gap = readings[0]
+    if args is None or scope is None:
+        why = gap if isinstance(gap, str) else gap.question
+        return _source_unmet(why or "This saved request has no owner admission for the source.")
+    if request.materials or request.theirs:
+        return _source_unmet("Which parts of the accompanying material should the inquiry use?")
+    result = await execute_work_inquiry(capability, registration, source, args, objective=request.whole)
+    if not isinstance(result, Mapping) or tool_requires_reconciliation(result):
+        return _source_unmet("The requested source could not confirm its result.")
+    if result.get("ok", result.get("success")) is not True:
+        return _source_unmet(str(result.get("error") or result.get("message") or "The source could not be read."))
+    wanted = inquiry_requested_count(registration, args)
+    entries = observed_inquiry_entries(result, source, wanted or 5, args.get("collection", ""),
+                                       require_read_pages=source == "public_web")
+    return _source_outcome(entries, wanted)
 
 
 async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
@@ -420,11 +454,9 @@ async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     budget = asyncio.timeout(max(0.0, until - monotonic_time()))
     try:
         async with budget:
-            local = await asyncio.to_thread(
-                _local_reference_work, request.whole, request.conversation if request.his else "",
-            )
-            if local is not None:
-                return local
+            source_read = await _registered_source_work(request)
+            if source_read is not None:
+                return source_read
 
             ask = patiently(ask or _ask, tell)
             wanted = await wanted_by(request, ask)

@@ -358,6 +358,58 @@ async def test_carried_inquiry_checks_its_named_local_source_and_does_not_use_we
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["partial", "offline", "unowned", "attached", "registration_changed"])
+async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(monkeypatch, state):
+    from unittest.mock import AsyncMock
+
+    from core.cognition import invoking_herself
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    source = "web_search"
+    registration = SimpleNamespace(name=source, enabled=True, effect_scope="read_only", input_model=WebSearchInput,
+                                   schema_def=WebSearchInput.model_json_schema(), skill_class=EnhancedWebSearchSkill)
+    page = {"url": "https://example.org/diagram#detail", "title": "Diagram", "text": "A witnessed passage.",
+            "document_sha256": "a" * 64, "fetched_at": 1000.0, "fetched": True, "evidence_kind": "article_body"}
+    execute = AsyncMock(return_value={
+        "ok": True, "offline_fallback": state == "offline", "results": [{"title": "Snippet only"}],
+        "observed_documents": [page, {**page, "url": "https://example.org/diagram#next"},
+                               {**page, "url": "https://example.org/no-proof", "fetched": False}],
+    })
+    engine = SimpleNamespace(skills={source: registration}, execute=execute)
+    monkeypatch.setattr(invoking_herself, "_engine", lambda: engine)
+
+    async def admitted(_places):
+        if state == "registration_changed":
+            engine.skills = {source: SimpleNamespace()}
+        return ()
+
+    monkeypatch.setattr("core.skills.where_it_goes.new_to_her", admitted)
+    unreachable = AsyncMock(side_effect=AssertionError("Source-bound Work reached an alternate source or the model"))
+    monkeypatch.setattr(finding, "_hits", unreachable)
+    request = _request("Find two web results on `tidal energy storage`.", his=state != "unowned")
+    if state == "attached":
+        request.materials.append("uninterpreted-attachment")
+    result = await find(request, lambda _: None, ask=unreachable)
+    assert not result.again
+    unreachable.assert_not_awaited()
+    if state in {"partial", "offline"}:
+        execute.assert_awaited_once()
+        tool, args, context = execute.await_args.args
+        assert tool == source and args == {"query": "tidal energy storage", "num_results": 2}
+        assert context["read_result_pages"] is True and context["evidence_only"] is True
+        assert context["required_inquiry_source"] == "public_web"
+        assert context["authorised_effect_scope"] == "read_only"
+    else:
+        execute.assert_not_awaited()
+    if state == "partial":
+        assert [part.stands for part in result.parts] == ["met", "unmet"]
+        assert result.made["links"] == ["https://example.org/diagram"]
+        assert "SHA-256" in result.parts[0].shown_by and "1 of 2" in result.parts[1].shown_by
+    else:
+        assert [part.stands for part in result.parts] == ["unmet"] and result.made["links"] == []
+
+
+@pytest.mark.asyncio
 async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verified_entries(monkeypatch):
     completed = asyncio.Event()
 

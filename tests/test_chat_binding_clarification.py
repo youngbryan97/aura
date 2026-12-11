@@ -838,10 +838,15 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
 
 
 def test_the_same_document_only_counts_once_and_stays_with_its_collection():
-    entry = {"title": "Glacier", "source": "Watershed Atlas", "provenance": "local_corpus", "doc_id": 12}
-    rows = [entry, {**entry, "title": "Alternate title"}, {**entry, "source": "Other Shelf", "doc_id": 13}]
-    entries = clarification._observed_entries({"results": rows}, "local_corpus", 3, "Watershed Atlas")
-    assert entries == ["**Glacier** · Watershed Atlas"]
+    from core.search.inquiry_evidence import observed_inquiry_entries
+
+    entry = {"title": "Glacier", "source": "Watershed Atlas", "provenance": "local_corpus", "doc_id": 12,
+             "document_digest": "a" * 64}
+    rows = [entry, {**entry, "title": "Alternate title"}, {**entry, "source": "Other Shelf", "doc_id": 13},
+            {**entry, "doc_id": 14, "document_digest": "not a digest"}]
+    entries = observed_inquiry_entries({"results": rows}, "local_corpus", 3, "Watershed Atlas")
+    assert [row.render() for row in entries] == ["**Glacier** · Watershed Atlas"]
+    assert entries[0].witness == f"Watershed Atlas, document 12, SHA-256 {'a' * 64}"
 
 
 def test_operation_receipts_preserve_fronted_resources_and_structured_payloads():

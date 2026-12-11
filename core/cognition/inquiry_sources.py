@@ -49,6 +49,9 @@ _SOURCE_SNAPSHOT: ContextVar[dict[int, tuple[InquirySource, ...]] | None] = Cont
 @contextmanager
 def share_inquiry_sources() -> Iterator[None]:
     """Read each source owner once while comparing interpretations of one request."""
+    if _SOURCE_SNAPSHOT.get() is not None:
+        yield
+        return
     token = _SOURCE_SNAPSHOT.set({})
     try:
         yield
