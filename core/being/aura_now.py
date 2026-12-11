@@ -55,6 +55,7 @@ class BodyState:
     # while every current reading is still green.
     anticipatory_pressure: float = 0.0
     latency_observed: bool = True
+    pressure_acquisitions: tuple[tuple[str, float], ...] = ()
 
     @classmethod
     def from_aura_state(
@@ -62,6 +63,7 @@ class BodyState:
         device_input: DeviceFieldInput | None = None,
     ) -> BodyState:
         sources: list[str] = []
+        acquisitions: list[tuple[str, float]] = []
         soma = getattr(state, "soma", None)
         hardware = getattr(soma, "hardware", {}) or {}
         cognition = getattr(state, "cognition", None)
@@ -71,13 +73,16 @@ class BodyState:
         cpu = _bounded(float(hardware.get("cpu_usage", 0.0) or 0.0) / 100.0)
         memory = _bounded(float(hardware.get("vram_usage", 0.0) or 0.0) / 100.0)
         memory_sampled_at = hardware.get("memory_sampled_at")
-        if not isinstance(memory_sampled_at, (int, float)) or not math.isfinite(memory_sampled_at):
+        if type(memory_sampled_at) not in (int, float) or not math.isfinite(memory_sampled_at):
             memory_sampled_at = 0.0
         if device_input is not None and device_input.observed_at > memory_sampled_at:
             observed_memory = dict(device_input.channels).get("memory_percent")
             if observed_memory is not None:
                 memory = observed_memory
+                memory_sampled_at = device_input.observed_at
                 sources.append(f"device_memory:{device_input.source}:{device_input.sampled_ns}")
+        if memory_sampled_at > 0.0:
+            acquisitions.append(("memory_pressure", memory_sampled_at))
         thermal = body_thermal_pressure(hardware) or 0.0
         from core.runtime.runtime_pressure import LOOP_LAG_RED_S, read_fresh_loop_lag
 
@@ -87,6 +92,7 @@ class BodyState:
             sampled_at, lag_s = loop_lag
             latency_pressure = _bounded(lag_s / LOOP_LAG_RED_S)
             sources.append(f"event_loop_monitor:{sampled_at}")
+            acquisitions.append(("latency_pressure", sampled_at))
 
         try:
             observation = get_resource_observer().disk(os.getcwd())
@@ -141,11 +147,13 @@ class BodyState:
             telemetry_sources=tuple(sorted(set(sources))),
             anticipatory_pressure=anticipatory,
             latency_observed=loop_lag is not None,
+            pressure_acquisitions=tuple(acquisitions),
         )
 
     def pressure_vector(self) -> dict[str, float]:
         data = asdict(self)
         data.pop("telemetry_sources", None)
+        data.pop("pressure_acquisitions", None)
         if not data.pop("latency_observed"):
             data.pop("latency_pressure")
         # Raw seconds, not a [0,1] pressure: leaking this into the

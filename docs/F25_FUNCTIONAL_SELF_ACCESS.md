@@ -87,7 +87,9 @@ timestamped samples. Time since the last thought had entered the body as
 lag, so quiet intervals could look like a scheduling fault. A missing or
 stale sample leaves that forecast dimension unobserved. A fresh zero can
 settle a previous prediction and record recovery. Existential stakes uses
-the same measurement contract.
+the same measurement contract. Held and out-of-order memory and scheduling
+samples contribute no additional forecast comparisons. A held reading can
+still carry its measured discrepancy into control within its valid interval.
 [Body and forecast inputs](../core/being/aura_now.py),
 [monitor reader](../core/runtime/runtime_pressure.py).
 

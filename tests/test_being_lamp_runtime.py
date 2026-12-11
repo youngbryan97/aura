@@ -669,3 +669,30 @@ def test_only_fresh_scheduling_lag_contributes_to_the_body_forecast(monkeypatch)
     stale = runtime.sample(state)
     assert "latency_pressure" not in stale.prediction.observed
     assert "latency_pressure" not in stale.prediction.errors
+
+
+def test_held_and_out_of_order_pressure_readings_do_not_retrain_the_forecast():
+    runtime = BeingRuntime()
+    state = AuraState.default()
+    state.soma.hardware.update(vram_usage=20.0, memory_sampled_at=100.0)
+    assert "memory_pressure" not in runtime.sample(state).prediction.errors
+    assert "memory_pressure" not in runtime.sample(state).prediction.errors
+
+    state.soma.hardware.update(vram_usage=70.0, memory_sampled_at=101.0)
+    moved = runtime.sample(state)
+    comparison = next(row for row in moved.higher_order if row["dimension"] == "memory_pressure")
+    assert comparison["absolute_error"] == 0.5
+    assert comparison["prior_comparisons"] == 0
+
+    held = runtime.sample(state)
+    assert "memory_pressure" not in held.prediction.errors
+    assert held.prediction.free_energy == moved.prediction.free_energy
+
+    state.soma.hardware.update(vram_usage=15.0, memory_sampled_at=100.0)
+    assert "memory_pressure" not in runtime.sample(state).prediction.errors
+    state.soma.hardware.update(vram_usage=70.0, memory_sampled_at=102.0)
+    settled = runtime.sample(state)
+    comparison = next(row for row in settled.higher_order if row["dimension"] == "memory_pressure")
+    assert comparison["absolute_error"] == 0.0
+    assert comparison["prior_comparisons"] == 1
+    assert comparison["prior_mean_absolute_error"] == 0.5
