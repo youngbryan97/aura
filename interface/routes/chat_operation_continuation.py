@@ -21,7 +21,12 @@ from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.runtime_notice import the_runtimes_notice
 from core.conversation.transcript_scope import desktop_transcript_host, is_desktop_epoch
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-from core.runtime.argument_types import OperationObservation, OwnedCollectionQuery, operation_argument_contracts
+from core.runtime.argument_types import (
+    OperationObservation,
+    OwnedCollectionQuery,
+    ScheduledDelivery,
+    operation_argument_contracts,
+)
 from core.runtime.chat_delivery_journal import (
     ChatDeliveryJournalError,
     DeliveryIdentity,
@@ -67,12 +72,16 @@ def _operation_snapshot(
     registered_file = form is FileOpInput and (target is FileOperationSkill or isinstance(target, FileOperationSkill))
     owned_query = any(isinstance(rule, OwnedCollectionQuery) and rule.operation == operation
                       for info in getattr(form, "model_fields", {}).values() for rule in info.metadata)
-    if not getattr(form, "foreground_operation_binding", False) and not registered_file and not owned_query:
+    schedules = [{name, rule.delay_field} for name, info in getattr(form, "model_fields", {}).items()
+                 for rule in info.metadata if isinstance(rule, ScheduledDelivery) and rule.operation == operation]
+    scheduled = len(schedules) == 1
+    if not getattr(form, "foreground_operation_binding", False) and not registered_file and not owned_query and not scheduled:
         return None
     selector, _ = action_field_and_default(target)
     if not selector or not (missing | arguments.keys()) <= form.model_fields.keys() or missing & arguments.keys():
         return None
     scopes = declared_action_scopes(target)
+    scheduled_creation = False
     if options:
         if selector not in missing or observation is not None:
             return None
@@ -85,7 +94,11 @@ def _operation_snapshot(
         scope = None
     else:
         scope = scopes.get(operation)
-        confirmed_scope = scope in _RESUMABLE_EFFECTS or (
+        scheduled_creation = (
+            scheduled and scope == "read_write_artifacts" and observation is None
+            and (missing | arguments.keys()) == schedules[0] | {selector}
+        )
+        confirmed_scope = scope in _RESUMABLE_EFFECTS or scheduled_creation or (
             allow_file_effect and scope == "state_mutation" and registered_file
             and len(missing) == 1 and observation is None
         )
@@ -116,6 +129,7 @@ def _operation_snapshot(
         "observed": arguments,
         "missing": sorted(missing),
         **({"options": sorted(options)} if options else {}),
+        **({"scheduled_creation": True} if scheduled_creation else {}),
         **result_contract,
     }
 
@@ -345,6 +359,14 @@ def _advance_operation(reading: _OperationReading, said: str) -> tuple[_Operatio
     target = resolve_skill_target(reading.registration)
     selector, _ = action_field_and_default(target)
     supplied = _supplied_values(form, pending, said, selector=selector)
+    schedules = [rule for info in form.model_fields.values() for rule in info.metadata
+                 if isinstance(rule, ScheduledDelivery) and rule.operation == pending.operation]
+    if schedules and pending.missing - supplied.keys():
+        from core.cognition.located_arguments import read_located_action
+
+        complete, replayed_operation, _ = read_located_action(form, said)
+        if complete is not None and replayed_operation == pending.operation:
+            supplied = complete
     if not supplied and pending.operation_options:
         from core.cognition.invoking_herself import bind_scoped_operation_arguments
 
@@ -444,26 +466,35 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
     updated, answered, failure = await asyncio.to_thread(_advance_operation, reading, said)
     if updated is None:
         return await unavailable(failure)
+    file_mutation = saved["scope"] == "state_mutation"
+    claimed_operation = file_mutation or saved.get("scheduled_creation") is True
     if updated.pending is not None:
-        if saved["scope"] == "state_mutation":
+        if claimed_operation:
             continuation = None
             updated = replace(updated, pending=replace(
                 updated.pending,
-                question="Reply to the original question with the file operation’s missing input.",
+                question=(
+                    "Reply to the original question with the file operation’s missing input." if file_mutation else
+                    "Reply to the original question with all of its missing inputs together."
+                ),
             ))
         else:
             continuation = await asyncio.to_thread(
                 continuation_receipt, registration, updated.pending, scope.session_id, observation=observation,
             )
         return await serve_pending_arguments(name, updated.pending, said=said, continuation=continuation)
-    if saved["scope"] == "state_mutation":
+    if claimed_operation:
         effect_hash = canonical_request_hash({
             "capability": name, "contract": saved, "arguments": updated.arguments,
         })
         try:
             claimed = await claim_chat_continued_effect(record, effect_hash)
         except ChatDeliveryJournalError:
-            return await unavailable("The file operation could not acquire its delivery record. Check its status before retrying.")
+            return await unavailable(
+                "The file operation could not acquire its delivery record. Check its status before retrying."
+                if file_mutation else
+                "The reminder could not acquire its delivery record. Check its status before retrying."
+            )
         if not claimed:
             return await unavailable("The original operation already has an answer or the replying turn is no longer current.")
     turn.record_receipt("operation_arguments_continued", {

@@ -587,13 +587,18 @@ def bind_registered_located_action(
     from core.cognition.located_arguments import read_audience_gap, read_located_action
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
-    from core.skills.action_scope import action_field_and_default, declared_action_name, resolve_skill_target
+    from core.skills.action_scope import (
+        action_field_and_default,
+        declared_action_name,
+        resolve_skill_target,
+    )
 
     schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping) or not any(
         isinstance(field, Mapping) and {"auraLocatedAction", "auraDeliveryAudience",
-                                        "auraRecentCollection", "auraOwnedCollectionQuery"} & field.keys()
+                                        "auraRecentCollection", "auraOwnedCollectionQuery",
+                                        "auraScheduledDelivery"} & field.keys()
         for field in properties.values()
     ):
         return None, "", None

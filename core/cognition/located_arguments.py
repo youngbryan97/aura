@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any
 
 from core.cognition.what_each_input_is import (
+    Held,
     _argument_metadata,
     _back,
     _caller_beneficiary_terms,
@@ -16,7 +17,6 @@ from core.cognition.what_each_input_is import (
     _read_as_asked,
     _semantic_type,
     _written_in,
-    Held,
     held_in,
     requested_predicates,
     the_verbs_asked_of_her,
@@ -24,8 +24,18 @@ from core.cognition.what_each_input_is import (
 )
 from core.language.english_grammar import LARGE
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, DeliveryAudience, LiteralAction, LocatedAction, NamedOperation,
-    OperationBudget, OwnedCollectionQuery, PrepositionalOperand, QuotedProperty, RecentCollection,
+    ArgumentRole,
+    ArgumentType,
+    DeliveryAudience,
+    LiteralAction,
+    LocatedAction,
+    NamedOperation,
+    OperationBudget,
+    OwnedCollectionQuery,
+    PrepositionalOperand,
+    QuotedProperty,
+    RecentCollection,
+    ScheduledDelivery,
 )
 from core.runtime.pending_arguments import PendingArguments
 
@@ -470,6 +480,23 @@ def read_located_action(
     form: Any, said: str, *, _read_budget: bool = True,
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
     """Keep the literal value and its locator on the same affirmative act."""
+    scheduled = [(field, rule) for field, info in form.model_fields.items() for rule in _argument_metadata(info)
+                 if isinstance(rule, ScheduledDelivery)]
+    if len(scheduled) == 1:
+        from core.cognition.scheduled_arguments import read_scheduled_arguments
+
+        message, spec = scheduled[0]
+        if spec.delay_field in form.model_fields and (schedule := read_scheduled_arguments(said)) is not None:
+            fields = {message: schedule.message, spec.delay_field: schedule.delay}
+            supplied = {field: value for field, value in fields.items() if value is not None}
+            missing = fields.keys() - supplied.keys()
+            if not missing:
+                return supplied, spec.operation, None
+            question = "What should the reminder say?" if schedule.delay is not None else (
+                "When should Aura remind you?" if schedule.message is not None else
+                "When should Aura remind you, and what should the reminder say?"
+            )
+            return None, spec.operation, PendingArguments(spec.operation, supplied, missing, question)
     declarations = [
         (name, info, rule) for name, info in form.model_fields.items()
         for rule in _argument_metadata(info) if isinstance(rule, LocatedAction)

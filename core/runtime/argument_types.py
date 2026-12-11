@@ -273,6 +273,21 @@ class LiteralAction:
 
 
 @dataclass(frozen=True, slots=True)
+class ScheduledDelivery:
+    """Identify a durable delivery and the input that sets its delay."""
+
+    operation: str
+    delay_field: str
+
+    def __post_init__(self) -> None:
+        if not self.operation.isidentifier() or not self.delay_field.isidentifier():
+            raise ValueError("a scheduled delivery requires a declared operation and duration field")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraScheduledDelivery": self.operation}
+
+
+@dataclass(frozen=True, slots=True)
 class LocatedAction:
     """An effect with an explicit medium or destination and a literal operand."""
 

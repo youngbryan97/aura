@@ -3364,6 +3364,67 @@ async def test_file_operations_resume_with_a_single_durable_mutation_claim(monke
 
 
 @pytest.mark.asyncio
+async def test_chat_schedules_one_durable_reminder_from_a_linked_answer(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    from core.agency import reminders, reminders_delivered
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.reminder import ReminderSkill
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+
+    catalog = _registry(monkeypatch, _registration(ReminderSkill, "read_write_artifacts"))
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    monkeypatch.setattr(reminders, "reminders_path", lambda: tmp_path / "reminders.json")
+    monkeypatch.setattr(reminders_delivered, "ensure_reminders_are_delivered", lambda: None)
+    skill = ReminderSkill()
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == skill.name
+        assert extra_context["authorised_effect_scope"] == "read_write_artifacts"
+        return await skill.execute(arguments, extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    session = f"schedule-{uuid4().hex}"
+
+    async def submit(text, key, reply_to=None):
+        body = chat.ChatRequest(message=text, session_id=session, binding_reply_to=reply_to)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": f"{session}-{key}"},
+                                  client=SimpleNamespace(host="test"))
+        return json.loads((await chat.api_chat(body, request, None, None)).body)
+
+    denied = await skill.execute({"delay": 3600.0, "message": "invented request"}, {})
+    assert denied["error"] == "reminder_inputs_unverified"
+    pending = await submit("Set a reminder for me.", "initial")
+    assert pending["binding_missing"] == ["delay", "message"], pending
+    assert not reminders.pending_reminders()
+    journal_path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
+
+    original = f"{session}-initial"
+    partial = await submit("In one hour.", "partial", original)
+    assert partial["binding_missing"]
+    assert "binding_continuation" not in partial
+    assert not reminders.pending_reminders()
+
+    reply = "Remind me in two hours to water the plants."
+    completed = await submit(reply, "complete", original)
+    assert completed["status"] == "bound_operation_observed", completed
+    assert "water the plants" in completed["response"]
+    repeated = await submit(reply, "complete", original)
+    assert repeated["turn_id"] == completed["turn_id"]
+    duplicate = await submit(reply, "another-reply", original)
+    assert duplicate["status"] == "binding_reply_unavailable", duplicate
+    assert [item.text for item in reminders.pending_reminders()] == ["water the plants"]
+
+
+@pytest.mark.asyncio
 async def test_pending_local_inquiry_answers_keep_collection_and_delivery_custody(monkeypatch, tmp_path):
     from uuid import uuid4
 

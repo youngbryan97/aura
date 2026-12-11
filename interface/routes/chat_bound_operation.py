@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
 from interface.routes.chat_http_shapes import OperationOutput
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -413,9 +416,14 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
                             "operation_registration_changed")
     if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-operation"):
         return await notice("This turn already has a request attempt.", "operation_attempt_exists")
+    effects: dict[str, Any] = {"arguments": sorted(key for key, value in arguments.items() if value is not None)}
+    try:
+        effects["argument_digest"] = canonical_request_hash(arguments)
+    except (TypeError, ValueError, UnicodeError):
+        logger.debug("Bound operation could not provide a JSON argument digest", exc_info=True)
     turn.record_receipt("operation_arguments_bound", {
         "utterance_digest": sha256(said.encode()).hexdigest(), "capability": name, "operation": operation,
-        "arguments": sorted(key for key, value in arguments.items() if value is not None),
+        **effects,
     }, once=True)
     output = await execute_bound_operation(said, reading)
     if output.status not in {"bound_operation_observed", "bound_file_observed", "bound_file_effect_verified"}:
