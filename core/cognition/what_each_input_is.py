@@ -2670,7 +2670,7 @@ def _instrumented_command(
         return None, False
     executable, operation = command.introducer[0], command.introducer[-1]
     written = _written_in(said)
-    plain, _ = _in_plain_words(said, written)
+    plain, positions = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
     if document is None or len(tuple(document.sents)) != 1:
         return None, False
@@ -2691,6 +2691,26 @@ def _instrumented_command(
 
     def named_instrument(token: Any) -> bool:
         return token.text.casefold() == executable and not tuple(token.children)
+
+    if directed == root and root.lemma_ == operation and len(written) == 1 and written[0][0] == "quoted words":
+        adjuncts = [
+            using for using in root.sent if using.lemma_ == "use" and using.tag_ == "VBG"
+            and using.dep_ in {"advcl", "acl"} and tuple(using.subtree) == (using, using.right_edge)
+            and using.right_edge.dep_ in {"obj", "dobj"} and named_instrument(using.right_edge)
+            and (using.head == root or using.head.idx - ahead in positions)
+            and _back(written, using.idx - ahead) > written[0][3]
+            and all(word.is_space or word.is_punct for word in document[using.right_edge.i + 1:])
+        ]
+        if len(adjuncts) == 1:
+            using, = adjuncts
+            start = _back(written, using.idx - ahead)
+            stop = _back(written, using.right_edge.idx + len(using.right_edge.text) - ahead)
+            projected = said[:start] + " " * (stop - start) + said[stop:]
+            operand, _ = _declared_resource_operand(projected, operation, role, info)
+            if operand is None:
+                operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
+            if operand is not None:
+                return replace(operand, utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
 
     covered = set()
     if directed != root:

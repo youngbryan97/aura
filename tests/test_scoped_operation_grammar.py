@@ -21,6 +21,7 @@ from core.skills.install_package import InstallPackageParams, InstallPackageSkil
     "Could you install attrs with pip?",
     "Please use pip to install `attrs`.",
     "I need you to install attrs with pip.",
+    "Install the Python distribution `attrs` using pip.",
 ])
 def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
     calls = []
@@ -57,6 +58,8 @@ def test_package_binding_uses_the_verified_distribution_identity(monkeypatch):
     "I told you to install attrs with pip.",
     "I will tell you to install attrs with pip.",
     "I need you to install attrs with pip tomorrow.",
+    "Install the Python distribution `attrs` using pip tomorrow.",
+    "Install the Python distribution `attrs` using gcc.",
 ])
 def test_a_command_instrument_keeps_scope_on_the_affirmative_act(said):
     def no_inventory(*_):
