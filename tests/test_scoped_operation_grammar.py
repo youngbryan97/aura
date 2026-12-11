@@ -404,3 +404,24 @@ def test_located_existential_questions_preserve_the_literal_operand():
         assert reading is not None and reading.value == path
     for question in (f"Was there anything at {path}?", f"Is there anything at {path} if I install the update?"):
         assert literal_existence_question(question, ArgumentType.FILESYSTEM_PATH, observed_kinds={"file"}) is None
+
+
+def test_http_budget_can_precede_its_named_operation_and_keep_the_locus():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.http_request import HttpRequestInput
+
+    def read(request):
+        return bind_exact_operation_request(HttpRequestInput, request, action_selector="method", eligible={"head", "delete"})[0]
+
+    assert read("Allow sixteen seconds for the HEAD request to https://sample.example/clock.").given == {
+        "url": "https://sample.example/clock", "method": "HEAD", "timeout_seconds": 16.0,
+    }
+    assert read("Request DELETE at https://sample.example/staging.").given == {
+        "url": "https://sample.example/staging", "method": "DELETE",
+    }
+    for request in (
+        "Allow sixteen seconds for the HEAD request if the gate closes to https://sample.example/clock.",
+        "Request DELETE or HEAD at https://sample.example/staging.",
+        "Do not request DELETE at https://sample.example/staging.",
+    ):
+        assert read(request) is None

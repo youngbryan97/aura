@@ -4103,7 +4103,11 @@ def test_scopes_compose_only_through_registered_catalog_containment(monkeypatch)
 
 
 
-@pytest.mark.parametrize("words", ["Look something up on the web for me.", "Search for something on the internet."])
+@pytest.mark.parametrize("words", [
+    "Look something up on the web for me.",
+    "Search for something on the internet.",
+    "Would you look something up on the web for me?",
+])
 def test_indefinite_inquiry_topic_keeps_its_named_source_and_requests_input(words):
     from core.cognition.inquiry_sources import ReferencedInquiry, bind_registered_inquiry_arguments
     from core.runtime.pending_arguments import PendingArguments
@@ -4115,3 +4119,34 @@ def test_indefinite_inquiry_topic_keeps_its_named_source_and_requests_input(word
     assert provided is None and isinstance(pending, PendingArguments)
     assert not isinstance(pending, ReferencedInquiry)
     assert pending.operation == "search" and pending.missing == {"query"}
+
+
+def test_fronted_speech_instrument_requires_a_closed_affirmative_action():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.speak import SpeakInput
+
+    assert bind_exact_literal_action(SpeakInput, "Using the Alex voice, say 'The bell has sounded'.") == (
+        {"text": "The bell has sounded", "voice": "Alex"}, "say", "",
+    )
+    for request in (
+        "While using the Alex voice, say 'The bell has sounded'.",
+        "Using the Alex voice, do not say 'The bell has sounded'.",
+        "Using the Alex voice, she says 'The bell has sounded'.",
+        "Using the Alex voice, say 'The bell has sounded' if the door opens.",
+    ):
+        assert bind_exact_literal_action(SpeakInput, request)[0] is None
+
+
+def test_a_literal_command_can_receive_a_budget_in_its_declared_medium():
+    from core.cognition.located_arguments import read_located_action
+    from core.skills.sovereign_terminal import TerminalInput
+
+    assert read_located_action(TerminalInput, "Give `pwd` sixteen seconds in the terminal.") == (
+        {"command": "pwd", "timeout": 16}, "execute", None,
+    )
+    for request in (
+        "Give `pwd` sixteen seconds on the server.",
+        "Give `pwd` sixteen seconds in the terminal if I confirm.",
+        "Give `pwd` sixteen metres in the terminal.",
+    ):
+        assert read_located_action(TerminalInput, request) == (None, "", None)

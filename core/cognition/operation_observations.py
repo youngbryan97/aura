@@ -56,10 +56,16 @@ def read_nominal_operation_budget(
     if operand_info is None or ClauseContent.DIRECT_OPERAND not in _argument_metadata(operand_info):
         return None
     roles = {role.label for role in _argument_metadata(form.model_fields[selector]) if isinstance(role, ArgumentRole)}
-    events = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ in roles]
+    objects = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    direct_events = [(word, None, None) for word in objects if word.lemma_ in roles]
+    allocated = [(event, amount, relation) for amount in objects for owner in (amount, root)
+                 for relation in owner.children if relation.dep_ == "prep" and relation.lemma_ == "for"
+                 and relation.i == amount.i + 1
+                 for event in relation.children if event.dep_ == "pobj" and event.lemma_ in roles]
+    events = direct_events + allocated
     if len(events) != 1:
         return None
-    event, = events
+    event, fronted_amount, allocation = events[0]
     operators = [word for word in document if word.text in operations and word.i + 1 == event.i
                  and ((word.head == event and word.dep_ in {"amod", "compound"})
                       or (word.head == root and word.dep_ in {"dative", "iobj"}))]
@@ -85,13 +91,18 @@ def read_nominal_operation_budget(
     if not valid:
         return None
 
-    amounts = [word for owner in (root, event, noun) for word in owner.children
-               if (word.dep_ == "npadvmod" or owner == noun and word.dep_ == "appos")
-               and word.left_edge.i > noun.i]
-    if len(amounts) != 1:
-        return None
-    amount, = amounts
-    first, last = amount.left_edge, amount.right_edge
+    if fronted_amount is None:
+        amounts = [word for owner in (root, event, noun) for word in owner.children
+                   if (word.dep_ == "npadvmod" or owner == noun and word.dep_ == "appos")
+                   and word.left_edge.i > noun.i]
+        if len(amounts) != 1:
+            return None
+        terms = tuple(amounts[0].subtree)
+    else:
+        terms = tuple(word for word in fronted_amount.subtree if word.i < allocation.i)
+        if not terms or tuple(document[terms[0].i:allocation.i]) != terms:
+            return None
+    first, last = terms[0], terms[-1]
     start = _back(written, first.idx - ahead)
     stop = _back(written, last.idx + len(last.text) - ahead)
     carrier = "Use "
@@ -103,7 +114,9 @@ def read_nominal_operation_budget(
     valid, seconds = _could_be(limit, budget_info, _semantic_type(budget_info))
     if not valid:
         return None
-    covered = {root.i, event.i, operator.i, edge.i, noun.i, *(word.i for word in amount.subtree)}
+    covered = {root.i, event.i, operator.i, edge.i, noun.i, *(word.i for word in terms)}
+    if allocation is not None:
+        covered.add(allocation.i)
     covered.update(word.i for owner in (event, operator, noun) for word in owner.children
                    if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})

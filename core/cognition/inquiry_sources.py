@@ -581,6 +581,14 @@ def _read_direct_source(
         else:
             covered.add(topic.i)
             covered.update(word.i for word in topic.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    else:
+        # The source can already be closed while the direct topic is an
+        # indefinite placeholder. Keep that absence attached to this act.
+        placeholders = [word for word in predicate.children if word.dep_ in {"obj", "dobj"}
+                        and word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")
+                        and not tuple(word.children) and word.idx - ahead not in positions]
+        if len(placeholders) == 1:
+            covered.add(placeholders[0].i)
     inspected = document if topics else predicate.sent
     if any(word.i not in covered and not (word.is_punct or word.is_space
            or (word.head == predicate and word.dep_ in {"nsubj", "aux", "intj"}))

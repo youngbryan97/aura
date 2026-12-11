@@ -162,7 +162,7 @@ class HttpRequestInput(OperationInput):
 
     url: Annotated[
         WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), PrepositionalOperand("to"),
-        PrepositionalOperand("against"), PrepositionalOperand("for"),
+        PrepositionalOperand("against"), PrepositionalOperand("for"), PrepositionalOperand("at"),
         UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
         OperationObservation("header", "HEAD", result_field="headers", source_predicate="return"),
         OperationObservation("header", "HEAD", result_field="headers", source_predicate="report"),
@@ -197,7 +197,7 @@ class HttpRequestInput(OperationInput):
     timeout_seconds: Annotated[
         float | None, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),
         PrepositionalOperand("with", anchor="url"), OperationDeadline("give", "up"), OperationDeadline("stop"),
-        OperationDeadline("time", "out"), OperationBudget("give", anchor="url"),
+        OperationDeadline("time", "out"), OperationBudget("give", anchor="url"), OperationBudget("allow", anchor="url"),
     ] = Field(
         None, gt=0, le=MAX_TIMEOUT_SECONDS, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )

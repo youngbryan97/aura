@@ -80,7 +80,7 @@ class TerminalInput(BaseModel):
     ] = Field(None, description="Current working directory for execution or 'cd'.")
     timeout: Annotated[
         int, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),
-        OperationBudget("allow", anchor="command"),
+        OperationBudget("allow", anchor="command"), OperationBudget("give", anchor="command"),
         PrepositionalOperand("with", anchor="command"),
     ] = Field(15, gt=0, description="Timeout in seconds for execution.")
 

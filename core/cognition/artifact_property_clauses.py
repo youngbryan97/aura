@@ -443,6 +443,44 @@ def literal_instrument(
     return clause, {name: held.value for name, held in observed.items()}
 
 
+def fronted_literal_instrument(
+    form: type, said: str, root: Any, ahead: int,
+    written: Sequence[tuple[str, str, int, int]],
+) -> tuple[str, dict[str, Any]] | None:
+    """Bind an instrument under a fronted adjunct of one literal action."""
+    instruments = [word for word in root.children if word.dep_ == "advcl" and word.tag_ == "VBG"
+                   and word.lemma_ == "use" and word.left_edge.i == root.sent.start]
+    if root.pos_ != "VERB" or len(instruments) != 1:
+        return None
+    instrument, = instruments
+    boundary = instrument.right_edge.i + 1
+    if boundary + 1 != root.i or root.doc[boundary].text != ",":
+        return None
+    # Quoted content sometimes becomes the apparent subject of the clause
+    # in the opaque-operand parse. The literal action reader must recover
+    # its actual role from the main clause.
+    starts = {begin for _, _, begin, _ in written}
+    if any(_back(written, word.idx - ahead) not in starts for word in root.children
+           if word.dep_ in {"nsubj", "nsubjpass"}):
+        return None
+    if any(word.dep_ in {"nsubj", "nsubjpass", "mark", "neg", "aux"} for word in instrument.children):
+        return None
+    anchored = {name for name, info in form.model_fields.items() for spec in _argument_metadata(info)
+                if isinstance(spec, LiteralAction) and spec.predicate == root.lemma_}
+    options = {name for name, info in form.model_fields.items() for spec in _argument_metadata(info)
+               if isinstance(spec, PrepositionalOperand) and spec.anchor in anchored}
+    if not options:
+        return None
+    start = _back(written, root.idx - ahead)
+    operand = _back(written, instrument.idx + len(instrument.text) - ahead)
+    end = _back(written, root.doc[boundary].idx - ahead)
+    observed = read_property_clause(form, "Use" + said[operand:end], allowed_fields=options)
+    if not observed:
+        return None
+    clause = said[start:start + 1].upper() + said[start + 1:]
+    return clause, {name: held.value for name, held in observed.items()}
+
+
 def attached_instruments(
     form: type, said: str, root: Any, artifact: Any, content: str,
     offset: Callable[[Any], tuple[int, int]], *, after: int,

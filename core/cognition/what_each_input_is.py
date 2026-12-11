@@ -5140,6 +5140,14 @@ def bind_exact_literal_action(
             return composed
     if len(sentences) != 1:
         return None, "", ""
+    if _instrument is None and _read_fronted:
+        from core.cognition.artifact_property_clauses import fronted_literal_instrument
+
+        if fronted := fronted_literal_instrument(form, said, root, ahead, written):
+            clause, options = fronted
+            return bind_exact_literal_action(
+                form, clause, on_pending=on_pending, _read_fronted=False, _instrument=options,
+            )
     if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
         if _read_fronted and (reordered := _fronted_literal_option(form, said, written, root, ahead)):
             return bind_exact_literal_action(form, reordered, on_pending=on_pending, _read_fronted=False)
@@ -5526,8 +5534,12 @@ def _operation_carrier(
     # A qualified operation can be the direct object itself. The caller has
     # located the declared protocol and its exact following operator in the
     # original text. The parse must still put that operator under this verb.
-    nominal_operator = next((word for word in root.children if word.dep_ in {"obj", "dobj"}
-                             and word.idx == protocol_operator_offset), None)
+    nominal_operator = next((
+        word for word in root.children if word.idx == protocol_operator_offset and (
+            word.dep_ in {"obj", "dobj"}
+            or word.dep_ == "xcomp" and all(child.dep_ in {"prep", "punct"} for child in word.children)
+        )
+    ), None)
     if root.lemma_ not in carriers and (nominal_operator is None or root.lemma_ not in roles):
         return None
     mention = _operation_mentions(said, selector_info, operations, document=document,
