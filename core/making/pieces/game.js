@@ -1,7 +1,7 @@
 //# game: a whole game of pieces on a board of squares, played in turns: where each side's pieces start, how each kind may move (a step, a slide, a leap, a hop over another), what may be put on the board, what a move takes or turns over, and how it ends. Draughts, noughts and crosses, four in a row, reversi, chess and pegs hopped off a board are each only what the program says of these; how it is laid out, pressed, answered by a rival who looks ahead, ended and drawn is this piece's
 //  needs: scene, particles, ease
 //  The program's own functions, each a line: initial() { return game.begin(this.course()); }  update(s, e) { game.step(s, e, this); }  draw(s, g) { game.draw(s, g, this); }  score(s) { return s.score; }  over(s) { return game.over(s); }  hud(s) { return game.hud(s); }  targets(s) { return game.targets(s); }
-//  course() returns { columns, rows, sides: 1 (played alone) or 2 (against a rival), depth (how many moves the rival looks ahead; where not said, as many as still lets the player win), checkered, kinds: [{ name, picture, worth, royal (never left where it can be taken), moves: [{ how: "step|slide|leap|hop", dirs: "orthogonal|diagonal|all|forward|backward|sideways|forward diagonal|backward diagonal" or a list of them, by: [a, b] (a leap, turned every way), n (how far a step goes), to: "empty|rival|either", first (a piece's first move only), over: "rival|any" (what a hop goes over), takes (false where a hop takes nothing), again (a hop may go on) }], becomes (what it is on reaching the far row) }], start: [{ kind, side: 0|1|"both", at: [[column, row counted from that side's own back row]], rows (that many rows nearest the side filled), squares: "all|dark|light" }], adds: [{ kind, drop (it falls to the lowest free square of its column), flank (only where it closes a line of the rival's pieces, which turn to its side) }], must_take, ends: [{ when: "line|no moves|taken|left|reach|full", n, kind, then: "wins|loses|draws|most", safe (for no moves: what it is where no royal piece can be taken) }], faces: [each side's picture], table: "#rrggbb" }
+//  course() returns { columns, rows, sides: 1 (played alone) or 2 (against a rival), depth (how many moves the rival looks ahead; where not said, as many as still lets the player win), checkered, kinds: [{ name, picture, worth, royal (never left where it can be taken), moves: [{ how: "step|slide|leap|hop", dirs: "orthogonal|diagonal|all|forward|backward|sideways|forward diagonal|backward diagonal" or a list of them, by: [a, b] (a leap, turned every way), n (how far a step goes), to: "empty|rival|either", first (a piece's first move only), over: "rival|any" (what a hop goes over), takes (false where a hop takes nothing), again (a hop may go on) }], becomes (what it is on reaching the far row) }], start: [{ kind, side: 0|1|"both", at: [[column, row counted from that side's own back row]], rows (that many rows nearest the side filled), squares: "all|dark|light" }], adds: [{ kind, drop (it falls to the lowest free square of its column), flank (only where it closes a line of the rival's pieces, which turn to its side) }], must_take, ends: [{ when: "line|no moves|taken|left|reach|full", n (for reach, how many of a side's pieces, or "all"), kind, at (for reach: "far row", "rival's start", { rows: n } nearest the rival, or squares counted from the rival's back row), then: "wins|loses|draws|most", safe (for no moves: what it is where no royal piece can be taken) }], faces: [each side's picture], table: "#rrggbb" }
 //  Side 0 is whoever plays, at the bottom, and forward is up for it; the rival is side 1. Where the side to play can do nothing and no end says what that is, its turn passes.
 //  game.moves(s) -> every move the side to play may make: { from: [c, r] or null, to: [c, r], takes: [[c, r]], flips: [[c, r]] }; game.play(s, m) -> the state after it, the one given unchanged; game.result(s) -> null while it goes on, or { winner: 0|1|null, say }
 const game = {
@@ -26,11 +26,11 @@ const game = {
     course.sides = course.sides === 1 ? 1 : 2;
     // What a kind is worth, where the program does not say: how many moves it has, on average, alone on the board.
     course.kinds = course.kinds.map((k) => (k.worth != null ? k : { ...k, worth: game.reach(k, cols, rows) }));
-    const s = { course, cols, rows, cells: Array.from({ length: rows }, () => Array(cols).fill(null)), turn: 0, chain: null, ids: 0, ended: null, score: 0, moves: 0, taken: [0, 0], t: 0, pick: null, last: null, sparks: [], think: 0, passed: "" };
+    const s = { course, cols, rows, cells: Array.from({ length: rows }, () => Array(cols).fill(null)), turn: 0, chain: null, ids: 0, ended: null, score: 0, moves: 0, taken: [0, 0], t: 0, pick: null, last: null, sparks: [], think: 0, passed: "", unplaced: [] };
     for (const p of course.start || []) {
       const k = game.kindOf(s, p.kind); if (k < 0) continue;
       for (const side of p.side === "both" ? (course.sides === 1 ? [0] : [0, 1]) : [Number(p.side) || 0]) {
-        const own = (r) => (side === 0 ? rows - 1 - r : r), put = (c, r) => { if (game.inside(s, c, r) && !s.cells[r][c]) s.cells[r][c] = { k, side, id: s.ids++, moved: false }; };
+        const own = (r) => (side === 0 ? rows - 1 - r : r), put = (c, r) => { if (game.inside(s, c, r) && !s.cells[r][c]) s.cells[r][c] = { k, side, id: s.ids++, moved: false }; else s.unplaced.push({ kind: p.kind, side, at: [c, r], why: game.inside(s, c, r) ? "a piece is there already" : "it is off the board" }); };
         for (const [c, r] of p.at || []) put(c, own(r));
         for (let i = 0; i < (p.rows || 0); i++) for (let c = 0; c < cols; c++) { const r = own(i), dark = (c + r) % 2 === 1; if (!p.squares || p.squares === "all" || (p.squares === "dark") === dark) put(c, r); }
       }
@@ -38,6 +38,13 @@ const game = {
     s.board = game.letters(s.cells);
     // Each kind each side began with, so that one taken is known.
     s.had = [0, 1].map((side) => [...new Set(s.cells.flat().filter((p) => p && p.side === side).map((p) => p.k))]);
+    // Where each side's pieces began: the place a side may be told to reach is where the other began.
+    s.peak = game.count(s);
+    s.began = [0, 1].map((side) => s.cells.flatMap((row, r) => row.flatMap((p, c) => (p && p.side === side ? [[c, r]] : []))));
+    // An end that already holds as it begins ends it as it begins, as any other: the course says so, and it is not hidden
+    // until the first move. LIVE 10 December 2026 a game of Halma put the rival's pieces on the player's far row, and the
+    // rival won as the player made the first move.
+    const r = game.held(s); if (r) s.ended = game.outcome(s, r);
     return s;
   },
   reach(kind, cols, rows) {
@@ -123,7 +130,8 @@ const game = {
     return out;
   },
   play(s, m) {
-    const t = { ...s, cells: s.cells.map((row) => row.slice()), taken: s.taken.slice(), chain: null, last: { from: m.from, to: m.to, born: 0 }, passed: "" };
+    const before = game.count(s), t = { ...s, cells: s.cells.map((row) => row.slice()), taken: s.taken.slice(), chain: null, last: { from: m.from, to: m.to, born: 0 }, passed: "",
+      peak: [0, 1].map((i) => Math.max((s.peak || [0, 0])[i], before[i])) };
     const p = m.add ? { k: m.kind, side: m.side, id: t.ids++, moved: true } : { ...t.cells[m.from[1]][m.from[0]], moved: true };
     if (!m.add) t.cells[m.from[1]][m.from[0]] = null;
     for (const [c, r] of m.takes) { const q = t.cells[r][c]; if (q) t.taken[q.side] += 1; t.cells[r][c] = null; }
@@ -151,16 +159,10 @@ const game = {
   },
   // How the game stands now: null while it goes on, or { winner: 0|1|null, say }. ``ms``, where given, is every move the side to play may make.
   result(s, ms) {
-    const o = s.course, n = game.count(s), sides = o.sides === 1 ? [0] : [0, 1];
+    const o = s.course, n = game.count(s), held = game.held(s, n);
+    if (held) return held;
     const most = (say) => (n[0] === n[1] || o.sides === 1 ? { winner: null, say: say || `${n[0]} each` } : { winner: n[0] > n[1] ? 0 : 1, say: `${Math.max(...n)} to ${Math.min(...n)}` });
     const of = (e, side, say) => (e.then === "most" ? most(say) : e.then === "draws" || side == null ? { winner: null, say } : { winner: e.then === "loses" ? (o.sides === 1 ? null : 1 - side) : side, say, lost: e.then === "loses" });
-    for (const e of o.ends || []) {
-      if (e.when === "line") { const side = game.line(s, e.n || 3); if (side != null) return of(e, side, `${e.n || 3} in a row`); }
-      if (e.when === "taken") { const k = game.kindOf(s, e.kind); for (const side of sides) if (k >= 0 && s.had[side].includes(k) && !s.cells.flat().some((p) => p && p.side === side && p.k === k)) return of(e, side, `the ${e.kind} taken`); }
-      if (e.when === "left") for (const side of sides) if (n[side] <= (e.n || 0)) return of(e, side, `${n[side]} left`);
-      if (e.when === "reach") { const k = e.kind ? game.kindOf(s, e.kind) : -1; for (const side of sides) if (s.cells[game.far(s, side)].some((p) => p && p.side === side && (k < 0 || p.k === k))) return of(e, side, "the far side reached"); }
-      if (e.when === "full" && s.cells.every((row) => row.every(Boolean))) return of(e, null, "no square left");
-    }
     if (s.chain) return null;
     const mine = ms || game.moves(s);
     if (mine.length) return null;
@@ -169,6 +171,45 @@ const game = {
     // Where neither side can move, it is over; where only this one cannot, its turn passes.
     if (o.sides === 1 || !game.moves({ ...s, turn: 1 - s.turn }).length) { const m = (o.ends || []).find((e) => e.then === "most"); return m ? most("neither can move") : { winner: null, say: "neither can move" }; }
     return null;
+  },
+  // Which of the ends the course says holds of where the pieces stand, as { winner, say }, or null: each but the side to play
+  // having no move, which is the engine's to tell. "left" holds of a side once it has had more than so many on the board,
+  // so that a side that has put nothing down yet has lost nothing.
+  held(s, n = game.count(s)) {
+    const o = s.course, sides = o.sides === 1 ? [0] : [0, 1];
+    const peak = [0, 1].map((i) => Math.max((s.peak || [0, 0])[i], n[i]));
+    const most = (say) => (n[0] === n[1] || o.sides === 1 ? { winner: null, say: say || `${n[0]} each` } : { winner: n[0] > n[1] ? 0 : 1, say: `${Math.max(...n)} to ${Math.min(...n)}` });
+    const of = (e, side, say) => (e.then === "most" ? most(say) : e.then === "draws" || side == null ? { winner: null, say } : { winner: e.then === "loses" ? (o.sides === 1 ? null : 1 - side) : side, say, lost: e.then === "loses" });
+    for (const e of o.ends || []) {
+      if (e.when === "line") { const side = game.line(s, e.n || 3); if (side != null) return of(e, side, `${e.n || 3} in a row`); }
+      if (e.when === "taken") { const k = game.kindOf(s, e.kind); for (const side of sides) if (k >= 0 && s.had[side].includes(k) && !s.cells.flat().some((p) => p && p.side === side && p.k === k)) return of(e, side, `the ${e.kind} taken`); }
+      if (e.when === "left") for (const side of sides) if (n[side] <= (e.n || 0) && peak[side] > (e.n || 0)) return of(e, side, `${n[side]} left`);
+      if (e.when === "reach") for (const side of sides) { const got = game.reached(s, e, side); if (got) return of(e, side, got); }
+      if (e.when === "full" && s.cells.every((row) => row.every(Boolean))) return of(e, null, "no square left");
+    }
+    return null;
+  },
+  // The squares an end tells a side to reach: its far row; the rows nearest the rival ({ rows: n }); where the rival began
+  // ("rival's start"); or squares counted as the rival counts its own, from its back row. Each as "c,r".
+  places(s, e, side) {
+    const at = e.at == null ? "far row" : e.at, rival = side === 0 ? 1 : 0, theirs = (r) => (rival === 0 ? s.rows - 1 - r : r), out = new Set();
+    if (at === "far row") for (let c = 0; c < s.cols; c++) out.add(`${c},${game.far(s, side)}`);
+    else if (at === "rival's start") for (const [c, r] of (s.began || [[], []])[s.course.sides === 1 ? side : rival]) out.add(`${c},${r}`);
+    else if (at && at.rows) for (let i = 0; i < at.rows; i++) for (let c = 0; c < s.cols; c++) out.add(`${c},${theirs(i)}`);
+    else if (Array.isArray(at)) for (const [c, r] of at) out.add(`${c},${theirs(r)}`);
+    return out;
+  },
+  // Whether a side has reached what an end tells it to: n of its pieces (of the kind it names), or "all" of them, on the
+  // squares it names. What is said of it where so, else null.
+  reached(s, e, side) {
+    const k = e.kind ? game.kindOf(s, e.kind) : -1, where = game.places(s, e, side), n = e.n == null ? 1 : e.n;
+    if (!where.size) return null;
+    let there = 0, mine = 0;
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) { const p = s.cells[r][c]; if (!p || p.side !== side || (k >= 0 && p.k !== k)) continue; mine++; if (where.has(`${c},${r}`)) there++; }
+    if (!(n === "all" ? mine > 0 && there === mine : there >= Math.max(1, Number(n) || 1))) return null;
+    const far = e.at == null || e.at === "far row", whose = n === "all" ? "every piece" : Number(n) > 1 ? `${n} pieces` : "a piece";
+    if (far && whose === "a piece") return "the far side reached";
+    return `${whose} on ${far ? "the far side" : e.at === "rival's start" ? "the squares the rival began on" : "the squares to be reached"}`;
   },
   // What a side has, by what its pieces are worth, beside the other's; and where a line wins, how near each is to one.
   worth(s, side) {
@@ -270,13 +311,17 @@ const game = {
     } else play("step");
     game.ends(s);
   },
+  // How it ended, as the player is told: won or not, by whom, and why.
+  outcome(s, r) {
+    const won = (r.winner === 0 && !r.lost) || (s.course.sides === 1 && r.winner === 0);
+    return { won, winner: r.winner, say: r.winner == null ? (s.course.sides === 1 ? r.say : `a draw: ${r.say}`) : `${r.winner === 0 ? "you won" : "the rival won"}: ${r.say}` };
+  },
   // Where the side to play can do nothing and the game goes on, its turn passes, and it is said.
   passes(s) { if (s.ended || s.chain || s.course.sides === 1 || game.moves(s).length) return; s.passed = s.turn === 0 ? "You cannot move: your turn passes" : "The rival cannot move: its turn passes"; s.turn = 1 - s.turn; },
   ends(s) {
     if (s.ended) return;
     const r = game.result(s); if (!r) { game.passes(s); return; }
-    const won = r.winner === 0 && !r.lost || (s.course.sides === 1 && r.winner === 0);
-    s.ended = { won, winner: r.winner, say: r.winner == null ? (s.course.sides === 1 ? r.say : `a draw: ${r.say}`) : `${r.winner === 0 ? "you won" : "the rival won"}: ${r.say}` };
+    s.ended = game.outcome(s, r); const won = s.ended.won;
     if (won) { s.score += 100; for (let i = 0; i < 3; i++) particles.burst(s.sparks, W * (0.3 + 0.2 * i), H * 0.4, { n: 30, speed: 260, life: 1, color: ["#ffe08a", "#ff8fb1", "#8fe3ff"][i], size: 4, gravity: 300 }); }
     play(won ? "win" : "lose");
   },
@@ -350,3 +395,7 @@ const game = {
 //? (() => { const s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "counter" }], adds: [{ kind: "counter" }], ends: [{ when: "line", n: 3, then: "wins" }, { when: "full", then: "draws" }] }); return game.beatable(s, 1) === true && game.beatable(s, 2) === false && game.depth(s) === 1 && game.depth({ ...s, course: { ...s.course, depth: 3 } }) === 3; })()
 //? (() => { seed = 4; const s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "counter" }], adds: [{ kind: "counter" }], ends: [{ when: "line", n: 3, then: "wins" }, { when: "full", then: "draws" }] }); for (let i = 0; i < 9 && !s.ended; i++) { if (s.turn === 0) { const m = pick(game.moves(s)); const at = game.centre(s, m.to[0], m.to[1]); game.step(s, { type: "pointer", down: true, x: at.x, y: at.y }); } else for (let k = 0; k < 10 && s.turn === 1; k++) game.step(s, { type: "tick", dt: 0.1 }); } return !!s.ended && game.result(s) !== null; })()
 //? painted((g) => game.draw(game.begin({ columns: 8, rows: 8, checkered: true, kinds: [{ name: "man" }], start: [{ kind: "man", side: "both", rows: 3, squares: "dark" }] }), g)).colours > 6
+//? (() => { const o = { columns: 4, rows: 4, kinds: [{ name: "man", moves: [{ how: "step", dirs: "all", to: "empty" }] }], start: [{ kind: "man", side: "both", at: [[0, 0], [1, 0]] }], ends: [{ when: "reach", n: "all", at: "rival's start", then: "wins" }] }; const s = game.begin(o); const a = game.held(s); s.cells[3][0] = null; s.cells[3][1] = null; s.cells[0][0] = null; s.cells[0][1] = { k: 0, side: 0, id: 9, moved: true }; s.cells[2][2] = { k: 0, side: 0, id: 10, moved: true }; const b = game.held(s); s.cells[2][2] = null; s.cells[0][0] = { k: 0, side: 0, id: 10, moved: true }; const c = game.held(s); return a === null && b === null && c && c.winner === 0 && /every piece/.test(c.say); })()
+//? (() => { const s = game.begin({ columns: 4, rows: 4, kinds: [{ name: "man", moves: [{ how: "step", dirs: "all", to: "empty" }] }], start: [{ kind: "man", side: 1, at: [[0, 3]] }, { kind: "man", side: 0, at: [[1, 0]] }], ends: [{ when: "reach", then: "wins" }] }); return !!s.ended && s.ended.winner === 1 && game.moves(s).length === 0; })()
+//? (() => { const s = game.begin({ columns: 3, rows: 3, kinds: [{ name: "stone" }], adds: [{ kind: "stone" }], ends: [{ when: "left", n: 0, then: "loses" }, { when: "full", then: "draws" }] }); const t = game.play(s, game.moves(s)[0]); return !s.ended && game.result(t) === null; })()
+//? game.begin({ columns: 3, rows: 3, kinds: [{ name: "man", moves: [{ how: "step" }] }], start: [{ kind: "man", side: 0, at: [[0, 0], [0, 0], [5, 0]] }], ends: [{ when: "reach", then: "wins" }] }).unplaced.length === 2
