@@ -124,6 +124,25 @@ def test_with_origin_moved_her_mend_is_replayed_onto_it_and_her_disk_waits(with_
     assert done["loaded"]["commit"] == landed
 
 
+@pytest.mark.parametrize("upstream_advanced", [False, True])
+def test_only_the_offered_mend_lands_when_her_source_has_unpublished_work(with_origin, upstream_advanced):
+    origin, source, other = with_origin
+    (source / "LOCAL.md").write_text("An unrelated unpublished change.\n")
+    _git("add", "LOCAL.md", cwd=source)
+    _git("commit", "-q", "-m", "unpublished local work", cwd=source)
+    local_base = _git("rev-parse", "HEAD", cwd=source)
+    if upstream_advanced:
+        _someone_else_pushes(other, "REMOTE.md", "An upstream change.\n")
+    published_base = _origin_main(origin)
+    done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
+    landed = _origin_main(origin)
+    assert done["status"] == goals.MERGED and done["taken"]["commit"] == landed
+    assert "LOCAL.md" not in _git("ls-tree", "--name-only", landed, cwd=source).splitlines()
+    assert "LOCAL.md" not in _git("diff", "--name-only", published_base, landed, cwd=source)
+    assert (source / "LOCAL.md").read_text() == "An unrelated unpublished change.\n"
+    assert _git("rev-parse", "HEAD", cwd=source) == local_base
+
+
 def test_origin_acceptance_with_lost_acknowledgement_uses_the_exact_candidate(with_origin, monkeypatch):
     origin, source, other = with_origin
     _someone_else_pushes(other, "NOTES.md", "an independent change\n")

@@ -1148,6 +1148,8 @@ def _replayed_on_origin(record: GoalRecord, commit: str, *, autonomous: bool) ->
     import tempfile
 
     original = record.workspace
+    if not record.base or _git("merge-base", "--is-ancestor", record.base, commit, cwd=original).returncode != 0:
+        return {"why": "the offered draft does not have a verified source base"}
     with tempfile.TemporaryDirectory(prefix="her-origin-checkout-") as temporary:
         workspace = Path(temporary) / "source"
         made = _git("worktree", "add", "-q", "--detach", str(workspace), commit, cwd=original, effect="workspace")
@@ -1157,7 +1159,7 @@ def _replayed_on_origin(record: GoalRecord, commit: str, *, autonomous: bool) ->
             upstream = _git("rev-parse", "origin/main", cwd=workspace).stdout.strip()
             if not upstream:
                 return {"why": "origin's main could not be read for replay"}
-            replayed = _git("-c", "user.name=Aura", "-c", "user.email=aura@localhost", "rebase", upstream,
+            replayed = _git("-c", "user.name=Aura", "-c", "user.email=aura@localhost", "rebase", "--onto", upstream, record.base,
                             cwd=workspace, effect="workspace")
             if replayed.returncode != 0:
                 return {"why": f"her draft does not apply on origin's main: {replayed.stderr.strip()[:240]}"}
@@ -1178,10 +1180,10 @@ def _replayed_on_origin(record: GoalRecord, commit: str, *, autonomous: bool) ->
                     return {"why": f"her draft, replayed on origin's main, did not pass {failed or 'its gates'}",
                             "replay_check": {"commit": landed, "base": upstream, "gates": gates}}
                 outside = gates.get("outside-check", {})
-                return {"landed": landed, "gates": gates, "gates_commit": landed,
+                return {"landed": landed, "base": upstream, "gates": gates, "gates_commit": landed,
                         "doubted_on_replay": bool(doubted_by(gates)),
                         "what_it_changed": outside.get("what_it_changed", [])}
-            return _check_manually_approved_replay(record, workspace, landed)
+            return {**_check_manually_approved_replay(record, workspace, landed), "base": upstream}
         finally:
             removed = _git("worktree", "remove", "--force", str(workspace), cwd=original, effect="workspace")
             if removed.returncode != 0:
@@ -1262,11 +1264,14 @@ def _onto_origin(record: GoalRecord, commit: str, *, autonomous: bool) -> dict[s
             return previous or {"landed": commit}
         if attempt == 2:
             break
-        landing = previous or {"landed": commit}
+        landing = previous or {"landed": commit, "base": record.base}
         if autonomous and commit != offered and landing.get("gates_commit") != commit:
             # A pre-existing push receipt can be reconciled above. To send it again needs proof for this revision.
-            commit, landing = offered, {"landed": offered}
-        if _git("merge-base", "--is-ancestor", "origin/main", commit, cwd=root).returncode != 0:
+            commit, landing = offered, {"landed": offered, "base": record.base}
+        upstream = _git("rev-parse", "origin/main", cwd=root).stdout.strip()
+        if not upstream:
+            return {"why": "origin's main could not be read for landing"}
+        if landing.get("base") != upstream:
             landing = _replayed_on_origin(record, offered, autonomous=autonomous)
             if "why" in landing:
                 return landing
