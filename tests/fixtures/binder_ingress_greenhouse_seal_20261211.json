@@ -1,0 +1,453 @@
+{
+  "runtime_revision": "3e70de545892cdc4f18663cc48c3e8f3ef114401",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "The implementation session authored these unexecuted requests and committed the fixture and runtime before replay.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Show only the first nine lines in /tmp/greenhouse/pump.csv.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/greenhouse/pump.csv",
+        "start_line": 1,
+        "end_line": 9
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Do not move the original. Copy /tmp/greenhouse/labels.svg as /tmp/greenhouse/archive/labels.svg.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/greenhouse/labels.svg",
+        "destination": "/tmp/greenhouse/archive/labels.svg",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append ‘Tray C empty at noon’ to /tmp/greenhouse/counts.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/greenhouse/counts.txt",
+        "content": "Tray C empty at noon"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete the obsolete directory.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/greenhouse/drafts",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/greenhouse/drafts"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Give the HEAD request to https://irrigation.example.org/flow eight seconds.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://irrigation.example.org/flow",
+        "timeout_seconds": 8.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a POST request to https://irrigation.example.org/trays with JSON body {\"rows\":8,\"ready\":false}.",
+      "given": {
+        "method": "POST",
+        "url": "https://irrigation.example.org/trays",
+        "json_body": {
+          "rows": 8,
+          "ready": false
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Request DELETE on https://irrigation.example.org/sandbox/sample.",
+      "given": {
+        "method": "DELETE",
+        "url": "https://irrigation.example.org/sandbox/sample"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Ping the irrigation API.",
+      "given": {},
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "method",
+          "url"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "http",
+          "said": "HEAD https://irrigation.example.org/status",
+          "given": {
+            "method": "HEAD",
+            "url": "https://irrigation.example.org/status"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "package",
+      "said": "Install the distribution `platformdirs` for me with pip.",
+      "given": {
+        "package_name": "platformdirs"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you use pip to install `certifi`?",
+      "given": {
+        "package_name": "certifi"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `html5lib` using pip.",
+      "given": {
+        "package_name": "html5lib"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Use pip to install a package for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘cultivating alpine strawberries’. Give me four results.",
+      "given": {
+        "query": "cultivating alpine strawberries",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find fresh web results on ‘humidity control in wooden seed cabinets’.",
+      "given": {
+        "query": "humidity control in wooden seed cabinets",
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find ‘restoring nineteenth-century greenhouse glazing’ on the internet.",
+      "given": {
+        "query": "restoring nineteenth-century greenhouse glazing"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look something up on the web for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries about ‘copper capillary irrigation’ in the Waterworks collection.",
+      "given": {
+        "query": "copper capillary irrigation",
+        "collection": "Waterworks",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your library, look up ‘grafting white mulberry’ in the Orchard collection.",
+      "given": {
+        "query": "grafting white mulberry",
+        "collection": "Orchard"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Show me an entry on ‘copper capillary irrigation’ from your local library.",
+      "given": {
+        "query": "copper capillary irrigation",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Orchard collection for the search.",
+      "given": {
+        "collection": "Orchard"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "grafting white mulberry",
+          "given": {
+            "query": "grafting white mulberry",
+            "collection": "Orchard"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Make a notification with title ‘Netting’ and message ‘The lower hooks need replacing’.",
+      "given": {
+        "title": "Netting",
+        "message": "The lower hooks need replacing"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Riego’ in the title of a notification and ‘Cierra la llave al salir’ in its message.",
+      "given": {
+        "title": "Riego",
+        "message": "Cierra la llave al salir"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification titled ‘Counted seeds’ saying ‘Please log each tray’.",
+      "given": {
+        "title": "Counted seeds",
+        "message": "Please log each tray"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Set a reminder for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Count the blue tags twice’ out loud.",
+      "given": {
+        "text": "Count the blue tags twice"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Use the Alex voice to say ‘The cuttings are ready’.",
+      "given": {
+        "text": "The cuttings are ready",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Prends le petit arrosoir’ at a rate of 135.",
+      "given": {
+        "text": "Prends le petit arrosoir",
+        "rate": 135
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Water the west bench first’ aloud to somebody.",
+      "given": {
+        "text": "Water the west bench first"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to samples@example.org with the body ‘Two of the envelopes had no label’.",
+      "given": {
+        "mode": "draft",
+        "to": "samples@example.org",
+        "body": "Two of the envelopes had no label"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email seeds@example.net with subject ‘Seed exchange’ and message ‘I can send the rest on Friday’.",
+      "given": {
+        "mode": "send",
+        "to": "seeds@example.net",
+        "subject": "Seed exchange",
+        "body": "I can send the rest on Friday"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘broken vent’ in October 2025.",
+      "given": {
+        "mode": "search",
+        "query": "broken vent",
+        "received_month": 10,
+        "received_year": 2025,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to service@example.org with body ‘The pressure gauge needs replacing’.",
+      "given": {
+        "mode": "send",
+        "to": "service@example.org",
+        "body": "The pressure gauge needs replacing"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘a brass valve under scattered leaves’, 768 pixels wide and 576 pixels high.",
+      "given": {
+        "prompt": "a brass valve under scattered leaves",
+        "width": 768,
+        "height": 576
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘an old brick potting shed’ and use seed 617.",
+      "given": {
+        "prompt": "an old brick potting shed",
+        "seed": 617
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a sapling against a warm grey wall’ in watercolor. Keep ‘lettering’ out of the image.",
+      "given": {
+        "prompt": "a sapling against a warm grey wall",
+        "style": "watercolor",
+        "negative_prompt": "lettering"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "create",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` in the terminal with working directory /tmp/greenhouse/bench.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/greenhouse/bench"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Allow 15 seconds to run `printf '%s' 'tags mapped'` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'tags mapped'",
+        "timeout": 15
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/greenhouse/logs/spring.txt in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/greenhouse/logs/spring.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute a command in the terminal for me.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "Stopcock guide",
+      "source": "Waterworks",
+      "text": "Copper capillary irrigation can be balanced with restrictors near each outlet."
+    },
+    {
+      "title": "Head loss tables",
+      "source": "Waterworks",
+      "text": "Copper capillary irrigation performance depends on the diameter and length of the tube."
+    },
+    {
+      "title": "White mulberry scions",
+      "source": "Orchard",
+      "text": "Grafting white mulberry starts with disease-free rootstock and dormant scion wood."
+    }
+  ]
+}
