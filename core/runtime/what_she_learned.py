@@ -23,6 +23,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,7 +88,7 @@ _PART = "part-"
 
 
 
-def _mutating_records():
+def _mutating_records() -> AbstractContextManager[None]:
     """Serialize record changes and sidecar retirement across processes."""
     return interprocess_file_lock(_kept_in() / ".mutation.lock")
 
