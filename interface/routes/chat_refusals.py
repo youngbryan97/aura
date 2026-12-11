@@ -298,6 +298,17 @@ async def _refuse_an_empty_canonical_reply(
     async def _block() -> Any:
         nonlocal lane, pending_exchange_id
         if not str(reply_text or "").strip():
+            if not is_benchmark:
+                recovered = await _chat_no_reply.recover_complete_runtime_answer(
+                    _original_user_message,
+                    lane=lane,
+                    failed_status="canonical_chat_no_reply",
+                    exchange_id=pending_exchange_id,
+                    session_id=_chat_session_id,
+                )
+                if recovered is not None:
+                    pending_exchange_id = None
+                    return recovered
             lane = _mark_conversation_lane_state(
                 "canonical_chat_no_reply",
                 state="failed",

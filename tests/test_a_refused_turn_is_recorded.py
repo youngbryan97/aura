@@ -19,6 +19,7 @@ degradation tracker the error budget reads.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -118,6 +119,29 @@ def test_a_turn_that_answered_records_nothing(quiet_lane):
 
     assert response is _SEAM_FELL_THROUGH
     assert _records() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer_request", ("What is 23 times 17?", "What is 23 times 19?"))
+async def test_empty_canonical_reply_recovers_only_the_proved_answer_for_this_message(quiet_lane, answer_request):
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
+
+    message = "What is 23 times 17?"
+    with bind_turn_evidence_custody(session_id="s", turn_id="calculation") as custody:
+        custody.record_complete_answer(CompleteRuntimeAnswer(answer_request, "391", "verified_arithmetic_claim", "computed"))
+        reply, _lane, pending = await chat_refusals._refuse_an_empty_canonical_reply(
+            _chat_session_id="s", _original_user_message=message, _semantic_user_message=message,
+            is_benchmark=False, lane={}, pending_exchange_id=None, reply_text="",
+        )
+    assert pending is None
+    body = json.loads(reply.body)
+    if answer_request == message:
+        assert body["response"] == "391" and body["response_confidence"] == "computed"
+        assert body["live_turn_contract"]["recovered_from"] == "canonical_chat_no_reply"
+        assert not _records()
+    else:
+        assert body["response"] == "" and body["said_by"] == "runtime"
+        assert len(_records()) == 1
 
 
 def test_marking_the_lane_is_not_itself_a_record(quiet_lane):
