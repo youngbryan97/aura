@@ -69,11 +69,11 @@ def test_introspection_renderer_uses_safe_fallback_when_calibration_rejects() ->
     assert IntrospectionVerifier().check(rendered, now).ok is True
 
 
-def test_blind_perturbation_changes_state_grounded_introspection() -> None:
+def test_blind_perturbation_changes_state_grounded_introspection(monkeypatch) -> None:
     runtime = BeingRuntime()
     state = AuraState.default()
     state.soma.hardware["vram_usage"] = 96.0
-    state.soma.latency["last_thought_ms"] = 7000.0
+    monkeypatch.setattr("core.runtime.runtime_pressure.read_fresh_loop_lag", lambda: (42.0, 7.0))
     state.health["circuits"] = {"browser": {"state": "open"}, "terminal": {"state": "open"}}
     state.cognition.contradiction_count = 4
 
@@ -634,3 +634,38 @@ def test_forecast_monitor_reports_measured_error_and_only_prior_calibration():
     assert comparison["absolute_error"] == 0.0
     assert comparison["prior_comparisons"] == 1
     assert comparison["prior_mean_absolute_error"] == 0.5
+
+
+def test_only_fresh_scheduling_lag_contributes_to_the_body_forecast(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.runtime import service_registry
+
+    state = AuraState.default()
+    state.soma.latency["last_thought_ms"] = 3_600_000
+    status = {"sample_fresh": False, "last_sample_at_unix": 42.0, "last_lag_s": 3.0}
+    monitor = SimpleNamespace(get_status=lambda: dict(status))
+    lookup = service_registry.get_runtime_service
+    monkeypatch.setattr(service_registry, "get_runtime_service", lambda name, default=None:
+                        monitor if name == "event_loop_monitor" else lookup(name, default=default))
+
+    runtime = BeingRuntime()
+    idle = runtime.sample(state)
+    assert "latency_pressure" not in idle.prediction.observed
+    assert idle.body.latency_pressure == 0.0
+
+    status["sample_fresh"] = True
+    delayed = runtime.sample(state)
+    assert delayed.prediction.observed["latency_pressure"] == 0.6
+    assert "latency_pressure" not in delayed.prediction.errors
+    assert "event_loop_monitor:42.0" in delayed.body.telemetry_sources
+    assert delayed.body.total_pressure > idle.body.total_pressure
+
+    status.update(last_sample_at_unix=43.0, last_lag_s=0.0)
+    recovered = runtime.sample(state)
+    assert recovered.prediction.observed["latency_pressure"] == 0.0
+    assert recovered.prediction.errors["latency_pressure"] == 0.6
+    status["sample_fresh"] = False
+    stale = runtime.sample(state)
+    assert "latency_pressure" not in stale.prediction.observed
+    assert "latency_pressure" not in stale.prediction.errors

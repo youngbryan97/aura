@@ -21,6 +21,7 @@ real pressure instead of the liveness of a nonexistent loop.
 from __future__ import annotations
 
 import logging
+import math
 import sys
 import time
 from typing import Any
@@ -31,9 +32,27 @@ from core.runtime.resource_observation import ResourceObserver, get_resource_obs
 logger = logging.getLogger("Aura.Runtime.Pressure")
 
 # Red-zone thresholds: past these, the runtime should not claim healthy.
-_LOOP_LAG_RED_S = 5.0
+LOOP_LAG_RED_S = 5.0
 _MEMORY_RED_PCT = 92.0
 _THERMAL_RED_LEVEL = 3  # critical
+
+
+def read_fresh_loop_lag() -> tuple[float, float] | None:
+    """Return the monitor's sample time and scheduling lag in seconds."""
+    try:
+        from core.runtime.service_registry import get_runtime_service
+
+        monitor = get_runtime_service("event_loop_monitor", default=None)
+        status = monitor.get_status() if monitor is not None else {}
+        if status.get("sample_fresh") is not True:
+            return None
+        sampled_at = float(status["last_sample_at_unix"])
+        lag_s = float(status["last_lag_s"])
+        if math.isfinite(sampled_at) and sampled_at > 0.0 and math.isfinite(lag_s) and lag_s >= 0.0:
+            return sampled_at, lag_s
+    except (ImportError, AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("Fresh loop lag unavailable: %s", exc)
+    return None
 
 
 def _registry_snapshot(module: Any) -> dict[str, Any]:
@@ -265,7 +284,7 @@ class UnifiedRuntimePressure:
             breaches.append("loop_monitor_unavailable")
         elif loop_sample_metadata_available and not loop_sample_fresh:
             missing.append("loop_lag_observation_stale")
-        elif loop_lag_s >= _LOOP_LAG_RED_S:
+        elif loop_lag_s >= LOOP_LAG_RED_S:
             breaches.append(f"loop_lag_{loop_lag_s:.1f}s")
         if observation_available:
             if memory_pct >= _MEMORY_RED_PCT:

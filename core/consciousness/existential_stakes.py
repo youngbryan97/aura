@@ -9,7 +9,6 @@ and recent exception/degradation events.
 from __future__ import annotations
 
 import logging
-import math
 import os
 import re
 import threading
@@ -25,7 +24,7 @@ except ImportError:
 from core.runtime.degradation_habituation import get_habituation, signature_for
 from core.runtime.errors import get_degradation_tracker
 from core.runtime.resource_observation import get_resource_observer
-from core.runtime.service_registry import get_runtime_service
+from core.runtime.runtime_pressure import read_fresh_loop_lag
 
 logger = logging.getLogger("Consciousness.ExistentialStakes")
 
@@ -301,27 +300,9 @@ class ExistentialStakes:
             return True
         return False
 
-    @staticmethod
-    def _measured_loop_lag() -> tuple[float, float] | None:
-        """A fresh sample from the event loop's own scheduling instrument."""
-        try:
-            monitor = get_runtime_service("event_loop_monitor", default=None)
-            status_reader = getattr(monitor, "get_status", None)
-            if not callable(status_reader):
-                return None
-            status = status_reader()
-            if status.get("sample_fresh") is not True:
-                return None
-            sampled_at, lag = float(status["last_sample_at_unix"]), float(status["last_lag_s"])
-            if math.isfinite(sampled_at) and sampled_at > 0.0 and math.isfinite(lag) and lag >= 0.0:
-                return sampled_at, lag
-        except _EXISTENTIAL_STAKES_RECOVERABLE_ERRORS as exc:
-            logger.debug("Failed to read measured loop lag: %s", exc)
-        return None
-
     def update(self) -> float:
         """Tick measurements, compute sub-threats, and return the combined threat."""
-        lag_sample = self._measured_loop_lag()
+        lag_sample = read_fresh_loop_lag()
         with self._lock:
             now = time.time()
             self._total_ticks += 1

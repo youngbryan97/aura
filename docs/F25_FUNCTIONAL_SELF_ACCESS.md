@@ -82,6 +82,15 @@ handling. They leave action selection and live deployment open.
 [forecast test](../tests/test_her_actions_reach_her_selfhood.py),
 [draft intervention test](../tests/test_a_partial_post_inference_update_is_findable.py).
 
+The body now reads scheduling pressure from the event-loop monitor's
+timestamped samples. Time since the last thought had entered the body as
+lag, so quiet intervals could look like a scheduling fault. A missing or
+stale sample leaves that forecast dimension unobserved. A fresh zero can
+settle a previous prediction and record recovery. Existential stakes uses
+the same measurement contract.
+[Body and forecast inputs](../core/being/aura_now.py),
+[monitor reader](../core/runtime/runtime_pressure.py).
+
 ## What would count as closing the gap
 
 | Question | Testable result |

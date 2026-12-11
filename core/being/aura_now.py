@@ -54,6 +54,7 @@ class BodyState:
     # pressure_vector() and total_pressure into affect, welfare, and the Will
     # while every current reading is still green.
     anticipatory_pressure: float = 0.0
+    latency_observed: bool = True
 
     @classmethod
     def from_aura_state(
@@ -63,14 +64,10 @@ class BodyState:
         sources: list[str] = []
         soma = getattr(state, "soma", None)
         hardware = getattr(soma, "hardware", {}) or {}
-        latency = getattr(soma, "latency", {}) or {}
         cognition = getattr(state, "cognition", None)
         health = getattr(state, "health", {}) or {}
         if hardware:
             sources.append("aura_state.soma.hardware")
-        if latency:
-            sources.append("aura_state.soma.latency")
-
         cpu = _bounded(float(hardware.get("cpu_usage", 0.0) or 0.0) / 100.0)
         memory = _bounded(float(hardware.get("vram_usage", 0.0) or 0.0) / 100.0)
         memory_sampled_at = hardware.get("memory_sampled_at")
@@ -82,8 +79,14 @@ class BodyState:
                 memory = observed_memory
                 sources.append(f"device_memory:{device_input.source}:{device_input.sampled_ns}")
         thermal = body_thermal_pressure(hardware) or 0.0
-        thought_ms = float(latency.get("last_thought_ms", 0.0) or 0.0)
-        latency_pressure = _bounded(thought_ms / 5000.0)
+        from core.runtime.runtime_pressure import LOOP_LAG_RED_S, read_fresh_loop_lag
+
+        loop_lag = read_fresh_loop_lag()
+        latency_pressure = 0.0
+        if loop_lag is not None:
+            sampled_at, lag_s = loop_lag
+            latency_pressure = _bounded(lag_s / LOOP_LAG_RED_S)
+            sources.append(f"event_loop_monitor:{sampled_at}")
 
         try:
             observation = get_resource_observer().disk(os.getcwd())
@@ -137,11 +140,14 @@ class BodyState:
             time_since_last_turn_s=max(0.0, float(idle_elapsed_s or 0.0)),
             telemetry_sources=tuple(sorted(set(sources))),
             anticipatory_pressure=anticipatory,
+            latency_observed=loop_lag is not None,
         )
 
     def pressure_vector(self) -> dict[str, float]:
         data = asdict(self)
         data.pop("telemetry_sources", None)
+        if not data.pop("latency_observed"):
+            data.pop("latency_pressure")
         # Raw seconds, not a [0,1] pressure: leaking this into the
         # interoceptive prediction-error vector inflated free_energy
         # past 3.0 after ~30s idle, zeroing controllability and

@@ -71,11 +71,13 @@ def test_memory_threat_trigger():
 def test_lag_threat_uses_each_fresh_monitor_sample_once(monkeypatch):
     from types import SimpleNamespace
 
-    from core.consciousness import existential_stakes as module
+    from core.runtime import service_registry
 
     status = {"sample_fresh": False, "last_sample_at_unix": 20.0, "last_lag_s": 5.0}
     monitor = SimpleNamespace(get_status=lambda: status)
-    monkeypatch.setattr(module, "get_runtime_service", lambda name, default=None: monitor)
+    lookup = service_registry.get_runtime_service
+    monkeypatch.setattr(service_registry, "get_runtime_service", lambda name, default=None:
+                        monitor if name == "event_loop_monitor" else lookup(name, default=default))
     stakes = ExistentialStakes(memory_limit_bytes=10**12)
     for _ in range(3):
         stakes.update()
