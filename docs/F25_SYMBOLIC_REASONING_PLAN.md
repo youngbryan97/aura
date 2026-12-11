@@ -1143,3 +1143,31 @@ a chat turn. The owner ingress regression sends that exact prompt through
 preflight. Distinct speakers, unrelated requests, historical questions, and
 conditions remain outside this reading. This proves the owner route in
 isolation. Signed-app adoption requires its own verification.
+
+### Receiving owner-ingress seal (2026-12-11)
+
+The [suite](../tests/fixtures/binder_ingress_receiving_seal_20261211.json)
+was authored in the implementation session after freezing its input cases,
+and committed and pushed at `9fe382b1d` before any replay. It measures
+fresh phrasings across the ten registered capability families. The tested
+runtime was `08fbc5e3af8b09631e547b803a78bb2bb3ae257c`. The suite SHA-256
+is `c533aa7d07b09fe5e480b62b9fa22c038829b50e694cbdf8bde04971670bc720`.
+
+The [first-run receipt](evidence/F25_BINDER_RECEIVING_2026-12-11.json)
+has SHA-256 `a27bd1059b9a426e0f89deeadd56773b8de2ada5793fd8c92be026b68d8b3653`.
+The sealed gate failed. The fully specified cases yielded 18 exact, 10
+short, and 2 wrong. The deliberately open cases yielded 5 expected
+clarifications, 4 short, and 1 wrong operation label. The harness
+intercepted both wrong handoffs. An owned mailbox request reached the
+public search boundary, and a public inquiry handed its full instruction
+to search instead of its topic. No network use or generation was observed.
+
+The unchanged Gemini suite was also replayed on this runtime as an
+inspected regression. Its [receipt](evidence/F25_BINDER_GEMINI_REGRESSION_2026-12-11.json)
+has SHA-256 `d2e53663984620ef1152883f52fac0c84270dbe96ee6943919697f9dd0e2dc38`.
+The original wrong dispatches are corrected. A protocol-only HTTP request
+now asks which read method and URL to use. The original gold expects only
+the URL. The private inbox request preserves the search term and month and
+asks for the year. The original gold expects the entire phrase as undated
+search text. These differences are preserved in the receipt. The inspected
+unified regression gate passed through the same owner route.
