@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import time
 import uuid
 from collections.abc import Callable
@@ -29,6 +28,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from core.cognition.scheduled_arguments import RequestedReminder, requested_reminder
 from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.errors import record_degradation
 
@@ -248,83 +248,6 @@ def spoken_delay(seconds: float) -> str:
     if minutes < 90:
         return f"{minutes:.0f} minutes"
     return f"{minutes / 60:.1f} hours"
-
-
-#: "in 20 minutes", "in an hour and a half", "in 30s"
-_DELAY_RE = re.compile(
-    # "in 20 minutes" and "for 5 mins" are the same request.
-    r"\b(?:in|for|after)\s+(?P<count>a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|"
-    r"forty-five|sixty|half|\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b",
-    re.IGNORECASE,
-)
-
-_WORD_COUNTS = {
-    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-    "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40,
-    "forty-five": 45, "sixty": 60, "half": 0.5,
-}
-
-_UNIT_SECONDS = {
-    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
-    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
-    "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
-    "d": 86400, "day": 86400, "days": 86400,
-}
-
-#: "remind me ...", "set a reminder ...", "give me a nudge ..."
-_ASKS_REMINDER_RE = re.compile(
-    r"\bremind\s+me\b|\bset\s+(?:a\s+)?(?:reminder|timer|alarm)\b"
-    r"|\bgive\s+me\s+a\s+(?:nudge|reminder)\b|\bnudge\s+me\b",
-    re.IGNORECASE,
-)
-
-#: What to be reminded ABOUT, after the delay clause is removed.
-_SUBJECT_RE = re.compile(
-    r"\bto\s+(?P<subject>.+)$|\babout\s+(?P<subject2>.+)$"
-    r"|\bthat\s+(?P<subject3>.+)$",
-    re.IGNORECASE,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class RequestedReminder:
-    """A reminder the person asked for, parsed but not yet stored."""
-
-    text: str
-    delay_s: float
-
-
-def requested_reminder(user_message: Any) -> RequestedReminder | None:
-    """What was asked for, or None when this is not a reminder request."""
-    raw = " ".join(str(user_message or "").split())
-    if not raw or not _ASKS_REMINDER_RE.search(raw):
-        return None
-    match = _DELAY_RE.search(raw)
-    if match is None:
-        # A reminder with no time is a request this cannot honour, and
-        # inventing a delay would be worse than asking for one.
-        return None
-    count_text = match.group("count").lower()
-    try:
-        count = float(count_text) if count_text not in _WORD_COUNTS else float(
-            _WORD_COUNTS[count_text]
-        )
-    # not a failure: a value that is not a number is not one this can read.
-    except ValueError:
-        return None
-    unit = match.group("unit").lower().rstrip(".")
-    seconds = count * _UNIT_SECONDS.get(unit, _UNIT_SECONDS.get(unit.rstrip("s"), 0))
-    if seconds <= 0:
-        return None
-    without_delay = (raw[: match.start()] + " " + raw[match.end() :]).strip()
-    subject_match = _SUBJECT_RE.search(without_delay)
-    subject = ""
-    if subject_match:
-        subject = next(
-            (g for g in subject_match.groups() if g), ""
-        ).strip(" .!?")
-    return RequestedReminder(text=subject or without_delay[:200], delay_s=seconds)
 
 
 def reminder_answer(user_message: Any) -> str:

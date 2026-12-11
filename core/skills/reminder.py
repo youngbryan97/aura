@@ -13,6 +13,7 @@ defect it was built from.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from core.skills.base_skill import BaseSkill
@@ -36,6 +37,7 @@ class ReminderSkill(BaseSkill):
     # something to exist, which such a request may open. Declared state_mutation, it was offered on a request for a
     # reminder and then refused (LIVE 19 November 2026, 22:34).
     effect_scope = "read_write_artifacts"
+    retry_safe = False
     inputs = {"objective": "The reminder request, in the person's own words."}
     output = "A confirmation naming the stored reminder, or a statement that it was not set."
 
@@ -55,7 +57,7 @@ class ReminderSkill(BaseSkill):
         objective = str(
             (goal or {}).get("objective") if isinstance(goal, dict) else goal or ""
         )
-        asked = requested_reminder(objective)
+        asked = await asyncio.to_thread(requested_reminder, objective)
         if asked is None:
             return {
                 "ok": False,
@@ -65,7 +67,7 @@ class ReminderSkill(BaseSkill):
                     "when it should come back."
                 ),
             }
-        stored = add_reminder(asked.text, asked.delay_s)
+        stored = await asyncio.to_thread(add_reminder, asked.text, asked.delay_s)
         if stored is None:
             return {
                 "ok": False,
@@ -76,7 +78,7 @@ class ReminderSkill(BaseSkill):
                     "nothing will come back to you about it."
                 ),
             }
-        outstanding = len(pending_reminders())
+        outstanding = len(await asyncio.to_thread(pending_reminders))
         from core.agency.reminders_delivered import ensure_reminders_are_delivered
 
         ensure_reminders_are_delivered()  # what tells the person when it comes due

@@ -49,6 +49,10 @@ def store(tmp_path, monkeypatch):
         ("remind me in an hour about the call", 3600, "the call"),
         ("nudge me in 30 seconds that the pasta is done", 30, "the pasta is done"),
         ("remind me after 45 minutes to stretch", 2700, "stretch"),
+        ("set a timer for forty-five minutes", 2700, "set a timer"),
+        ("set a timer for 30s", 30, "set a timer"),
+        ("Give me a nudge in twenty minutes to take a break", 1200, "take a break"),
+        ("Remind me in half an hour to check the oven.", 1800, "check the oven"),
     ],
 )
 def test_the_request_is_parsed_as_asked(message: str, seconds: int, text: str) -> None:
@@ -61,7 +65,16 @@ def test_the_request_is_parsed_as_asked(message: str, seconds: int, text: str) -
 
 @pytest.mark.parametrize(
     "message",
-    ["what is 2 + 2", "remind me to call mum", "how are you"],
+    [
+        "what is 2 + 2", "remind me to call mum", "how are you",
+        "Do not remind me in 5 minutes to call mum.",
+        "The words ‘remind me in 5 minutes to call mum’ are an example.",
+        "Remind me in 5 minutes if the mail comes.",
+        "Remind me in 5 minutes to call mum if I tell you again.",
+        "Remind Taylor in 5 minutes to call mum.",
+        "Remind me in 5 meters to call mum.",
+        "Remind me in 5 minutes to call mum and start a second reminder.",
+    ],
 )
 def test_a_request_without_a_time_is_not_invented(message: str) -> None:
     """Guessing a delay would be a different promise from the one made."""
