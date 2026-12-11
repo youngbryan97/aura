@@ -49,8 +49,6 @@ logger = logging.getLogger("Aura.AtomicWriter")
 PathLike = str | Path
 
 DEFAULT_TEMP_PREFIX = ".aura_atomic_"
-_append_locks: dict[Path, threading.Lock] = {}
-_append_locks_guard = threading.Lock()
 _interprocess_locks: dict[Path, _ReentrantFileLockState] = {}
 _interprocess_locks_guard = threading.Lock()
 
@@ -774,50 +772,49 @@ def atomic_append_line(path: PathLike, text: str) -> AppendExtent:
 
 def _append_text(path: PathLike, payload: bytes, *, line: bool) -> AppendExtent:
     target = Path(path)
-    with _append_locks_guard:
-        lock = _append_locks.setdefault(target.resolve(), threading.Lock())
-    with lock:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_CREAT | os.O_APPEND | getattr(os, "O_CLOEXEC", 0)
-        flags |= os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK if line else os.O_WRONLY
+    target.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_APPEND | getattr(os, "O_CLOEXEC", 0)
+    flags |= os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK if line else os.O_WRONLY
+    try:
+        fd = os.open(str(target), flags, 0o600)
+    except OSError as exc:
+        raise AtomicWriteError(f"cannot open append target: {target}") from exc
+    attempted = False
+    try:
+        # Each append opens its own file description. The inode lock
+        # serializes those writers even when they use different paths.
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        state = os.fstat(fd)
+        if line and not stat.S_ISREG(state.st_mode):
+            raise AtomicWriteError("a line can only be appended to a regular file")
+        separated = bool(line and state.st_size and os.pread(fd, 1, state.st_size - 1) != b"\n")
+        if separated:
+            payload = b"\n" + payload
+        written = 0
+        while written < len(payload):
+            attempted = True
+            count = os.write(fd, payload[written:])
+            if count <= 0:
+                raise OSError("append did not write its remaining bytes")
+            written += count
+        _fsync_file(fd, require_sync=line)
+    except OSError as exc:
+        if line and attempted:
+            raise AppendOutcomeUnknownError(f"the append to {target} could not be confirmed") from exc
+        raise AtomicWriteError(f"cannot append to target: {target}") from exc
+    finally:
         try:
-            fd = os.open(str(target), flags, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_UN)
         except OSError as exc:
-            raise AtomicWriteError(f"cannot open append target: {target}") from exc
-        attempted = False
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            state = os.fstat(fd)
-            if line and not stat.S_ISREG(state.st_mode):
-                raise AtomicWriteError("a line can only be appended to a regular file")
-            separated = bool(line and state.st_size and os.pread(fd, 1, state.st_size - 1) != b"\n")
-            if separated:
-                payload = b"\n" + payload
-            written = 0
-            while written < len(payload):
-                attempted = True
-                count = os.write(fd, payload[written:])
-                if count <= 0:
-                    raise OSError("append did not write its remaining bytes")
-                written += count
-            _fsync_file(fd, require_sync=line)
-        except OSError as exc:
-            if line and attempted:
-                raise AppendOutcomeUnknownError(f"the append to {target} could not be confirmed") from exc
-            raise AtomicWriteError(f"cannot append to target: {target}") from exc
-        finally:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError as exc:
-                logger.warning("Append lock would not release on %s: %s", target, exc)
-            os.close(fd)
-        try:
-            _fsync_dir(target.parent, require_sync=line)
-        except OSError as exc:
-            if line:
-                raise AppendOutcomeUnknownError(f"the append to {target} could not be confirmed") from exc
-            raise
-        return AppendExtent(state.st_dev, state.st_ino, state.st_size, separated)
+            logger.warning("Append lock would not release on %s: %s", target, exc)
+        os.close(fd)
+    try:
+        _fsync_dir(target.parent, require_sync=line)
+    except OSError as exc:
+        if line:
+            raise AppendOutcomeUnknownError(f"the append to {target} could not be confirmed") from exc
+        raise
+    return AppendExtent(state.st_dev, state.st_ino, state.st_size, separated)
 
 
 def atomic_write_json(

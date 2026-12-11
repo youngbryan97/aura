@@ -183,27 +183,6 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "(core/memory/what_she_was_asked_to_keep.py). LIVE 17 to 19 November "
         "2026 every pin tainted her runtime as a lock-order violation."
     ),
-    "what_she_learned.changing": (
-        "Held across one read, change and write of a record she keeps of a "
-        "world, and the write fsyncs: that is its commit step. Released "
-        "before the write, two changes made at once would each read the "
-        "record without the other, and the second would be kept over the "
-        "first, losing what the first kept (a game's outcome beside a "
-        "decision's). Never taken on the event loop: change() makes the "
-        "change in an executor thread when it is called there "
-        "(core/runtime/what_she_learned.py). LIVE 29 November to 2 December "
-        "2026 it tainted her runtime at the end of 14 games."
-    ),
-    "what_she_learned.writing": (
-        "Held across one keep of a record she keeps of a world: the parts too "
-        "big for it written beside it, then the record, then the parts it no "
-        "longer names let go. Those three are its commit step, and the writes "
-        "fsync. Released before the last, one keep could let go of a part "
-        "another keep had just written and named in its record, and that part "
-        "would be lost. Held for nothing but those writes, and taken inside "
-        "what_she_learned.changing where both are held, never the other way "
-        "round (core/runtime/what_she_learned.py)."
-    ),
     "ghost_line.advance_lock": (
         "Wraps audit_chain.append_with_body for one frame, so it inherits "
         "the same commit point. It exists because the frame body and its "
@@ -479,7 +458,13 @@ class LockdepValidator:
     ) -> None:
         key = self._context_key()
         site = self._site()
-        now = time.monotonic()
+        on_loop = self.on_the_loop_thread()
+        entry = _HeldLock(
+            name=name, rank=rank, is_async=is_async, acquired_at=0.0,
+            thread_ident=threading.get_ident(), site=site,
+            reached_from=_coroutine_above() if on_loop else "",
+            chain=_calls_below_the_coroutine() if on_loop else (),
+        )
         pending: list[Splat | None] = []
 
         with self._lock:
@@ -582,24 +567,14 @@ class LockdepValidator:
                 self._edges.setdefault(h.name, set()).add(name)
                 self._edge_site.setdefault(edge, site)
 
-            held.append(
-                _HeldLock(
-                    name=name,
-                    rank=rank,
-                    is_async=is_async,
-                    acquired_at=now,
-                    thread_ident=threading.get_ident(),
-                    site=site,
-                    acquired_cpu=time.thread_time(),
-                    reached_from=(
-                        _coroutine_above() if self.on_the_loop_thread() else ""
-                    ),
-                    chain=_calls_below_the_coroutine() if self.on_the_loop_thread() else (),
-                )
-            )
+            held.append(entry)
 
         # Outside the lock on purpose — see _report_splats.
         self._report_splats(pending)
+        # The real acquisition follows this preflight. Frame capture can
+        # trigger a collection before the lock has even been attempted.
+        entry.acquired_cpu = time.thread_time()
+        entry.acquired_at = time.monotonic()
 
     def on_release(self, name: str, *, is_async: bool) -> None:
         key = self._context_key()

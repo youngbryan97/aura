@@ -420,7 +420,6 @@
   "core/runtime/admission.py::AdmissionChain.__init__::threading.Lock",
   "core/runtime/atomic_writer.py::::threading.Lock",
   "core/runtime/atomic_writer.py::_ReentrantFileLockState.__init__::threading.RLock",
-  "core/runtime/atomic_writer.py::atomic_append_text::threading.Lock",
   "core/runtime/backpressure.py::::threading.Lock",
   "core/runtime/boot_profile.py::::threading.Lock",
   "core/runtime/boot_profile.py::BootProfiler.__init__::threading.Lock",

@@ -191,6 +191,29 @@ def test_lockdep_reports_loop_blocking_hold():
     assert "loop_blocking_hold" in kinds
 
 
+def test_lockdep_hold_starts_after_pre_acquire_diagnostics(monkeypatch):
+    from types import SimpleNamespace
+
+    clock = 0.0
+    original = lockdep_mod._coroutine_above
+
+    def capture():
+        nonlocal clock
+        clock += 0.075
+        return original()
+
+    monkeypatch.setattr(lockdep_mod, "time", SimpleNamespace(monotonic=lambda: clock, thread_time=lambda: clock))
+    monkeypatch.setattr(lockdep_mod, "_coroutine_above", capture)
+    lockdep_mod.get_validator().note_loop_thread()
+    with checked_lock("diagnostics_pause"):
+        pass
+    assert "loop_blocking_hold" not in {s["kind"] for s in lockdep_report()["splats"]}
+    with checked_lock("body_pause"):
+        clock += 0.075
+    splats = [s for s in lockdep_report()["splats"] if s["kind"] == "loop_blocking_hold"]
+    assert len(splats) == 1 and "body_pause" in splats[0]["message"] and splats[0]["starved"] is False
+
+
 def test_assert_no_locks_held_reports_once_and_can_raise():
     lock = checked_lock("held_during_io")
     with lock:

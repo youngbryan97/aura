@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import multiprocessing
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -69,6 +71,27 @@ def test_atomic_hardlink_replace_keeps_old_target_when_replace_fails(
 def _append_worker(path: str, prefix: str, count: int) -> None:
     for index in range(count):
         atomic_append_text(path, f"{prefix}:{index:03d}\n")
+
+
+def test_parallel_short_appends_keep_records_whole_across_hardlinks(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "observations"
+    alias = tmp_path / "other-name"
+    target.touch()
+    os.link(target, alias)
+    inode = target.stat().st_ino
+    write = os.write
+
+    def short_write(fd, data):
+        return write(fd, data[:5] if os.fstat(fd).st_ino == inode else data)
+
+    monkeypatch.setattr(os, "write", short_write)
+    records = [f"observation-{index:02d}" for index in range(24)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tasks = [pool.submit(atomic_append_text, (target, alias)[index % 2], record + "\n")
+                 for index, record in enumerate(records)]
+        for task in tasks:
+            task.result(timeout=10)
+    assert sorted(target.read_text(encoding="utf-8").splitlines()) == records
 
 
 def test_durable_replace_atomically_moves_file(tmp_path: Path) -> None:
