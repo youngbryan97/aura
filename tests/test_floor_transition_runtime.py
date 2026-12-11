@@ -165,3 +165,59 @@ def test_transition_leaves_oversized_intermediate_states_unresolved():
     assert result["status"] == "unresolved"
     assert "integer budget" in result["reason"]
     assert len(result["completed_steps"]) == 2 and "support" not in result
+
+
+async def test_coupled_coordinates_and_later_observations_use_the_same_exact_support():
+    extent = 10**40
+    problem = {
+        "kind": "transition",
+        "state_space": {"x": {"start": 0, "stop": extent}, "y": {"start": 0, "stop": extent}},
+        "changes": {
+            "x": {"coefficients": {"x": 1, "y": 1}},
+            "y": {"coefficients": {"x": 1, "y": -1}},
+        },
+        "refutations": [{"where": {"x": [4], "y": [3]}, "because": "observed excluded predecessor"}],
+        "following": [{
+            "changes": {
+                "x": {"coefficients": {"x": 2, "y": 1}, "offset": 5},
+                "y": {"scale": 1, "offset": 0},
+            },
+            "observations": {"x": 16, "y": 1},
+        }],
+    }
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 2000, "problem": problem}
+    with recording_turn("coupled-state", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["completed_steps"] == [
+        {"transition_count": str(extent**2 - 1), "retained_count": str(extent**2 - 1)},
+        {"transition_count": str(extent**2 - 1), "retained_count": "1"},
+    ]
+    assert receipt["support"]["schema"] == "aura.floor_affine_support.v2"
+    assert receipt["support"]["coordinates"] == {
+        "x": {"coefficients": {"x": 3, "y": 1}, "offset": 5},
+        "y": {"coefficients": {"x": 1, "y": -1}, "offset": 0},
+    }
+    assert receipt["support"]["envelope"] == {"x": {"values": [3]}, "y": {"values": [2]}}
+    assert not turn.model_generation
+
+    for x in (17, 20):
+        problem["following"][0]["observations"]["x"] = x
+        result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+        assert result["status"] == "refuted" and result["conflict_step"] == 2
+
+
+def test_coupled_affine_proof_keeps_uncounted_images_and_residual_constraints_open():
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 300, "problem": {
+        "kind": "transition",
+        "state_space": {"x": {"start": 0, "stop": 10**20}, "y": {"start": 0, "stop": 10**20}},
+        "changes": {"x": {"coefficients": {"x": 1, "y": 1}}, "y": {"scale": 0, "offset": 0}},
+    }}
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "unresolved" and "kernel" in result["reason"]
+    raw["problem"]["changes"].pop("y")
+    raw["problem"]["observations"] = {"x": 2}
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "unresolved" and "coupled free inputs" in result["reason"]

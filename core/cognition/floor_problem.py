@@ -19,6 +19,7 @@ from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
 )
+from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork, LinearIntegerFrame
 from core.cognition.integer_possibilities import (
     IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
     affine_predecessors, choices_size, integer_choices,
@@ -113,13 +114,18 @@ class FloorAffineChange(_Request):
     source: _Name | None = None
 
 
+class FloorAffineCombination(_Request):
+    coefficients: dict[_Name, int] = Field(max_length=16)
+    offset: int = 0
+
+
 class FloorSourceExclusion(_Request):
     where: dict[_Name, _Choices] = Field(max_length=16)
     because: str = Field(min_length=1, max_length=240)
 
 
 class FloorTransitionStep(_Request):
-    changes: dict[_Name, FloorAffineChange] = Field(max_length=16)
+    changes: dict[_Name, FloorAffineChange | FloorAffineCombination] = Field(max_length=16)
     observations: dict[_Name, int] = Field(default_factory=dict, max_length=16)
 
 
@@ -481,15 +487,21 @@ def _observations(
 def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> dict[str, Any]:
     known = problem.state_space.keys()
     steps = []
+    coupled = False
     for step in (problem, *problem.following):
-        sources = {name: change.source for name, change in step.changes.items() if change.source is not None}
-        if (step.changes.keys() | step.observations.keys() | set(sources.values())) - known:
+        simple = {name: change for name, change in step.changes.items() if isinstance(change, FloorAffineChange)}
+        combinations = {name: change for name, change in step.changes.items() if isinstance(change, FloorAffineCombination)}
+        sources = {name: change.source for name, change in simple.items() if change.source is not None}
+        predecessors = set(sources.values()) | {axis for change in combinations.values() for axis in change.coefficients}
+        if (step.changes.keys() | step.observations.keys() | predecessors) - known:
             raise ValueError("transition fields and observations must belong to the state space")
-        changes = {name: (change.scale, change.offset) for name, change in step.changes.items()}
+        changes = {name: (change.scale, change.offset) for name, change in simple.items()}
+        coefficients = tuple(value for change in combinations.values() for value in (change.offset, *change.coefficients.values()))
         if any(value.bit_length() > _MAX_BITS
-               for value in (*step.observations.values(), *(value for pair in changes.values() for value in pair))):
+               for value in (*coefficients, *step.observations.values(), *(value for pair in changes.values() for value in pair))):
             raise ValueError("transition values exceed the Floor integer budget")
-        steps.append((changes, sources, step.observations))
+        coupled |= bool(combinations)
+        steps.append((changes, sources, combinations, step.observations))
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work, "completed_steps": []}
@@ -505,19 +517,37 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
     initial = worlds.count()
     retained = worlds
     frame = None
-    for index, (changes, sources, observed) in enumerate(steps):
-        if frame is None:
+    linear = LinearIntegerFrame.from_worlds(worlds) if coupled else None
+    for index, (changes, sources, combinations, observed) in enumerate(steps):
+        if linear is not None:
+            expressions = {
+                **{name: AffineExpression(((sources.get(name, name), scale),) if scale else (), offset)
+                   for name, (scale, offset) in changes.items()},
+                **{name: AffineExpression(tuple((axis, weight) for axis, weight in change.coefficients.items() if weight),
+                                          change.offset)
+                   for name, change in combinations.items()},
+            }
+            budget = AffineWork(request.fuel - work, _MAX_BITS)
+            try:
+                linear = linear.advance(expressions, budget)
+                bindings = linear.observation_bindings(observed, budget)
+            except AffineProofLimit as exc:
+                work += budget.spent
+                return unresolved(str(exc))
+            work += budget.spent
+            advanced, values = linear.worlds, ()
+        elif frame is None:
             predecessors = affine_predecessors(known, changes, sources)
             if len(set(predecessors.values())) != len(predecessors):
                 frame = IntegerAffineFrame.from_worlds(retained)
-        if frame is None:
+        if linear is None and frame is None:
             image = retained.transition_affine(changes, sources=sources, max_work=request.fuel - work)
             work += image.work
             if image.worlds is None:
                 return unresolved(image.reason)
             advanced, bindings = image.worlds, observed
             values = (value for axis in advanced.unknowns.values() for value in _extremes(axis))
-        else:
+        elif linear is None:
             frame, spent, reason = frame.advance(changes, sources, max_work=request.fuel - work)
             work += spent
             if frame is None:
@@ -547,6 +577,8 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
         retained = advanced.conditioned(bindings) if bindings else advanced
         if frame is not None:
             frame = replace(frame, worlds=retained)
+        if linear is not None:
+            linear = replace(linear, worlds=retained)
         trace.append({"transition_count": _population(after), "retained_count": _population(retained.count())})
 
     domain, products = retained.retained_worlds_key()
@@ -559,7 +591,13 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
         for product, weight in products
     ]
     support: dict[str, Any] = {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
-    if frame is not None:
+    if linear is not None:
+        support["schema"] = "aura.floor_affine_support.v2"
+        support["coordinates"] = {
+            name: {"coefficients": dict(expression.terms), "offset": expression.offset}
+            for name, expression in linear.coordinates.items()
+        }
+    elif frame is not None:
         support["schema"] = "aura.floor_affine_support.v1"
         support["coordinates"] = {
             name: {"source": axis.source, "scale": axis.scale, "offset": axis.offset}
@@ -829,7 +867,7 @@ def _request_digest(request: FloorProblemRequest) -> str:
         # Same-axis transitions retain the established v1 receipt identity.
         for step in (body["problem"], *body["problem"]["following"]):
             for name, change in step["changes"].items():
-                if change["source"] in (None, name):
+                if "source" in change and change["source"] in (None, name):
                     change.pop("source")
     return _digest(body)
 
