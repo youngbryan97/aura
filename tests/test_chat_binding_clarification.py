@@ -1857,6 +1857,9 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
          {"title": "Survey", "message": "The route is open"}, "pop up"),
     ):
         assert bind_exact_literal_action(NotifyUserInput, said) == (arguments, operation, "")
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Notify me: 'Receipts are ready'. Give it the title 'Accounting'.",
+    ) == ({"message": "Receipts are ready", "title": "Accounting"}, "notify", "")
     for said in (
         "Give Alice a notification saying 'Test'.",
         "Send Alice a desktop notification that says 'Test'.",
@@ -1864,6 +1867,8 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
         "Show a notification that says 'One': 'Two'.",
         "Show a notification: 'Test' if the rain stops.",
         "Describe the instruction: show a notification with the text 'Test'.",
+        "Notify me: 'Receipts are ready'. Give them the title 'Accounting'.",
+        "Notify me: 'Receipts are ready'. Give it the title 'Accounting' if the report passed.",
     ):
         assert bind_exact_literal_action(NotifyUserInput, said)[0] is None
     assert bind_exact_literal_action(
@@ -1906,6 +1911,14 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     (binding,) = _read_operations(f"Run the shell command in `{path}`.", catalog)
     assert binding.arguments is None and binding.pending is not None
     assert binding.pending.observed == {"action": "execute", "cwd": path} and binding.pending.missing == {"command"}
+
+    file_path = f"{path}/register.txt"
+    (binding,) = _read_operations(f"Show {file_path} in the terminal.", catalog)
+    assert binding.registration is terminal and binding.operation == "view_file"
+    assert binding.effect_scope == "read_only"
+    assert binding.arguments == {"action": "view_file", "target": file_path, "command": None, "cwd": None, "timeout": 15}
+    for said in (f"Show {file_path}.", f"Show {file_path} in the terminal if the test passes."):
+        assert not any(item.arguments is not None for item in _read_operations(said, catalog))
 
     for said in ("Execute a shell command.", "Run a command in the terminal.", "Execute a shell command in the terminal."):
         (binding,) = _read_operations(said, catalog)
@@ -1985,6 +1998,16 @@ def test_mail_draft_keeps_its_subject_and_has_only_the_local_rendering_scope():
         "ok": True, "effect_verified": True,
         "message": "Email draft\nTo: cara@example.org\nSubject: Opening\n\nThe exhibits are ready",
     }
+    draft = "Write an email draft for aria@example.net."
+    settings = "Use 'Shipping' as the subject and 'Packed and checked' as the body."
+    (reading,) = _read_operations(f"{draft} {settings}", {registration.name: registration})
+    assert reading.operation == "draft" and reading.effect_scope == "pure_compute"
+    assert reading.arguments is not None
+    assert {"to": "aria@example.net", "mode": "draft", "subject": "Shipping",
+            "body": "Packed and checked"}.items() <= reading.arguments.items()
+    assert not any(item.arguments is not None for item in _read_operations(
+        f"{draft} {settings} Send it.", {registration.name: registration},
+    ))
 
 
 def test_registered_operation_reader_uses_a_new_capability_contract():
@@ -2256,6 +2279,8 @@ async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monke
      {"prompt": "a hillside in fog", "width": 960, "height": 768}),
     ("Draw a marina full of rowboats using seed 94.",
      {"prompt": "a marina full of rowboats", "seed": 94}),
+    ("Could you draw 'a small octopus inside a glass jar' at 704 by 896 pixels?",
+     {"prompt": "a small octopus inside a glass jar", "width": 704, "height": 896}),
     ("Illustrate a row of glass lanterns with seed 115.",
      {"prompt": "a row of glass lanterns", "seed": 115}),
     ("Generate an image of a swimmer using a kickboard.",
@@ -2644,6 +2669,7 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "I need the plotkit library installed.",
         "Install the Python package `plotkit`.",
         "Please install the `plotkit` package.",
+        "Install `plotkit` for me.",
     ):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
     for said in (
@@ -2661,6 +2687,8 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Don't install the Python package `plotkit`.",
         "Install the Java package `plotkit`.",
         "Install the Python package `plotkit` on a different machine.",
+        "Install `plotkit` for Morgan.",
+        "Install `plotkit` for me on a different machine.",
     ):
         assert bind_registered_command(registration, said)[0] is None
 
@@ -2876,6 +2904,15 @@ def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
     )
     assert not gap and proof is not None
     assert proof.given == {"action": "write", "path": "/tmp/aura/note.txt", "content": "You made progress today"}
+    for verb, role in (("Write", "words"), ("Append", "text")):
+        proof, gap = bind_exact_operation_request(
+            FileOpInput, f"{verb} the {role} 'Finish the survey' to /tmp/aura/note.txt.", eligible={verb.lower()},
+        )
+        assert not gap and proof is not None
+        assert proof.given == {"action": verb.lower(), "path": "/tmp/aura/note.txt", "content": "Finish the survey"}
+    for text in ("Write the summary 'Finish the survey' to /tmp/aura/note.txt.",
+                 "Write the words 'Finish the survey' to /tmp/aura/note.txt after the check passes."):
+        assert bind_exact_operation_request(FileOpInput, text, eligible={"write"})[0] is None
     assert bind_exact_operation_request(
         FileOpInput, "Write 'You made progress today' to /tmp/aura/note.txt and send it.", eligible={"write"},
     )[0] is None

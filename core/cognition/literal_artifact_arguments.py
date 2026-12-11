@@ -380,6 +380,8 @@ def read_artifact_description(
                     return None, operation, "More than one expression supplies the same dimensions."
                 arguments.update(product)
                 option_terms.update(word.i for word in modifiers)
+    if action.object_kind or any(sort == "quoted words" and begin == bounds(artifact)[0]
+                                 for sort, _, begin, _ in written):
         for group, unit, preposition in getattr(form, "literal_product_units", ()):
             for edge in document:
                 if (edge.dep_ != "prep" or edge.lemma_ != preposition

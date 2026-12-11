@@ -853,7 +853,14 @@ def read_property_clause(
         objects = [word for word in root.children if word.dep_ in {"dobj", "obj", "oprd"}]
         references = [word for word in objects if word.pos_ == "PRON" and word.lemma_ == "it"]
         values = [word for word in objects if word not in references]
-        if len(names) != 1 or len(references) != 1 or len(values) != 1 or not add_value(names[0], values):
+        if same_artifact and not references and len(values) == 1 and set(fields_for(values[0])) & set(names):
+            recipients = [word for word in root.children if word.dep_ in {"dative", "iobj"} and word.pos_ == "PRON"
+                          and "3" in word.morph.get("Person") and "Neut" in word.morph.get("Gender")
+                          and not tuple(word.children)]
+            if len(recipients) != 1 or not add_nominal(values[0]):
+                return None
+            references = recipients
+        elif len(names) != 1 or len(references) != 1 or len(values) != 1 or not add_value(names[0], values):
             return None
         covered.add(references[0].i)
         cover_article(values[0])

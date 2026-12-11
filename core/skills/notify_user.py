@@ -37,7 +37,7 @@ class NotifyUserInput(BaseModel):
     literal_property_clauses: ClassVar[bool] = True
 
     title: Annotated[
-        str, QuotedProperty("title", identifies=True), ArgumentRole("title"), PrepositionalOperand("with"),
+        str, QuotedProperty("title", identifies=True), QuotedProperty("give"), ArgumentRole("title"), PrepositionalOperand("with"),
     ] = Field(
         description="The bold title of the notification (default: Aura)", default="Aura",
     )

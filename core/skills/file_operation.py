@@ -114,7 +114,7 @@ class FileOpInput(OperationInput):
         "Removes a file or folder.",
     ]})
     path: Annotated[FilesystemPath, ClauseContent.DIRECT_OPERAND] = Field(..., description="Target file or directory path.")
-    content: Annotated[Optional[str], ClauseContent.QUOTATION,
+    content: Annotated[Optional[str], ClauseContent.QUOTATION, ArgumentRole("word", designation="text"),
                        OperationField("action", frozenset({"write", "append", "patch"}), _PATCH)] = Field(
         None, description="Content for write, append, or patch actions.")
     destination: Annotated[
@@ -197,7 +197,9 @@ class FileOpInput(OperationInput):
             ))
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value}), (target,)
-        delivery = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to")
+        content = cls.model_fields["content"]
+        delivery = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to",
+                                          content_field=content)
         if delivery is not None and delivery[1] is not None:
             target, payload = delivery
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.REPLACE.value),))
@@ -205,7 +207,8 @@ class FileOpInput(OperationInput):
                                            observed_arguments={"path": target.value, "content": payload.value}), (target, payload)
         placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH, declared_append="append", record_unit="line")
         if placement is None:
-            addressed = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="append", preposition="to")
+            addressed = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="append", preposition="to",
+                                               content_field=content)
             if addressed is not None and addressed[1] is not None:
                 destination, payload = addressed
                 placement = payload, destination

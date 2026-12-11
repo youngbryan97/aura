@@ -2245,7 +2245,7 @@ def literal_resource_revision(said: str, kind: ArgumentType) -> ResourceRevision
 
 
 def addressed_text_request(
-    said: str, kind: ArgumentType, *, predicate: str, preposition: str,
+    said: str, kind: ArgumentType, *, predicate: str, preposition: str, content_field: Any = None,
 ) -> tuple[Held, Held | None] | None:
     """Read an exact destination and distinguish supplied text from a description."""
     written = _written_in(said)
@@ -2257,6 +2257,13 @@ def addressed_text_request(
     if root.lemma_ != predicate or requested_predicates(document) != {root.i}:
         return None
     observations = held_in(said)
+    if len(written) == 2 and content_field is not None:
+        roles = {label for role in _argument_metadata(content_field) if isinstance(role, ArgumentRole)
+                 for label in (role.label, role.designation) if label}
+        named = _literal_content_at_destination(said, kind, preposition, document, root, ahead, written, begins,
+                                                observations, roles)
+        if named is not None:
+            return named
     destinations = [
         item for item in observations if item.clause_content == PrepositionalOperand(preposition)
         and _has_the_semantic_type(item, kind) and item.construction_span is not None
@@ -2305,6 +2312,47 @@ def addressed_text_request(
     if any(not (word.dep_ == "det" and word.head == objects[0] or word == objects[0]) for word in object_terms):
         return None
     return target, replace(payload, clause_content=ClauseContent.QUOTATION)
+
+
+def _literal_content_at_destination(
+    said: str, kind: ArgumentType, preposition: str, document: Any, root: Any, ahead: int,
+    written: Sequence[tuple[str, str, int, int]], begins: Mapping[int, int], observations: Sequence[Held],
+    roles: Collection[str],
+) -> tuple[Held, Held] | None:
+    """Recognize a schema-named content noun followed by its quoted value."""
+    if written[0][0] != "quoted words" or the_verbs_asked_of_her(document.text) != [root.lemma_]:
+        return None
+    literals = {begins[word.idx - ahead]: word for word in document if word.idx - ahead in begins}
+    if literals.keys() != {0, 1}:
+        return None
+    quoted, address = literals[0], literals[1]
+    labels = [word for word in root.children if word.dep_ in {"dobj", "obj", "dative"}
+              and word.pos_ == "NOUN" and word.lemma_ in roles and word.i < quoted.i]
+    if len(labels) != 1:
+        return None
+    label, = labels
+    attachment = quoted.head == root and quoted.dep_ in {"dobj", "obj"} or quoted.head == label and quoted.dep_ == "appos"
+    locator = address.head
+    if (not attachment or address.dep_ != "pobj" or locator.dep_ != "prep" or locator.lemma_ != preposition
+            or locator.head not in (root, quoted) or not label.i < quoted.i < locator.i < address.i):
+        return None
+    covered = {root.i, label.i, quoted.i, locator.i, address.i}
+    covered.update(word.i for noun in (label, quoted, address) for word in noun.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
+        return None
+    if not all(word.i in covered for word in document[label.i + 1:quoted.i]):
+        return None
+    payloads = [item for item in observations if item.at == written[0][2:] and item.value == written[0][1]
+                and item.sort == "quoted words" and not (item.reference or item.outside or item.asks)]
+    targets = [item for item in observations if item.at == written[1][2:] and item.value == written[1][1]
+               and _has_the_semantic_type(item, kind) and not (item.reference or item.outside or item.asks)]
+    if not payloads or not targets or len({item.source for item in (*payloads, *targets)}) != 1:
+        return None
+    target = replace(targets[0], clause_content=ClauseContent.DIRECT_OPERAND,
+                     construction_span=(_back(written, locator.idx - ahead), written[1][3]))
+    return target, replace(payloads[0], clause_content=ClauseContent.QUOTATION)
 
 def source_of_requested_revision(
     said: str, kind: ArgumentType, *, predicate: str, revision_kind: str, source_relation: str,
@@ -2489,9 +2537,17 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
     if _direct_operand(clause, projected) != (start, stop, name):
         return ()
     doc, ahead = _read_as_asked(_in_plain_words(clause, projected)[0])
-    if doc is None or any(
+    if doc is None:
+        return ()
+    root = next(doc.sents).root
+    beneficiaries = [(edge, person) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "for"
+                     for person in edge.children if person.dep_ == "pobj" and person.pos_ == "PRON"
+                     and "1" in person.morph.get("Person") and "Sing" in person.morph.get("Number")
+                     and tuple(edge.children) == (person,) and not tuple(person.children)]
+    covered = beneficiaries[0] if len(beneficiaries) == 1 else ()
+    if any(
         word.idx >= ahead and _back(projected, word.idx - ahead) >= stop
-        and not (word.is_space or word.text in {".", "!", "?"} or word.dep_ == "intj") for word in doc
+        and not (word in covered or word.is_space or word.text in {".", "!", "?"} or word.dep_ == "intj") for word in doc
     ):
         return ()
     span = start + offset, stop + offset

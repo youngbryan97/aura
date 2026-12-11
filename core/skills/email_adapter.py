@@ -190,6 +190,7 @@ def _record_send():
 
 class EmailInput(BaseModel):
     literal_content_question: ClassVar[str] = "What should the email say?"
+    literal_artifact_medium: ClassVar[str] = "email"
     literal_property_clauses: ClassVar[bool] = True
     literal_composition_requires_located_pending: ClassVar[bool] = True
 
@@ -200,6 +201,9 @@ class EmailInput(BaseModel):
                       locator_is_value=True, missing=("subject", "body"),
                       question="What subject and message should Aura use?"),
         LocatedAction("write", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
+                      locator_is_value=True, missing=("body",),
+                      question="What should the email draft say?"),
+        LocatedAction("write", "for", "draft", "draft", ArgumentType.MAILBOX_ADDRESS,
                       locator_is_value=True, missing=("body",),
                       question="What should the email draft say?"),
         LocatedAction("draft", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
