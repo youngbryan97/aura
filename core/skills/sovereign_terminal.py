@@ -68,6 +68,8 @@ class TerminalInput(BaseModel):
                                   result_format="text"),
         LocatedAction("show", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH,
                       result_format="text"),
+        LocatedAction("view", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH,
+                      result_format="text"),
         NamedOperation("open", "app", "application", ArgumentType.ENTITY_NAME, "action", "open_app"),
     ] = Field(None, description="App name or file path (for 'open' actions).")
     cwd: Annotated[

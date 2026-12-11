@@ -50,6 +50,25 @@ def test_package_binding_uses_the_verified_distribution_identity(monkeypatch):
     assert resolve(ArgumentType.PYTHON_DISTRIBUTION, "Demo-Project[extras]") is None
 
 
+def test_a_distribution_description_must_match_its_installed_import_namespace(monkeypatch):
+    from importlib.metadata import PackageNotFoundError
+    from types import SimpleNamespace
+
+    def observe(name):
+        if name.casefold() != "hydrokit":
+            raise PackageNotFoundError(name)
+        return SimpleNamespace(metadata={"Name": "HydroKit"}, read_text=lambda _: "watershed\n")
+
+    monkeypatch.setattr("importlib.metadata.distribution", observe)
+    resolve = InstallPackageSkill.resolve_command_operand
+    verify = InstallPackageSkill.verify_command_operand_description
+    assert bind_named_command(
+        InstallPackageParams, "Install the watershed library HydroKit", resolve, verify_description=verify,
+    ) == ({"package_name": "hydrokit"}, "install", "")
+    for request in ("Install the ocean library HydroKit", "Install the watershed library HydroKit tomorrow"):
+        assert bind_named_command(InstallPackageParams, request, resolve, verify_description=verify)[0] is None
+
+
 @pytest.mark.parametrize("said", [
     "Do you use pip to install attrs?",
     "Please use pip to not install attrs.",

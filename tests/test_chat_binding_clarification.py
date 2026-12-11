@@ -2066,10 +2066,11 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     assert binding.pending.observed == {"action": "execute", "cwd": path} and binding.pending.missing == {"command"}
 
     file_path = f"{path}/register.txt"
-    (binding,) = _read_operations(f"Show {file_path} in the terminal.", catalog)
-    assert binding.registration is terminal and binding.operation == "view_file"
-    assert binding.effect_scope == "read_only"
-    assert binding.arguments == {"action": "view_file", "target": file_path, "command": None, "cwd": None, "timeout": 15}
+    for verb in ("Show", "View"):
+        (binding,) = _read_operations(f"{verb} {file_path} in the terminal.", catalog)
+        assert binding.registration is terminal and binding.operation == "view_file"
+        assert binding.effect_scope == "read_only"
+        assert binding.arguments == {"action": "view_file", "target": file_path, "command": None, "cwd": None, "timeout": 15}
     for said in (f"Show {file_path}.", f"Show {file_path} in the terminal if the test passes."):
         assert not any(item.arguments is not None for item in _read_operations(said, catalog))
 
@@ -3006,7 +3007,8 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
     monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
     for request in ("Ping the weather API for me.", "Ping the water quality monitoring API.",
                     "Ping the gearbox diagnostics endpoint.", "Make an HTTP request without an endpoint yet.",
-                    "Could you issue an HTTP request?"):
+                    "Could you issue an HTTP request?", "Check the buoys endpoint with an HTTP request.",
+                    "Check that relay with an HTTP request."):
         with _owned_turn(), bind_turn(TurnOutcome()):
             result = await chat_bound_operation.run_bound_operation(request)
             payload = json.loads(result.body)
@@ -3016,6 +3018,7 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
     with _owned_turn(), bind_turn(TurnOutcome()):
         assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None
         assert await chat_bound_operation.run_bound_operation("Ping the diagnostics API after deleting the logs.") is None
+        assert await chat_bound_operation.run_bound_operation("Check the crew left with an HTTP request.") is None
         assert await chat_bound_operation.run_bound_operation("Don't make an HTTP request yet.") is None
         assert await chat_bound_operation.run_bound_operation("Issue an HTTP request after sending the email.") is None
 

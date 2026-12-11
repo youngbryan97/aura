@@ -483,19 +483,24 @@ def _addressless_protocol_request(
     if not protocol or document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    if root.lemma_ not in getattr(form, "operation_carriers", ()) or requested_predicates(document) != {root.i}:
-        return None
     selectors = _operation_selectors(form.model_fields)
     labels = {role.label for name in selectors for role in _argument_metadata(form.model_fields[name])
               if isinstance(role, ArgumentRole)}
+    fields = {name for name, _ in contracts}
+    if len(fields) != 1:
+        return None
+    instrument = _endpoint_instrument(form, root, labels, {protocol}, {rule.resource for _, rule in contracts})
+    if instrument is not None:
+        return instrument[0], next(iter(fields))
+    if root.lemma_ not in getattr(form, "operation_carriers", ()) or requested_predicates(document) != {root.i}:
+        return None
     nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ in labels]
     if len(nouns) != 1:
         return None
     noun, = nouns
     modifiers = [word for word in noun.children if word.dep_ in {"compound", "amod"}
                  and word.text.casefold() == protocol and not tuple(word.children)]
-    fields = {name for name, _ in contracts}
-    if len(modifiers) != 1 or len(fields) != 1:
+    if len(modifiers) != 1:
         return None
     absent = [(edge, word) for owner in (root, noun) for edge in owner.children
               if edge.dep_ == "prep" and edge.lemma_ == "without"
@@ -515,6 +520,50 @@ def _addressless_protocol_request(
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document):
         return None
     return noun.lemma_, next(iter(fields))
+
+
+def _endpoint_instrument(
+    form: Any, root: Any, labels: Collection[str], markers: Collection[str], resources: Collection[str],
+) -> tuple[str, str] | None:
+    """Prove a transport instrument and account for its whole addressed act."""
+    instrument = getattr(form, "operation_endpoint_instrument", None)
+    if (not instrument or instrument[0] != root.lemma_
+            or requested_predicates(root.doc) != {root.i}):
+        return None
+    objects = [(word, set(word.subtree), root) for word in root.children
+               if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
+    # A catalogued endpoint noun can receive a verbal parse after an unusual
+    # nominal label. Recover only the noun and its adjacent nominal modifier,
+    # with an explicit instrument. This reading can only ask for an address.
+    for word in root.children:
+        if word.dep_ != "ccomp" or word.text.casefold() not in resources or word.tag_ not in {"VB", "VBP"}:
+            continue
+        modifiers = [part for part in word.children if part.dep_ == "nsubj" and part.i + 1 == word.i]
+        if len(modifiers) == 1:
+            modifier, = modifiers
+            if modifier.pos_ in {"NOUN", "PROPN", "DET"}:
+                objects.append((word, {word, *modifier.subtree}, word))
+    readings = []
+    for entity, nominal, owner in objects:
+        if any(part != entity and part.dep_ not in {"nsubj", "det", "amod", "compound"} for part in nominal):
+            continue
+        for edge in dict.fromkeys((*root.children, *owner.children)):
+            if edge.dep_ != "prep" or edge.lemma_ != instrument[1]:
+                continue
+            for noun in edge.children:
+                if noun.dep_ != "pobj" or noun.lemma_ not in labels:
+                    continue
+                found = [part for part in noun.children if part.dep_ in {"compound", "amod"}
+                         and part.text.casefold() in markers and not tuple(part.children)]
+                if len(found) != 1:
+                    continue
+                marker, = found
+                articles = {part for part in noun.children if part.dep_ == "det" and "Art" in part.morph.get("PronType")}
+                covered = {root, edge, noun, marker, *nominal, *articles}
+                covered.update(part for part in root.children if part.dep_ in {"nsubj", "aux", "intj"})
+                if all(part in covered or part.is_punct or part.is_space for part in root.sent):
+                    readings.append((noun.lemma_, marker.text.casefold()))
+    return readings[0] if len(readings) == 1 else None
 
 
 def _closed_endpoint_request(
@@ -2927,6 +2976,7 @@ def _directed_command(said: str, command: CommandOperand) -> Held | None:
 
 def _declared_resource_operand(
     said: str, operation: str, role: ArgumentRole, info: Any, *, grammar: str = PARSER,
+    verify_description: Callable[[ArgumentType, str, tuple[str, ...]], bool] | None = None,
 ) -> tuple[Held | None, bool]:
     """Read a named typed resource, or retain the requested resource as open."""
     from core.language.concepts import object_class_of
@@ -2949,19 +2999,30 @@ def _declared_resource_operand(
         # A typed classifier can modify the name instead of heading the
         # object phrase. They must still be adjacent and cover the clause.
         classified = [(head, word) for head in objects for word in head.children
-                      if word.dep_ == "compound" and word.i + 1 == head.i and word.lemma_ in labels]
+                      if word.dep_ in {"compound", "amod"} and word.i + 1 == head.i and word.lemma_ in labels]
         if len(classified) != 1:
             return None, bool(classified)
         head, noun = classified[0]
     else:
         noun, = nouns
-        head = noun
+        adjacent = [word for word in objects if word.i == noun.i + 1 and word.pos_ in {"NOUN", "PROPN"}]
+        head = adjacent[0] if len(adjacent) == 1 else noun
+    kind = _semantic_type(info)
     environments = {rule.environment[1] for rule in _argument_metadata(info)
                     if isinstance(rule, CommandOutcome) and rule.environment}
     covered = {root.i, noun.i}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     covered.update(word.i for word in (*noun.children, *head.children) if word.dep_ == "det"
                    or (word.dep_ in {"amod", "compound"} and word.lemma_.casefold() in environments))
+    qualifiers = () if head == noun else tuple(dict.fromkeys(
+        word for word in (*noun.children, *head.children) if word.i not in covered and word.i < noun.i
+    ))
+    if qualifiers and (kind is None or verify_description is None or any(
+        word.dep_ not in {"compound", "amod", "nmod"} or not word.text.isidentifier()
+        or tuple(word.children) for word in qualifiers
+    )):
+        return None, True
+    covered.update(word.i for word in qualifiers)
     # Either an adjacent appositive or an adjacent identifying modifier
     # ties the literal to the role noun. Every other word still needs coverage.
     names = []
@@ -3008,12 +3069,15 @@ def _declared_resource_operand(
         return None, True
     if any(part.i not in covered and not (part.is_space or part.is_punct) for part in doc if part.idx >= ahead):
         return None, True
+    if qualifiers and not verify_description(kind, observation.value, tuple(word.text for word in qualifiers)):
+        return None, True
     return observation, True
 
 
 def bind_named_command(
     form: Any, said: str, resolve: Callable[[ArgumentType, str], str | None],
     *, on_pending: Callable[[PendingArguments], None] | None = None,
+    verify_description: Callable[[ArgumentType, str, tuple[str, ...]], bool] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Bind an exact declared command with its current scoped resource identity."""
     declarations = [
@@ -3050,12 +3114,14 @@ def bind_named_command(
     explicit = tuple(token[0].casefold() for token in prefix) == command.introducer
     described_operand = False
     if result is None and not instrumented and not explicit:
-        result, described_operand = _declared_resource_operand(said, operation, roles[0], info)
+        result, described_operand = _declared_resource_operand(
+            said, operation, roles[0], info, verify_description=verify_description)
         if result is None and sum(sort == "quoted words" for sort, *_ in _written_in(said)) == 1:
             # The protected literal is unchanged. A second grammar may
             # recover its nominal attachment, which still has to cover the
             # full request and resolve to a current typed identity.
-            result, recognized = _declared_resource_operand(said, operation, roles[0], info, grammar=LARGE)
+            result, recognized = _declared_resource_operand(
+                said, operation, roles[0], info, grammar=LARGE, verify_description=verify_description)
             described_operand |= recognized
     if result is not None or instrumented or described_operand:
         at = None
@@ -5401,36 +5467,16 @@ def unresolved_named_endpoint_request(
             return unresolved_named_endpoint_request(form, said[:sentences[0].end_char - ahead], eligible=eligible)
     reading = _operation_carrier(form, selector, operations, document, said)
     if reading is None:
-        instrument = getattr(form, "operation_endpoint_instrument", None)
-        if not instrument or document is None or len(tuple(document.sents)) != 1:
+        if document is None or len(tuple(document.sents)) != 1:
             return None
         root = next(document.sents).root
-        if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
-            return None
-        governing, relation = instrument
-        if root.lemma_ != governing:
-            return None
         nominals = {atom.label for atom in _argument_metadata(form.model_fields[selector])
                     if isinstance(atom, ArgumentRole)}
         methods = {name.casefold(): name for name in operations if name.casefold() in eligible}
-        roles = [
-            (edge, noun, word) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == relation
-            for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ in nominals
-            for word in noun.children if word.dep_ in {"compound", "amod"} and word.text.casefold() in methods
-        ]
-        objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
-        if len(roles) != 1 or len(objects) != 1:
+        instrument = _endpoint_instrument(form, root, nominals, methods, {rule.resource for _, _, rule in endpoints})
+        if instrument is None:
             return None
-        (edge, noun, word), = roles
-        entity, = objects
-        covered = {root.i, edge.i, noun.i, word.i, entity.i}
-        covered.update(token.i for token in root.children if token.dep_ in {"nsubj", "aux", "intj"})
-        covered.update(token.i for token in entity.children if token.dep_ in {"det", "amod", "compound"})
-        covered.update(token.i for token in noun.children if token.dep_ == "det" and "Art" in token.morph.get("PronType"))
-        if any(token.i not in covered and not (token.is_punct or token.is_space)
-               for token in document if token.idx >= ahead):
-            return None
-        operation = methods[word.text.casefold()]
+        operation = methods[instrument[1]]
         candidates = {name for name, _, _ in endpoints if name in operations[operation].required}
         if len(candidates) != 1:
             return None

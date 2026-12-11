@@ -563,7 +563,10 @@ def bind_registered_command(
     form = form_of(meta)
     if not callable(resolve) or form is None:
         return None, "", ""
-    supplied, operation, gap = (bind_named_command(form, request, resolve, on_pending=on_pending)
+    verify_description = getattr(target, "verify_command_operand_description", None)
+    supplied, operation, gap = (bind_named_command(
+        form, request, resolve, on_pending=on_pending,
+        verify_description=verify_description if callable(verify_description) else None)
                                 if command_declared else (None, "", ""))
     if not operation and identity_declared:
         from core.cognition.located_arguments import read_named_operation

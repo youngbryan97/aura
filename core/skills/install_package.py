@@ -56,6 +56,28 @@ class InstallPackageSkill(BaseSkill):
         except (PackageNotFoundError, InvalidName):
             return None
         return None
+
+    @staticmethod
+    def verify_command_operand_description(kind: ArgumentType, name: str, description: tuple[str, ...]) -> bool:
+        """Verify that a named distribution actually supplies the stated import namespace."""
+        from importlib.metadata import PackageNotFoundError, distribution
+
+        if kind is not ArgumentType.PYTHON_DISTRIBUTION or len(description) != 1:
+            return False
+        try:
+            installed = distribution(name)
+            top_level = (installed.read_text("top_level.txt") or "").splitlines()
+            namespaces = {module for module in top_level if module.isidentifier()}
+            if not namespaces:
+                namespaces = {
+                    parts[0] if len(parts) > 1 else entry.stem
+                    for entry in installed.files or () if (parts := entry.parts)
+                    and ((len(parts) == 2 and parts[-1] == "__init__.py" and parts[0].isidentifier())
+                         or (len(parts) == 1 and entry.suffix == ".py" and entry.stem.isidentifier()))
+                }
+            return sum(module.casefold() == description[0].casefold() for module in namespaces) == 1
+        except PackageNotFoundError:
+            return False
     
     def __init__(self):
         super().__init__()
