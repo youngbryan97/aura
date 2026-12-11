@@ -193,6 +193,8 @@ async def test_scope_clarification_competes_with_another_proved_capability(monke
 @pytest.mark.parametrize(("said", "skill", "operation", "observed", "missing"), [
     ("Can you ping the booking API? I haven't given you the address yet.",
      "http_request", "ping", {}, {"method", "url"}),
+    ("Make an HTTP request, but I haven't given you the method or address.",
+     "http_request", "request", {}, {"method", "url"}),
     ("Send an email to sam@example.com saying 'See you at 3'. I'll give you the subject later.",
      "email_adapter", "send", {"mode": "send", "to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
     ("Could you create an image? I'll tell you what to depict later.",
@@ -2027,6 +2029,16 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     (binding,) = _read_operations("Speak 'The archive is open' to everyone.", catalog)
     assert binding.registration is speech and binding.arguments is None and binding.pending is not None
     assert binding.pending.observed == {"text": "The archive is open"} and binding.pending.missing == {"audience"}
+    (binding,) = _read_operations("Say ‘The weather is clearing’ to someone.", catalog)
+    assert binding.registration is speech and binding.arguments is None and binding.pending is not None
+    assert binding.pending.operation == "speak"
+    assert binding.pending.observed == {"text": "The weather is clearing"} and binding.pending.missing == {"audience"}
+    assert bind_exact_literal_action(
+        speech.input_model, "Say ‘Station four, not five’ to me. Use Samantha as the voice.",
+    )[0] == {"text": "Station four, not five", "voice": "Samantha"}
+    assert not any(item.pending is not None for item in _read_operations(
+        "Say 'The archive is open' to someone if we get approval.", catalog,
+    ))
     for recipient in ("the audience", "Alice", "the people in the front row"):
         (binding,) = _read_operations(f"Speak up and tell {recipient} that we are ready.", catalog)
         assert binding.registration is speech and binding.arguments is None and binding.pending is not None
@@ -2039,7 +2051,30 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
 def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fields():
     from core.cognition.what_each_input_is import bind_exact_literal_action
     from core.skills.email_adapter import EmailInput
+    from core.skills.image_gen import ImageGenInput
     from core.skills.notify_user import NotifyUserInput
+
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Put ‘Équipe’ as the title of a notification and ‘The first group is here’ as its message.",
+    )[0] == {"title": "Équipe", "message": "The first group is here"}
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Put ‘Équipe’ as the title of the notification and ‘The first group is here’ as its message.",
+    )[0] is None
+    assert bind_exact_literal_action(
+        EmailInput, "Send a message to custodian@example.net by email. Subject ‘Stage’, body ‘Chairs are downstairs’.",
+    )[0] == {"to": "custodian@example.net", "subject": "Stage", "body": "Chairs are downstairs", "mode": "send"}
+    assert bind_exact_literal_action(
+        EmailInput, "Send a message to custodian@example.net by text. Subject ‘Stage’, body ‘Chairs are downstairs’.",
+    )[0] is None
+    assert bind_exact_literal_action(
+        EmailInput, "Write an email draft to librarian@example.org saying ‘I can return it on Monday’.",
+    )[0] == {"to": "librarian@example.org", "body": "I can return it on Monday", "mode": "draft"}
+    assert bind_exact_literal_action(
+        ImageGenInput, "Make an image of ‘five cut oranges on enamel’. Make it 512 pixels wide and 640 pixels high.",
+    )[0] == {"prompt": "five cut oranges on enamel", "width": 512, "height": 640}
+    assert bind_exact_literal_action(
+        ImageGenInput, "Make an image of ‘five cut oranges on enamel’. Make it 512 pixels wide and 640 inches high.",
+    )[0] is None
 
     assert bind_exact_literal_action(
         NotifyUserInput, "Show a desktop notification. The title should be 'Doors open' and the message should be 'Ring the bell'.",

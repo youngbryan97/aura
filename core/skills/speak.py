@@ -61,12 +61,13 @@ class SpeakInput(BaseModel):
 
     text: Annotated[
         str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
-        LiteralAction("say", requires_option=("voice", "rate")),
+        LiteralAction("say", to_caller=True, requires_option=("voice", "rate")),
         LiteralAction("announce", requires_option=("voice", "rate")),
         LiteralAction("say", manner=("out", "loud")), LiteralAction("say", manner=("aloud",)),
         LiteralAction("read", "out", to_caller=True), LiteralAction("read", "aloud", to_caller=True),
         LiteralAction("read", to_caller=True, manner=("out", "loud")),
         LiteralAction("speak", to_caller=True), DeliveryAudience("speak", "tell"),
+        DeliveryAudience("say", "tell", operation="speak"),
     ] = Field(..., description="The text to convert to speech.")
     voice: Annotated[
         str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice"),

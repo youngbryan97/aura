@@ -413,19 +413,43 @@ def pending_argument_clause(said: str) -> str | None:
     written = _written_in(said)
     document, ahead = _read_as_asked(_in_plain_words(said, written)[0])
     sentences = tuple(document.sents) if document is not None else ()
-    if len(sentences) < 2:
+    if not sentences:
         return None
     first, *rest = sentences
     requested = requested_predicates(document)
     if len(requested) != 1 or next(iter(requested)) not in range(first.start, first.end):
         return None
-    if any(not any(word.dep_ == "nsubj" and "1" in word.morph.get("Person")
-                   for word in sentence.root.children) for sentence in rest):
-        return None
-    end = _back(written, first.end_char - ahead)
+    if rest:
+        if any(not any(word.dep_ == "nsubj" and "1" in word.morph.get("Person")
+                       for word in sentence.root.children) for sentence in rest):
+            return None
+        end = _back(written, first.end_char - ahead)
+    else:
+        root = first.root
+        if requested != {root.i}:
+            return None
+        reports = [word for word in root.children if word.dep_ == "conj" and word.pos_ == "VERB"]
+        links = [word for word in root.children if word.dep_ == "cc" and word.pos_ == "CCONJ"]
+        if len(reports) != 1 or len(links) != 1:
+            return None
+        report, = reports
+        link, = links
+        if not root.i < link.i < report.i:
+            return None
+        report_terms = {word.i for word in report.subtree if not word.is_punct}
+        if report_terms != {word.i for word in first if word.i > link.i and not word.is_punct}:
+            return None
+        if not (any(word.dep_ == "nsubj" and "1" in word.morph.get("Person") for word in report.children)
+                and any(word.dep_ == "neg" for word in report.children)
+                and any(word.dep_ in {"iobj", "dative"} and "2" in word.morph.get("Person")
+                        for word in report.children)):
+            return None
+        if any(word.pos_ in {"VERB", "AUX"} and word != report and word.dep_ != "aux" for word in report.subtree):
+            return None
+        end = _back(written, link.idx - ahead)
     if any(stop > end for _, _, _, stop in written):
         return None
-    return said[:end]
+    return said[:end].rstrip(" ,")
 
 
 def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
@@ -4724,6 +4748,7 @@ def bind_exact_literal_action(
             form, said, doc, ahead, written,
             lambda clause, collect: bind_exact_literal_action(form, clause, on_pending=collect),
             on_pending,
+            read_with_settings=lambda clause, values: bind_exact_literal_action(form, clause, _instrument=values),
         )
         if composed is not None:
             return composed
@@ -4749,6 +4774,23 @@ def bind_exact_literal_action(
             return bind_exact_literal_action(
                 form, clause, on_pending=on_pending, _read_fronted=False, _instrument=options,
             )
+    assignments = [(name, action) for name, action in declarations
+                   if action.property_assignment and action.predicate == root.lemma_]
+    if len(assignments) == 1 and _instrument is None:
+        from core.cognition.artifact_property_clauses import read_artifact_property_assignment
+
+        name, action = assignments[0]
+        supplied = read_artifact_property_assignment(
+            form, root, (name, *action.required_inputs), action.object_kind, ahead, written, begins,
+        )
+        if supplied is not None:
+            if action.fixed_input is not None:
+                field, value = action.fixed_input
+                if field in supplied and supplied[field] != value:
+                    return None, "", ""
+                supplied[field] = value
+            return supplied, action.predicate, ""
+    declarations = [(name, action) for name, action in declarations if not action.property_assignment]
     particles = [word for word in root.children if word.dep_ == "prt"]
     matches = [
         (name, action, tuple(word for word in root.children

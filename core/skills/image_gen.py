@@ -111,7 +111,8 @@ class ImageGenInput(BaseModel):
     width: Annotated[int, SequenceComponent("dimensions", 0, written_as="product", adjective="wide")] = Field(
         1024, ge=256, le=2048, description="Image width in pixels.",
     )
-    height: Annotated[int, SequenceComponent("dimensions", 1, written_as="product", adjective="tall")] = Field(
+    height: Annotated[int, SequenceComponent("dimensions", 1, written_as="product", adjective="tall",
+                                            alternate_adjectives=("high",))] = Field(
         1024, ge=256, le=2048, description="Image height in pixels.",
     )
     # Lower bounds widened for distilled/turbo models, which are trained for

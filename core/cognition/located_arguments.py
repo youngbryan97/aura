@@ -321,6 +321,15 @@ def read_located_action(
         medium = getattr(form, "literal_artifact_medium", "")
         covered.update(word.i for word in descriptor.children if medium and word.lemma_ == medium
                        and word.dep_ in {"compound", "amod"} and not tuple(word.children))
+        if contract.delivery_medium is not None:
+            relation, channel = contract.delivery_medium
+            channels = [(edge, word) for owner in (root, descriptor) for edge in owner.children
+                        if edge.dep_ == "prep" and edge.lemma_ == relation
+                        for word in edge.children if word.dep_ == "pobj" and word.lemma_ == channel
+                        and not tuple(word.children)]
+            if len(channels) != 1:
+                continue
+            covered.update(word.i for word in channels[0])
         covered.update(child.i for word in (object_, noun) for child in word.children
                        if child.dep_ == "det" and "Art" in child.morph.get("PronType"))
         covered.update(child.i for child in descriptor.children if child.dep_ == "poss"
@@ -379,39 +388,21 @@ def read_located_action(
 
 def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
     """Detect a coordinated speech act when its audience has no scoped recipient."""
-    contracts = [rule for info in form.model_fields.values() for rule in _argument_metadata(info)
+    contracts = [(name, rule) for name, info in form.model_fields.items() for rule in _argument_metadata(info)
                  if isinstance(rule, DeliveryAudience)]
     if not contracts:
         return None
     written = _written_in(said)
-    doc, ahead = _read_as_asked(_in_plain_words(said, written)[0])
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
     if doc is None or len(tuple(doc.sents)) != 1:
         return None
     root = next(doc.sents).root
     requested = requested_predicates(doc)
-    if written and requested == {root.i} and any(root.lemma_ == contract.delivery for contract in contracts):
-        from core.cognition.what_each_input_is import bind_exact_literal_action
-
-        recipients = [
-            edge for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "to"
-            and len(tuple(edge.children)) == 1
-            and all(word.dep_ == "pobj" and word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")
-                    and not tuple(word.children) for word in edge.children)
-        ]
-        if len(recipients) == 1:
-            edge, = recipients
-            start = _back(written, edge.idx - ahead)
-            stop = _back(written, edge.right_edge.idx + len(edge.right_edge.text) - ahead)
-            if not said[stop:].strip(" .!?"):
-                observed, operation, _ = bind_exact_literal_action(form, said[:start].rstrip())
-                if observed is not None:
-                    return PendingArguments(operation, observed, frozenset({"audience"}),
-                                            "Who should hear it? Aura can speak here if that’s what you mean.")
-        return None
     if written:
-        return None
+        return _quoted_audience_gap(form, root, contracts, requested, ahead, written, begins)
     addresses = [
-        (contract, word) for contract in contracts if root.lemma_ == contract.delivery
+        (contract, word) for _, contract in contracts if root.lemma_ == contract.delivery
         for word in root.children if word.dep_ == "conj" and word.lemma_ == contract.address
         and requested == {root.i, word.i}
     ]
@@ -436,9 +427,43 @@ def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
         # without deciding whether it identifies the audience or the medium.
         if len(addressed_content) == 1 and addressed_content[0].left_edge.i > recipient.right_edge.i:
             stop = _back(written, addressed_content[0].left_edge.idx - ahead)
-        return PendingArguments(contract.delivery, {}, frozenset({"audience"}),
+        return PendingArguments(contract.operation or contract.delivery, {}, frozenset({"audience"}),
                                 f"Where should Aura deliver this for ‘{said[start:stop].rstrip()}’?")
-    return PendingArguments(contract.delivery, {}, frozenset({"audience"}),
+    return PendingArguments(contract.operation or contract.delivery, {}, frozenset({"audience"}),
+                            "Who should hear it? Aura can speak here if that’s what you mean.")
+
+
+def _quoted_audience_gap(
+    form: Any, root: Any, contracts: list[tuple[str, DeliveryAudience]], requested: frozenset[int],
+    ahead: int, written: list[tuple[str, str, int, int]], begins: dict[int, int],
+) -> PendingArguments | None:
+    declarations = [(field, rule) for field, rule in contracts if rule.delivery == root.lemma_]
+    if requested != {root.i} or len(declarations) != 1 or len(written) != 1:
+        return None
+    field, rule = declarations[0]
+    sort, value, start, end = written[0]
+    operands = [word for word in root.children if word.dep_ in {"obj", "dobj"}
+                and begins.get(word.idx - ahead) == 0]
+    receivers = [(edge, word) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "to"
+                 for word in edge.children if word.dep_ == "pobj" and "Ind" in word.morph.get("PronType")
+                 and not tuple(word.children)]
+    if sort != "quoted words" or len(operands) != 1 or len(receivers) != 1:
+        return None
+    operand, = operands
+    edge, recipient = receivers[0]
+    covered = {root.i, operand.i, edge.i, recipient.i}
+    covered.update(word.i for word in operand.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.i not in covered and not (word.is_punct or word.is_space)
+           for word in root.sent if word.idx >= ahead):
+        return None
+    held = Held(value, sort, "quoted content", "what was said", (start, end))
+    info = form.model_fields[field]
+    valid, typed = _could_be(held, info, _semantic_type(info))
+    if not valid:
+        return None
+    return PendingArguments(rule.operation or rule.delivery, {field: typed}, frozenset({"audience"}),
                             "Who should hear it? Aura can speak here if that’s what you mean.")
 
 

@@ -215,6 +215,7 @@ class LiteralAction:
     required_inputs: tuple[str, ...] = ()
     manner: tuple[str, ...] = ()
     recipient: str | None = None
+    property_assignment: bool = False
 
     def __post_init__(self) -> None:
         for name in (self.predicate, self.particle or self.predicate, *self.manner):
@@ -234,6 +235,9 @@ class LiteralAction:
             raise ValueError("a literal action requirement must name an input field")
         if self.recipient is not None and (not self.object_kind or not self.recipient.isidentifier() or self.to_caller):
             raise ValueError("an addressed artifact needs one declared recipient field")
+        if self.property_assignment and (self.object_kind is None or self.recipient or self.particle
+                                         or self.requires_option is not None or self.manner):
+            raise ValueError("a property assignment needs one artifact kind and one governing predicate")
 
     @property
     def option_fields(self) -> tuple[str, ...]:
@@ -250,6 +254,7 @@ class LiteralAction:
             "requiredInputs": self.required_inputs,
             **({"manner": self.manner} if self.manner else {}),
             **({"recipient": self.recipient} if self.recipient is not None else {}),
+            **({"propertyAssignment": True} if self.property_assignment else {}),
         }]}
 
 
@@ -269,10 +274,13 @@ class LocatedAction:
     unresolved_nominal: str = ""
     result_format: str = ""
     unresolved_modifiers: tuple[str, ...] = ()
+    delivery_medium: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
+        if self.delivery_medium is not None and len(self.delivery_medium) != 2:
+            raise ValueError("a delivery medium needs one grammatical relation and one channel")
         if any(not term.isalpha() or term != term.casefold()
-               for term in (self.predicate, self.preposition, self.nominal)):
+               for term in (self.predicate, self.preposition, self.nominal, *(self.delivery_medium or ()))):
             raise ValueError("a located action needs canonical grammatical terms")
         if not self.operation.isidentifier() or any(not field.isidentifier() for field in self.missing):
             raise ValueError("a located action needs an operation and typed requirements")
@@ -332,17 +340,24 @@ class RecentCollection:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryAudience:
-    """Require scope when an audible action addresses an unspecified group."""
+    """Require scope when content is addressed beyond the local caller."""
 
     delivery: str
     address: str
+    operation: str = ""
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold() for term in (self.delivery, self.address)):
             raise ValueError("an audience contract needs canonical grammatical terms")
+        if self.operation and not self.operation.isidentifier():
+            raise ValueError("an audience contract needs a named operation")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        return {**handler(schema), "auraDeliveryAudience": {"delivery": self.delivery, "address": self.address}}
+        result = handler(schema)
+        return {**result, "auraDeliveryAudience": [
+            *result.get("auraDeliveryAudience", []),
+            {"delivery": self.delivery, "address": self.address, "operation": self.operation or self.delivery},
+        ]}
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,14 +453,19 @@ class SequenceComponent:
     index: int
     written_as: Literal["product"] | None = None
     adjective: str | None = None
+    alternate_adjectives: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if type(self.group) is not str or not self.group.strip() or type(self.index) is not int or self.index < 0:
             raise ValueError("a sequence component needs a group and a nonnegative index")
         if self.written_as not in (None, "product"):
             raise ValueError("a sequence component needs a supported notation")
-        if self.adjective is not None and (not self.adjective.isalpha() or self.adjective != self.adjective.casefold()):
+        if any(not word.isalpha() or word != word.casefold() for word in self.adjectives):
             raise ValueError("a named sequence component requires its grammatical adjective")
+
+    @property
+    def adjectives(self) -> tuple[str, ...]:
+        return (self.adjective, *self.alternate_adjectives) if self.adjective is not None else self.alternate_adjectives
 
 
 @dataclass(frozen=True, slots=True)

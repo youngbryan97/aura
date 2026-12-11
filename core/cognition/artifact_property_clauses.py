@@ -65,6 +65,65 @@ def declared_product(form: type, words: str, begin: int, *, group: str | None = 
     return result
 
 
+def _measured_result_properties(
+    form: type, root: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
+    allowed: Collection[str],
+) -> dict[str, Held] | None:
+    """Bind measurements of the artifact addressed by a resultative clause."""
+    if requested_predicates(root.doc) != {root.i} or not getattr(form, "literal_product_units", ()):
+        return None
+    # The explicit object or the subject of the resultative complement must
+    # be the artifact introduced in the preceding clause.
+    terms = [word for word in root.sent if word.i > root.i and not (word.is_punct or word.is_space)]
+    if not terms:
+        return None
+    reference, *rest = terms
+    if (reference.pos_ != "PRON" or reference.dep_ not in {"obj", "dobj", "nsubj"}
+            or "3" not in reference.morph.get("Person") or "Sing" not in reference.morph.get("Number")
+            or "Neut" not in reference.morph.get("Gender") or tuple(reference.children)):
+        return None
+    if any(word.i < root.i and word.idx >= ahead and not (word.is_punct or word.is_space)
+           and not (word.head == root and word.dep_ in {"nsubj", "aux", "intj"}) for word in root.sent):
+        return None
+    groups = {}
+    for field in allowed:
+        for component in _argument_metadata(form.model_fields[field]):
+            if isinstance(component, SequenceComponent):
+                group = groups.setdefault(component.group, {})
+                for adjective in component.adjectives:
+                    if adjective in group:
+                        return None
+                    group[adjective] = field
+    members = set(terms)
+    if (not rest or len(rest) % 4 != 3
+            or any(word.dep_ != "cc" or word.lemma_ != "and" for word in rest[3::4])
+            or any(word.head != root and word.head not in members for word in terms)):
+        return None
+    triples = tuple(zip(rest[::4], rest[1::4], rest[2::4], strict=True))
+    if not any(axis.head == root and axis.dep_ in {"ccomp", "oprd", "acomp"} for _, _, axis in triples):
+        return None
+    readings = []
+    for group, unit, _ in form.literal_product_units:
+        axes = groups.get(group, {})
+        supplied = {}
+        for count, noun, axis in triples:
+            field = axes.get(axis.lemma_)
+            if (field is None or field in supplied or noun.lemma_ != unit or axis.pos_ != "ADJ"
+                    or noun.pos_ != "NOUN" or count.head != noun or count.dep_ != "nummod"
+                    or noun.head != axis):
+                break
+            start = _back(written, count.idx - ahead)
+            end = _back(written, count.idx + len(count.text) - ahead)
+            observed = Held(count.text, "number", "measured property", "what was said", (start, end))
+            valid, value = _could_be(observed, form.model_fields[field])
+            if not valid or type(value) is not int:
+                break
+            supplied[field] = replace(observed, value=value)
+        else:
+            readings.append(supplied)
+    return readings[0] if len(readings) == 1 else None
+
+
 def trailing_named_sequence(
     form: type, root: Any, artifact: Any, offset: Callable[[Any], tuple[int, int]],
 ) -> tuple[dict[str, int], set[int]] | None:
@@ -72,11 +131,12 @@ def trailing_named_sequence(
     groups: dict[str, dict[str, str]] = {}
     for name, info in form.model_fields.items():
         for component in _argument_metadata(info):
-            if isinstance(component, SequenceComponent) and component.adjective:
+            if isinstance(component, SequenceComponent):
                 names = groups.setdefault(component.group, {})
-                if component.adjective in names:
-                    raise ValueError("duplicate names for a sequence component")
-                names[component.adjective] = name
+                for adjective in component.adjectives:
+                    if adjective in names:
+                        raise ValueError("duplicate names for a sequence component")
+                    names[adjective] = name
     axes = set().union(*groups.values())
     if not axes:
         return None
@@ -91,7 +151,8 @@ def trailing_named_sequence(
         terms = {word.i for word in words}
         pairs = list(zip(words[::3], words[1::3], strict=False))
         labels = {axis.lemma_ for _, axis in pairs}
-        matches = [names for names in groups.values() if names.keys() == labels]
+        matches = [names for names in groups.values() if labels <= names.keys()
+                   and len({names[label] for label in labels}) == len(labels) == len(set(names.values()))]
         if (len(words) != 3 * len(pairs) - 1 or len(labels) != len(pairs) or len(matches) != 1
                 or any(word.dep_ != "cc" or word.lemma_ != "and" for word in words[2::3])
                 or any(word.head.i not in terms and word.head not in (root, artifact) for word in words)):
@@ -430,6 +491,8 @@ def compose_artifact_request(
     written: Sequence[tuple[str, str, int, int]],
     read_anchor: Callable[[str, Callable[[PendingArguments], None]], tuple[dict[str, Any] | None, str, str]],
     on_pending: Callable[[PendingArguments], None] | None,
+    *,
+    read_with_settings: Callable[[str, dict[str, Any]], tuple[dict[str, Any] | None, str, str]],
 ) -> tuple[dict[str, Any] | None, str, str] | None:
     """Join property clauses to the unique artifact already introduced."""
     spans = attached_property_spans(document, ahead, written, len(said))
@@ -450,6 +513,16 @@ def compose_artifact_request(
 
         _, operation, located = read_located_action(form, anchor)
         pending = [located] if located is not None else []
+    if fixed is None and not pending:
+        supplied = {}
+        for values in settings:
+            if values is None or supplied.keys() & values.keys():
+                return None
+            supplied.update({name: observation.value for name, observation in values.items()})
+        # Some predicates only identify the capability once a delivery
+        # option is established. Read the anchor with those proved options.
+        qualified = read_with_settings(anchor, supplied)
+        return qualified if qualified[0] is not None else None
     if not operation or (fixed is None and len(pending) != 1):
         return None
     selectors = {
@@ -529,11 +602,122 @@ def _coordinated_properties(
     return result
 
 
+def _property_addresses(form: type, allowed: Collection[str]) -> dict[str, set[str]]:
+    addresses: dict[str, set[str]] = {}
+    for field in allowed:
+        for role in _argument_metadata(form.model_fields[field]):
+            if isinstance(role, ArgumentRole):
+                for label in {role.label, role.designation} - {None}:
+                    addresses.setdefault(label, set()).add(field)
+    return addresses
+
+
+def _quoted_property_record(
+    form: type, said: str, written: Sequence[tuple[str, str, int, int]], allowed: Collection[str],
+) -> dict[str, Held] | None:
+    """Read a delimited record of individually named literal settings."""
+    if not written or any(sort != "quoted words" for sort, *_ in written):
+        return None
+    addresses = _property_addresses(form, allowed)
+    supplied = {}
+    previous = 0
+    for sort, value, start, end in written:
+        label = said[previous:start].strip()
+        if previous:
+            if not label.startswith((",", ";")):
+                return None
+            label = label[1:].lstrip()
+        label = " ".join(label.removesuffix(":").casefold().split())
+        targets = addresses.get(label, set())
+        if len(targets) != 1 or targets & supplied.keys():
+            return None
+        field, = targets
+        info = form.model_fields[field]
+        held = Held(value, sort, "named property", "what was said", (start, end))
+        valid, typed = _could_be(held, info, _semantic_type(info))
+        if not valid:
+            return None
+        supplied[field] = replace(held, value=typed)
+        previous = end
+    return supplied if said[previous:].strip() in ("", ".") else None
+
+
+def read_artifact_property_assignment(
+    form: type, root: Any, fields: Collection[str], kind: str, ahead: int,
+    written: Sequence[tuple[str, str, int, int]], positions: dict[int, int],
+) -> dict[str, Any] | None:
+    """Resolve quoted properties on one newly introduced artifact."""
+    if not written or any(sort != "quoted words" for sort, *_ in written):
+        return None
+    covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
+    addresses = _property_addresses(form, form.model_fields.keys())
+    operands = {index: word for word in root.sent if (index := positions.get(word.idx - ahead)) is not None}
+    if operands.keys() != set(range(len(written))):
+        return None
+    supplied = {}
+    for index, (sort, value, start, end) in enumerate(written):
+        operand = operands[index]
+        if index == 0 and (operand.dep_ not in {"obj", "dobj"} or operand.head != root):
+            return None
+        if index:
+            conjunctions = [word for word in root.doc[operands[index - 1].i + 1:operand.i]
+                            if word.dep_ == "cc" and word.lemma_ == "and" and word.head.i in covered]
+            if operand.dep_ != "conj" or operand.head.i not in covered or len(conjunctions) != 1:
+                return None
+            covered.add(conjunctions[0].i)
+        owners = (root, operand) if index == 0 else (operand,)
+        roles = [(edge, role) for owner in owners for edge in owner.children
+                 if edge.dep_ == "prep" and edge.lemma_ == "as" and operand.i < edge.i
+                 for role in edge.children if role.dep_ == "pobj"]
+        if len(roles) != 1:
+            return None
+        edge, role = roles[0]
+        targets = addresses.get(_role_label(role), set())
+        if len(targets) != 1 or targets & supplied.keys():
+            return None
+        field, = targets
+        if index == 0:
+            custody = [(scope, item) for scope in role.children if scope.dep_ == "prep" and scope.lemma_ == "of"
+                       for item in scope.children if item.dep_ == "pobj" and item.lemma_ == kind]
+            if len(custody) != 1:
+                return None
+            scope, item = custody[0]
+            articles = [word for word in item.children if word.dep_ == "det" and "Ind" in word.morph.get("Definite")]
+            if len(articles) != 1:
+                return None
+            covered.update((scope.i, item.i, articles[0].i))
+        else:
+            possessors = [word for word in role.children if word.dep_ == "poss" and word.pos_ == "PRON"
+                          and "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")
+                          and "Neut" in word.morph.get("Gender") and not tuple(word.children)]
+            if len(possessors) != 1:
+                return None
+            covered.add(possessors[0].i)
+        info = form.model_fields[field]
+        valid, typed = _could_be(Held(value, sort, "artifact property", "what was said", (start, end)),
+                                 info, _semantic_type(info))
+        if not valid:
+            return None
+        supplied[field] = typed
+        covered.update((operand.i, edge.i, *(word.i for word in _role_words(role))))
+        covered.update(word.i for noun in (operand, role) for word in noun.children
+                       if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if not set(fields) <= supplied.keys() or any(
+        word.i not in covered and not (word.is_punct or word.is_space) for word in root.sent if word.idx >= ahead
+    ):
+        return None
+    return supplied
+
+
 def read_property_clause(
     form: type, said: str, *, allowed_fields: Collection[str] | None = None, same_artifact: bool = False,
 ) -> dict[str, Held] | None:
     """Read an independently addressed setting and preserve its literal source."""
     written = _written_in(said)
+    fields = form.model_fields
+    permitted = fields.keys() if allowed_fields is None else frozenset(allowed_fields)
+    if same_artifact and (record := _quoted_property_record(form, said, written, permitted)):
+        return record
     plain, positions = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
     if document is None or len(tuple(document.sents)) != 1:
@@ -541,8 +725,6 @@ def read_property_clause(
     root = next(document.sents).root
     if any(token.dep_ == "neg" for token in root.children):
         return None
-    fields = form.model_fields
-    permitted = fields.keys() if allowed_fields is None else frozenset(allowed_fields)
     roles: dict[str, list[str]] = {}
     for name, info in fields.items():
         for role in _argument_metadata(info):
@@ -746,6 +928,10 @@ def read_property_clause(
         covered.update(word.i for word in _role_words(subject))
         cover_article(subject)
         cover_article(complement)
+    elif same_artifact and root.lemma_ == "make" and (
+        result := _measured_result_properties(form, root, ahead, written, permitted)
+    ):
+        return result
     elif root.lemma_ == getattr(form, "literal_measure_predicate", None):
         subjects = [word for word in root.children if word.dep_ == "nsubj" and word.lemma_ == "it"
                     and word.pos_ == "PRON" and not tuple(word.children)]

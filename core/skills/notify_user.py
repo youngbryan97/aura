@@ -46,6 +46,7 @@ class NotifyUserInput(BaseModel):
         ArgumentRole("message"), ArgumentRole("body"),
         LiteralAction("notify", to_caller=True), LiteralAction("show", to_caller=True, object_kind="notification"),
         LiteralAction("give", to_caller=True, object_kind="notification"),
+        LiteralAction("put", to_caller=True, object_kind="notification", property_assignment=True),
         LiteralAction("send", to_caller=True, object_kind="notification"),
         LiteralAction("pop", "up", object_kind="notification"),
         QuotedProperty("read"), QuotedProperty("say"),

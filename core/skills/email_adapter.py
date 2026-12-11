@@ -200,6 +200,9 @@ class EmailInput(BaseModel):
         LocatedAction("send", "to", "email", "send", ArgumentType.MAILBOX_ADDRESS,
                       locator_is_value=True, missing=("subject", "body"),
                       question="What subject and message should Aura use?"),
+        LocatedAction("send", "to", "message", "send", ArgumentType.MAILBOX_ADDRESS,
+                      delivery_medium=("by", "email"), locator_is_value=True, missing=("subject", "body"),
+                      question="What subject and message should Aura use?"),
         LocatedAction("write", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
                       locator_is_value=True, missing=("body",),
                       question="What should the email draft say?"),
@@ -221,6 +224,7 @@ class EmailInput(BaseModel):
         LiteralAction("email", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
         LiteralAction("draft", requires_option="to", fixed_input=("mode", "draft"), required_inputs=("body",)),
         LiteralAction("draft", object_kind="email", fixed_input=("mode", "draft"), recipient="to"),
+        LiteralAction("write", object_kind="draft", fixed_input=("mode", "draft"), recipient="to"),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")
