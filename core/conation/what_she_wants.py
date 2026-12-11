@@ -424,6 +424,7 @@ class WhatSheWants(_WantReadouts):
         stood_out: Mapping[str, float] | None = None,
         fated: Iterable[str] = (),
         bound_to_turn: bool = False,
+        defer_persistence: bool = False,
     ) -> dict[str, Any]:
         """One turn's contact with everything it was about.
 
@@ -532,8 +533,7 @@ class WhatSheWants(_WantReadouts):
                     thing.stood_out += (max(0.0, min(1.0, float(share))) - thing.stood_out) / min(thing.named, _WINDOW)
             self._noise += (error * error - self._noise) / min(self._read, _WINDOW)
             self._noise = max(1e-9, self._noise)
-            held = _held(self)
-        _save(self, held)
+        _save(self, defer=defer_persistence)
         _teach(self, things, liking, error, shares)
         return {"read": True, "predicted": predicted, "error": error, "shares": shares}
 
@@ -545,8 +545,7 @@ class WhatSheWants(_WantReadouts):
         with self._lock:
             self._withs.append(dict(summary))
             del self._withs[:-_WINDOW]
-            payload = _held(self)
-        _save(self, payload)
+        _save(self)
 
     def went(self, key: str, way: str, *, label: str = "", where: str = "") -> None:
         """She went to a thing herself, this way. Credited when the turn is read.
@@ -565,7 +564,9 @@ class WhatSheWants(_WantReadouts):
             if pictured is not None:
                 self._forecast[key] = pictured["worth"]
 
-    def started(self, key: str, item: str, *, label: str = "", where: str = "") -> None:
+    def started(
+        self, key: str, item: str, *, label: str = "", where: str = "", defer_persistence: bool = False,
+    ) -> None:
         """She is in the middle of something with a thing from now on.
 
         A conversation, a game being played, an act in progress. Every turn
@@ -584,8 +585,7 @@ class WhatSheWants(_WantReadouts):
             if location:
                 thing.where = location
             thing.under_way.setdefault(item, self._turns)
-            held = _held(self)
-        _save(self, held)
+        _save(self, defer=defer_persistence)
 
     def stopped(self, item: str, key: str | None = None) -> int:
         """What was under way by that name has stopped, with one thing or with all."""
@@ -594,9 +594,8 @@ class WhatSheWants(_WantReadouts):
             for thing in self._things.values():
                 if (key is None or thing.key == key) and thing.under_way.pop(item, None) is not None:
                     closed += 1
-            held = _held(self) if closed else None
-        if held is not None:
-            _save(self, held)
+        if closed:
+            _save(self)
         return closed
 
     # ── what she pictures ────────────────────────────────────────────────
@@ -693,8 +692,7 @@ class WhatSheWants(_WantReadouts):
             if item not in thing.open and len(thing.open) >= MAX_OPEN:
                 thing.open.pop(next(iter(thing.open)))
             thing.open[item] = " ".join(words.split())[:500]
-            held = _held(self)
-        _save(self, held)
+        _save(self)
 
     def ended(self, key: str, item: str, *, finished: bool) -> None:
         """What she started with a thing came to an end, done or given up."""
@@ -703,8 +701,7 @@ class WhatSheWants(_WantReadouts):
             if thing is None or item not in thing.open:
                 return
             thing.open.pop(item, None)
-            held = _held(self)
-        _save(self, held)
+        _save(self)
         if finished:
             self.care.fared(key, 1.0)
         else:
@@ -1013,9 +1010,8 @@ class WhatSheWants(_WantReadouts):
             self._decided = deepcopy(wanted[0].as_dict())
             self._decided["decided_turn"] = self._turns
             self.care.gave(wanted[0].thing, notify=False)
-            held = _held(self)
             decided = deepcopy(self._decided)
-        _save(self, held)
+        _save(self)
         return decided
 
     def decided(self) -> dict[str, Any] | None:
@@ -1044,8 +1040,7 @@ class WhatSheWants(_WantReadouts):
             if not gone:
                 return deepcopy(held)
             self._decided = None
-            snapshot = _held(self)
-        _save(self, snapshot)
+        _save(self)
         return None
 
     def done_with(self, key: str) -> None:
@@ -1054,8 +1049,7 @@ class WhatSheWants(_WantReadouts):
             if self._decided is None or str(self._decided.get("thing")) != key:
                 return
             self._decided = None
-            held = _held(self)
-        _save(self, held)
+        _save(self)
 
 
 
@@ -1066,6 +1060,7 @@ def read_turn(
     *,
     said: Iterable[str] = (),
     conversation: tuple[str, float] | None = None,
+    defer_persistence: bool = False,
 ) -> dict[str, Any]:
     """Fold the turn that just ended into what she has met.
 
@@ -1117,13 +1112,14 @@ def read_turn(
             stood_out=stood_out,
             fated=record.care.felt(only=keys if conversation is not None else None),
             bound_to_turn=conversation is not None,
+            defer_persistence=defer_persistence,
         )
         return result
     finally:
         # A measured contact saves the whole exchange, including its care
         # and language records. Without a contact the exchange still happened.
         if words and (result is None or not result["read"]):
-            _save(record)
+            _save(record, defer=defer_persistence)
 
 
 _RECORD: WhatSheWants | None = None
@@ -1232,12 +1228,14 @@ def _care_of(self, stored: Any = None) -> WhatSheCaresAbout:
     )
 
 
-def _save(self, payload: dict[str, Any] | None = None) -> None:
-    """Write a snapshot after letting go of the record lock."""
+def _save(self, *, defer: bool = False) -> None:
+    """Read the latest state in writer order, and encode it outside the record lock."""
+    def snapshot() -> str:
+        with self._lock:
+            payload = _held(self)
+        return json.dumps(payload)
+
     try:
-        if payload is None:
-            with self._lock:
-                payload = _held(self)
         path = _file(self)
         # Behind the loop: a turn ends inside the kernel's async tick. Through the gateway, in a scope of its own.
         from core.governance_context import local_internal_governed_scope
@@ -1246,7 +1244,7 @@ def _save(self, payload: dict[str, Any] | None = None) -> None:
         with local_internal_governed_scope("what_she_wants.save", domain="state_mutation",
                                            receipt_prefix="what-she-wants",
                                            constraints={"artifact": "aura.what_she_wants.v1", "operation": "replace"}):
-            write_text_behind(path, json.dumps(payload), encoding="utf-8", source="what_she_wants")
+            write_text_behind(path, snapshot, encoding="utf-8", source="what_she_wants", defer=defer)
     except (OSError, TypeError, ValueError) as exc:
         record_degradation(
             "what_she_wants", exc, severity="warning",

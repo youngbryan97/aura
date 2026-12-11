@@ -291,6 +291,7 @@ async def read_what_the_turn_was_worth(
                 who = about[0]
                 await asyncio.to_thread(
                     record.started, who, "conversation", label=who.split(":", 1)[1],
+                    defer_persistence=True,
                 )
             said = _said_this_turn(state) if exchange is None else list(exchange)
             # Whoever the turn was with, named by the door it came through or
@@ -305,7 +306,10 @@ async def read_what_the_turn_was_worth(
                 await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
             # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
             # 13 November 2026 (lockdep).
-            await asyncio.to_thread(met_this_turn, about, reading, record, said=said, conversation=conversation)
+            await asyncio.to_thread(
+                met_this_turn, about, reading, record, said=said, conversation=conversation,
+                defer_persistence=bool(sent_from),
+            )
     except _LEARNING_RECOVERABLE_ERRORS as e:
         _record_learning_degradation(
             e,

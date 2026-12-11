@@ -95,6 +95,51 @@ def test_bound_reply_does_not_credit_another_open_conversation_or_take_its_pendi
         what_it_was_worth.reset_for_test()
 
 
+def test_foreground_conation_updates_before_disk_and_writes_one_fresh_snapshot(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.phases import learning_phase
+    from core.runtime import atomic_writer, executors
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    target = tmp_path / "wants.json"
+    record = what_she_wants.WhatSheWants(target, engine=ConationEngine())
+    record.about = NamesThese("anemone")
+    monkeypatch.setattr(what_she_wants, "_RECORD", record)
+    monkeypatch.setattr(learning_phase, "_recall_her_talk", lambda: 0)
+    real_submit = executors.submit_blocking_io
+    parked = []
+
+    def submit(run, *args, label="", **kwargs):
+        if label == "write_behind:wants.json":
+            parked.append((run, args))
+            return None
+        return real_submit(run, *args, label=label, **kwargs)
+
+    monkeypatch.setattr(executors, "submit_blocking_io", submit)
+    what_it_was_worth.reset_for_test()
+    try:
+        for turn, valence in enumerate((0.1, 0.4, -0.2, 0.5)):
+            state = _state(valence, turn)
+            words = tuple(row["content"] for row in state.cognition.working_memory)
+            with bind_shared_past_scope(SharedPastScope("current", "ines", "owner", exchange_id=f"turn-{turn}")):
+                asyncio.run(read_what_the_turn_was_worth(state, sent_from="desktop_ui", exchange=words))
+        assert state.response_modifiers["worth"]["measured"] is True
+        contacts = record.thing("person:ines").contacts
+        assert contacts > 0
+        assert record.talk.held()["exchanges"] == 4
+        assert not target.exists()
+        assert len(parked) == 1
+
+        run, args = parked.pop()
+        run(*args)
+        reopened = what_she_wants.WhatSheWants(target, engine=ConationEngine())
+        assert reopened.thing("person:ines").contacts == contacts
+        assert reopened.talk.held()["exchanges"] == 4
+    finally:
+        atomic_writer.flush_writes_behind()
+        what_it_was_worth.reset_for_test()
+
+
 def test_the_phase_reads_the_turn_through_the_same_function():
     assert "read_what_the_turn_was_worth(state)" in inspect.getsource(LearningPhase.execute)
 

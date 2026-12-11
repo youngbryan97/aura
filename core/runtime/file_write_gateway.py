@@ -1647,15 +1647,17 @@ __all__ = [
 
 def write_text_behind(
     path: PathLike,
-    text: str,
+    text: str | Callable[[], str],
     *,
     encoding: str = "utf-8",
     source: str = "unknown",
     durable: bool = True,
+    defer: bool = False,
 ) -> bool:
+    """Authorize the target before a text payload or a fresh snapshot is written."""
     target = _coerce_target(path)
-    if not isinstance(text, str):
-        raise TypeError("text payload must be a string")
+    if not isinstance(text, str) and not callable(text):
+        raise TypeError("text payload must be a string or a snapshot reader")
     if not isinstance(encoding, str) or not encoding:
         raise ValueError("encoding must be a non-empty string")
     if governance_runtime_active():
@@ -1666,7 +1668,7 @@ def write_text_behind(
         )
     from core.runtime.atomic_writer import atomic_write_text_behind
 
-    return atomic_write_text_behind(target, text, encoding=encoding, durable=durable)
+    return atomic_write_text_behind(target, text, encoding=encoding, durable=durable, defer=defer)
 
 
 def append_text_behind(path: PathLike, text: str, *, encoding: str = "utf-8", source: str = "unknown") -> bool:

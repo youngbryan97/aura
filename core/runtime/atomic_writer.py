@@ -35,7 +35,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -425,7 +425,7 @@ def atomic_write_text(
 
 @dataclass
 class _Replacement:
-    payload: bytes
+    payload: bytes | Callable[[], bytes]
     durable: bool
     power_safe: bool
     mode: int
@@ -449,13 +449,14 @@ _BEHIND: dict[Path, _PendingWrites] = {}
 _BEHIND_LOCK = checked_lock("core.runtime.atomic_writer.behind")
 
 
-def _submit_write_behind(path: PathLike, job: _Replacement | _Appends) -> bool:
+def _submit_write_behind(path: PathLike, job: _Replacement | _Appends, *, defer: bool = False) -> bool:
     import asyncio
 
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        job.completion = Future()
+    if not defer:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            job.completion = Future()
     key = Path(path).absolute()
     with _BEHIND_LOCK:
         schedule = key not in _BEHIND
@@ -508,17 +509,29 @@ def atomic_write_bytes_behind(
 
 def atomic_write_text_behind(
     path: PathLike,
-    text: str,
+    text: str | Callable[[], str],
     *,
     encoding: str = "utf-8",
     durable: bool = True,
     power_safe: bool = False,
     mode: int = 0o600,
+    defer: bool = False,
 ) -> bool:
-    """``atomic_write_bytes_behind`` for text."""
-    return atomic_write_bytes_behind(
-        path, text.encode(encoding), durable=durable, power_safe=power_safe, mode=mode
-    )
+    """Write text, or read a fresh snapshot when the path's writer is ready.
+
+    Supply ``defer=True`` when a foreground worker may enqueue the save and
+    continue. Snapshot functions must read state without making other writes.
+    """
+    if isinstance(text, str):
+        payload: bytes | Callable[[], bytes] = text.encode(encoding)
+    else:
+        read = text
+
+        def encode_snapshot() -> bytes:
+            return read().encode(encoding)
+
+        payload = encode_snapshot
+    return _submit_write_behind(path, _Replacement(payload, durable, power_safe, mode), defer=defer)
 
 
 def atomic_write_json_behind(
@@ -551,8 +564,9 @@ def _drain_behind(key: Path, pending: _PendingWrites) -> bool:
             job = pending.jobs.popleft()
         try:
             if isinstance(job, _Replacement):
+                payload = job.payload() if callable(job.payload) else job.payload
                 atomic_write_bytes(
-                    key, job.payload, durable=job.durable, power_safe=job.power_safe, mode=job.mode,
+                    key, payload, durable=job.durable, power_safe=job.power_safe, mode=job.mode,
                 )
             else:
                 atomic_append_text(key, "".join(job.texts), encoding=job.encoding)

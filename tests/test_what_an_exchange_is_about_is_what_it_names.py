@@ -297,16 +297,16 @@ def test_her_record_lets_go_of_the_subjects_it_kept_as_words_once(tmp_path):
     record = WhatSheWants(path)
     assert record.thing("topic:this reply") is None and record.thing("person:bryan") is not None
     assert [row["key"] for row in record._words_let_go] == ["topic:this reply"]
-    from core.conation.what_she_wants import _held, _save
+    from core.conation.what_she_wants import _save
 
-    _save(record, _held(record))
+    _save(record)
     from core.runtime.atomic_writer import flush_writes_behind
 
     flush_writes_behind()
     kept = json.loads(path.read_text(encoding="utf-8"))
     assert kept["subjects_read_as"] == READ_AS and [row["key"] for row in kept["words_let_go"]] == ["topic:this reply"]
     record.met(["topic:Tide pool"], 0.5, reachable=["topic:Tide pool"], labels={"topic:Tide pool": "Tide pool"})
-    _save(record, _held(record))
+    _save(record)
     flush_writes_behind()
     again = WhatSheWants(path)
     assert again.thing("topic:Tide pool") is not None, "a subject read as a thing is kept as one"

@@ -2209,14 +2209,6 @@
       "scope": "<module>.atomic_write_text"
     },
     {
-      "callee": "atomic_write_bytes_behind",
-      "canonical_owner": true,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/runtime/atomic_writer.py",
-      "scope": "<module>.atomic_write_text_behind"
-    },
-    {
       "callee": "ensure_private_directory",
       "canonical_owner": true,
       "category": "direct_atomic_file_write",
@@ -17650,6 +17642,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "a70c7a479221c10545af626064600e90516f29e16d89f330413b0d5e568790e1",
+  "inventory_sha256": "b7ab488f1a69dc3b85c05c8576b063e13152b3507adf317b9dacdc7281d743e4",
   "schema_version": 1
 }

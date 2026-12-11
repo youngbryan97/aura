@@ -146,7 +146,7 @@ def test_a_conversation_is_under_way_between_its_messages_and_over_when_she_is_f
 
 def test_an_open_activity_is_only_saved_when_its_state_changes(record, monkeypatch):
     writes = []
-    monkeypatch.setattr(what_she_wants, "_save", lambda owner, payload: writes.append(payload))
+    monkeypatch.setattr(what_she_wants, "_save", lambda owner, **kwargs: writes.append(owner))
     key = "work:survey"
     record.started(key, "collect")
     record.started(key, "collect")
