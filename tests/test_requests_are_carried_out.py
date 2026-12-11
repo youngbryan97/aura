@@ -433,8 +433,11 @@ async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verifi
     async def initial(_queries):
         return []
 
+    async def no_source(_request):
+        return None
+
     monkeypatch.setattr(finding, "WITHIN_S", 0.015)
-    monkeypatch.setattr(finding, "_local_reference_work", lambda *_args: None)
+    monkeypatch.setattr(finding, "_registered_source_work", no_source)
     monkeypatch.setattr(finding, "wanted_by", understood)
     monkeypatch.setattr(finding, "_look_through", reads)
     monkeypatch.setattr(finding, "_other_queries", next_query)

@@ -31,7 +31,7 @@ logger = logging.getLogger("Aura.Server.Work")
 router = APIRouter(tags=["work"])
 _WORK_CONTROL = checked_async_lock("interface.work.control")
 
-__all__ = ["router"]
+__all__ = ["restore_owner_work", "router"]
 
 #: How often a stream looks for what has happened, and how long it says nothing where nothing has, in seconds.
 LOOKS_S, QUIET_S = 0.06, 2.0
@@ -41,6 +41,23 @@ _APART = {"Content-Security-Policy": "sandbox allow-scripts", "Cache-Control": "
 
 class Said(BaseModel):
     words: str = Field(min_length=1, max_length=8000)
+
+
+async def restore_owner_work() -> None:
+    """Recover admitted work after its capability registry is available."""
+    from core.container import ServiceContainer
+    from core.skills.screen_pursuit import _tell as tell_them
+    from core.understanding.carrying_out import take_up_what_was_left
+    from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
+
+    ledger = await asyncio.to_thread(get_requests_of_her)
+    await asyncio.to_thread(get_workbench)
+    taken = await take_up_what_was_left(
+        tell=tell_them, told=tell_what_it_came_to, asks=ask_them, ledger=ledger,
+        ready=lambda: ServiceContainer.peek("capability_engine") is not None,
+    )
+    if taken:
+        logger.info("Took up %d interrupted owner requests.", len(taken))
 
 
 def _listed(work: Work) -> dict[str, Any]:
@@ -84,9 +101,8 @@ def _folder(work_id: str) -> Path | None:
 @router.get("/work")
 async def works(_: None = Depends(_require_internal)) -> JSONResponse:
     """The works, the newest first."""
-    ledger = get_requests_of_her()
-
     def snapshot() -> dict[str, Any]:
+        ledger = get_requests_of_her()
         works = [work for work in reversed(get_workbench().all()) if _visible(ledger.get(work.id))]
         # Programs outlive the session log's display window.
         known = {work.id for work in works}

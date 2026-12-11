@@ -84,6 +84,50 @@ def _bench(tmp_path, _monkeypatch):
     return bench.keep() is not False and path.is_file()
 
 
+def test_concurrent_workbench_keeps_leave_the_newer_outcome_on_disk(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+
+    from core.rebuilding import her_build_writes
+    from core.understanding.workbench import Workbench
+
+    path = tmp_path / "bench.json"
+    bench = Workbench(path)
+    work = bench.begin("r", "Chart checks")
+    write_started, release_write, second_started = Event(), Event(), Event()
+    write = her_build_writes.governed
+
+    def controlled_write(operation, *args, **kwargs):
+        if operation == "write_text" and not write_started.is_set():
+            write_started.set()
+            assert release_write.wait(5)
+        return write(operation, *args, **kwargs)
+
+    def save_again():
+        second_started.set()
+        return bench.keep()
+
+    monkeypatch.setattr(her_build_writes, "governed", controlled_write)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        try:
+            first = workers.submit(bench.keep)
+            assert write_started.wait(5)
+            work.finished("done")
+            second = workers.submit(save_again)
+            assert second_started.wait(5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.05)
+        finally:
+            release_write.set()
+        assert first.result(timeout=5) and second.result(timeout=5)
+
+    restored = Workbench(path)
+    restored.load()
+    recovered = restored.get("r")
+    assert recovered is not None and recovered.state == "done"
+    assert not bench.keep()
+
+
 @pytest.mark.parametrize("keeps", [_projects, _places, _acts, _requests, _bench], ids=lambda one: one.__name__.strip("_"))
 def test_it_is_kept_where_she_runs_and_read_back(where_she_runs, monkeypatch, tmp_path, keeps):
     assert keeps(tmp_path, monkeypatch)

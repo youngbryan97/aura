@@ -520,7 +520,11 @@ _REQUESTS_LOCK = checked_lock("understanding.requests_of_her.singleton")
 
 def get_requests_of_her() -> RequestsOfHer:
     global _REQUESTS
+    if _REQUESTS is not None:
+        return _REQUESTS
+    restored = RequestsOfHer()
+    restored._load()
     with _REQUESTS_LOCK:
         if _REQUESTS is None:
-            _REQUESTS = RequestsOfHer()
+            _REQUESTS = restored
         return _REQUESTS

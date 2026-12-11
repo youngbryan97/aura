@@ -888,10 +888,7 @@ def test_an_empty_answer_with_nobody_waiting_is_her_model_being_away(monkeypatch
 def test_work_begins_when_the_turn_that_asked_is_answered(tmp_path, monkeypatch):
     order: list[str] = []
 
-    async def nobody():
-        order.append("waited")
-
-    monkeypatch.setattr(carrying_out, "nobody_waiting", nobody)
+    monkeypatch.setattr("core.brain.llm_health_router_gate_owners.a_person_is_waiting_for_her_model", lambda: True)
 
     async def run():
         ledger = RequestsOfHer(tmp_path / "r.json")
@@ -907,12 +904,19 @@ def test_work_begins_when_the_turn_that_asked_is_answered(tmp_path, monkeypatch)
             order.append("told")
             done.set()
 
-        assert carrying_out.begin(request, tell=lambda line: None, told=told, carrier=carrier, ledger=ledger)
+        assert carrying_out.begin(request, tell=lambda line: None, told=told, carrier=carrier, ledger=ledger,
+                                  wait_for_reply=True)
         assert not carrying_out.begin(request, tell=lambda line: None, told=told, carrier=carrier, ledger=ledger)
+        await asyncio.sleep(0)
+        assert order == []
+        barrier = carrying_out.reply_for(request.id)
+        assert barrier is not None
+        order.append("reply sealed")
+        barrier.set_result(None)
         await asyncio.wait_for(done.wait(), timeout=5)
         return request
 
-    assert asyncio.run(run()).stands == MET and order == ["waited", "worked", "told"]
+    assert asyncio.run(run()).stands == MET and order == ["reply sealed", "worked", "told"]
 
 
 # ── her own word ─────────────────────────────────────────────────────
@@ -1238,7 +1242,7 @@ def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tm
     async def nobody():
         return None
 
-    for name in ("nobody_waiting", "_keeps_the_bench", "_bench_kept"):
+    for name in ("_keeps_the_bench", "_bench_kept"):
         monkeypatch.setattr(carrying_out, name, nobody)
     monkeypatch.setattr(carrying_out, "REPLY_S", 0.05)
     monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ())

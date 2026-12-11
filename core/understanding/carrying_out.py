@@ -24,7 +24,6 @@ from core.runtime.foreground_guard import foreground_activity_reason
 from core.runtime.matched_progress import CHECK_PROGRESS_SOURCE, MatchedProgress, matched_completion_fraction
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.wall_clock import monotonic_time
-from core.understanding.her_model_between_turns import nobody_waiting
 from core.understanding.requests_of_her import (
     ASKED,
     CUT_SHORT,
@@ -311,12 +310,13 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
             continue
         while not ready() or any(not task.done() for task in _UNDER_WAY.values()):
             await asyncio.sleep(waits_s)
-        await nobody_waiting()
         if request.stands != CUT_SHORT or is_held(request):
             continue
         if begin(request, tell=tell, told=told, asks=asks, ledger=ledger, by_them=False):
             taken.append(request)
-            get_workbench().begin(request.id, _title(request), request.effect).says("I was closed in the middle of this, so I'm going on with it.")
+            work = get_workbench().get(request.id)
+            if work is not None:
+                work.says("I was closed in the middle of this, so I'm going on with it.")
     return taken
 
 
@@ -423,10 +423,8 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
         held_back = None
         carrying = False
         try:
-            # Give the foreground conversation its turn before consuming the model and compute lanes.
-            bench.waits("the conversation, which comes first")
-            await nobody_waiting()
             if reply is not None:
+                bench.waits("confirmation from the initiating turn")
                 try:
                     held_back = await _the_reply(reply)
                 finally:
@@ -439,6 +437,9 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
                 return
             with working_on(bench):
                 await bench.may_go_on()
+                # Model calls yield at their own admission boundary. A proved
+                # source read or computation can run while another turn speaks.
+                bench.waits("")
                 carrying = True
                 await carry_out(request, carrier, tell=tell, ledger=ledger)
         except asyncio.CancelledError:

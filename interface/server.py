@@ -669,6 +669,9 @@ async def lifespan(app: FastAPI):
     )
     system_routes.start_health_read_model()
     if not is_gui_proxy:
+        from interface.routes.work import restore_owner_work
+
+        _spawn_server_task(restore_owner_work(), name="requests.left_off")
         _spawn_server_task(
             _prewarm_chat_dependencies_after_cortex_ready(),
             name="chat_dependency_prewarm",

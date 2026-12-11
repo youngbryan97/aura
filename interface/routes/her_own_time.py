@@ -377,14 +377,10 @@ def somebody_spoke() -> None:
 
 
 def begin_what_she_does_unasked() -> None:
-    """Join her own time to what does each thing, and go on with what she was in the middle of for somebody when she was closed."""
+    """Join her own time to her faculties and restore her own activity."""
     from core.agency.her_own_time import get_her_own_time
     from core.agency.what_she_could_do import begin_her_own_time
-    from core.skills.screen_pursuit import _tell as tell_them
-    from core.understanding.carrying_out import take_up_what_was_left
     from core.utils.task_tracker import get_task_tracker
-    from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
-    from interface.routes.chat_what_is_asked import her_client
 
     from core.container import ServiceContainer
 
@@ -395,13 +391,7 @@ def begin_what_she_does_unasked() -> None:
     # Where the runtime's own loop, which is under her agency and may not reach up to it, finds it.
     ServiceContainer.register_instance("her_own_time", hers)
 
-    async def go_on() -> None:
-        await hers.restore()
-        taken = await take_up_what_was_left(tell=tell_them, told=tell_what_it_came_to, asks=ask_them, ready=lambda: her_client() is not None)
-        if taken:
-            logger.info("Taken up again after a restart: %s", "; ".join(r.said[:80] for r in taken))
-
-    get_task_tracker().create_task(go_on(), name="requests.left_off")
+    get_task_tracker().create_task(hers.restore(), name="her_own_time.restore")
 
 
 def _current_inquiry_view(one: Any) -> dict[str, Any]:

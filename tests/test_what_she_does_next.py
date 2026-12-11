@@ -484,7 +484,6 @@ def test_what_she_was_doing_for_somebody_is_gone_on_with_without_being_told_to(t
     async def nobody():
         return None
 
-    monkeypatch.setattr(carrying_out, "nobody_waiting", nobody)
     monkeypatch.setattr(carrying_out, "_keeps_the_bench", nobody)
     monkeypatch.setattr(carrying_out, "_bench_kept", nobody)
     ledger = RequestsOfHer(tmp_path / "r.json")

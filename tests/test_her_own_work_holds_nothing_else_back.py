@@ -66,7 +66,6 @@ def works(monkeypatch, tmp_path):
     monkeypatch.setattr(project_lifecycle, "experiment_root", lambda: tmp_path / "experiments")
     monkeypatch.setattr(carrying_out, "get_workbench", lambda: made.bench)
     monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": builds})
-    monkeypatch.setattr(carrying_out, "nobody_waiting", nothing)
     monkeypatch.setattr(carrying_out, "_bench_kept", nothing)
     monkeypatch.setattr(her_own_time, "get_her_own_time", lambda: SimpleNamespace(finds=lambda *what: made.found.append(what)))
     monkeypatch.setattr(route, "CARRIED_S", 0.1)

@@ -37,16 +37,12 @@ def test_what_she_does_for_herself_waits_for_work_somebody_asked_for(nothing_els
     assert policy.background_activity_reason(None, allow_no_user_anchor=True) != "work_somebody_asked_for"
 
 
-async def test_a_request_counts_as_work_from_its_beginning_to_its_end(tmp_path, monkeypatch):
+async def test_a_request_counts_as_work_from_its_beginning_to_its_end(tmp_path):
     import asyncio
 
     from core.understanding import carrying_out
     from core.understanding.requests_of_her import Part, RequestsOfHer
 
-    async def nobody():
-        return None
-
-    monkeypatch.setattr(carrying_out, "nobody_waiting", nobody)
     ledger, seen, done = RequestsOfHer(tmp_path / "r.json"), [], asyncio.Event()
     request = ledger.asked("Make it.", effect="program", conversation="c")
 

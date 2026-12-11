@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.a_word_in import spoken_to
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import CheckedThreadSemaphore, checked_lock
 
 logger = logging.getLogger("Aura.Understanding.Workbench")
 
@@ -263,6 +263,7 @@ class Workbench:
 
     def __init__(self, path: Path | None = None) -> None:
         self._lock, self._path = checked_lock("understanding.workbench"), path
+        self._writer = CheckedThreadSemaphore("understanding.workbench.writer", value=1)
         self._works: OrderedDict[str, Work] = OrderedDict()
         self._kept_at: dict[str, tuple[int, str, float]] = {}
 
@@ -270,16 +271,28 @@ class Workbench:
         """Write the works, where anything has happened in any of them since; whether it was written. Not on the event loop."""
         from core.rebuilding.her_build_writes import governed
 
-        works = self.all()
-        stands = {work.id: (work._n, work.state, work.ended) for work in works}
-        if self._path is None or stands == self._kept_at:
+        if self._path is None:
             return False
-        rows = [{"id": w.id, "title": w.title, "kind": w.kind, "state": w.state, "began": w.began, "ended": w.ended, "n": w._n,
-                 "happened": _for_keeping(list(w._happened))} for w in works[-KEPT_WORKS:]]
-        governed("ensure_directory", self._path.parent, source="understanding.workbench")
-        governed("write_text", self._path, json.dumps({"works": rows}, ensure_ascii=False), source="understanding.workbench")
-        self._kept_at = stands
-        return True
+        if not self._writer.acquire():
+            raise TimeoutError("The Workbench writer did not release its lane.")
+        try:
+            rows = []
+            for work in self.all()[-KEPT_WORKS:]:
+                events = work._happened.copy()
+                rows.append({
+                    "id": work.id, "title": work.title, "kind": work.kind,
+                    "state": work.state, "began": work.began, "ended": work.ended,
+                    "n": events[-1]["n"] if events else 0, "happened": _for_keeping(list(events)),
+                })
+            stands = {row["id"]: (row["n"], row["state"], row["ended"]) for row in rows}
+            if stands == self._kept_at:
+                return False
+            governed("ensure_directory", self._path.parent, source="understanding.workbench")
+            governed("write_text", self._path, json.dumps({"works": rows}, ensure_ascii=False), source="understanding.workbench")
+            self._kept_at = stands
+            return True
+        finally:
+            self._writer.release()
 
     def load(self) -> None:
         """The works as they were kept. What was going when she was closed was left off."""
@@ -310,6 +323,7 @@ class Workbench:
                 work.for_later = False
                 work._go.set()
                 work.happened("taken up again")
+                self._works.move_to_end(work_id)
             while len(self._works) > WORKS:
                 self._works.popitem(last=False)
             return work
@@ -363,10 +377,13 @@ _BENCH_LOCK = checked_lock("understanding.workbench.singleton")
 
 def get_workbench() -> Workbench:
     global _BENCH
+    if _BENCH is not None:
+        return _BENCH
+    from core.runtime.state_ownership import state_root
+
+    restored = Workbench(state_root() / "data" / "understanding" / "workbench.json")
+    restored.load()
     with _BENCH_LOCK:
         if _BENCH is None:
-            from core.runtime.state_ownership import state_root
-
-            _BENCH = Workbench(state_root() / "data" / "understanding" / "workbench.json")
-            _BENCH.load()
+            _BENCH = restored
         return _BENCH
