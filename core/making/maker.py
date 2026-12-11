@@ -304,6 +304,8 @@ class _Maker:
         self._redesigned = False
         #: Each page it has been tried as, by what is in it, and what trying it showed; and what its code as written says, by it.
         self._tried_already: dict[str, Trial] = {}
+        #: What her own board player found playing each course of a game on the board kit, by the course.
+        self._played_already: dict[str, list[Result]] = {}
         self._play_baselines: dict[str, CheckRun] = {}
         self._as_written: dict[str, Result] = {}
         #: Mends that made a rule that failed hold by every test of it and broke tests that held, by their code; and each read
@@ -1378,6 +1380,8 @@ class _Maker:
                 self._tried_already[key] = await try_page(html, self.folder / "trial.html", self.browser)
             trial = dataclasses.replace(self._tried_already[key], generic=list(self._tried_already[key].generic), rules=list(self._tried_already[key].rules),
                                         hollow=list(self._tried_already[key].hollow), never_ran=list(self._tried_already[key].never_ran))
+            if design.kind == "game" and design.course and not trial.breaks():
+                trial.generic = await self._as_she_plays_it(design, trial.generic)
         if design.kind in {"app", "game"}:
             trial.generic.append(self._read_as_written(parts.code()))
         gone = {f"({does})" for does in await self._dead_controls_go(trial.failing())}
@@ -1398,6 +1402,33 @@ class _Maker:
             self.work.tried(what, [{"name": r.name, "ok": r.ok, "why": r.why, **({"trace": list(r.trace[:8])} if r.name in shown else {})}
                                    for r in [*trial.generic, *trial.rules]])
         return trial
+
+    async def _as_she_plays_it(self, design: Design, generic: list[Result]) -> list[Result]:
+        """The checks her own board player settles by playing a game made on the board kit, in place of the page's
+        (core/making/played_by_her.py): in the seconds it has, the page's rival gets a few moves into a large board, and a
+        game won only by playing well looks like one that cannot be won. The checks as the page found them where the game is
+        on another kit or her player cannot hold it. A course is played once."""
+        from core.making.kits import GAME, game_course, kit_for
+
+        kit = kit_for(design)
+        if kit is None or kit.name != GAME:
+            return generic
+        try:
+            course = game_course(design.course)
+        except ValueError as why:
+            logger.debug("the course is not one the board engine takes, so her player does not play it: %s", why)
+            return generic
+        key = _sha(json.dumps(course, sort_keys=True))
+        if key not in self._played_already:
+            from core.making.played_by_her import SECONDS, played_by_her, results_of
+
+            test = await asyncio.to_thread(played_by_her, course, seconds=SECONDS)
+            if test.gaps:
+                logger.info("her own player does not play %s as it was made: %s", design.name, "; ".join(test.gaps))
+            self._played_already[key] = results_of(test, course)
+        found = self._played_already[key]
+        settled = {r.name for r in found}
+        return [r for r in generic if r.name not in settled] + list(found)
 
     async def _as_its_kit_has_it(self, design: Design, parts: Parts) -> Design:
         """A program on a kit whose data her model changed, as that data now says: the kit takes the change, a field called

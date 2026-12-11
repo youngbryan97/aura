@@ -416,3 +416,25 @@ def test_what_a_course_says_that_cannot_be_is_said_where_it_begins(tmp_path):
     trial = _tried(tmp_path, "Crossing", "Walk a man to the far side first.", IN_TURNS, "man", course)
     begins = next(r for r in trial.generic if r.name == "it begins")
     assert not begins.ok and "the rival's man at column 3, row 1 could not be put there: a piece is there already" in begins.why, begins.why
+
+
+def test_a_game_on_the_board_kit_is_played_by_her_own_player_as_it_is_tried(tmp_path):
+    """What the page's rival finds of whether a game can be won, and whether playing well wins it, is found by her own board
+    player where she can hold the game (core/making/played_by_her.py)."""
+    course = GameCourse(columns=6, rows=6, kinds=[{"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "empty"},
+                                                                             {"how": "step", "dirs": "forward diagonal", "to": "either"}]}],
+                        start=[{"kind": "pawn", "side": "both", "rows": 2}],
+                        ends=[{"when": "reach", "then": "wins"}, {"when": "no moves", "then": "loses"}])
+
+    async def run(browser):
+        made = maker._Maker("Race your pawns to the far side.", ask=None, write=None, work=Work("w", "Crossing"), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game("Crossing", "Race your pawns to the far side.", IN_TURNS, "pawn"), KITS[IN_TURNS],
+                                           KITS[IN_TURNS].taken(course))
+        await made.coded([r.says for r in made.design.rules])
+        return await made.tried(quiet=True)
+
+    trial = _in_a_browser(run)
+    played_well = [r for r in trial.generic if r.name == "how it is played changes how it goes"]
+    assert len(played_well) == 1 and played_well[0].ok and "her own player came to" in played_well[0].why, played_well
+    won = next(r for r in trial.generic if r.name == "it can be lost or won")
+    assert won.ok and won.why.startswith("her own player played it"), won.why

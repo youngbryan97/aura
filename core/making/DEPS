@@ -14,6 +14,9 @@ include_rules = [
     "+core.making",
 
     # What this package reaches for today.
+    # A game she made is played by her own board player before it is shown (core/making/played_by_her.py):
+    # her games settle whether it can be won and whether playing well wins it, where the page's rival cannot.
+    "+core.agency.playing_what_she_made",
     "+core.capability_engine",
     "+core.cognition",
     # Her model's state as it wrote a mend, kept with what came of the mend (core/consciousness/her_model_state.py).

@@ -105,3 +105,73 @@ def test_what_one_has_no_way_to_say_is_named():
     assert any(g.startswith("it ends reach") for g in gaps) and any("passes its turn" in g for g in gaps)
     putting = {"columns": 3, "rows": 3, "kinds": [{"name": "piece"}], "adds": [{"kind": "piece"}], "ends": [{"when": "line", "n": 3, "then": "wins"}]}
     assert family_of(putting)[0] is None
+
+
+def test_her_player_plays_a_game_she_made_and_says_what_came_of_it():
+    from core.agency.playing_what_she_made import played_by_her
+    from core.making.played_by_her import results_of
+
+    course = COURSES["a race to the far row"]
+    test = played_by_her(course, seconds=0.0, rounds=1)
+    assert len(test.games) == 3 and not test.gaps
+    found = {r.name: r for r in results_of(test, course)}
+    assert found["it can be lost or won"].ok, found["it can be lost or won"].why
+    assert found["how it is played changes how it goes"].ok and "came to 2 of 2 games" in found["how it is played changes how it goes"].why
+    assert "ended by a piece on the far side: wins" in found["each way it says it ends can come about"].why
+
+
+def test_a_game_that_plays_itself_is_said_to_have_nothing_to_play_for():
+    """One piece each that can only step forward, first to the far row wins: who moves first decides it, whatever is played."""
+    from core.agency.playing_what_she_made import played_by_her
+    from core.making.played_by_her import results_of
+
+    course = {"columns": 3, "rows": 5, "kinds": [{"name": "runner", "moves": [{"how": "step", "dirs": "forward", "to": "empty"}]}],
+              "start": [{"kind": "runner", "side": 0, "at": [[0, 0]]}, {"kind": "runner", "side": 1, "at": [[0, 0]]}],
+              "ends": [{"when": "reach", "then": "wins"}, {"when": "no moves", "then": "loses"}]}
+    found = {r.name: r for r in results_of(played_by_her(course, seconds=0.0, rounds=1), course)}
+    played_well = found["how it is played changes how it goes"]
+    assert not played_well.ok and "nothing to play for" in played_well.why, played_well.why
+
+
+def test_a_game_her_player_cannot_hold_is_left_to_the_page():
+    from core.agency.playing_what_she_made import played_by_her
+    from core.making.played_by_her import results_of
+
+    hopping = {"columns": 8, "rows": 8, "kinds": [{"name": "piece", "moves": [{"how": "hop", "dirs": "all", "over": "any", "takes": False}]}],
+               "start": [{"kind": "piece", "side": "both", "rows": 2}], "ends": [{"when": "reach", "n": "all", "at": "rival's start", "then": "wins"}]}
+    test = played_by_her(hopping, seconds=0.0)
+    assert not test.games and test.gaps and results_of(test, hopping) == []
+
+
+def test_an_end_is_said_in_the_same_words_as_the_board_engine_says_it():
+    from core.making.played_by_her import end_said
+
+    ends = [{"when": "line", "n": 4, "then": "wins"}, {"when": "no moves", "then": "loses"}, {"when": "taken", "kind": "king", "then": "loses"},
+            {"when": "left", "n": 2, "then": "loses"}, {"when": "full", "then": "most"}, {"when": "reach", "then": "wins"},
+            {"when": "reach", "n": "all", "at": "rival's start", "then": "wins"}, {"when": "reach", "n": 3, "kind": "man", "at": {"rows": 2}},
+            {"when": "reach", "at": [[0, 0]], "then": "draws"}, {"when": "holds", "said": "a sum of ten", "then": "wins"}]
+    api = pytest.importorskip("playwright.async_api")
+
+    async def run() -> list[str]:
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no Chromium here: {exc}")
+            try:
+                page = await browser.new_page()
+                return await page.evaluate("(ends) => { const W = 960, H = 600, play = () => {}; " + pieces.bundle(["game"])
+                                           + " return ends.map((e) => game.said(e)); }", ends)
+            finally:
+                await browser.close()
+
+    assert [end_said(e) for e in ends] == asyncio.run(run())
+
+
+def test_she_plays_a_game_as_long_as_the_page_plays_it_well():
+    from pathlib import Path
+
+    from core.making.played_by_her import SECONDS
+
+    frame = (Path(pieces.__file__).parent / "frame.js").read_text(encoding="utf-8")
+    assert f"PLAY_MS = {round(SECONDS * 1000)}" in frame
