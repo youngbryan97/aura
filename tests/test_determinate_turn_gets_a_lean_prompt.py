@@ -91,3 +91,20 @@ def test_the_contract_budget_is_far_smaller_than_standard() -> None:
         if klass is not object
     )
     assert 'if profile == "contract":\n            total_budget_chars = 2_800' in src
+
+
+def test_prompt_diagnostics_do_not_log_message_text(caplog) -> None:
+    system = "A confidential system observation " * 10
+    user = "Private question"
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    with caplog.at_level("INFO", logger="Aura.InferenceGate"):
+        InferenceGate._generate_with_metadata_sink_authority_block_moves({}, 128, messages, "")
+        InferenceGate._generate_with_metadata_sink_part_28(
+            128, messages, "test", len(system) + len(user), "test", len(user), len(system), "",
+        )
+
+    assert "[PROMPT BLOCKS]" in caplog.text
+    assert f"Scaffold breakdown: system={len(system)}; user={len(user)}" in caplog.text
+    assert "A confidential system observation" not in caplog.text
+    assert user not in caplog.text

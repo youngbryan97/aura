@@ -342,19 +342,18 @@ class _ServesTheTurn:
         )
 
         if logger.isEnabledFor(logging.INFO):
-            _blocks = [
-                (len(str(msg.get("content", "") or "")),
-                 hashlib.sha256(
-                     str(msg.get("content", "") or "").encode("utf-8", "replace")
-                 ).hexdigest()[:8],
-                 str(msg.get("content", "") or "")[:48].replace("\n", "⏎"))
+            blocks = [
+                str(msg.get("content", "") or "")
                 for msg in messages
                 if str(msg.get("role", "")).strip().lower() == "system"
             ]
-            if _blocks:
+            if blocks:
                 logger.info(
                     "[PROMPT BLOCKS] %s",
-                    " | ".join(f"{n}c {d} {h!r}" for n, d, h in _blocks),
+                    " | ".join(
+                        f"{len(block)}c {hashlib.sha256(block.encode('utf-8', 'replace')).hexdigest()[:8]}"
+                        for block in blocks
+                    ),
                 )
         # The separately-passed system_prompt is merged into messages[0] at the
         # client boundary, so it is part of the prefill even though it is not in
@@ -701,7 +700,6 @@ class _ServesTheTurn:
                 "[ZENITH] Scaffold breakdown: %s",
                 "; ".join(
                     f"{str(msg.get('role', '?'))}={len(str(msg.get('content', '') or ''))}"
-                    f":{str(msg.get('content', '') or '')[:70]!r}"
                     for msg in messages
                     if isinstance(msg, dict)
                 ),
