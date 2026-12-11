@@ -1292,3 +1292,21 @@ It preserved 9 typed gaps and missed 1 typed gap.
 It made 0 wrong handoffs, 0 network attempts, and reached every linked stage.
 The gate failed because the modal request to look something up on the web identified its source
 without returning the missing query as a typed gap.
+
+### Vellum owner-ingress assessment, 11 December 2026
+
+The implementation session pushed the [fixture](../tests/fixtures/binder_ingress_vellum_seal_20261211.json)
+at `bf13e55e0e45f44dc17dc8eed6b9a6866d4ea2fb` before its first run. Its SHA-256 is
+`b2a72950ef9036c58c4d2a1acf2166bd4b65d585630a80fda350f585ecbb94de`. Every case
+used isolated owner chat ingress at `c72f3d07b06b703309652e6309cbbd610658293f`.
+
+The unedited [first-run receipt](evidence/F25_BINDER_VELLUM_SEALED_2026-12-11.json)
+has SHA-256 `038d5d2d3cf3051b947a77a64092653c9df12d06599fa3d997e11ef5410a2550`.
+Of 43 specified stages, 39 were exact, three were short, and one was graded
+wrong. All ten intentionally incomplete stages retained the expected typed
+gaps. All linked stages ran. The gate failed because the fixture expected
+`oil painting` and the runtime emitted the declared identifier `oil_painting`.
+The three short stages exposed an explicit source-retention exclusion,
+a command operand parsed as a verb, and an allocated duration in words.
+The replay recorded zero blocked network attempts and zero missing
+generation receipts.
