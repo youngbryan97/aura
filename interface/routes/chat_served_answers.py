@@ -82,11 +82,17 @@ async def _readings_for(text: str) -> list[str]:
     fact-shaped, which is the whole reason the readings exist — and the ladder
     is exactly the case where the model holds least.
     """
+    from interface.routes.chat_no_reply import observed_operational_description
+
+    # The main path may already have read the durable record. Keep the same
+    # turn-owned evidence even if the live observables are unavailable.
+    description = observed_operational_description(text)
+    readings = ["## Operational identity observed on this turn\n" + description] if description else []
     try:
         import core.brain.observable_registry  # noqa: F401  (registers)
         from core.brain.observable_grounding import observable_blocks
 
-        readings = list(await observable_blocks(text))
+        readings = list(dict.fromkeys([*readings, *await observable_blocks(text)]))
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation(
             "chat.fallback_ladder",
@@ -94,7 +100,7 @@ async def _readings_for(text: str) -> list[str]:
             severity="warning",
             action="the smaller model answered without the readings",
         )
-        return []
+        return readings
     if readings:
         logger.info(
             "[GROUNDING] ladder took %d reading(s): %s",

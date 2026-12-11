@@ -233,6 +233,7 @@ async def recover_complete_runtime_answer(
 
 def what_the_runtime_held(
     message: str, *, session_id: Any = None, include_tool_observations: bool = True,
+    include_partial_self: bool = True,
 ) -> str:
     """What the runtime already holds for this message without her model, or "".
 
@@ -250,15 +251,10 @@ def what_the_runtime_held(
         held = _chat._build_grounded_self_condition_reply(message, session_id=session_id)
     if not held:
         held = _chat._chat_conversation_repair._self_health_answer_or_empty(message)
+    if not held and include_partial_self:
+        held = observed_operational_description(message)
     if not held and (turn := current_turn()) is not None:
-        from hashlib import sha256
-
-        digest = sha256(message.encode()).hexdigest()
         for receipt in reversed(turn.receipts()):
-            if receipt["kind"] == "operational_self_description":
-                payload = receipt["payload"]
-                if digest == payload.get("utterance_digest") and isinstance(payload.get("description"), str):
-                    return payload["description"]
             if receipt["kind"] != "capability_not_dispatched":
                 continue
             payload = receipt["payload"]
@@ -268,6 +264,24 @@ def what_the_runtime_held(
     if held or not include_tool_observations:
         return held
     return _held_source_results(message) or _chat._what_the_tools_found()
+
+
+def observed_operational_description(message: str) -> str:
+    """Read only the local architectural observations made for these words."""
+    from hashlib import sha256
+
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if turn is None:
+        return ""
+    digest = sha256(message.encode()).hexdigest()
+    for receipt in reversed(turn.receipts()):
+        if receipt["kind"] == "operational_self_description":
+            payload = receipt["payload"]
+            if digest == payload.get("utterance_digest") and isinstance(payload.get("description"), str):
+                return payload["description"]
+    return ""
 
 
 def _held_source_results(message: str) -> str:
@@ -366,6 +380,7 @@ async def what_a_turn_with_no_reply_returns(
         why = "Aura stopped generating this reply because available memory was too low. Send it again to retry."
     held = what_the_runtime_held(
         semantic_message, session_id=session_id, include_tool_observations=False,
+        include_partial_self=False,
     )
     said = "" if held or interrupted else await _chat._anything_better_than_giving_up(
         semantic_message, reason="the cognitive engine could not serve this turn", already="", budget_s=budget_s,
@@ -373,7 +388,7 @@ async def what_a_turn_with_no_reply_returns(
     status_code = 503 if is_benchmark else 200
     if not said:
         if not held:
-            held = _held_source_results(semantic_message) or _chat._what_the_tools_found()
+            held = what_the_runtime_held(semantic_message, session_id=session_id)
         return await no_reply_response(
             why=why, held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
             pending_exchange_id=pending_exchange_id, status_code=status_code, reason=reason, path=receipt_path or reply_source,

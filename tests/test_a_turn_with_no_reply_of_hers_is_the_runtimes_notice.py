@@ -326,6 +326,44 @@ async def test_unanswered_tool_observations_leave_local_language_recovery_availa
         assert "returned source material" in result["notice"]
 
 
+async def test_partial_operational_evidence_survives_to_local_reply_recovery(monkeypatch):
+    from hashlib import sha256
+    from unittest.mock import AsyncMock
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat, chat_no_reply, chat_preflight
+
+    question = "How do you interpret my requests, and what do you find difficult about mine?"
+    observed = "I bind inputs to the registered operation schema."
+    monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
+    monkeypatch.setattr(chat, "_is_simple_affect_check_request", lambda _: False)
+    monkeypatch.setattr(chat._chat_conversation_repair, "_self_health_answer_or_empty", lambda _: "")
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", AsyncMock())
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    monkeypatch.setattr("core.brain.observable_grounding.observable_blocks", AsyncMock(return_value=[]))
+
+    async def ladder(message, **_):
+        assert message == question
+        assert await chat._readings_for(question) == ["## Operational identity observed on this turn\n" + observed]
+        assert await chat._readings_for("a different message") == []
+        return "I can explain how I bind a request. I have no measurement of how difficult yours are."
+
+    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", ladder)
+    with bind_turn(TurnOutcome()) as turn:
+        turn.record_receipt("operational_self_description", {
+            "utterance_digest": sha256(question.encode()).hexdigest(), "description": observed,
+        })
+        response = await chat_no_reply.what_a_turn_with_no_reply_returns(
+            semantic_message=question, original_message=question, session_id="s",
+            pending_exchange_id=None, status="desktop_cognitive_engine_unavailable", reason="engine",
+            lane={}, reply_source="engine", is_benchmark=False, budget_s=1.0,
+            live_turn_contract=lambda **kwargs: kwargs,
+        )
+    payload = json.loads(response.body)
+    assert payload["response_confidence"] == "fallback" and "bind a request" in payload["response"]
+    assert "notice" not in payload
+
+
 def test_no_exit_of_the_chat_route_writes_the_old_sentences():
     """The sentences are gone from every module that serves a turn."""
     from pathlib import Path
