@@ -497,16 +497,8 @@ class StableVoicePipeline:
             record_degradation('stable_voice_pipeline', e)
             logger.debug("Autonomous thought interruption: %s", e)
 
-        # Clear the task reference
-        self._orch._current_thought_task = None
-
-        # Also flush the reply queue to prevent stale responses
-        if hasattr(self._orch, 'reply_queue'):
-            while not self._orch.reply_queue.empty():
-                try:
-                    self._orch.reply_queue.get_nowait()
-                except (RuntimeError, AttributeError, TypeError, ValueError):
-                    break
+        if task.done() and self._orch._current_thought_task is task:
+            self._orch._current_thought_task = None
 
     # ── State Management ──────────────────────────────────────────────────────
 

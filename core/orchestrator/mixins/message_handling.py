@@ -1231,7 +1231,7 @@ class MessageHandlingMixin:
 
         from core.conversation.tagged_reply_queue import reply_delivery_scope
 
-        trace_id = str(uuid.uuid4())[:8]
+        trace_id = uuid.uuid4().hex
         if os.environ.get("AURA_TRACE_MODE") == "1":
             logger.info("[TRACE] [%s] Orchestrator received: %s", trace_id, message[:50])
 

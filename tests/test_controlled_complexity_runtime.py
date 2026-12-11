@@ -133,6 +133,69 @@ async def test_timed_out_session_waiter_cannot_consume_a_later_reply():
     )
 
 
+@pytest.mark.asyncio
+async def test_a_reply_survives_cancellation_between_enqueue_and_notification():
+    queue = TaggedReplyQueue()
+    waiting = asyncio.create_task(queue.get_for_origin("user", "turn-1", timeout=0.5))
+    await asyncio.sleep(0)
+    queue.put_nowait("formed reply", origin="user", session_id="turn-1")
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert await queue.get_for_origin("user", "turn-1", timeout=0.5) == "formed reply"
+    assert queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_waiting_session_owns_its_reply_during_queue_pressure():
+    queue = TaggedReplyQueue(maxsize=1)
+    broad = asyncio.create_task(queue.get_for_origin("user", timeout=1))
+    specific = asyncio.create_task(queue.get_for_origin("user", "turn-1", timeout=1))
+    await asyncio.sleep(0)
+    queue.put_nowait("owned reply", origin="user", session_id="turn-1")
+    with pytest.raises(asyncio.QueueFull):
+        queue.put_nowait("ambient update", origin="system")
+    with pytest.raises(asyncio.QueueEmpty):
+        queue.get_nowait()
+    specific.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await specific
+    assert await broad == "owned reply"
+
+
+@pytest.mark.asyncio
+async def test_reply_delivery_keeps_the_full_scope_across_threads():
+    from core.conversation.tagged_reply_queue import reply_delivery_scope
+
+    queue = TaggedReplyQueue()
+    first, second = "same-prefix-001", "same-prefix-002"
+
+    def supply(second_only=True):
+        with reply_delivery_scope("user", second if second_only else first):
+            queue.put_nowait("second" if second_only else "first")
+
+    waiting = asyncio.create_task(queue.get_for_origin("user", first, timeout=1.0))
+    await asyncio.to_thread(supply)
+    assert not waiting.done()
+    await asyncio.to_thread(supply, False)
+    assert await waiting == "first"
+    assert await queue.get_for_origin("user", second, timeout=0.5) == "second"
+
+
+@pytest.mark.asyncio
+async def test_voice_interruption_preserves_other_requests_replies():
+    from core.voice.stable_voice_pipeline import StableVoicePipeline
+
+    queue = TaggedReplyQueue()
+    queue.put_nowait("desktop reply", origin="user", session_id="desktop-request")
+    thought = asyncio.create_task(asyncio.sleep(10))
+    orchestrator = SimpleNamespace(reply_queue=queue, _current_thought_task=thought)
+    voice = SimpleNamespace(_orch=orchestrator)
+    await StableVoicePipeline._interrupt_autonomous_thought(voice)
+    assert thought.cancelled() and orchestrator._current_thought_task is None
+    assert await queue.get_for_origin("user", "desktop-request", timeout=0.5) == "desktop reply"
+
+
 def test_tagged_reply_queue_put_nowait_evicts_oldest_when_full():
     queue = TaggedReplyQueue(maxsize=1)
 
