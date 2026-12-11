@@ -614,6 +614,55 @@ def test_body_prediction_scores_new_measurements_against_an_independent_prior():
 
 
 
+def test_body_forecast_distinguishes_absent_hardware_from_measured_zero(monkeypatch):
+    from core.being import aura_now
+    from core.being.interoceptive_model import InteroceptiveModel
+    from core.runtime import runtime_pressure
+    from core.runtime.resource_observation import (
+        DiskObservation,
+        ObservationProvenance,
+        ObservationSource,
+    )
+
+    class Observer:
+        available = False
+        sampled_at = 200.0
+
+        def disk(self, path):
+            provenance = ObservationProvenance(ObservationSource.SIMULATED, "body", self.sampled_at)
+            return DiskObservation(provenance, path, 1024, 0, 1024, 0.0, available=self.available)
+
+    observer = Observer()
+    monkeypatch.setattr(aura_now, "get_resource_observer", lambda: observer)
+    monkeypatch.setattr(runtime_pressure, "read_fresh_loop_lag", lambda: None)
+    state = AuraState.default()
+    model = InteroceptiveModel()
+    missing = {"cpu_pressure", "memory_pressure", "thermal_pressure", "disk_pressure", "latency_pressure"}
+    first = model.compare(aura_now.BodyState.from_aura_state(state))
+    assert missing.isdisjoint(first.observed)
+
+    state.soma.hardware.update(cpu_usage=0.0, cpu_sampled_at=200.0, thermal_level=0, thermal_sampled_at=200.0)
+    observer.available = True
+    measured = model.compare(aura_now.BodyState.from_aura_state(state))
+    assert {name: measured.observed[name] for name in ("cpu_pressure", "thermal_pressure", "disk_pressure")} == {
+        "cpu_pressure": 0.0, "thermal_pressure": 0.0, "disk_pressure": 0.0,
+    }
+    assert "cpu_pressure" not in measured.errors
+    held = model.compare(aura_now.BodyState.from_aura_state(state))
+    assert not missing & held.errors.keys()
+
+    state.soma.hardware.update(cpu_usage=90.0, cpu_sampled_at=201.0)
+    moved = model.compare(aura_now.BodyState.from_aura_state(state))
+    assert moved.predicted["cpu_pressure"] == 0.0
+    assert moved.errors["cpu_pressure"] == 0.9
+
+    state.soma.hardware["cpu_observed"] = False
+    observer.available = False
+    gone = model.compare(aura_now.BodyState.from_aura_state(state))
+    assert {"cpu_pressure", "disk_pressure"}.isdisjoint(gone.observed)
+    assert {"cpu_pressure", "disk_pressure"}.isdisjoint(gone.errors)
+
+
 def test_forecast_monitor_reports_measured_error_and_only_prior_calibration():
     runtime = BeingRuntime()
     state = AuraState.default()

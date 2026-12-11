@@ -301,6 +301,9 @@ async def _execute_new_state_new_state(self, state):
     self._begin_body_schema_tick(soma)
 
     # 1. Hardware Senses
+    soma.hardware["cpu_observed"] = False
+    soma.hardware["memory_observed"] = False
+    soma.hardware["thermal_observed"] = False
     if psutil:
         soma.hardware["psutil_available"] = True
         try:
@@ -318,6 +321,8 @@ async def _execute_new_state_new_state(self, state):
                 # Her body's load is the work that competes with her: work at a lower priority yields to her and
                 # strains nothing (core/runtime/cpu_sampler.py). The machine's load is shown where it is reported.
                 soma.hardware["cpu_usage"] = float(compute.competing_cpu_percent)
+                soma.hardware["cpu_sampled_at"] = getattr(getattr(compute, "provenance", None), "captured_at", None)
+                soma.hardware["cpu_observed"] = True
             mem = observer.memory()
             # Both names carry the same reading. `vram_usage` is what the
             # field has always been called and several readers use it, but
@@ -330,6 +335,7 @@ async def _execute_new_state_new_state(self, state):
                 soma.hardware["ram_usage"] = mem.percent
                 soma.hardware["vram_usage"] = mem.percent
                 soma.hardware["memory_sampled_at"] = mem.provenance.captured_at
+                soma.hardware["memory_observed"] = True
 
             # The platform reports a thermal level, which has no Celsius unit.
             soma.hardware.pop("temperature", None)
@@ -341,6 +347,8 @@ async def _execute_new_state_new_state(self, state):
                 if getattr(thermal, "available", False) and not thermal.blind:
                     soma.hardware["thermal_level"] = thermal.level
                     soma.hardware["thermal_source"] = thermal.provider
+                    soma.hardware["thermal_sampled_at"] = getattr(getattr(thermal, "provenance", None), "captured_at", None)
+                    soma.hardware["thermal_observed"] = True
             except (AttributeError, StopIteration, IndexError) as exc:
                 logger.debug(
                     "%s unavailable (%s: %s); temperature reads as unavailable for this cycle",

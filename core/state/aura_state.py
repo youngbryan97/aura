@@ -592,11 +592,7 @@ class SomaState:
     qvel: list[float] = field(default_factory=list)
     
     # Digital/Hardware (Internal Senses)
-    hardware: dict[str, Any] = field(default_factory=lambda: {
-        "cpu_usage": 0.0,
-        "vram_usage": 0.0,
-        "battery": None
-    })
+    hardware: dict[str, Any] = field(default_factory=dict)
     
     # GUI/Expressive (Self-Image)
     expressive: dict[str, Any] = field(default_factory=lambda: {

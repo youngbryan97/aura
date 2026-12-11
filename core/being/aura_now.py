@@ -28,6 +28,15 @@ def _bounded(value: Any, default: float = 0.0, *, low: float = 0.0, high: float 
     return max(low, min(high, number))
 
 
+def _finite_reading(value: Any) -> float | None:
+    if type(value) in (int, float):
+        try:
+            return float(value) if math.isfinite(value) else None
+        except OverflowError:
+            return None
+    return None
+
+
 def _digest(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -56,6 +65,7 @@ class BodyState:
     anticipatory_pressure: float = 0.0
     latency_observed: bool = True
     pressure_acquisitions: tuple[tuple[str, float], ...] = ()
+    observed_pressures: tuple[str, ...] | None = None
 
     @classmethod
     def from_aura_state(
@@ -68,55 +78,65 @@ class BodyState:
         hardware = getattr(soma, "hardware", {}) or {}
         cognition = getattr(state, "cognition", None)
         health = getattr(state, "health", {}) or {}
-        if hardware:
-            sources.append("aura_state.soma.hardware")
-        cpu = _bounded(float(hardware.get("cpu_usage", 0.0) or 0.0) / 100.0)
-        memory = _bounded(float(hardware.get("vram_usage", 0.0) or 0.0) / 100.0)
-        memory_sampled_at = hardware.get("memory_sampled_at")
-        if type(memory_sampled_at) not in (int, float) or not math.isfinite(memory_sampled_at):
-            memory_sampled_at = 0.0
-        if device_input is not None and device_input.observed_at > memory_sampled_at:
+        observed: set[str] = set()
+
+        def keep(name: str, value: float | None, sampled_at: Any = None) -> float:
+            if value is None:
+                return 0.0
+            observed.add(name)
+            stamp = _finite_reading(sampled_at)
+            if stamp is not None and stamp > 0.0:
+                acquisitions.append((name, stamp))
+            return _bounded(value)
+
+        cpu = _finite_reading(hardware.get("cpu_usage")) if hardware.get("cpu_observed") is not False else None
+        cpu = keep("cpu_pressure", cpu / 100.0 if cpu is not None else None, hardware.get("cpu_sampled_at"))
+
+        memory = _finite_reading(hardware.get("vram_usage")) if hardware.get("memory_observed") is not False else None
+        memory = memory / 100.0 if memory is not None else None
+        memory_sampled_at = _finite_reading(hardware.get("memory_sampled_at")) if memory is not None else None
+        if device_input is not None and device_input.observed_at > (memory_sampled_at or 0.0):
             observed_memory = dict(device_input.channels).get("memory_percent")
             if observed_memory is not None:
                 memory = observed_memory
                 memory_sampled_at = device_input.observed_at
                 sources.append(f"device_memory:{device_input.source}:{device_input.sampled_ns}")
-        if memory_sampled_at > 0.0:
-            acquisitions.append(("memory_pressure", memory_sampled_at))
-        thermal = body_thermal_pressure(hardware) or 0.0
+        memory = keep("memory_pressure", memory, memory_sampled_at)
+        thermal = body_thermal_pressure(hardware) if hardware.get("thermal_observed") is not False else None
+        thermal = keep("thermal_pressure", thermal, hardware.get("thermal_sampled_at"))
+        if observed:
+            sources.append("aura_state.soma.hardware")
+
         from core.runtime.runtime_pressure import LOOP_LAG_RED_S, read_fresh_loop_lag
 
         loop_lag = read_fresh_loop_lag()
         latency_pressure = 0.0
         if loop_lag is not None:
             sampled_at, lag_s = loop_lag
-            latency_pressure = _bounded(lag_s / LOOP_LAG_RED_S)
+            latency_pressure = keep("latency_pressure", lag_s / LOOP_LAG_RED_S, sampled_at)
             sources.append(f"event_loop_monitor:{sampled_at}")
-            acquisitions.append(("latency_pressure", sampled_at))
 
+        disk = 0.0
         try:
             observation = get_resource_observer().disk(os.getcwd())
-            disk = _bounded(observation.used_bytes / max(1, observation.total_bytes))
-            sources.append(
-                f"disk_usage:{observation.provenance.source.value}"
-            )
+            if observation.available and observation.total_bytes > 0:
+                disk = keep("disk_pressure", observation.used_bytes / observation.total_bytes,
+                            observation.provenance.captured_at)
+                sources.append(f"disk_usage:{observation.provenance.source.value}")
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-            logger.debug(
-                "disk usage could not be observed and reads as zero (%s: %s)",
-                type(exc).__name__,
-                exc,
-            )
-            disk = 0.0
+            logger.debug("Disk usage unavailable (%s: %s)", type(exc).__name__, exc)
 
-        working_count = len(getattr(cognition, "working_memory", []) or [])
-        context_pressure = _bounded((working_count - 24) / 96.0)
-        circuits = health.get("circuits", {}) if isinstance(health, dict) else {}
-        failed_tools = sum(1 for value in circuits.values() if isinstance(value, dict) and value.get("state") == "open")
-        tool_failure = _bounded(failed_tools / 5.0)
+        working_memory = getattr(cognition, "working_memory", None)
+        context_pressure = keep("context_pressure", (len(working_memory) - 24) / 96.0
+                                if working_memory is not None else None)
+        circuits = health.get("circuits") if isinstance(health, dict) else None
+        failures = (
+            sum(isinstance(value, dict) and value.get("state") == "open" for value in circuits.values())
+            if isinstance(circuits, dict) else None
+        )
+        tool_failure = keep("tool_failure_pressure", failures / 5.0 if failures is not None else None)
 
-        # Anticipatory pressure from the allostasis engine (container lookup
-        # only — never constructs the organ from this hot path; zero when the
-        # engine is not booted or has nothing credible to report).
+        # Read forecast pressure from an already running allostasis engine.
         anticipatory = 0.0
         try:
             from core.container import ServiceContainer
@@ -124,12 +144,14 @@ class BodyState:
             allostasis = ServiceContainer.get("allostasis_engine", default=None)
             if allostasis is not None:
                 felt = allostasis.felt_contribution()
-                anticipatory = _bounded(felt.get("anticipatory_pressure", 0.0))
+                if felt.get("observations_fresh") is not False:
+                    anticipatory = keep("anticipatory_pressure", _finite_reading(felt.get("anticipatory_pressure")),
+                                        felt.get("observed_at"))
                 if anticipatory > 0.0:
                     sources.append("allostasis_forecast")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug(
-                "allostasis gave no anticipatory pressure, which reads as zero (%s: %s)",
+                "Anticipatory pressure unavailable (%s: %s)",
                 type(exc).__name__,
                 exc,
             )
@@ -148,12 +170,14 @@ class BodyState:
             anticipatory_pressure=anticipatory,
             latency_observed=loop_lag is not None,
             pressure_acquisitions=tuple(acquisitions),
+            observed_pressures=tuple(sorted(observed)),
         )
 
     def pressure_vector(self) -> dict[str, float]:
         data = asdict(self)
         data.pop("telemetry_sources", None)
         data.pop("pressure_acquisitions", None)
+        measured = data.pop("observed_pressures")
         if not data.pop("latency_observed"):
             data.pop("latency_pressure")
         # Raw seconds, not a [0,1] pressure: leaking this into the
@@ -161,7 +185,10 @@ class BodyState:
         # past 3.0 after ~30s idle, zeroing controllability and
         # deferring legitimate consequential actions.
         data.pop("time_since_last_turn_s", None)
-        return {key: round(float(value), 4) for key, value in data.items() if isinstance(value, (int, float))}
+        return {
+            key: round(float(value), 4) for key, value in data.items()
+            if (measured is None or key in measured) and isinstance(value, (int, float))
+        }
 
     @property
     def total_pressure(self) -> float:
