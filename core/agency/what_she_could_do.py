@@ -594,17 +594,25 @@ async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: Looks
     """
     from core.agency import her_goal_at_work as goals
 
-    slug, asked = goals.slug_of(goal), await asks(goal)
+    slug = goals.slug_of(goal)
+    key = f"goal:{slug}"
+    held = hers.inquiries.get(key)
+    if held is not None and held.about != goal:
+        held = None
+    if held is not None and not held.can_continue:
+        if goal_id:
+            await _is_so_far(goal_id, held)
+        return None
+    asked = "known" if held is not None else await asks(goal)
     if asked in LOOKED_UP:
 
         async def looked() -> CameOf:
-            came, inquiry = await _look_into(hers, looks, f"goal:{slug}", goal)
+            came, inquiry = await _look_into(hers, looks, key, goal)
             # It is done when what would have to be found out for it has been, and is further on by each that is.
             if goal_id and inquiry.questions:
                 await _is_so_far(goal_id, inquiry)
             return came
 
-        held = hers.inquiries.get(f"goal:{slug}")
         return Option(f"look_up:{slug}", "look_up", f"look into what she set herself: {_whole(goal)}", "a goal of hers that asks for something to be known",
                       known={"answered": held.met if held is not None else 0.0},
                       drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=looked)
@@ -633,9 +641,23 @@ async def _is_so_far(goal_id: str, inquiry: Inquiry) -> None:
     engine = ServiceContainer.get("goal_engine", default=None)
     if engine is None:
         return
-    told = " ".join(inquiry.known())
-    await engine.update_goal_status(goal_id, status="completed" if inquiry.is_done else "in_progress", summary=_short(told, 600),
-                                    progress=round(inquiry.met, 3), evidence=_inquiry_addresses(inquiry)[:12])
+    goal = await asyncio.to_thread(engine.get_goal, goal_id)
+    if (goal is None or goal["objective"] != inquiry.about
+            or goal["status"] not in {"queued", "in_progress", "blocked"}):
+        return
+    told = _short(" ".join(inquiry.known()), 600)
+    if inquiry.is_done:
+        status = "completed"
+    elif inquiry.can_continue:
+        status = "in_progress"
+    else:
+        status = "blocked"
+        told = _short("No planned source checks remain and the answer is still unverified. " + told, 600)
+    progress = round(inquiry.met, 3)
+    if goal["status"] == status and goal["progress"] == progress and (not told or goal["summary"] == told):
+        return
+    await engine.update_goal_status(goal_id, status=status, summary=told, progress=progress,
+                                    evidence=_inquiry_addresses(inquiry)[:12], expected_revision=goal["updated_at"])
 
 
 def _inquiry_addresses(inquiry: Inquiry) -> list[str]:

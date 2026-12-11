@@ -76,6 +76,27 @@ def test_a_caller_that_must_see_its_write_can_ask_for_it_fresh(tmp_path: Path) -
     assert "file the receipts" in [goal.get("objective") for goal in fresh]
 
 
+async def test_observed_progress_cannot_replace_a_newer_goal_disposition(tmp_path: Path, monkeypatch) -> None:
+    engine, _ = _engine(tmp_path)
+    original = await engine.add_goal("find the survey measurements")
+    write_record = engine._write_record
+
+    def record_after_pause(record, *, expected_revision=None):
+        if expected_revision is not None:
+            current = engine._find_existing_record(goal_id=record.id)
+            current.status = "paused"
+            current.updated_at = expected_revision + 1.0
+            write_record(current)
+        return write_record(record, expected_revision=expected_revision)
+
+    monkeypatch.setattr(engine, "_write_record", record_after_pause)
+    updated = await engine.update_goal_status(original["id"], status="completed", progress=1.0,
+                                              expected_revision=original["updated_at"])
+    assert updated is None
+    current = await asyncio.to_thread(engine.get_goal, original["id"])
+    assert current["status"] == "paused" and current["progress"] == 0.0
+
+
 @pytest.mark.parametrize("limit", [1, 6])
 def test_the_projection_carries_what_leaving_each_goal_costs(tmp_path: Path, limit: int) -> None:
     """The one owner of `cognition.active_goals`. The task engine wrote a raw list over it."""

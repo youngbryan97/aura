@@ -236,3 +236,40 @@ async def test_own_time_goal_preserves_the_effect_readers_abstention(monkeypatch
 
     assert await _asks(goal) == expected
     assert kept == {goal: expected}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("checked", [False, True])
+async def test_retained_inquiry_settles_the_goal_after_restart_without_another_pass(tmp_path, service_container, checked):
+    from core.agency.her_goal_at_work import slug_of
+    from core.agency.her_inquiries import ANSWERED, LET_GO, AnswerEvidence, Question, Reading
+    from core.agency.her_own_time import HerOwnTime
+    from core.agency.what_she_could_do import act_of_a_goal
+    from core.container import ServiceContainer
+    from core.goals.goal_engine import GoalEngine
+
+    engine = GoalEngine(db_path=str(tmp_path / "goals.sqlite3"))
+    ServiceContainer.register_instance("goal_engine", engine, required=False)
+    about = "How many sides does a triangle have?"
+    goal = await engine.add_goal(about)
+    path = tmp_path / "own-time.json"
+    hers = HerOwnTime(path=path)
+    assert await hers.restore()
+    inquiry = hers.inquiry(f"goal:{slug_of(about)}", about)
+    evidence = AnswerEvidence(about, "Three.", (Reading("program:integer-check", "known-digest"),)) if checked else None
+    inquiry.questions.append(Question(about, about, ANSWERED if checked else LET_GO, evidence=evidence))
+    await hers.keep()
+
+    restored = HerOwnTime(path=path)
+    assert await restored.restore()
+
+    async def unavailable(*args, **kwargs):
+        pytest.fail("settled inquiry needs neither classification nor another source pass")
+
+    assert await act_of_a_goal(about, hers=restored, asks=unavailable, looks=unavailable, goal_id=goal["id"]) is None
+    saved = await asyncio.to_thread(engine.get_goal, goal["id"])
+    assert saved["status"] == ("completed" if checked else "blocked")
+    assert saved["progress"] == float(checked)
+    assert ("program:integer-check" in saved["evidence"]) is checked
+    assert await act_of_a_goal(about, hers=restored, asks=unavailable, looks=unavailable, goal_id=goal["id"]) is None
+    assert await asyncio.to_thread(engine.get_goal, goal["id"]) == saved

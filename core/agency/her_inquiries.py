@@ -155,6 +155,11 @@ class Inquiry:
         return min((q for q in self.questions if q.can_retry), key=lambda q: q.tries, default=None)
 
     @property
+    def can_continue(self) -> bool:
+        """A question is still to be started or has a remaining check."""
+        return not self.questions or self.next() is not None
+
+    @property
     def is_done(self) -> bool:
         """Every question it came to has an answer."""
         return bool(self.questions) and all(q.credit == 1.0 for q in self.questions)

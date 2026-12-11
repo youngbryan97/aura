@@ -827,9 +827,9 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
                 best_key = key
         return best_match
 
-    def _write_record(self, record: GoalRecord) -> GoalRecord:
+    def _write_record(self, record: GoalRecord, *, expected_revision: float | None = None) -> GoalRecord | None:
         if self._conn is None:
-            return record
+            return record if expected_revision is None else None
         # Built before the lock is taken. Four `json.dumps` of her evidence and
         # metadata used to run inside it, and a read of the goals table waits on the
         # same lock: every one of the eight stalls recorded in the 36 hours to
@@ -866,9 +866,10 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             "started_at": record.started_at,
             "completed_at": record.completed_at,
             "last_progress_at": record.last_progress_at,
+            "expected_revision": expected_revision,
         }
         with self._lock:
-            self._conn.execute(
+            cursor = self._conn.execute(
                 """
                 INSERT INTO goals (
                     id, name, objective, status, horizon, source, priority, progress,
@@ -877,13 +878,15 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
                     required_skills_json, evidence_json, metadata_json, project_id,
                     parent_goal_id, plan_id, task_id, intention_id, commitment_id,
                     created_at, updated_at, started_at, completed_at, last_progress_at
-                ) VALUES (
+                ) SELECT
                     :id, :name, :objective, :status, :horizon, :source, :priority, :progress,
                     :quick_win, :attention_policy, :steps_done, :steps_total,
                     :success_criteria, :summary, :error, :required_tools_json,
                     :required_skills_json, :evidence_json, :metadata_json, :project_id,
                     :parent_goal_id, :plan_id, :task_id, :intention_id, :commitment_id,
                     :created_at, :updated_at, :started_at, :completed_at, :last_progress_at
+                WHERE :expected_revision IS NULL OR EXISTS (
+                    SELECT 1 FROM goals WHERE id = :id AND updated_at = :expected_revision
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
@@ -918,6 +921,8 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
                 written,
             )
             self._conn.commit()
+        if cursor.rowcount == 0:
+            return None
         # Goal mutations must be visible on the very next turn: expire the
         # context-block snapshot so the next hot-path read refreshes.
         self._snapshot_cache_at = 0.0
@@ -1045,7 +1050,8 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         created_at: float | None = None,
         started_at: float | None = None,
         completed_at: float | None = None,
-    ) -> GoalRecord:
+        expected_revision: float | None = None,
+    ) -> GoalRecord | None:
         now = self._now()
         normalized_status = self._coerce_status(status)
         existing = self._find_existing_record(
@@ -1117,7 +1123,7 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             record.completed_at = record.completed_at or now
         if record.status == GoalStatus.FAILED.value and not record.error:
             record.error = "Execution failed."
-        return self._write_record(record)
+        return self._write_record(record, expected_revision=expected_revision)
 
     async def add_goal(
         self,
@@ -1251,9 +1257,10 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         progress: float | None = None,
         evidence: Iterable[Any] | None = None,
         metadata: dict[str, Any] | None = None,
+        expected_revision: float | None = None,
     ) -> dict[str, Any] | None:
         existing = await asyncio.to_thread(self._find_existing_record, goal_id=str(goal_id or ""))
-        if existing is None:
+        if existing is None or (expected_revision is not None and existing.updated_at != expected_revision):
             return None
         normalized_status = self._coerce_status(status)
 
@@ -1343,7 +1350,10 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             commitment_id=existing.commitment_id,
             created_at=existing.created_at,
             started_at=existing.started_at,
+            expected_revision=expected_revision,
         )
+        if record is None:
+            return None
         await self._sync_state_view_off_loop()
         return record.to_dict()
 
