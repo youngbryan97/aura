@@ -436,7 +436,10 @@ def literal_instrument(
     observed = read_property_clause(form, said[:boundary].rstrip(), allowed_fields=options)
     if not observed:
         return None
-    return said[start:], {name: held.value for name, held in observed.items()}
+    # The purpose clause becomes a standalone sentence. Preserve the
+    # spelling of every operand when normalizing its first letter.
+    clause = said[start:start + 1].upper() + said[start + 1:]
+    return clause, {name: held.value for name, held in observed.items()}
 
 
 def attached_instruments(
@@ -699,12 +702,16 @@ def read_artifact_property_assignment(
             covered.update(word.i for word in item.children if word.dep_ in {"amod", "compound"}
                            and word.lemma_ == medium and not tuple(word.children))
         else:
-            possessors = [word for word in role.children if word.dep_ == "poss" and word.pos_ == "PRON"
-                          and "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")
-                          and "Neut" in word.morph.get("Gender") and not tuple(word.children)]
-            if len(possessors) != 1:
+            references = [
+                word for word in role.children if not tuple(word.children) and (
+                    word.dep_ == "poss" and word.pos_ == "PRON" and "3" in word.morph.get("Person")
+                    and "Sing" in word.morph.get("Number") and "Neut" in word.morph.get("Gender")
+                    or word.dep_ == "det" and "Art" in word.morph.get("PronType") and "Def" in word.morph.get("Definite")
+                )
+            ]
+            if len(references) != 1:
                 return None
-            covered.add(possessors[0].i)
+            covered.add(references[0].i)
         info = form.model_fields[field]
         valid, typed = _could_be(Held(value, sort, "artifact property", "what was said", (start, end)),
                                  info, _semantic_type(info))

@@ -2128,6 +2128,12 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     assert bind_exact_literal_action(
         speech.input_model, "Say ‘Station four, not five’ to me. Use Samantha as the voice.",
     )[0] == {"text": "Station four, not five", "voice": "Samantha"}
+    assert bind_exact_literal_action(
+        speech.input_model, "Use the Samantha voice to say ‘Check board A’ to me.",
+    )[0] == {"text": "Check board A", "voice": "Samantha"}
+    assert bind_exact_literal_action(
+        speech.input_model, "Use the Samantha voice to say ‘Check board A’ to Jordan.",
+    )[0] is None
     assert not any(item.pending is not None for item in _read_operations(
         "Say 'The archive is open' to someone if we get approval.", catalog,
     ))
@@ -2152,6 +2158,12 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
     assert bind_exact_literal_action(
         NotifyUserInput, "Put ‘Équipe’ as the title of a notification and ‘The first group is here’ as its message.",
     )[0] == {"title": "Équipe", "message": "The first group is here"}
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Put ‘Avis’ as the title of a desktop notification and ‘Salle ouverte’ as the message.",
+    )[0] == {"title": "Avis", "message": "Salle ouverte"}
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Put ‘Avis’ as the title of a desktop notification and ‘Salle ouverte’ as the message of the other notification.",
+    )[0] is None
     assert bind_exact_literal_action(
         NotifyUserInput, "Put ‘Équipe’ as the title of the notification and ‘The first group is here’ as its message.",
     )[0] is None
