@@ -137,11 +137,6 @@
       "get_current_user_context"
     ],
     [
-      "core/epistemics/inquiry_engine.py",
-      "_seed_from_epistemic",
-      "open_question"
-    ],
-    [
       "core/evolution/optimizer.py",
       "run",
       "_archive_dataset"
@@ -295,11 +290,6 @@
       "core/self_modification/safe_pipeline.py",
       "_post_deploy_monitor",
       "_record"
-    ],
-    [
-      "core/self_modification/safe_pipeline.py",
-      "_post_deploy_monitor",
-      "_rollback_after_deploy"
     ],
     [
       "core/self_modification/safe_pipeline.py",
