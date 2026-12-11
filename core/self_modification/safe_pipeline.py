@@ -485,6 +485,7 @@ class SafePipeline:
                         "source": "get_latest_report",
                         "overall_healthy": healthy,
                         "timestamp": latest_report.get("timestamp"),
+                        "observed_monotonic": latest_report.get("observed_monotonic"),
                         "check_count": len(checks) if isinstance(checks, list) else None,
                     }
 
@@ -501,20 +502,8 @@ class SafePipeline:
                     "source": "get_latest_report_object",
                     "overall_healthy": healthy,
                     "timestamp": getattr(latest_report, "timestamp", None),
+                    "observed_monotonic": getattr(latest_report, "observed_monotonic", None),
                 }
-
-            history = getattr(guardian, "_report_history", None)
-            if history:
-                report = history[-1]
-                health_value = getattr(report, "overall_healthy", None)
-                if health_value is not None:
-                    healthy = bool(health_value)
-                    return healthy, {
-                        "status": "healthy" if healthy else "degraded",
-                        "source": "_report_history",
-                        "overall_healthy": healthy,
-                        "timestamp": getattr(report, "timestamp", None),
-                    }
 
             summary_fn = getattr(guardian, "get_health_summary", None)
             if callable(summary_fn):
@@ -522,16 +511,15 @@ class SafePipeline:
                 if isinstance(summary, dict):
                     health_value = summary.get("healthy", summary.get("overall_healthy"))
                     status = str(summary.get("status", "unknown"))
-                    if health_value is None:
+                    required_probe_missing = summary.get("required_probe_missing") is True or status in {
+                        "initializing", "unavailable", "unknown",
+                    }
+                    if type(health_value) is not bool and not required_probe_missing:
                         return False, {
                             "status": "malformed_health_summary",
                             "source": "get_health_summary",
                             "summary_status": status,
                         }
-                    required_probe_missing = bool(summary.get("required_probe_missing")) or status in {
-                        "initializing",
-                        "unavailable",
-                    }
                     healthy = bool(health_value) and not required_probe_missing
                     return healthy, {
                         "status": status,
@@ -602,56 +590,38 @@ class SafePipeline:
             )
             guardian = None
 
-        deadline = monotonic_time() + max(0.0, float(self.POST_DEPLOY_MONITOR_S))
-        healthy_samples: list[dict[str, Any]] = []
-        last_detail: dict[str, Any] = {}
-        waitable_statuses = {"initializing", "no_stability_report"}
+        deployed_at = monotonic_time()
+        deadline = deployed_at + max(0.0, float(self.POST_DEPLOY_MONITOR_S))
+        healthy_observations: set[float] = set()
+        waiting = {"initializing", "no_stability_report", "unknown", "awaiting_post_deploy_observation"}
 
-        first_sample = True
-        while first_sample or monotonic_time() <= deadline:
-            first_sample = False
+        while True:
             healthy, detail = self._guardian_health_snapshot(guardian)
-            last_detail = detail
+            observed = detail.get("observed_monotonic")
+            now = monotonic_time()
             status = str(detail.get("status", "unknown"))
-            remaining_s = deadline - monotonic_time()
             if healthy:
-                healthy_samples.append(detail)
-            elif status in waitable_statuses and remaining_s > 0.0:
-                await asyncio.sleep(max(0.0, min(float(self.POST_DEPLOY_POLL_S), remaining_s)))
-                continue
-            else:
-                self._rollback_after_deploy(
-                    proposal,
-                    target,
-                    before_source,
-                    reason=f"post_deploy_health:{status}",
-                    detail=detail,
+                if type(observed) in (int, float) and deployed_at <= observed <= now:
+                    healthy_observations.add(observed)
+                else:
+                    healthy = False
+                    status = "awaiting_post_deploy_observation"
+                    detail = {**detail, "status": status}
+
+            remaining = deadline - now
+            if remaining <= 0.0 and healthy:
+                _record(proposal, "post_deploy_clean", {
+                    "healthy_sample_count": len(healthy_observations), "last_monitor": detail,
+                })
+                proposal.stages_completed.append(Stage.POST_DEPLOY_MONITOR.value)
+                return
+            if not healthy and (status not in waiting or remaining <= 0.0):
+                await asyncio.to_thread(
+                    self._rollback_after_deploy, proposal, target, before_source,
+                    reason=f"post_deploy_health:{status}", detail=detail,
                 )
                 return
-
-            remaining_s = deadline - monotonic_time()
-            if remaining_s <= 0.0:
-                _record(
-                    proposal,
-                    "post_deploy_clean",
-                    {"healthy_sample_count": len(healthy_samples), "last_monitor": last_detail},
-                )
-                break
-
-            await asyncio.sleep(max(0.0, min(float(self.POST_DEPLOY_POLL_S), remaining_s)))
-        if not healthy_samples:
-            self._rollback_after_deploy(
-                proposal,
-                target,
-                before_source,
-                reason=f"post_deploy_health:{last_detail.get('status', 'no_healthy_evidence')}",
-                detail=last_detail or {
-                    "status": "no_healthy_evidence",
-                    "source": "post_deploy_monitor",
-                },
-            )
-            return
-        proposal.stages_completed.append(Stage.POST_DEPLOY_MONITOR.value)
+            await asyncio.sleep(max(0.0, min(float(self.POST_DEPLOY_POLL_S), remaining)))
 
 
 _PIPELINE: SafePipeline | None = None

@@ -93,3 +93,33 @@ async def test_pressure_report_uses_one_worker_observation_without_mutating_memo
     assert check.action_taken is None
     assert report.to_dict()["memory_pct"] == (95 if observed else None)
     assert report.to_dict()["cpu_pct"] is None
+
+
+def test_guardian_health_requires_a_recent_report_from_the_running_task(monkeypatch):
+    from types import SimpleNamespace
+
+    guardian = StabilityGuardian.__new__(StabilityGuardian)
+    guardian._running = True
+    guardian._task = SimpleNamespace(done=lambda: False)
+    guardian._report_history = deque()
+    assert guardian.get_health_summary()["healthy"] is None
+
+    now = 1000.0
+    monkeypatch.setattr(stability_guardian.time, "monotonic", lambda: now)
+    guardian._report_history.append(
+        SystemHealthReport(1, True, [], 25, 1, 25, 0.1, 15, observed_monotonic=now),
+    )
+    assert guardian.get_health_summary()["healthy"] is True
+    assert guardian.get_latest_report()["overall_healthy"] is True
+
+    now += 2 * guardian.CHECK_INTERVAL_S + 1
+    assert guardian.get_latest_report() is None
+    assert guardian.get_health_summary()["status"] == "unknown"
+    assert guardian.get_health_summary()["healthy"] is None
+
+    guardian._report_history.append(
+        SystemHealthReport(2, True, [], 25, 1, 25, 0.1, 15, observed_monotonic=now),
+    )
+    guardian._task.done = lambda: True
+    assert guardian.get_latest_report() is None
+    assert guardian.get_health_summary()["healthy"] is None

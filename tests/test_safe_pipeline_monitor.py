@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -162,6 +163,7 @@ def test_post_deploy_monitor_completes_with_positive_health_evidence(tmp_path, m
             "overall_healthy": True,
             "checks": [{"name": "kernel", "healthy": True}],
             "timestamp": 123.0,
+            "observed_monotonic": time.monotonic(),
         }
     )
 
@@ -252,3 +254,35 @@ def test_shadow_runtime_executes_generated_tests_before_patched_module(tmp_path)
 
     assert ok is False
     assert "step=0" in detail
+
+
+def test_post_deploy_monitor_requires_an_observation_after_deployment(tmp_path, monkeypatch):
+    from core.self_modification.safe_pipeline import Stage
+
+    target = tmp_path / "module.py"
+    before, after = "value = 1\n", "value = 2\n"
+    target.write_text(after, encoding="utf-8")
+    proposal = _proposal(str(target), before, after)
+    old = {"overall_healthy": True, "observed_monotonic": time.monotonic() - 1.0}
+    guardian = SimpleNamespace(get_latest_report=lambda: old)
+
+    pipeline = _pipeline(tmp_path, monkeypatch, guardian=guardian)
+    asyncio.run(pipeline._post_deploy_monitor(proposal, target, before))
+
+    assert target.read_text(encoding="utf-8") == before
+    assert proposal.blocked_reason == "post_deploy_health:awaiting_post_deploy_observation"
+    assert Stage.POST_DEPLOY_MONITOR.value not in proposal.stages_completed
+
+
+def test_public_unknown_reports_never_fall_back_to_private_healthy_history(tmp_path, monkeypatch):
+    guardian = SimpleNamespace(
+        get_latest_report=lambda: None,
+        get_health_summary=lambda: {"status": "unknown", "healthy": None, "required_probe_missing": True},
+        _report_history=[SimpleNamespace(overall_healthy=True)],
+    )
+    pipeline = _pipeline(tmp_path, monkeypatch, guardian=guardian)
+
+    healthy, evidence = pipeline._guardian_health_snapshot(guardian)
+
+    assert healthy is False
+    assert evidence["required_probe_missing"]

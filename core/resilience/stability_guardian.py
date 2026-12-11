@@ -81,6 +81,7 @@ class SystemHealthReport:
     task_count:    int
     tick_rate_hz:  float
     mean_tick_ms:  float
+    observed_monotonic: float = field(default_factory=time.monotonic)
 
     def to_dict(self) -> dict:
         return {
@@ -237,8 +238,9 @@ class StabilityGuardian(_ChecksEachSubsystem):
         self._extra_checks.append(fn)
 
     async def start(self) -> None:
-        if self._running:
+        if self._task is not None and not self._task.done():
             return
+        self._report_history.clear()
         self._running = True
         try:
             from core.utils.task_tracker import get_task_tracker
@@ -445,6 +447,7 @@ class StabilityGuardian(_ChecksEachSubsystem):
 
     async def run_checks(self) -> SystemHealthReport:
         """Run all health checks and return a full report."""
+        observation_started = time.monotonic()
         try:
             memory, compute = await run_blocking_io(copy_context().run, _observe_host_load, label="guardian host load")
         except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
@@ -519,6 +522,7 @@ class StabilityGuardian(_ChecksEachSubsystem):
             task_count     = task_count,
             tick_rate_hz   = tick_rate,
             mean_tick_ms   = mean_tick,
+            observed_monotonic = observation_started,
         )
 
     # ── Individual checks ─────────────────────────────────────────────────────
@@ -602,29 +606,37 @@ class StabilityGuardian(_ChecksEachSubsystem):
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def get_latest_report(self) -> dict | None:
-        if not self._report_history:
+    def _current_health_report(self) -> SystemHealthReport | None:
+        if not self._running or self._task is None or self._task.done() or not self._report_history:
             return None
-        return self._report_history[-1].to_dict()
+        report = self._report_history[-1]
+        age = time.monotonic() - report.observed_monotonic
+        return report if 0.0 <= age <= 2 * self.CHECK_INTERVAL_S else None
+
+    def get_latest_report(self) -> dict | None:
+        report = self._current_health_report()
+        return {**report.to_dict(), "observed_monotonic": report.observed_monotonic} if report is not None else None
 
     def get_health_summary(self) -> dict:
-        """Compatible with a /health API endpoint."""
-        if not self._report_history:
+        """Give callers the same freshness verdict as the runtime health route."""
+        r = self._current_health_report()
+        if r is None:
+            has_history = bool(self._report_history)
+            message = ("StabilityGuardian's last report is no longer current." if has_history
+                       else "StabilityGuardian has not produced a health report yet.")
             return {
-                "status": "initializing",
-                "healthy": False,
+                "status": "unknown" if has_history else "initializing",
+                "healthy": None,
+                "required_probe_missing": True,
                 "checks": {},
-                "active_issues": [
-                    {
-                        "name": "stability_report",
-                        "message": "StabilityGuardian has not produced a health report yet.",
-                        "severity": "warning",
-                        "action_taken": "withhold healthy status until probes run",
-                    }
-                ],
-                "message": "no stability report yet",
+                "active_issues": [{
+                    "name": "stability_report",
+                    "message": message,
+                    "severity": "warning",
+                    "action_taken": "withhold healthy status until probes run",
+                }],
+                "message": message,
             }
-        r = self._report_history[-1]
         active_issues = [
             {
                 "name": c.name,
