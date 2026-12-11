@@ -163,6 +163,7 @@ class Made:
     #: whole again, and going on again would do what was done.
     at_its_end: bool = False
     progress: MatchedProgress | None = None
+    page_checks: tuple[Result, ...] = ()
 
     def working(self) -> bool:
         """Whether it runs, and something it was asked for is so."""
@@ -2186,9 +2187,10 @@ class _Maker:
         assert self.design is not None
         if self.design.kind not in {"app", "site", "game"} or not self.parts.code().strip():
             return
-        before = await self._unfinished(self.parts)
+        html = await asyncio.to_thread(self.page)
+        before = await self._unfinished(self.parts, html=html)
         self.work.tried("How finished it looks", [{"name": found, "ok": False} for found in before] or [
-            {"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[_sha(self.parts.code())]])
+            {"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[_sha(html)]])
         if before:
             parts = await self._a_mend([Result(found, False, "seen in its window") for found in before], warm=0.2)
             if parts is not None:
@@ -2197,22 +2199,24 @@ class _Maker:
                     self.work.says(f"Kept: {len(before)} things looked unfinished and {len(after)} do now.")
                     self.parts, self.trial, before = parts, trial, after
 
-    async def on_its_page(self) -> list[Result]:
+    async def on_its_page(self, html: str) -> list[Result]:
         """What is seen of it as it stands on its own page, seen again where it changed after it was finished: what a build ends
         with is what was used. LIVE 6 December 2026 a plant keeper was used on its page at 03:21 and mended after it, and what
-        it would have been kept as had not been used. Nothing, and why told, where its page cannot be opened to be used."""
+        it would have been kept as had not been used. If its page cannot be used, that check is still open."""
         assert self.design is not None
         if self.design.kind not in {"app", "site", "game"} or not self.parts.code().strip():
             return []
-        if _sha(self.parts.code()) not in self._in_page:
+        digest = _sha(html)
+        if digest not in self._in_page:
             try:
-                await self._unfinished(self.parts)
+                await self._unfinished(self.parts, html=html)
             except Exception as why:  # noqa: BLE001 - the browser it is used in, not the program, failed; what it is kept as stands
                 logger.warning("%s could not be used on its page: %s", self.design.name, why, exc_info=True)
-                self.work.trouble(f"It could not be used on its page as it ends ({type(why).__name__}: {str(why)[:160]}).")
-                return []
-            self.work.tried("How finished it looks, as it ends", [{"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[_sha(self.parts.code())]])
-        return list(self._in_page[_sha(self.parts.code())])
+                detail = f"It could not be used on its page as it ends ({type(why).__name__})."
+                self.work.trouble(detail)
+                return [Result("it was checked on its final page", False, detail)]
+            self.work.tried("How finished it looks, as it ends", [{"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[digest]])
+        return list(self._in_page[digest])
 
     async def _screens(self, design: Design | None = None) -> list[Any]:
         """What it looks like, as her eyes see it; ``design`` is it with another look, where it is not the one it has."""
@@ -2385,7 +2389,7 @@ class _Maker:
         design.look = mine
         return before
 
-    async def _unfinished(self, parts: Parts) -> list[str]:
+    async def _unfinished(self, parts: Parts, *, html: str | None = None) -> list[str]:
         from core.making.experiment_browser import ExperimentBrowser, open_trial
         from core.rebuilding.her_build_writes import governed
         from core.rebuilding.how_finished_it_is import what_is_unfinished
@@ -2393,10 +2397,8 @@ class _Maker:
 
         assert self.design is not None
         path = self.folder / "looked_at.html"
-        from core.making.pictures import as_data
-
-        html = site_of(self.design, parts.text) if self.design.kind == "site" else page_of(
-            self.design, parts.code(), pictures=await asyncio.to_thread(as_data, self.folder, self.design))
+        if html is None:
+            html = await asyncio.to_thread(self._page_for, parts)
         from core.runtime.task_ownership import drain_owned_awaitable
 
         try:
@@ -2417,8 +2419,10 @@ class _Maker:
                 seen = await what_is_unfinished(path, browser=self.browser, open_document=open_document, used_for=USED_S, webkit=webkit, measured=not game)
             found = [*seen.found, *(f"the page says: {error}" for error in seen.errors)][:12]
             looks = [f for f in found if f not in seen.in_use]
-            self._in_page[_sha(parts.code())] = [*([] if game else [Result(LOOKS, not looks, "; ".join(looks)[:400])]),
-                                                *([Result(IN_USE, not seen.in_use, ("; ".join(seen.in_use) or "used: " + "; ".join(seen.used))[:400])] if seen.used else [])]
+            checks = [] if game and not looks else [Result(LOOKS, not looks, "; ".join(looks)[:400])]
+            if seen.used or seen.in_use:
+                checks.append(Result(IN_USE, not seen.in_use, ("; ".join(seen.in_use) or "used: " + "; ".join(seen.used))[:400]))
+            self._in_page[_sha(html)] = checks
             return found
         finally:
             deletion = await drain_owned_awaitable(
@@ -2866,12 +2870,15 @@ class _Maker:
         return f"{parts.text[:at]}{bundle(used, 'python')}\n\n\n{parts.text[at:]}"
 
     def page(self) -> str:
+        return self._page_for(self.parts)
+
+    def _page_for(self, parts: Parts) -> str:
         assert self.design is not None
         if self.design.kind == "site":
-            return site_of(self.design, self.parts.text)
+            return site_of(self.design, parts.text)
         from core.making.pictures import as_data
 
-        return page_of(self.design, self.parts.code(), pictures=as_data(self.folder, self.design))
+        return page_of(self.design, parts.code(), pictures=as_data(self.folder, self.design))
 
     def _note_its_best(self) -> None:
         """The program as it stands kept as its best by its tests, where it is no worse than the best they have shown."""
@@ -2911,12 +2918,13 @@ class _Maker:
         await self.kept()
         return True
 
-    async def kept(self, *, under: Path | None = None) -> Path:
+    async def kept(self, *, under: Path | None = None, page_html: str | None = None,
+                   page_checks: list[Result] | None = None) -> Path:
         """The program, whole, in its folder, with what it was made from beside it."""
         from core.runtime.task_ownership import drain_owned_awaitable
 
         completion = await drain_owned_awaitable(
-            self._keep_checkpoint(under), name="WorkProgramCheckpoint",
+            self._keep_checkpoint(under, page_html, page_checks), name="WorkProgramCheckpoint",
             owner="making.maker", allow_during_shutdown=True,
         )
         path = completion.task.result()
@@ -2924,7 +2932,8 @@ class _Maker:
             raise completion.cancellation
         return path
 
-    async def _keep_checkpoint(self, under: Path | None) -> Path:
+    async def _keep_checkpoint(self, under: Path | None, page_html: str | None,
+                               page_checks: list[Result] | None) -> Path:
         from core.rebuilding.her_build_writes import governed
 
         assert self.design is not None
@@ -2941,7 +2950,11 @@ class _Maker:
             if self.trial.breaks() and await asyncio.to_thread(path.is_file):
                 logger.info("%s does not run as it stands (%s); what ran before it is what is opened.", design.name, ", ".join(r.name for r in self.trial.breaks()))
             else:
-                await asyncio.to_thread(lambda: governed("write_text", path, self.page()))
+                if page_html is None:
+                    page_html = await asyncio.to_thread(self.page)
+                if page_checks is None:
+                    page_checks = self._in_page.get(_sha(page_html), [])
+                await asyncio.to_thread(governed, "write_text", path, page_html)
         code, came, failing = _sha(self.parts.code()), self.came_from, sorted(r.name for r in self.trial.failing())
         # How many times in a row it was gone on with and came out as it went in: the same code, failing the same checks. Counted
         # across changes to the engine that makes it, where they change nothing of what fails (_as_far_as_it_goes).
@@ -2949,25 +2962,25 @@ class _Maker:
                  "again": int(came.get("again") or 0) + 1 if came.get("code") == code and sorted(came.get("failing") or []) == failing else 0,
                  "rewritten": self._rewritten or str(came.get("rewritten") or ""),
                  "exhausted_search": self._exhausted_search or str(came.get("exhausted_search") or "")}
+        tried = [*self.trial.generic, *(page_checks or ()), *self.trial.rules]
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),
                   "check_engine": stood["engine"],
-                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self._in_page.get(code, []), *self.trial.rules]],
+                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in tried],
                   # What mending it has found and tried, and where it stood, kept with it: going on with it begins from them.
                   "mending": {"diagnosed": self._diagnosed, "tried": {name: tries[-3:] for name, tries in self._tried_for.items()}, "stood": stood}}
         await asyncio.to_thread(governed, "write_text", self.folder / "program.json", json.dumps(record, indent=1, ensure_ascii=False))
-        tried = [*self.trial.generic, *self._in_page.get(code, []), *self.trial.rules]
         self.work.kept(sum(1 for r in tried if r.ok), len(tried))
         if self.when_kept is not None:
             self.when_kept(path)
         return path
 
-    def made(self, path: Path, why_not: str = "") -> Made:
+    def made(self, path: Path, why_not: str = "", *, page_checks: tuple[Result, ...] = ()) -> Made:
         assert self.design is not None
         return Made(
             self.design, self.parts, self.folder, path, self.trial, time.monotonic() - self.began,
-            why_not, frozenset(self.corrected), self.at_its_end, self._sandbox_progress(),
+            why_not, frozenset(self.corrected), self.at_its_end, self._sandbox_progress(), page_checks,
         )
 
 
@@ -3188,8 +3201,9 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
         return None
     await _its_best_put_back(maker)
     await maker.painted()
-    on_its_page = await maker.on_its_page()
-    path = await maker.kept()
+    html = await asyncio.to_thread(maker.page) if maker.design.kind != "tool" else None
+    on_its_page = await maker.on_its_page(html) if html is not None else []
+    path = await maker.kept(page_html=html, page_checks=on_its_page)
     checks = [*maker.trial.generic, *on_its_page, *maker.trial.rules]
     finished = bool(checks) and not maker.trial.failing() and all(r.ok for r in on_its_page)
     if finished:
@@ -3201,7 +3215,7 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
         # What came of the kit it was built on, or of writing it by hand, is told to her mind once the build has ended.
         came_of_the_kit(maker._kit_heard, finished)
         maker._kit_heard = None
-    return maker.made(path)
+    return maker.made(path, page_checks=tuple(on_its_page))
 
 
 async def _its_best_put_back(maker: _Maker) -> None:

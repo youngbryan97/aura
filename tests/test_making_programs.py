@@ -882,8 +882,11 @@ def test_what_looks_unfinished_is_measured_and_mended_where_that_leaves_less_of_
     rules, looks = wide[: wide.index("  view(s, ui)")] + "})", "({" + wide[wide.index("  view(s, ui)"):].rstrip()[:-2] + "})"
     measured = iter([["two things overlap"], []])
 
-    async def unfinished(self, parts):
-        return next(measured)
+    async def unfinished(self, parts, *, html=None):
+        found = next(measured)
+        html = self._page_for(parts) if html is None else html
+        self._in_page[maker._sha(html)] = [Result(maker.LOOKS, not found, ", ".join(found))]
+        return found
 
     import unittest.mock
 
@@ -900,6 +903,51 @@ def test_a_site_is_tried_by_reading_it(tmp_path):
     assert _tried(site_of(design, body, tests='test("hours", () => see("hours"));'), tmp_path).failing() == []
     bad = _tried(site_of(design, body.replace("id='hours'", ""), tests='test("prices", () => see("prices"));'), tmp_path)
     assert {r.name for r in bad.failing()} == {"every link goes somewhere", "prices"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser_unavailable", [False, True])
+async def test_the_saved_page_and_work_use_the_final_page_checks(tmp_path, monkeypatch, browser_unavailable):
+    from core.making.trying import Trial
+    from core.understanding.carriers import building
+    from core.understanding.requests_of_her import HERSELF
+
+    async def no_model(*args, **kwargs):
+        pytest.fail("Checking a retained page requires no model.")
+
+    _ledger, request = _request(tmp_path)
+    request.conversation = HERSELF
+    build = maker._Maker("Make a page.", ask=no_model, write=no_model,
+                         work=Work("w", "x"), folder=tmp_path, browser=None)
+    build.design = _design(kind="site", name="First title")
+    build.parts = maker.Parts(text="<h1>A kept page</h1>")
+    build.trial = Trial(generic=[Result("it is shown", True)])
+    rendered = []
+
+    async def check(parts, *, html):
+        rendered.append(html)
+        if len(rendered) == 2 and browser_unavailable:
+            raise TimeoutError()
+        build._in_page[maker._sha(html)] = [Result(maker.LOOKS, len(rendered) == 1, "Measured on this page.")]
+        return []
+
+    monkeypatch.setattr(build, "_unfinished", check)
+    assert (await build.on_its_page(build.page()))[0].ok
+    assert (await build.on_its_page(build.page()))[0].ok
+    assert len(rendered) == 1
+
+    async def change_title():
+        build.design.name = "New title"
+
+    made = await maker._run(build, change_title)
+
+    assert len(rendered) == 2
+    assert rendered[0] != rendered[1] == made.path.read_text()
+    assert len(made.page_checks) == 1 and not made.page_checks[0].ok
+    record = json.loads((tmp_path / "program.json").read_text())
+    assert {"name": made.page_checks[0].name, "ok": False, "why": made.page_checks[0].why} in record["tried"]
+    came = await building._as_it_came_out(request, made)
+    assert {part.what: part.stands for part in came.parts}[made.page_checks[0].name] == "unmet"
 
 
 def test_a_tool_is_run_with_no_network_and_no_writing_outside(tmp_path):
