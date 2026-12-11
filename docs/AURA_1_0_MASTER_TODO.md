@@ -10061,6 +10061,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     keeps the outside-author gate open and records the owner-ingress round trip for composed reads and calculations.
   - The [new-schema transfer regression](F25_SYMBOLIC_REASONING_PLAN.md#new-schema-transfer-regression-with-durable-groups)
     records the remaining property declaration gap and verified owner-ingress group continuation.
+  - The [register owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#register-owner-ingress-assessment-11-december-2026)
+    keeps the ten-family gate open and records the first-run receipt and signed desktop checks.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

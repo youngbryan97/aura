@@ -946,3 +946,34 @@ The exactness requirement passed. The required typed-gap check did not,
 so the sealed gate stays open. The misses involve capability ownership,
 scoped command wording, and a duration phrase whose unit was attached to
 the role noun instead of the magnitude.
+
+### Register owner-ingress assessment, 11 December 2026
+
+The [register suite](../tests/fixtures/binder_ingress_register_seal_20261211.json)
+was pushed at `388ea0298bb914fc0f3f11b890ae54c0930f19fa` before its first run.
+It pinned runtime `74e37b8392912317c83c886f1a2e48dca8486a9a` and the parser
+assets. The suite SHA-256 is
+`643a1cc0ecec695730148e769e597fdbad6196a31b0088362cba1604f47a0980`.
+The implementation session wrote the requests after freezing the runtime.
+Every case entered the same owner HTTP route with external effects intercepted.
+
+The [first-run receipt](evidence/F25_BINDER_REGISTER_SEALED_2026-12-11.json)
+has SHA-256 `573a44da7b5fc282a8a59739dd260b3258a0901e5cec0502f97f0719adf764fe`.
+The gate failed. Fully specified requests produced 27 exact handoffs, 10
+incomplete and three graded wrong. Seven of ten intentionally open requests
+produced the expected typed gaps. The three wrong grades arose from requesting
+the same address with two punctuation boundaries, sending a private inbox
+query to the web fallback, and returning the installed package name `Jinja2`
+where the fixture expected `jinja2`. The receipt retains the literal argument
+comparison. It recorded zero blocked network attempts and zero missing
+generation receipts.
+
+The signed desktop subsequently verified source revision
+`388ea0298bb914fc0f3f11b890ae54c0930f19fa`. In its native chat,
+`b6a737b2525443ffa42dbf4355e3a129` reported the exact Floor maximum of 36
+at `x = 6`. Turn `d1cc92a27731493f94ab226f2883b5d8` returned two local
+library entries for glacial moraines. Both responses displayed in the chat
+and the durable delivery journal recorded them as complete with proved
+response authority. An incomplete test input for a local-library delivery
+went to web search before it was cancelled. The source-ownership regression
+covers that path.
