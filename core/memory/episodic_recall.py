@@ -41,17 +41,39 @@ class _RecallsEpisodes:
         from .episodic_memory import HippocampalIndex, record_degradation, sqlite3
 
         cues = HippocampalIndex.extract_cues(cue) if isinstance(cue, str) else [str(c).lower() for c in (cue or [])]
+        if limit <= 0 or not any(cues):
+            return []
+        projected = []
+        if self._use_gateway_records:
+            from .memory_facade import MemoryFacade
+
+            try:
+                projected = list(MemoryFacade._gateway_interaction_matches(
+                    limit, cues=frozenset(item for item in cues if item), admits_episode=admits,
+                ))
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation("episodic_memory", exc, action="continued associative recall without the gateway index")
         try:
-            return self._register_recall(self._associated_episodes(cues, limit, admits=admits))
+            local = self._associated_matches(cues, limit, exclude_ids={ep.episode_id for _, ep in projected}, admits=admits)
         except (sqlite3.Error, AttributeError, TypeError, ValueError) as exc:
             record_degradation("episodic_memory", exc)
-            return []
+            local = []
+        if not projected:
+            return self._register_recall([episode for _, episode in local])
+        combined = sorted([*projected, *local], key=lambda item: (item[0], item[1].timestamp, item[1].episode_id), reverse=True)
+        return self._deliver_episode_recall([episode for _, episode in combined[:limit]], [episode for _, episode in projected])
 
     def _associated_episodes(
         self, cues: list[str], limit: int, *, exclude_ids: set[str] | None = None,
         admits: Callable[[Episode], bool] | None = None,
     ) -> list[Episode]:
-        accepted = {}
+        return [episode for _, episode in self._associated_matches(cues, limit, exclude_ids=exclude_ids, admits=admits)]
+
+    def _associated_matches(
+        self, cues: list[str], limit: int, *, exclude_ids: set[str] | None = None,
+        admits: Callable[[Episode], bool] | None = None,
+    ) -> list[tuple[float, Episode]]:
+        accepted: dict[str, Episode] = {}
 
         def admit_batch(identities: list[str]) -> set[str]:
             batch = {
@@ -62,7 +84,7 @@ class _RecallsEpisodes:
             return set(batch)
 
         matches = self._hippocampus.pattern_complete(cues, limit=limit, exclude_ids=exclude_ids, admit_batch=admit_batch)
-        return [accepted[eid] for eid, _ in matches]
+        return [(score, accepted[eid]) for eid, score in matches]
 
     async def recall_failures_async(self, limit: int = 10) -> list[Episode]:
 

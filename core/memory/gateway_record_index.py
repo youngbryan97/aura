@@ -23,7 +23,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from heapq import nlargest
@@ -85,6 +85,7 @@ class GatewayRecordEntry:
     pin_boost: bool
     cause: str = ""
     receipt_id: str = ""
+    cues: frozenset[str] = frozenset()
 
     def detached(self) -> GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
@@ -111,6 +112,10 @@ def _parse_record(path: Path, revision: _FileRevision) -> GatewayRecordEntry | N
         written_at = float(payload.get("written_at") or mtime)
     except (TypeError, ValueError):
         written_at = mtime
+    from core.memory.hippocampus import HippocampalIndex
+
+    episode = [metadata.get(key) for key in ("context", "action", "outcome")]
+    cues = HippocampalIndex.extract_cues(*episode) if all(isinstance(value, str) for value in episode) else []
     return GatewayRecordEntry(
         path=str(path),
         revision=revision,
@@ -121,6 +126,7 @@ def _parse_record(path: Path, revision: _FileRevision) -> GatewayRecordEntry | N
         metadata=metadata,
         cause=str(payload.get("cause") or ""),
         receipt_id=str(payload.get("memory_write_receipt_id") or ""),
+        cues=frozenset(cues),
         pin_boost=bool(
             metadata.get("session_memory_pin") or metadata.get("explicit_memory_request")
         ),
@@ -458,6 +464,23 @@ class GatewayRecordIndex:
             scored.append((score, entry.written_at, entry))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [(score, entry.detached()) for score, _ts, entry in scored[:limit]]
+
+    def associated(
+        self, cues: frozenset[str], *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str,
+    ) -> Iterator[tuple[float, GatewayRecordEntry]]:
+        """Read canonical records in decreasing associative overlap."""
+        snapshot = self._entries
+        self._kick_refresh()
+        if not cues:
+            return
+        scores = []
+        for entry in snapshot.values():
+            if entry.cause == cause and admits(entry.content, MappingProxyType(entry.metadata)):
+                overlap = len(cues & entry.cues)
+                if overlap:
+                    scores.append((overlap, entry))
+        for overlap, entry in sorted(scores, key=lambda item: (item[0], item[1].written_at, item[1].memory_id), reverse=True):
+            yield overlap / len(cues), entry.detached()
 
 
 _INDEX_LOCK = threading.Lock()

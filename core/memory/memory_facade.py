@@ -9,7 +9,7 @@ import inspect
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
@@ -1199,6 +1199,16 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     @classmethod
     def _gateway_interactions(cls, limit: int, *, query: str | None = None) -> list[Any]:
         """Project committed interaction receipts into episodes in the current recall scope."""
+        return [episode for _, episode in cls._gateway_interaction_matches(limit, query=query)]
+
+    @classmethod
+    def _gateway_interaction_matches(
+        cls, limit: int, *, query: str | None = None, cues: frozenset[str] | None = None,
+        admits_episode: Callable[[Any], bool] | None = None,
+    ) -> Iterator[tuple[float, Any]]:
+        """Rank eligible receipts before projecting selected episodes."""
+        if limit <= 0:
+            return
         from pydantic import ValidationError
 
         from core.memory.episodic_memory import Episode
@@ -1214,12 +1224,14 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         index = get_gateway_record_index(Path(get_memory_write_gateway().root))
         pool = cls.candidate_pool(limit)
-        if query is None:
-            entries = index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+        if cues is not None:
+            entries = index.associated(cues, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+        elif query is None:
+            entries = ((0.0, entry) for entry in index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE))
         else:
-            entries = (entry for _, entry in index.search(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE))
-        episodes = []
-        for entry in entries:
+            entries = index.search(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+        count = 0
+        for score, entry in entries:
             if not entry.receipt_id:
                 continue
             metadata = entry.metadata
@@ -1238,10 +1250,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             except ValidationError as exc:
                 record_degradation("memory_facade", exc, action="omitted an unreadable interaction from episodic recall")
                 continue
-            episodes.append(episode)
-            if len(episodes) >= limit:
+            if admits_episode is not None and not admits_episode(episode):
+                continue
+            yield score, episode
+            count += 1
+            if count >= limit:
                 break
-        return episodes
 
     @classmethod
     def _hot_memory_visible(cls, metadata: Mapping[str, Any]) -> bool:
@@ -1253,7 +1267,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 and recall_matches_transcript(metadata, scope.session_id, desktop_host=scope.desktop_host))
 
     def _episode_recall_metadata(self, episode: Any) -> dict[str, Any]:
-        metadata = self._safe_metadata(getattr(episode, "source_metadata", {}))
+        metadata = dict(self._safe_metadata(getattr(episode, "source_metadata", {})))
         metadata.update({
             "source": "episodic_memory",
             "memory_type": "episode",

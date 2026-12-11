@@ -1105,7 +1105,9 @@ async def test_gateway_interactions_replay_into_episodic_recall_with_current_rec
         with bind_shared_past_scope(scope):
             [recent] = await memory.recall_recent_async(limit=1)
             [matching] = await memory.recall_similar_async("glacier history", limit=1)
-            assert recent == matching
+            facade._episodic = memory
+            [completed] = await facade.pattern_complete(["history", "glacier"], limit=1)
+            assert recent == matching == completed
             return recent
 
     first = await episode_in(current, mine)
@@ -1133,6 +1135,7 @@ async def test_gateway_interactions_replay_into_episodic_recall_with_current_rec
     with bind_shared_past_scope(mine):
         assert not await restarted.recall_recent_async()
         assert not await restarted.recall_similar_async("glacier history")
+        assert not await facade.pattern_complete("glacier history")
     assert (await episode_in(restarted, other)).context.endswith("different conversation")
 
 
