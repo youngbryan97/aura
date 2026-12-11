@@ -27,9 +27,9 @@ def _made(tmp_path, monkeypatch, raised: str = "pressing “Add book” raises: 
     made.trial = Trial(generic=[Result("it begins", True)], rules=[Result("books are kept", True)])
     used: list[str] = []
 
-    async def unfinished(parts):
+    async def unfinished(parts, *, html=None):
         used.append(parts.code())
-        made._in_page[maker._sha(parts.code())] = [Result(maker.LOOKS, True), Result(maker.IN_USE, not raised, raised)]
+        made._in_page[maker._sha(html)] = [Result(maker.LOOKS, True), Result(maker.IN_USE, not raised, raised)]
         return [raised] if raised else []
 
     async def no_mend(*_a, **_k):
@@ -37,7 +37,7 @@ def _made(tmp_path, monkeypatch, raised: str = "pressing “Add book” raises: 
 
     monkeypatch.setattr(made, "_unfinished", unfinished)
     monkeypatch.setattr(made, "_a_mend", no_mend)
-    monkeypatch.setattr(made, "page", lambda: "<p>books</p>")
+    monkeypatch.setattr(made, "page", lambda: f"<p>{made.parts.code()}</p>")
     return made, used
 
 
@@ -60,23 +60,23 @@ def test_what_is_seen_on_its_page_is_told_and_kept_and_not_put_in_its_trial(tmp_
 def test_what_it_ends_as_is_used_again_where_it_changed_after_it_was_finished(tmp_path, monkeypatch):
     made, used = _made(tmp_path, monkeypatch, raised="")
     asyncio.run(made.finished())
-    assert [r.ok for r in asyncio.run(made.on_its_page())] == [True, True] and len(used) == 1, "the same code is not used twice"
+    assert [r.ok for r in asyncio.run(made.on_its_page(made.page()))] == [True, True] and len(used) == 1, "the same page is not used twice"
     made.parts.functions["view"] = "view(s, ui) { return ui.text('2'); }"
-    asyncio.run(made.on_its_page())
+    asyncio.run(made.on_its_page(made.page()))
     assert len(used) == 2 and used[-1] == made.parts.code()
     assert [r["name"] for r in _tried(made, "How finished it looks, as it ends")] == [maker.LOOKS, maker.IN_USE]
 
 
-def test_a_page_that_cannot_be_opened_to_be_used_is_told_and_ends_nothing(tmp_path, monkeypatch):
+def test_a_page_that_cannot_be_opened_to_be_used_is_told_and_its_check_left_open(tmp_path, monkeypatch):
     made, _used = _made(tmp_path, monkeypatch)
 
-    async def fails(parts):
+    async def fails(parts, *, html=None):
         raise RuntimeError("the browser went away")
 
     monkeypatch.setattr(made, "_unfinished", fails)
-    assert asyncio.run(made.on_its_page()) == []
+    assert [(r.name, r.ok) for r in asyncio.run(made.on_its_page(made.page()))] == [("it was checked on its final page", False)]
     said = [row.get("why", "") for row in made.work.seen()["happened"] if row.get("what") == "trouble"]
-    assert any("could not be used on its page" in s and "the browser went away" in s for s in said), said
+    assert any("could not be used on its page" in s and "RuntimeError" in s for s in said), said
 
 
 async def test_a_game_is_used_on_its_page_and_not_measured_as_a_page_is_laid_out(tmp_path):

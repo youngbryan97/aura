@@ -572,10 +572,15 @@ def test_a_goal_is_done_by_what_it_asks_for(tmp_path, monkeypatch):
     async def asks(goal):
         return {"Research how codes began": "known", "Make the recall faster": "program_changed", "A quiet moment": "talk"}.get(goal, "")
 
+    active = [{"id": "g1", "objective": "Research how codes began", "source": "executive_authority"}, {"id": "g2", "objective": "Make the recall faster", "source": "executive_authority"},
+              {"id": "g3", "objective": "A quiet moment", "source": "executive_authority"}, {"id": "g4", "objective": "Maintain her", "source": "boot_default"}]
+
     class Engine:
         async def get_active_goals_async(self, **_how):
-            return [{"id": "g1", "objective": "Research how codes began", "source": "executive_authority"}, {"id": "g2", "objective": "Make the recall faster", "source": "executive_authority"},
-                    {"id": "g3", "objective": "A quiet moment", "source": "executive_authority"}, {"id": "g4", "objective": "Maintain her", "source": "boot_default"}]
+            return [dict(g) for g in active]
+
+        def get_goal(self, goal_id):
+            return next(({**g, "status": "queued", "progress": 0.0, "summary": "", "updated_at": 0.0} for g in active if g["id"] == goal_id), None)
 
         async def update_goal_status(self, goal_id, **how):
             done.append((goal_id, how["status"], how["progress"], list(how["evidence"])))
