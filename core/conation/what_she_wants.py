@@ -76,6 +76,7 @@ import logging
 import math
 import time
 from collections.abc import Iterable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -387,6 +388,7 @@ class WhatSheWants(_WantReadouts):
         #: What she has decided to do when she next can, if anything: one of
         #: her wants, as it stood when she decided.
         self._decided: dict[str, Any] | None = None
+        self._decision_generation = 0
         #: What she pictured a going would be worth, by thing, until the turn
         #: it belongs to is read; and how far her pictures have been from what
         #: the turns were worth, as a count and a running mean of the miss.
@@ -999,16 +1001,21 @@ class WhatSheWants(_WantReadouts):
         """
         with self._lock:
             if self._decided is not None:
-                return dict(self._decided)
+                return deepcopy(self._decided)
+            generation = self._decision_generation
         wanted = self.wants(limit=1)
-        if not wanted:
-            return None
         with self._lock:
-            self._decided = {**wanted[0].as_dict(), "decided_turn": self._turns}
+            if self._decided is not None:
+                return deepcopy(self._decided)
+            if not wanted or self._decision_generation != generation:
+                return None
+            self._decision_generation += 1
+            self._decided = deepcopy(wanted[0].as_dict())
+            self._decided["decided_turn"] = self._turns
+            self.care.gave(wanted[0].thing, notify=False)
             held = _held(self)
-            decided = dict(self._decided)
+            decided = deepcopy(self._decided)
         _save(self, held)
-        self.care.gave(str(decided.get("thing") or ""))
         return decided
 
     def decided(self) -> dict[str, Any] | None:
@@ -1019,7 +1026,7 @@ class WhatSheWants(_WantReadouts):
         want under it is gone.
         """
         with self._lock:
-            held = dict(self._decided) if self._decided is not None else None
+            held = self._decided
         if held is None:
             return None
         key = str(held.get("thing") or "")
@@ -1031,10 +1038,15 @@ class WhatSheWants(_WantReadouts):
                 "what_she_wants", exc, severity="debug",
                 action="kept what she had decided without asking whether she has given up on it",
             )
-        if gone:
-            self.done_with(key)
-            return None
-        return held
+        with self._lock:
+            if self._decided is not held:
+                return None
+            if not gone:
+                return deepcopy(held)
+            self._decided = None
+            snapshot = _held(self)
+        _save(self, snapshot)
+        return None
 
     def done_with(self, key: str) -> None:
         """She did what she had decided, or let it go."""

@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import random
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Event
 
 import pytest
 
@@ -52,6 +55,65 @@ def test_it_is_still_decided_after_a_restart(record, tmp_path):
     flush_writes_behind()
     again = WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
     assert again.decided()["thing"] == TIDE
+
+
+@pytest.mark.parametrize("finish_first", [False, True])
+def test_a_concurrent_appraisal_cannot_replace_or_reopen_a_settled_decision(
+    record, tmp_path, monkeypatch, finish_first,
+):
+    wanted = record.wants(limit=1)[0]
+    entered, release = Event(), Event()
+
+    def delayed_appraisal(*, limit):
+        entered.set()
+        assert release.wait(timeout=5)
+        return [replace(wanted, thing=LOGS, label=LABELS[LOGS])]
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(record, "wants", delayed_appraisal)
+        delayed = executor.submit(record.decide)
+        try:
+            assert entered.wait(timeout=5)
+            monkeypatch.setattr(record, "wants", lambda *, limit: [wanted])
+            chosen = record.decide()
+            if finish_first:
+                record.done_with(TIDE)
+        finally:
+            release.set()
+        assert delayed.result(timeout=5) == (None if finish_first else chosen)
+
+    again = WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
+    assert again.decided() == (None if finish_first else chosen)
+    credited = again.care.held()["things"]
+    assert credited[TIDE][0] == 1
+    assert LOGS not in credited
+
+
+def test_a_stale_disengagement_cannot_clear_a_new_decision_for_the_same_subject(record, monkeypatch):
+    wanted = record.wants(limit=1)[0]
+    monkeypatch.setattr(record, "wants", lambda *, limit: [wanted])
+    record.decide()
+    entered, release = Event(), Event()
+    original_known = record.known
+
+    def delayed_dislike(key):
+        entered.set()
+        assert release.wait(timeout=5)
+        return False
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(record, "known", delayed_dislike)
+        old_decision = executor.submit(record.decided)
+        try:
+            assert entered.wait(timeout=5)
+            record.done_with(TIDE)
+            new_decision = record.decide()
+        finally:
+            release.set()
+        assert old_decision.result(timeout=5) is None
+
+    monkeypatch.setattr(record, "known", original_known)
+    assert record.decided() == new_decision
 
 
 def test_a_decision_is_let_go_when_she_has_come_to_dislike_the_thing(record):

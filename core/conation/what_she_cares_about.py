@@ -218,14 +218,15 @@ class WhatSheCaresAbout:
             cared = self._things[key] = Cared()
         return cared
 
-    def gave(self, key: str) -> None:
+    def gave(self, key: str, *, notify: bool = True) -> None:
         """She gave it a turn of her own accord: picked it when free, or went to it."""
         key = str(key or "").strip()
         if not key:
             return
         with self._lock:
             self._of(key).given += 1
-        self._changed()
+        if notify:
+            self._changed()
 
     def was_brought(self, key: str) -> None:
         """It was put in front of her by somebody else, or by the world."""
