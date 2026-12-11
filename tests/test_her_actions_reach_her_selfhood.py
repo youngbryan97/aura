@@ -193,3 +193,42 @@ def test_a_missing_axis_cannot_train_its_output_row(tmp_path, monkeypatch):
     assert np.isclose(snapshot.prediction_error, (forecast + 0.99) ** 2)
     assert not np.array_equal(model._gru.Wo[0], before[0])
     assert np.array_equal(model._gru.Wo[1:], before[1:])
+
+
+def test_recurrent_checkpoint_advances_only_after_a_write_acknowledgment(tmp_path, monkeypatch):
+    path = tmp_path / "crsm_state.json"
+    monkeypatch.setattr(crsm, "PERSIST_PATH", path)
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    model = crsm.ContinuousRecurrentSelfModel()
+    model.observe({"valence": 0.3})
+    write = crsm.atomic_write_text_behind
+
+    with monkeypatch.context() as context:
+        context.setattr(crsm, "atomic_write_text_behind", lambda *_args, **_kwargs: False)
+        assert not model.save_if_advanced()
+        assert model._saved_tick == 0
+
+    assert crsm.atomic_write_text_behind is write
+    assert model.save_if_advanced()
+    assert model._saved_tick == 1
+    assert json.loads(path.read_text())["tick_count"] == 1
+
+
+def test_invalid_recurrent_weights_cannot_partially_restore_a_checkpoint(tmp_path, monkeypatch):
+    path = tmp_path / "crsm_state.json"
+    monkeypatch.setattr(crsm, "PERSIST_PATH", path)
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    baseline = crsm.ContinuousRecurrentSelfModel()
+    model = crsm.ContinuousRecurrentSelfModel()
+    model.observe({"valence": 0.3})
+    assert model.save_if_advanced()
+    data = json.loads(path.read_text())
+    data["gru"]["Wz"][0][0] += 1.0
+    data["gru"]["bo"] = []
+    path.write_text(json.dumps(data))
+
+    restored = crsm.ContinuousRecurrentSelfModel()
+
+    assert restored._tick_count == 0
+    assert np.array_equal(restored.hidden_state, baseline.hidden_state)
+    assert np.array_equal(restored._gru.Wz, baseline._gru.Wz)

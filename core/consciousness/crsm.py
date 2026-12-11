@@ -105,9 +105,17 @@ class _NumpyGRU:
     def to_dict(self) -> dict:
         return {k: v.tolist() for k, v in self.__dict__.items()}
 
-    def from_dict(self, d: dict):
-        for k, v in d.items():
-            setattr(self, k, np.array(v))
+    def from_dict(self, data: Mapping[str, object]) -> None:
+        """Restore all the parameter tensors from one validated checkpoint."""
+        if not isinstance(data, Mapping) or data.keys() != self.__dict__.keys():
+            raise ValueError("the recurrent checkpoint has a different parameter schema")
+        prepared = {}
+        for name, current in self.__dict__.items():
+            restored = np.asarray(data[name], dtype=float)
+            if restored.shape != current.shape or not np.isfinite(restored).all():
+                raise ValueError(f"invalid recurrent parameter {name}")
+            prepared[name] = restored
+        self.__dict__.update(prepared)
 
 
 # ── CRSM ─────────────────────────────────────────────────────────────────────
@@ -297,49 +305,58 @@ class ContinuousRecurrentSelfModel:
 
     # ── Persistence ───────────────────────────────────────────────────────
 
-    def _save(self):
+    def _save(self) -> bool:
         try:
+            hidden = self._h.copy()
+            tick = self._tick_count
             data = {
-                "h": self._h.tolist(),
+                "h": hidden.tolist(),
                 "gru": self._gru.to_dict(),
-                "tick_count": self._tick_count,
+                "tick_count": tick,
                 "error_ema": self._error_ema,
             }
-            atomic_write_text_behind(PERSIST_PATH, json.dumps(data))
-            self._saved_tick = self._tick_count
-            self._saved_h = self._h.copy()
-        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-            record_degradation('crsm', e)
-            logger.debug("CRSM save failed: %s", e)
+            if not atomic_write_text_behind(PERSIST_PATH, json.dumps(data, allow_nan=False)):
+                return False
+            self._saved_tick = tick
+            self._saved_h = hidden
+            return True
+        except (OSError, TypeError, ValueError) as exc:
+            record_degradation("crsm", exc)
+            logger.debug("CRSM save failed: %s", exc)
+            return False
 
     def save_if_advanced(self) -> bool:
-        """Keep what it learned since the last save, if anything.
-
-        It saved every 200 updates and nowhere else, and a session of hers advanced it fewer times than that: from 3 May
-        to 10 November 2026 it was not saved once, and every one of 122 starts resumed at tick 200.
-        """
+        """Keep what it learned since the last acknowledged write."""
         moved = float(np.linalg.norm(self._h - self._saved_h))
         if self._tick_count == self._saved_tick and moved == 0.0:
-            logger.info("CRSM: nothing learned since tick %d; not saved.", self._saved_tick)
             return False
         before = self._saved_tick
-        self._save()
-        logger.info("CRSM saved at tick %d (last saved at tick %d; hidden state moved %.4f).",
-                    self._tick_count, before, moved)
-        return True
+        if self._save():
+            logger.info("CRSM saved at tick %d (last saved at tick %d; hidden state moved %.4f).",
+                        self._saved_tick, before, moved)
+            return True
+        return False
 
-    def _load(self):
+    def _load(self) -> None:
         try:
-            if PERSIST_PATH.exists():
+            try:
                 data = json.loads(PERSIST_PATH.read_text())
-                self._h = np.array(data["h"])
-                self._gru.from_dict(data["gru"])
-                self._tick_count = data.get("tick_count", 0)
-                self._error_ema = data.get("error_ema", 0.0)
-                logger.info("CRSM resumed from checkpoint (tick %d).", self._tick_count)
-        except (OSError, ConnectionError, TimeoutError) as e:
-            record_degradation('crsm', e)
-            logger.debug("CRSM load failed (starting fresh): %s", e)
+            except FileNotFoundError:
+                return
+            hidden = np.asarray(data["h"], dtype=float)
+            tick = data.get("tick_count", 0)
+            error = float(data.get("error_ema", 0.0))
+            if (hidden.shape != self._h.shape or not np.isfinite(hidden).all()
+                    or type(tick) is not int or tick < 0 or not math.isfinite(error) or error < 0.0):
+                raise ValueError("invalid recurrent checkpoint state")
+            self._gru.from_dict(data["gru"])
+            self._h = hidden
+            self._tick_count = tick
+            self._error_ema = error
+            logger.info("CRSM resumed from checkpoint (tick %d).", tick)
+        except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
+            record_degradation("crsm", exc)
+            logger.warning("CRSM checkpoint could not be restored: %s", type(exc).__name__)
 
 
 def _save_at_shutdown(model: ContinuousRecurrentSelfModel) -> None:
