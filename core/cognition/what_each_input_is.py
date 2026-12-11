@@ -2823,10 +2823,11 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
                       utterance_digest=digest) for source in sorted(sources))
 
 
-def _caller_beneficiary_terms(root: Any) -> set[int]:
+def _caller_beneficiary_terms(root: Any, operand: Any | None = None) -> set[int]:
     """Observe an explicit first-person beneficiary without changing an operand."""
     beneficiaries = [
-        (edge, person) for edge in root.children if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
+        (edge, person) for governor in (root, operand) if governor is not None
+        for edge in governor.children if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
         for person in edge.children if person.dep_ == "pobj" and person.pos_ == "PRON"
         and "1" in person.morph.get("Person") and "Sing" in person.morph.get("Number")
         and tuple(edge.children) == (person,) and not tuple(person.children)
@@ -2963,6 +2964,7 @@ def _instrumented_command(
         return None, False
     if operands:
         covered.update(child.i for child in operands[0].subtree)
+    covered.update(_caller_beneficiary_terms(action))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, False
@@ -3143,6 +3145,7 @@ def _declared_resource_operand(
     environments = {rule.environment[1] for rule in _argument_metadata(info)
                     if isinstance(rule, CommandOutcome) and rule.environment}
     covered = {root.i, noun.i}
+    covered.update(_caller_beneficiary_terms(root, head))
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     covered.update(word.i for word in (*noun.children, *head.children) if word.dep_ == "det"
                    or (word.dep_ in {"amod", "compound"} and word.lemma_.casefold() in environments))

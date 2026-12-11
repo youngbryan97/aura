@@ -3005,9 +3005,18 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Get the plotkit package installed for Python.",
         "Use pip to install the Python package `plotkit`.",
         "Install `plotkit` using pip.",
+        "Install the distribution `plotkit` for me with pip.",
     ):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
+    waiting = []
+    held, operation, _ = bind_registered_command(
+        registration, "Use pip to install a package for me.", on_pending=waiting.append,
+    )
+    assert held is None and operation == "install"
+    assert waiting[0].missing == {"package_name"}
     for said in (
+        "Install the distribution `plotkit` for Morgan with pip.",
+        "Use pip to install a package for Morgan.",
         "I needed the plotkit library installed.",
         "She needs the plotkit library installed.",
         "Can you get the plotkit package installed on a different machine?",
