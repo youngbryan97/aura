@@ -273,8 +273,8 @@ def test_position_and_payload_prove_an_append_without_choosing_from_the_verb(sai
 @pytest.mark.parametrize(("relation", "exists_as_directory", "mode", "inside"), [
     ("to", False, "endpoint", False),
     ("to", True, "endpoint", True),
-    ("into", True, None, True),
-    ("into", False, None, False),
+    ("into", True, "endpoint", True),
+    ("into", False, "endpoint", False),
     ("as", False, "exact", False),
 ])
 @pytest.mark.asyncio

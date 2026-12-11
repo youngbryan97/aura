@@ -4732,6 +4732,12 @@ def bind_exact_operation_request(
                 and not _operation_mentions(original, info, operations).has_name):
             options = [default]
             using_default = True
+    if (not options and on_pending is not None and projection is None and not written
+            and requested_predicates(parsed) == {root.i}):
+        pending = _declared_effect_with_missing_object(form, selector, operations, root, ahead, held_in(said))
+        if pending is not None and pending.operation.casefold() in eligible:
+            on_pending(pending)
+            return None, pending.question
     if (len(options) != 1
             or requested_predicates(parsed) != frozenset({root.i})
             or the_verbs_asked_of_her(plain) != [requested]):
@@ -4861,6 +4867,60 @@ def _fronted_operation_operand(
             component_spans=tuple(span for span in components if span is not None), utterance_digest=digest,
         )
     return replace(result, came_from=observations)
+
+
+def _declared_effect_with_missing_object(
+    form: Any, selector: str, operations: Mapping[str, Any], root: Any, ahead: int, observations: Sequence[Held],
+) -> PendingArguments | None:
+    """Use a declared effect's argument structure to ask for its missing object."""
+    from core.language.concepts import object_class_of
+
+    info = form.model_fields[selector]
+    extra = info.json_schema_extra
+    descriptions = extra.get("enumDescriptions") if isinstance(extra, dict) else None
+    choices = get_args(info.annotation)
+    kinds = getattr(form, "operation_operand_kinds", {})
+    if not isinstance(descriptions, (list, tuple)) or len(descriptions) != len(choices) or not kinds:
+        return None
+    requested = [token for token in root.children if token.dep_ in {"obj", "dobj"} and token.pos_ == "NOUN"]
+    if len(requested) != 1:
+        return None
+
+    proved = []
+    for operation, description in zip(choices, descriptions, strict=True):
+        if not isinstance(description, str) or operation not in operations or len(operations[operation].required) != 1:
+            continue
+        (name,) = operations[operation].required
+        kind = kinds.get(name)
+        if not kind:
+            continue
+        pending = _operation_with_unresolved_operand(
+            form, operation, Inputs(given={selector: operation}, open={name: ""}),
+            root, ahead, {}, (), observations,
+        )
+        if pending is None:
+            continue
+        declaration = parse(description)
+        if declaration is None or len(tuple(declaration.sents)) != 1:
+            continue
+        effect = next(declaration.sents).root
+        if effect.pos_ != "VERB" or effect.lemma_ != root.lemma_:
+            continue
+        objects = [token for token in effect.children if token.dep_ in {"obj", "dobj"}]
+        if len(objects) != 1:
+            continue
+        obj, = objects
+        patients = (obj, *obj.conjuncts)
+        nouns = object_class_of(kind) or {kind}
+        stated_patients = {patient.lemma_ for patient in patients}
+        if requested[0].lemma_ not in stated_patients or not stated_patients <= nouns:
+            continue
+        covered = {effect, *patients}
+        covered.update(token for patient in patients for token in patient.children
+                       if token.dep_ == "det" or (token.dep_ == "cc" and token.lemma_ == "or"))
+        if all(token in covered or token.is_punct or token.is_space for token in declaration):
+            proved.append(pending)
+    return proved[0] if len(proved) == 1 else None
 
 
 def _operation_with_unresolved_operand(

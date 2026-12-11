@@ -1,7 +1,8 @@
 import hashlib
-from typing import Annotated
+from typing import Annotated, ClassVar, Literal
 
 import pytest
+from pydantic import Field
 
 from core.cognition.what_each_input_is import (
     bind_exact_operation_request,
@@ -10,10 +11,57 @@ from core.cognition.what_each_input_is import (
     unresolved_named_endpoint_request,
 )
 from core.engineering.units import QuantityInput
-from core.runtime.argument_types import ArgumentRole, ArgumentType
+from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, OperationInput
 from core.skills.file_operation import FileOpInput
 from core.skills.http_request import HttpRequestInput
 from core.skills.install_package import InstallPackageParams, InstallPackageSkill
+
+
+@pytest.mark.parametrize(("said", "expected"), [
+    ("Remove that duplicate folder for me.", "delete"),
+    ("Remove the older file.", "delete"),
+    ("Remove the filter from that file.", None),
+    ("Remove the old repository.", None),
+    ("Don't remove that folder.", None),
+    ("Remove that folder after I confirm.", None),
+    ("Remove /tmp/architecture/notes.txt.", None),
+])
+def test_effect_description_can_leave_a_typed_object_open(said, expected):
+    pending = []
+    bound, _ = bind_exact_operation_request(FileOpInput, said, eligible={"delete"}, on_pending=pending.append)
+    assert bound is None
+    if expected is None:
+        assert not pending
+    else:
+        (question,) = pending
+        assert question.operation == expected
+        assert question.observed == {"action": expected} and question.missing == {"path"}
+
+
+def test_effect_description_requires_one_operation_with_the_requested_object_type():
+    def binding_for(form):
+        pending = []
+        bound, _ = bind_exact_operation_request(
+            form, "Suspend that subscription.", eligible={"hold"}, action_selector="operation", on_pending=pending.append,
+        )
+        assert bound is None
+        return pending
+
+    class SubscriptionInput(OperationInput):
+        operation_operand_kinds: ClassVar[dict[str, str]] = {"identifier": "subscription"}
+        operation: Literal["hold", "retire"] = Field(json_schema_extra={
+            "enumDescriptions": ["Suspends a subscription.", "Ends a subscription."],
+        })
+        identifier: Annotated[str, ClauseContent.DIRECT_OPERAND]
+
+    class AmbiguousSubscriptionInput(SubscriptionInput):
+        operation: Literal["hold", "retire"] = Field(json_schema_extra={
+            "enumDescriptions": ["Suspends a subscription.", "Suspends a subscription."],
+        })
+
+    question, = binding_for(SubscriptionInput)
+    assert question.observed == {"operation": "hold"} and question.missing == {"identifier"}
+    assert binding_for(AmbiguousSubscriptionInput) == []
 
 
 @pytest.mark.parametrize("said", [
@@ -282,7 +330,7 @@ def test_distinct_named_file_effect_must_exclude_the_denied_effect():
 
 
 @pytest.mark.parametrize(("said", "mode"), [
-    ("Copy /tmp/source.txt into /tmp/reports/manifest. Leave the original where it is.", None),
+    ("Copy /tmp/source.txt into /tmp/reports/manifest. Leave the original where it is.", "endpoint"),
     ("Could you copy /tmp/source.txt as /tmp/reports/manifest and leave the original where it is?", "exact"),
     ("Copy /tmp/source.txt to /tmp/reports/manifest. Keep the original.", "endpoint"),
 ])

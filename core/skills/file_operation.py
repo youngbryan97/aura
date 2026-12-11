@@ -291,9 +291,8 @@ class FileOpInput(OperationInput):
             if relation.preposition == "as":
                 mode = "exact"
             elif relation.preposition == "into":
-                # A copy can name the replica itself. A slash or a declared
-                # container operation still requires an existing directory.
-                mode = "directory" if given["action"] == "move" or destination.value.endswith("/") else None
+                requires_container = given["action"] == "move" or destination.value.endswith("/")
+                mode = "directory" if requires_container else "endpoint"
             elif relation.preposition == "to":
                 mode = "directory" if destination.value.endswith("/") else "endpoint"
             else:
@@ -301,10 +300,9 @@ class FileOpInput(OperationInput):
         else:
             return None
         stated = given.get("destination_mode")
-        if stated is not None and mode not in {None, "endpoint"} and stated != mode:
+        if stated is not None and mode != "endpoint" and stated != mode:
             return None
-        if stated is not None or mode is not None:
-            given["destination_mode"] = stated or mode
+        given["destination_mode"] = stated or mode
         return given
 
     @model_validator(mode="after")
