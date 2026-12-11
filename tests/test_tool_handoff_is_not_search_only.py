@@ -103,17 +103,61 @@ def test_a_provisional_working_set_is_not_a_required_capability(monkeypatch):
 
 def test_a_reader_diagnostic_cannot_create_a_required_handoff(monkeypatch):
     from core.cognition import invoking_herself
-    from core.intent import capability_selection
     from core.phases import response_contract
     from core.runtime.pending_arguments import PendingArguments
 
     registration = object()
     request = "Check the result."
-    monkeypatch.setattr(response_contract, "derive_capability_set", lambda _: ["check"])
-    monkeypatch.setattr(capability_selection, "the_one_asked_for", lambda *_: "check")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda **_: {"check": registration})
     monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_: (None, "Coverage incomplete"))
     assert response_contract.derive_required_skill(request) is None
     pending = PendingArguments("check", {}, frozenset({"target"}), "Which result should Aura check?")
     monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_: (None, pending))
     assert response_contract.derive_required_skill(request) == "check"
+
+
+def test_required_handoff_considers_every_declared_read_before_claiming_a_capability(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.phases import response_contract
+    from core.runtime.pending_arguments import PendingArguments
+
+    resolved, other = object(), object()
+    registrations = {"inspect_sample": resolved, "inspect_run": other}
+    request = "Read the sample."
+    pending = PendingArguments("inspect", {}, frozenset({"run"}), "Which run should Aura inspect?")
+
+    def read(registration, incoming):
+        assert incoming == request
+        return ({"sample": 4}, "") if registration is resolved else (None, pending)
+
+    def unexpected_rank(_text):
+        raise AssertionError("Semantic ranking cannot require a capability")
+
+    monkeypatch.setattr(response_contract, "derive_capability_set", unexpected_rank)
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: registrations)
+    monkeypatch.setattr(invoking_herself, "observe_read_arguments", read)
+    assert response_contract.derive_required_skill(request) is None
+    registrations.pop("inspect_run")
+    assert response_contract.derive_required_skill(request) == "inspect_sample"
+
+
+def test_required_handoff_leaves_catalog_reads_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    from core.cognition import invoking_herself
+    from core.phases import response_contract
+
+    read_count = 0
+
+    def read(_request):
+        nonlocal read_count
+        read_count += 1
+        return (("inspect_sample", object(), {"sample": 4}, ""),)
+
+    async def build():
+        assert response_contract.derive_required_skill("Read the sample.") is None
+        return await asyncio.to_thread(response_contract.derive_required_skill, "Read the sample.")
+
+    monkeypatch.setattr(invoking_herself, "foreground_readings", read)
+    assert asyncio.run(build()) == "inspect_sample"
+    assert read_count == 1

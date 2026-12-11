@@ -393,6 +393,23 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
     return arguments, gap if isinstance(gap, str) else gap.question
 
 
+def foreground_readings(
+    request: str, *, required_skill: str = "",
+) -> Iterator[tuple[str, Any, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]]:
+    """Read all admitted declarations before narrowing an unresolved request."""
+    from core.cognition.what_each_input_is import share_held_observations
+    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
+
+    registrations = discoverable_skills(explicit=(required_skill,)) if required_skill else discoverable_skills()
+    with share_registered_argument_schemas(), share_held_observations():
+        for name, registration in registrations.items():
+            if name in NOT_OFFERED_TO_A_TURN or (required_skill and name != required_skill):
+                continue
+            bound, gap = observe_read_arguments(registration, request)
+            if bound is not None or gap:
+                yield name, registration, bound, gap
+
+
 def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | None:
     """Keep document prefetch inside the requested HTTP operation."""
     from core.cognition.operation_observations import read_operation_observation

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import asdict, dataclass
@@ -1287,19 +1288,25 @@ def _orders_a_named_file_changed(objective: str) -> bool:
 
 def derive_required_skill(objective: str) -> str | None:
     """Require a capability only when the runtime can resolve the action."""
-    from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
-    from core.intent.capability_selection import foreground_instruction, the_one_asked_for
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        # Some synchronous contract builders run on the event loop. Their
+        # foreground dispatcher will read the same declarations off-thread.
+        return None
+    from core.cognition.invoking_herself import foreground_readings
+    from core.intent.capability_selection import foreground_instruction
     from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
 
     instruction = foreground_instruction(str(objective or "")).strip()
     if not (instruction and the_acts_asked_of_her(instruction)):
         return None
-    candidates = derive_capability_set(instruction)
-    name = the_one_asked_for(instruction, dict.fromkeys(candidates))
-    registration = discoverable_skills(explicit=(name,)).get(name) if name else None
-    if registration is None:
+    readings = tuple(foreground_readings(objective))
+    if len(readings) != 1:
         return None
-    bound, gap = observe_read_arguments(registration, objective)
+    (name, _, bound, gap), = readings
     return name if bound is not None or not isinstance(gap, str) else None
 
 

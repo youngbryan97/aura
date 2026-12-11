@@ -145,22 +145,16 @@ def what_is_left_once_the_world_was_read(required: list[str], text: str) -> list
 
 def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[str], tuple[_ReadBinding, ...]]:
     """Resolve complete native read contracts before widening to semantic discovery."""
-    from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
+    from core.cognition.invoking_herself import foreground_readings
     from core.intent.asks_for_a_computation import asks_for_a_computation
     from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
     from core.phases.response_contract import derive_capability_set
     from core.runtime.pending_arguments import PendingArguments
-    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 
     plausible = []
-    registrations = discoverable_skills(explicit=(required_skill,)) if required_skill else discoverable_skills()
-    for name, registration in registrations.items():
-        if name in NOT_OFFERED_TO_A_TURN or (required_skill and name != required_skill):
-            continue
-        bound, gap = observe_read_arguments(registration, text)
+    for name, registration, bound, gap in foreground_readings(text, required_skill=required_skill):
         if isinstance(gap, str):
-            if bound is not None or gap:
-                plausible.append(_ReadBinding(name, registration, bound, gap))
+            plausible.append(_ReadBinding(name, registration, bound, gap))
         elif isinstance(gap, PendingArguments):
             plausible.append(_ReadBinding(name, registration, None, gap.question, pending=gap))
         else:
