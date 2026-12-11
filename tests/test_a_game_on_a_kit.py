@@ -438,3 +438,40 @@ def test_a_game_on_the_board_kit_is_played_by_her_own_player_as_it_is_tried(tmp_
     assert len(played_well) == 1 and played_well[0].ok and "her own player came to" in played_well[0].why, played_well
     won = next(r for r in trial.generic if r.name == "it can be lost or won")
     assert won.ok and won.why.startswith("her own player played it"), won.why
+
+
+def test_what_else_a_game_she_made_could_be_is_tried_as_the_game_is_and_leaves_it_as_it_was(tmp_path):
+    """F26: what else a thing she made could be is what it is made of changed in one part (core/making/what_else_it_could_be.py),
+    and each is tried as the thing itself is: on its page, and played by her own player. What came of each is kept by the kind
+    of change, and what she made stays as it was."""
+    import random
+
+    from core.making.what_else_it_could_be import Record
+
+    course = GameCourse(columns=6, rows=6, kinds=[{"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "empty"},
+                                                                             {"how": "step", "dirs": "forward diagonal", "to": "rival"}]}],
+                        start=[{"kind": "pawn", "side": "both", "rows": 2}],
+                        ends=[{"when": "reach", "then": "wins"}, {"when": "no moves", "then": "loses"}])
+    other = {"columns": 5, "rows": 5, "kinds": [{"name": "stone"}], "adds": [{"kind": "stone"}],
+             "ends": [{"when": "line", "n": 4, "then": "wins"}, {"when": "full", "then": "draws"}]}
+    record = Record()
+
+    async def run(browser):
+        made = maker._Maker("Race your pawns to the far side.", ask=None, write=None, work=Work("w", "Crossing"), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game("Crossing", "Race your pawns to the far side.", IN_TURNS, "pawn"), KITS[IN_TURNS],
+                                           KITS[IN_TURNS].taken(course))
+        await made.coded([r.says for r in made.design.rules])
+        await made.tried(quiet=True)
+        before, code, played = made.design.course, made.parts.code(), set(made._played_already)
+        tried = await made.what_else_it_could_be(most=3, others=[other], record=record, chance=random.Random(1))
+        return made, before, code, played, tried
+
+    made, before, code, played, tried = _in_a_browser(run)
+    assert len(tried) == 3 and sum(record.tried.values()) == 3
+    assert made.design.course == before and made.parts.code() == code
+    assert all(change.course != before for change, _trial in tried)
+    # Each that ran on its page was played by her own player as it was changed: a game played once is played once, so each
+    # is a game she had not played.
+    ran = [change for change, trial in tried if not trial.breaks()]
+    assert len(set(made._played_already) - played) == len(ran), [c.said() for c, _t in tried]
+    assert sum(record.held.values()) == sum(1 for _c, t in tried if all(r.ok for r in t.generic))

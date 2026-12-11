@@ -20,10 +20,11 @@ import hashlib
 import json
 import logging
 import math
+import random
 import re
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import chain, islice
 from pathlib import Path
@@ -74,6 +75,7 @@ from core.making.trying import (
     site_of,
     try_page,
 )
+from core.making.what_else_it_could_be import Change, Record
 from core.making.what_has_worked import functions_like, get_kept
 from core.making.what_it_is import what_it_is
 from core.making.wrong_as_written import taken_by_the_places_of_another
@@ -1429,6 +1431,32 @@ class _Maker:
         found = self._played_already[key]
         settled = {r.name for r in found}
         return [r for r in generic if r.name not in settled] + list(found)
+
+    async def what_else_it_could_be(self, *, most: int, others: Sequence[dict[str, Any]] = (), record: Record | None = None,
+                                    chance: random.Random | None = None) -> list[tuple[Change, Trial]]:
+        """What else the program made on a kit could be, each tried as it is (F26): what it is made of changed in one part, as
+        its kit's shape and the other things she has made on the kit allow (core/making/what_else_it_could_be.py), and each
+        tried on its page and, for a game, by her own player. Whether one holds is whether every check of any program on its
+        kit holds; what came of it is kept in ``record``. Nothing where it is not made on a kit."""
+        from core.making.kits import made_of_function
+        from core.making.what_else_it_could_be import variants_of
+
+        design = self.design
+        kit = next((k for name in design.pieces if (k := kit_named(name))), None) if design is not None and design.course else None
+        name = made_of_function(kit, design.course) if kit is not None else None
+        if kit is None or name is None:
+            return []
+        shape = kit.shaped() if kit.shaped else kit.shape
+        out: list[tuple[Change, Trial]] = []
+        for change in variants_of(shape, design.course, others, most=most, chance=chance or random.Random(_sha(self.asked)),
+                                  record=record):
+            parts = self.parts.copy()
+            parts.functions[name] = kit.written(change.course)[name]
+            trial = await self.tried(parts, f"Trying what else it could be: {change.said()}", quiet=True)
+            if record is not None:
+                record.came_of(change.kind, not any(not r.ok for r in trial.generic))
+            out.append((change, trial))
+        return out
 
     async def _as_its_kit_has_it(self, design: Design, parts: Parts) -> Design:
         """A program on a kit whose data her model changed, as that data now says: the kit takes the change, a field called
