@@ -22,7 +22,7 @@ from core.cognition.floor_classes import (
 from core.cognition.floor_monotonicity import (
     monotone_extremizing_assignment,
     piecewise_integer_extremum,
-    separable_quadratic_assignment,
+    separable_polynomial_assignment,
 )
 from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import (
@@ -346,7 +346,7 @@ def solve_factored_floor_game(
             if can_store_policy:
                 extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
                 if extreme is None and len(decisions) > 1:
-                    extreme = separable_quadratic_assignment(payoff, domain_by_name, objectives, meter=meter)
+                    extreme = separable_polynomial_assignment(payoff, domain_by_name, objectives, meter=meter)
                 if extreme is None and len(positions) > 1:
                     extreme = monotone_extremizing_assignment(
                         payoff, domain_by_name, objectives, meter=meter, normalise=True,

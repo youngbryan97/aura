@@ -261,7 +261,7 @@ def _quadratic_points(
             yield part[index]
 
 
-def separable_quadratic_assignment(
+def separable_polynomial_assignment(
     program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], objectives: Mapping[str, bool], *, meter: _Meter,
 ) -> tuple[int, dict[str, int]] | None:
     """Discover independent axes after cancellation and solve their ordered objectives exactly."""
@@ -274,30 +274,41 @@ def separable_quadratic_assignment(
                              origins=tuple(origins.values()))
     if form is None:
         return None
-    coefficients: dict[tuple[str, int], int] = {}
+    coefficients: dict[str, dict[Monomial, int]] = {axis: {} for axis in axes}
     constant = (0,) * len(axes)
     expected = form.get(constant, 0)
     for powers, coefficient in form.items():
         meter.step(len(axes))
         support = [(axis, power) for axis, power in zip(axes, powers, strict=True) if power]
         if support:
-            if len(support) != 1 or support[0][1] > 2:
+            if len(support) != 1:
                 return None
-            coefficients[support[0]] = coefficient
+            axis, power = support[0]
+            coefficients[axis][(power,)] = coefficient
     try:
         for axis in axes:
-            slope = coefficients.get((axis, 1), 0)
-            curvature = coefficients.get((axis, 2), 0)
+            domain, origin = domains[axis], origins[axis]
+            terms = coefficients[axis]
+            degree = max((power for (power,) in terms), default=0)
             maximize = objectives[axis]
             direction = -1 if maximize else 1
-            origin = origins[axis]
-            offsets = (point - origin for point in
-                       _quadratic_points(domains[axis], slope, curvature, maximize, meter, origin=origin))
-            optimum, best_offset = min(
-                (direction * meter.check_value(offset * (offset * curvature + slope)), offset)
-                for offset in offsets
-            )
-            assignment[axis] = origin + best_offset
+            if degree <= 2:
+                slope, curvature = terms.get((1,), 0), terms.get((2,), 0)
+                points = _quadratic_points(domain, slope, curvature, maximize, meter, origin=origin)
+                optimum, best = min(
+                    (direction * meter.check_value((point - origin) * ((point - origin) * curvature + slope)), point)
+                    for point in points
+                )
+            else:
+                points = _higher_polynomial_points(terms, domain, origin, meter)
+                if points is None:
+                    return None
+                meter.step(degree + 1)
+                dense = [terms.get((power,), 0) for power in range(degree + 1)]
+                optimum, best = min(
+                    (direction * _polynomial_value(dense, point - origin, meter), point) for point in points
+                )
+            assignment[axis] = best
             expected = meter.check_value(expected + direction * optimum)
         witnessed = run(program.code, tuple(assignment[name] for name in order), meter=meter)
     except FloorResourceLimit:
@@ -307,19 +318,124 @@ def separable_quadratic_assignment(
     return (expected, assignment) if type(witnessed) is int and witnessed == expected else None
 
 
-def _quadratic_extremum(
+def _polynomial_value(coefficients: list[int], x: int, meter: _Meter) -> int:
+    meter.step(len(coefficients))
+    value = 0
+    for coefficient in reversed(coefficients):
+        value = meter.check_value(meter.check_value(value * x) + coefficient)
+    return value
+
+
+def _forward_difference(coefficients: list[int], stride: int, meter: _Meter) -> list[int]:
+    degree = len(coefficients) - 1
+    meter.step((degree + 1) * degree)
+    powers = [1]
+    for _ in range(degree):
+        powers.append(meter.check_value(powers[-1] * stride))
+    difference = [0] * degree
+    for exponent, coefficient in enumerate(coefficients[1:], start=1):
+        if not coefficient:
+            continue
+        for power in range(exponent):
+            term = meter.check_value(coefficient * comb(exponent, power) * powers[exponent - power])
+            difference[power] = meter.check_value(difference[power] + term)
+    return difference
+
+
+def _sign_runs(
+    coefficients: list[int], start: int, stride: int, count: int, meter: _Meter,
+) -> list[tuple[int, int, int]]:
+    """Partition integer indices into exact negative, zero and positive runs."""
+    levels = []
+    while len(coefficients) > 1 and count > 1:
+        levels.append((coefficients, count))
+        coefficients = _forward_difference(coefficients, stride, meter)
+        count -= 1
+    value = _polynomial_value(coefficients, start, meter)
+    runs = [(0, count, (value > 0) - (value < 0))]
+
+    for coefficients, count in reversed(levels):
+        def value_at(index: int, terms: list[int] = coefficients) -> int:
+            return _polynomial_value(terms, start + index * stride, meter)
+
+        def first_at_least(left: int, right: int, direction: int, threshold: int) -> int:
+            while left < right:
+                mid = (left + right) // 2
+                if direction * value_at(mid) < threshold:
+                    left = mid + 1
+                else:
+                    right = mid
+            return left
+
+        signs = []
+        for left, right, direction in runs:
+            meter.step()
+            # Difference runs describe edges. Give each vertex to the
+            # run of its outgoing edge, appending the final vertex once.
+            if right == count - 1:
+                right += 1
+            if direction:
+                zero = first_at_least(left, right, direction, 0)
+                positive = first_at_least(zero, right, direction, 1)
+                intervals = ((left, zero, -direction), (zero, positive, 0), (positive, right, direction))
+            else:
+                value = value_at(left)
+                intervals = ((left, right, (value > 0) - (value < 0)),)
+            for low, high, sign in intervals:
+                if low == high:
+                    continue
+                if signs and signs[-1][2] == sign:
+                    low = signs.pop()[0]
+                signs.append((low, high, sign))
+        runs = signs
+    return runs
+
+
+def _higher_polynomial_points(
+    form: Mapping[Monomial, int], choices: IntegerChoices, origin: int, meter: _Meter,
+) -> Iterable[int] | None:
+    if isinstance(choices, frozenset):
+        meter.step(len(choices))
+        return choices
+    probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
+    try:
+        degree = max(power for (power,) in form)
+        probe.step(degree + 1)
+        coefficients = [form.get((power,), 0) for power in range(degree + 1)]
+        points = []
+        for part in choices.pieces if isinstance(choices, IntegerProgressions) else (choices,):
+            count = choices_size(part)
+            points.append(part[0])
+            if count > 1:
+                difference = _forward_difference(coefficients, part.step, probe)
+                runs = _sign_runs(difference, part.start - origin, part.step, count - 1, probe)
+                points.extend(part[end] for _, end, _ in runs)
+        return tuple(points)
+    except (OutOfFuel, FloorResourceLimit):
+        return None
+    finally:
+        meter.step(probe.used)
+
+
+def _polynomial_extremum(
     program: OpenFloorProgram, choices: range | IntegerProgressions, *, name: str, fixed: Mapping[str, int],
     maximize: bool, meter: _Meter,
 ) -> tuple[int, dict[str, int], int] | None:
-    """Prove a degree bound and check only endpoints and integers beside the vertex."""
+    """Check endpoints and exact turning points for a proved integer polynomial."""
     values = tuple(None if key == name else fixed[key] for key in reversed(program.scope))
     origin = _coordinate_origin(choices, meter)
     form = _probe_polynomial(program, values, meter, origins=(origin,))
-    if form is None or any(power > 2 for (power,) in form):
+    if form is None:
         return None
+    if any(power > 2 for (power,) in form):
+        points = _higher_polynomial_points(form, choices, origin, meter)
+        if points is None:
+            return None
+    else:
+        points = _quadratic_points(choices, form.get((1,), 0), form.get((2,), 0), maximize, meter, origin=origin)
     best: tuple[int, int] | None = None
     evaluations = 0
-    for point in _quadratic_points(choices, form.get((1,), 0), form.get((2,), 0), maximize, meter, origin=origin):
+    for point in points:
         meter.step(len(program.scope))
         score = run(program.code, tuple(point if key == name else fixed[key]
                                         for key in reversed(program.scope)), meter=meter)
@@ -347,9 +463,9 @@ def piecewise_integer_extremum(
         raise ValueError("piecewise optimization requires one varying input and fixed values for the rest")
     pieces = choices.pieces if isinstance(choices, IntegerProgressions) else (choices,)
     meter.step(len(pieces))
-    quadratic = _quadratic_extremum(program, choices, name=name, fixed=given, maximize=maximize, meter=meter)
-    if quadratic is not None:
-        return quadratic
+    polynomial = _polynomial_extremum(program, choices, name=name, fixed=given, maximize=maximize, meter=meter)
+    if polynomial is not None:
+        return polynomial
     bounds = {key: frozenset({value}) for key, value in given.items()}
     objectives = {**dict.fromkeys(given, False), name: maximize}
     pending = list(reversed(pieces))

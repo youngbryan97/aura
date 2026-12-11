@@ -249,6 +249,49 @@ def test_algebraic_cancellation_discovers_independent_decisions_inside_a_coupled
     assert small.unresolved is None and small.value == expected
 
 
+def test_high_degree_integer_extrema_cover_nonmonotone_disjoint_progressions():
+    from core.cognition.floor_monotonicity import piecewise_integer_extremum
+    from core.cognition.integer_possibilities import IntegerProgressions
+    from core.cognition.the_floor_she_stands_on import _Meter
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    small = IntegerProgressions((range(-25, -1, 3), range(1, 35, 4)))
+    for expression in ("(x*x-81)**2", "(x-2)**3*(x+6)**2", "(x*x-5*x+3)**3", "x**7 - 2*x**4"):
+        payoff = compile_open_integer_expression(expression)
+        assert payoff is not None
+        for maximize in (False, True):
+            value, witness, evaluated = piecewise_integer_extremum(
+                payoff, small, maximize=maximize, meter=_Meter(50_000, integer_bits=512),
+            )
+            expected = min(((-1 if maximize else 1) * run(payoff.code, (x,)), x) for x in small)
+            assert (value, witness["x"]) == ((-1 if maximize else 1) * expected[0], expected[1])
+            assert evaluated < small.count
+
+    n = 10**21
+    payoff = compile_open_integer_expression("(x*x-81)**2")
+    huge = IntegerProgressions((range(-n - 1, -2, 2), range(4, n, 3)))
+    result = solve_factored_floor_game((FloorDecision("x", "min", huge),), payoff,
+                                       max_table_entries=1, fuel=18_000)
+    assert result.unresolved is None and result.value == 0
+    assert result.next_action(()) == ("x", -9)
+    assert result.payoff_evaluations < 15
+
+
+def test_polynomial_normalization_recovers_independent_axes_from_nested_payoff():
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    payoff = compile_open_integer_expression("((x*x-9)**2 - (y*y-16)**4) * 1")
+    domain = range(-10**22, 10**22)
+    result = solve_factored_floor_game(
+        (FloorDecision("x", "min", domain), FloorDecision("y", "max", domain)),
+        payoff, max_table_entries=2, fuel=80_000,
+    )
+    assert result.unresolved is None and result.value == 0
+    assert result.next_action(()) == ("x", -3)
+    assert result.next_action((domain[0],)) == ("y", -4)
+    assert result.payoff_evaluations == 1
+
+
 def test_independent_large_axes_do_not_repeat_the_analysis_of_a_coupled_game():
     axes = tuple(f"axis_{index}" for index in range(8))
     offer, reply = "offer", "reply"
