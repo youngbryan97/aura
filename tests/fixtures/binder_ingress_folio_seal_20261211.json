@@ -1,0 +1,518 @@
+{
+  "runtime_revision": "9ed61eb0ec0f8ebe58596c63f9bfbe5435ab153e",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Prospective requests authored by the implementation session after freezing runtime code. The first execution follows the fixture commit. The full fixture carries replay inventory and expected semantic handoffs.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Paper hinges",
+      "source": "Conservation Bench",
+      "text": "Paste for paper hinges is applied sparingly using a small brush."
+    },
+    {
+      "title": "A conservator's cloth",
+      "source": "Conservation Bench",
+      "text": "Cleaning linen covers starts with careful dry brushing."
+    },
+    {
+      "title": "Cleaning labels",
+      "source": "Bookshop Archive",
+      "text": "Cleaning linen covers on labels can lift their original ink."
+    },
+    {
+      "title": "A small hand press",
+      "source": "Conservation Bench",
+      "text": "Pressing hand-sewn books can reduce swelling at the spine."
+    },
+    {
+      "title": "Waterwheel journals",
+      "source": "Millwright Ledger",
+      "text": "Waterwheel bearing care involves inspecting the journals for wear."
+    },
+    {
+      "title": "Checking a waterwheel axle",
+      "source": "Millwright Ledger",
+      "text": "Waterwheel bearing care includes checking axle alignment."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Please copy /tmp/folio/desk.csv to /tmp/folio/ledger.csv, not move it.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/folio/desk.csv",
+        "destination": "/tmp/folio/ledger.csv",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Read lines 3 through 5 in /tmp/folio/stock.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/folio/stock.txt",
+        "start_line": 3,
+        "end_line": 5
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append ‘Substitute canvas, not vellum’ to /tmp/folio/orders.log.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/folio/orders.log",
+        "content": "Substitute canvas, not vellum"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Does /tmp/folio/ink-notes.pdf exist?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/folio/ink-notes.pdf"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Can you copy /tmp/folio/unfiled.txt?",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/folio/unfiled.txt"
+      },
+      "open_binding": {
+        "operation": "copy",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "HEAD https://showroom.example.net/catalog.csv",
+      "given": {
+        "method": "HEAD",
+        "url": "https://showroom.example.net/catalog.csv"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Get the status code for https://showroom.example.net/spool.xml.",
+      "given": {
+        "method": "GET",
+        "url": "https://showroom.example.net/spool.xml"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://showroom.example.net/public.json and time out after 6 seconds.",
+      "given": {
+        "method": "GET",
+        "url": "https://showroom.example.net/public.json",
+        "timeout_seconds": 6.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://showroom.example.net/jobs with the JSON body {\"finished\":true,\"pages\":[2,6]}.",
+      "given": {
+        "method": "POST",
+        "url": "https://showroom.example.net/jobs",
+        "json_body": {
+          "finished": true,
+          "pages": [
+            2,
+            6
+          ]
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Could you make an HTTP request? I haven't chosen anything yet.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python distribution `typing-extensions`.",
+      "given": {
+        "package_name": "typing-extensions"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you set up the click package for Python?",
+      "given": {
+        "package_name": "click"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `pytest` using pip.",
+      "given": {
+        "package_name": "pytest"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Run `python -m pip install pydantic`.",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you install a Python package?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up ‘how to repair a woven chair seat’.",
+      "given": {
+        "query": "how to repair a woven chair seat"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘what makes copper roofs turn green’.",
+      "given": {
+        "query": "what makes copper roofs turn green"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find five web results about ‘handmade paper drying racks’.",
+      "given": {
+        "query": "handmade paper drying racks",
+        "num_results": 5
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me two recent results from the web about ‘revised ferry timetables’.",
+      "given": {
+        "query": "revised ferry timetables",
+        "num_results": 2,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you look that up on the web?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Give me one entry from your library on ‘paste for paper hinges’.",
+      "given": {
+        "query": "paste for paper hinges",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search the Conservation Bench collection for ‘cleaning linen covers’.",
+      "given": {
+        "query": "cleaning linen covers",
+        "collection": "Conservation Bench"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find ‘pressing hand-sewn books’ in your local library.",
+      "given": {
+        "query": "pressing hand-sewn books"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Millwright Ledger collection, find two entries on ‘waterwheel bearing care’.",
+      "given": {
+        "collection": "Millwright Ledger",
+        "query": "waterwheel bearing care",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look it up in the Conservation Bench collection.",
+      "given": {
+        "collection": "Conservation Bench"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me: ‘The bindery is closed for lunch’.",
+      "given": {
+        "message": "The bindery is closed for lunch"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification with the title ‘Ledger’ and the message ‘Check the last page’.",
+      "given": {
+        "title": "Ledger",
+        "message": "Check the last page"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a notification titled ‘Atelier’. Its message is ‘Ouvrez la porte latérale’.",
+      "given": {
+        "title": "Atelier",
+        "message": "Ouvrez la porte latérale"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘All hands’ as the title of a desktop notification and ‘The shipment is early’ as its message.",
+      "given": {
+        "title": "All hands",
+        "message": "The shipment is early"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Can you remind me with a desktop notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘Set aside the blue box, not the green one’.",
+      "given": {
+        "text": "Set aside the blue box, not the green one"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read out ‘Ve on obrir la finestra’ in the Samantha voice.",
+      "given": {
+        "text": "Ve on obrir la finestra",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The runner is inside’ aloud. Use Samantha as the voice.",
+      "given": {
+        "text": "The runner is inside",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Check card twelve’ aloud at 127 words per minute.",
+      "given": {
+        "text": "Check card twelve",
+        "rate": 127
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘The spare key is on the hook’ to everybody.",
+      "given": {
+        "text": "The spare key is on the hook"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to bindery@example.org with ‘Scheduling’ as the subject and ‘Tuesday works’ as the body.",
+      "given": {
+        "mode": "draft",
+        "to": "bindery@example.org",
+        "subject": "Scheduling",
+        "body": "Tuesday works"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft to rota@example.net saying ‘My train arrives after seven’.",
+      "given": {
+        "mode": "draft",
+        "to": "rota@example.net",
+        "body": "My train arrives after seven"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send a message to patrons@example.org by email. Subject: ‘Readings’, body: ‘Use the side door’.",
+      "given": {
+        "mode": "send",
+        "to": "patrons@example.org",
+        "subject": "Readings",
+        "body": "Use the side door"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the most recent three emails.",
+      "given": {
+        "mode": "check",
+        "limit": 3,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to events@example.net saying ‘We have enough paint’.",
+      "given": {
+        "mode": "send",
+        "to": "events@example.net",
+        "body": "We have enough paint"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw a picture of a bicycle under a pepper tree.",
+      "given": {
+        "prompt": "a bicycle under a pepper tree"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate ‘three hedgehogs around a teapot’ at 768 × 576 pixels.",
+      "given": {
+        "prompt": "three hedgehogs around a teapot",
+        "width": 768,
+        "height": 576
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘a market at dawn’ with seed 913.",
+      "given": {
+        "prompt": "a market at dawn",
+        "seed": 913
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of a green compass on a white shelf. Make it 704 pixels wide and 832 pixels tall.",
+      "given": {
+        "prompt": "a green compass on a white shelf",
+        "width": 704,
+        "height": 832
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an illustration for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `date -u` in the terminal with a timeout of 17 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "date -u",
+        "timeout": 17
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` from `/tmp/folio` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/folio"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Show /tmp/folio/stock.txt in the terminal as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/folio/stock.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Please execute `printf '%s' 'eleven, not twelve'` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'eleven, not twelve'"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Please execute a shell command.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
