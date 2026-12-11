@@ -56,13 +56,13 @@ def asks_about_own_condition(prompt: Any) -> bool:
     return bool(_ASKS_CONDITION_RE.search(text))
 
 
-def _records(limit: int = 40) -> list[dict[str, Any]]:
+def _records(limit: int = 40) -> list[dict[str, Any]] | None:
     try:
         from core.runtime.errors import recent_degradations
 
-        return list(recent_degradations(limit=limit) or [])
+        return recent_degradations(limit=limit)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-        return []
+        return None
 
 
 def operational_state_block(prompt: Any) -> str:
@@ -70,6 +70,8 @@ def operational_state_block(prompt: Any) -> str:
     if not asks_about_own_condition(prompt):
         return ""
     records = _records()
+    if records is None:
+        return "I could not read the runtime’s degradation records. I can’t establish which subsystems have been failing."
     if not records:
         # "Nothing has been recorded" is a true and useful answer. An invented
         # ranking of weaknesses is neither.

@@ -59,6 +59,23 @@ def test_a_self_question_does_not_take_custody_of_a_separate_external_question()
     assert her.operational_self_questions("How would you define yourself as software?") == (her.SelfQuestion.IDENTITY,)
 
 
+def test_architecture_report_retains_known_capabilities_and_reports_unread_registries(monkeypatch):
+    from core.cognition import what_she_can_do as catalogue
+
+    def unavailable(_measure):
+        raise RuntimeError("fault in registry")
+
+    method = catalogue.Can("method/test", catalogue.METHOD, "sample check", "Check a sample.")
+    monkeypatch.setattr(catalogue, "_faculties", unavailable)
+    monkeypatch.setattr(catalogue, "_methods", lambda: [method])
+    reading = catalogue.read_capability_catalogue()
+    assert method.key in reading.cards
+    assert "the faculty registry" in reading.unread
+    answer = her.operational_identity()
+    assert "I could not read the faculty registry" in answer
+    assert "1 (learned method)" in answer
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("other_clause", ("Who founded Nintendo?", "Please include sources."))
 async def test_a_compound_turn_retains_its_architectural_evidence(monkeypatch, other_clause):

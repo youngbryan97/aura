@@ -104,3 +104,14 @@ def test_an_empty_record_is_said_plainly(monkeypatch) -> None:
 
     assert "No degradations have been recorded" in block
     assert "not a claim that nothing could be wrong" in block
+
+
+def test_an_unreadable_record_leaves_runtime_condition_unresolved(monkeypatch) -> None:
+    from core.runtime import errors
+
+    def unavailable(**_):
+        raise RuntimeError("unreadable")
+
+    monkeypatch.setattr(errors, "recent_degradations", unavailable)
+    block = operational_state_block("what's been failing lately?")
+    assert "could not read" in block and "No degradations have been recorded" not in block

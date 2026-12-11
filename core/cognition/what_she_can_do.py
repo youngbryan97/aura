@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("Aura.Cognition.WhatSheCanDo")
 
 __all__ = ["FACULTY", "METHOD", "SKILL", "VIEW", "WAY", "Can", "Done", "Measured", "CapabilityConnection",
-           "connections", "feeds", "what_she_can_do"]
+           "CapabilityCatalogue", "connections", "feeds", "read_capability_catalogue", "what_she_can_do"]
 
 SKILL, WAY, FACULTY, VIEW, METHOD = "skill", "way of thinking", "faculty", "view on decisions", "learned method"
 
@@ -333,20 +333,30 @@ def prepare_faculty_catalogue() -> int:
     return len(ensure_default_faculties().all())
 
 
-def what_she_can_do(*, measure: bool = False, named_skills: Sequence[str] = ()) -> dict[str, Can]:
-    """Everything she can do, by its key. A faculty is measured only with ``measure``, since that can take a while. Where
-    one place cannot be read, what is in the others is given. Not on her event loop: what a skill needs is looked for."""
+@dataclass(frozen=True, slots=True)
+class CapabilityCatalogue:
+    cards: dict[str, Can]
+    unread: tuple[str, ...]
+
+
+def read_capability_catalogue(*, measure: bool = False, named_skills: Sequence[str] = ()) -> CapabilityCatalogue:
+    """Read capability declarations and report any registries or histories that could not be read."""
     from core.cognition.invoking_herself import times_taken, what_each_came_to
 
     unread: list[str] = []
-    did = _read("what came of what she turned to", what_each_came_to, {}, unread)
-    took = _read("how long what she turned to took", times_taken, {}, unread)
+    did = _read("invocation outcomes", what_each_came_to, {}, unread)
+    took = _read("invocation timings", times_taken, {}, unread)
     found: dict[str, Can] = {}
     for sort, read in ((SKILL, lambda: _skills(did, took, named_skills=named_skills)), (WAY, lambda: _ways(did, took)),
                        (FACULTY, lambda: _faculties(measure)),
                        (VIEW, _views), (METHOD, _methods)):
-        found.update({one.key: one for one in _read(f"every {sort}", read, [], unread)})
-    return found
+        found.update({one.key: one for one in _read(f"the {sort} registry", read, [], unread)})
+    return CapabilityCatalogue(found, tuple(unread))
+
+
+def what_she_can_do(*, measure: bool = False, named_skills: Sequence[str] = ()) -> dict[str, Can]:
+    """Return the capabilities that could be read, including their individual readiness."""
+    return read_capability_catalogue(measure=measure, named_skills=named_skills).cards
 
 
 #: The types that say how something is written and nothing of what it is.

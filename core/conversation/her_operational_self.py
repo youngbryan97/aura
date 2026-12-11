@@ -275,7 +275,7 @@ async def read_turn_operational_identity(objective: str) -> OperationalSelfEvide
 
 def operational_identity(*, assess_capability: bool = False) -> str:
     """Render self-description from the architecture declaration and live capability records."""
-    from core.cognition.what_she_can_do import FACULTY, what_she_can_do
+    from core.cognition.what_she_can_do import FACULTY, read_capability_catalogue
 
     architecture = (
         "As software, I’m a persistent cognitive architecture. I can also operate as an agent when I take on a goal "
@@ -291,8 +291,11 @@ def operational_identity(*, assess_capability: bool = False) -> str:
     )
     faculties = []
     try:
-        cards = what_she_can_do()
+        catalogue = read_capability_catalogue()
+        cards = catalogue.cards
         records = _capability_record(cards)
+        if catalogue.unread:
+            records.append("I could not read " + ", ".join(catalogue.unread) + ".")
         backends = sorted({card.backend for card in cards.values() if card.backend})
         if backends:
             records.append("My registered ways of working use " + ", ".join(backends) + " as execution backends.")
@@ -302,7 +305,7 @@ def operational_identity(*, assess_capability: bool = False) -> str:
         from core.runtime.errors import record_degradation
 
         record_degradation("chat.operational_identity", exc, action="reported the architecture with the catalogue unread")
-        records = []
+        records = ["I could not read my current capability catalogue."]
     assessment = (
         "My capabilities span several kinds of work, including exact reasoning, planning, perception, and software "
         "tasks. I have evidence about how particular capabilities have performed. A single overall intelligence "
