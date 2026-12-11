@@ -251,3 +251,16 @@ def test_an_end_of_a_puzzle_solved_alone_is_not_read_of_a_game_two_play(follows)
     assert got.course is not None, got.gaps
     assert {"when": "left", "n": 1, "then": "wins"} not in got.course["ends"], got.course["ends"]
     assert {"when": "reach", "then": "wins"} in got.course["ends"]
+
+
+def test_a_rule_said_only_as_a_condition_is_not_read_as_a_rule_of_the_game(follows):
+    """LIVE 11 December 2026 Hexapawn's article said "if one restricts 3×3 hexapawn with the additional rule that capturing is
+    always compulsory, the result is the game Dawson's chess", and her reader made taking compulsory in Hexapawn. A clause put
+    as the condition of another is supposed, not said to hold; a rule with a condition is still a rule."""
+    follows += [("compulsory", "must capture")]
+    rules = board_game._Rules("Make me a game")
+    supposed = "If one restricts the game with the additional rule that capturing is always compulsory, the result is another game."
+    assert rules.given(supposed, [board_game.MUST_TAKE_SAID]) == [0.1]
+    assert rules.given("If a player can capture, capturing is compulsory.", [board_game.MUST_TAKE_SAID]) == [0.9]
+    assert rules.given("Capturing is compulsory.", [board_game.MUST_TAKE_SAID]) == [0.9]
+    assert board_game._supposed("A player loses if they have no legal moves.") == [("they have no legal moves", "A player loses.")]

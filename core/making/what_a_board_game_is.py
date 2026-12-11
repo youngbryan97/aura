@@ -194,32 +194,53 @@ class _Rules:
 
     def likely(self, hypotheses: Sequence[str]) -> list[float] | None:
         """For each hypothesis, the most likely it follows from any of the rules nearest it; None without her reader."""
-        from core.epistemics.what_her_record_refutes import how_likely_each_follows
-
         best = [0.0] * len(hypotheses)
         for premise in self._near(hypotheses):
             if not premise.strip():
                 continue
-            todo = [h for h in hypotheses if (premise, h) not in self._cache]
-            if todo:
-                got = how_likely_each_follows(premise, list(todo))
-                if got is None:
-                    return None
-                self._cache.update({(premise, h): p for h, p in zip(todo, got, strict=True)})
-            best = [max(b, self._cache[(premise, h)]) for b, h in zip(best, hypotheses, strict=True)]
+            got = self.given(premise, hypotheses)
+            if got is None:
+                return None
+            best = [max(b, p) for b, p in zip(best, got, strict=True)]
         return best
 
     def given(self, premise: str, hypotheses: Sequence[str]) -> list[float] | None:
-        """How likely each hypothesis follows from ``premise`` alone; None without her reader."""
-        from core.epistemics.what_her_record_refutes import how_likely_each_follows
+        """How likely each hypothesis follows from what ``premise`` says holds; None without her reader.
 
+        A sentence that puts one clause as the condition of another says neither holds alone: "if one restricts the game with
+        the rule that taking is compulsory, the result is another game" does not say taking is compulsory here. Where a
+        hypothesis follows from such a condition by itself, the condition is what bore it out, and it is weighed by what the sentence says apart from the condition. A rule with a condition ("a
+        player loses if they cannot move") is kept: its condition alone does not bear the rule out.
+
+        A condition bears a hypothesis out by itself where it alone makes it more likely than not, the bar every reading here
+        is taken at."""
         todo = [h for h in hypotheses if (premise, h) not in self._cache]
         if todo:
-            got = how_likely_each_follows(premise, list(todo))
+            got = self._follows(premise, todo)
             if got is None:
                 return None
+            # Only what the whole sentence makes more likely than not can be taken from it, so only that is weighed apart.
+            taken = [i for i, p in enumerate(got) if p > 0.5]
+            for condition, rest in _supposed(premise) if taken else []:
+                alone = self._follows(condition, [todo[i] for i in taken])
+                if alone is None:
+                    return None
+                borne = [i for i, q in zip(taken, alone, strict=True) if q > 0.5]
+                if borne:
+                    apart = self._follows(rest, [todo[i] for i in borne]) if rest.strip() else [0.0] * len(borne)
+                    if apart is None:
+                        return None
+                    for i, p in zip(borne, apart, strict=True):
+                        got[i] = min(got[i], p)
             self._cache.update({(premise, h): p for h, p in zip(todo, got, strict=True)})
         return [self._cache[(premise, h)] for h in hypotheses]
+
+    def _follows(self, premise: str, hypotheses: Sequence[str]) -> list[float] | None:
+        from core.epistemics.what_her_record_refutes import how_likely_each_follows
+
+        got = how_likely_each_follows(premise, list(hypotheses))
+        return None if got is None else list(got)
+
 
     def numbers(self, hypotheses: Sequence[str]) -> list[int]:
         """Every number the rules nearest ``hypotheses`` give, in figures or in words."""
@@ -230,6 +251,26 @@ class _Rules:
                 if n is not None and n not in found:
                     found.append(n)
         return found
+
+
+def _supposed(text: str) -> list[tuple[str, str]]:
+    """Each clause ``text`` puts as the condition of another ("if ..."), with what the text says apart from it, read by her
+    grammar; none where it cannot be parsed."""
+    from core.language.english_grammar import LARGE, parse
+
+    doc = parse(text, LARGE) if text.strip() else None
+    if doc is None:
+        return []
+    out = []
+    for clause in doc:
+        if clause.dep_ == "advcl" and any(c.dep_ == "mark" and c.lower_ == "if" for c in clause.children):
+            inside = {t.i for t in clause.subtree}
+            beside = {clause.left_edge.i - 1, clause.right_edge.i + 1}
+            condition = "".join(t.text_with_ws for t in clause.subtree if not (t.dep_ == "mark" and t.head.i == clause.i)).strip()
+            rest = "".join(t.text_with_ws for t in doc if t.i not in inside and not (t.is_punct and t.i in beside and t.text != "."))
+            out.append((condition, re.sub(r"\s+([.,;:!?])", r"\1", rest).strip()))
+    return out
+
 
 
 def _by(text: str) -> str:
