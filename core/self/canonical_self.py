@@ -547,10 +547,11 @@ class CanonicalSelfEngine:
             if snap is not None:
                 reading = {
                     "sampled_at": snap.timestamp,
-                    "prediction_error": round(snap.prediction_error, 4),
                     "dominant_dim": snap.dominant_dim,
                     "hidden_norm": round(float(snap.vector.dot(snap.vector) ** 0.5), 4),
                 }
+                if snap.prediction_error is not None:
+                    reading["prediction_error"] = round(snap.prediction_error, 4)
                 if snap.continuity_score is not None:
                     reading["continuity_score"] = round(snap.continuity_score, 4)
                 return reading

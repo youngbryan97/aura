@@ -72,6 +72,16 @@ Evidence from during the outage requires a separately running observer.
 [Temporal continuity](../core/consciousness/temporal_continuity.py),
 [continuity evidence](../core/runtime/continuity_evidence.py).
 
+The recurrent self-model scores the prediction it issued before the next
+observation, then learns from the measured error through an exact gradient
+for its output projection. A cold observation has no forecast error yet.
+Opposite draft wordings leave the recurrent state unchanged when the
+runtime processes them. The tests exercise forecast scoring and post-inference
+handling. They leave action selection and live deployment open.
+[Recurrent update](../core/consciousness/crsm.py),
+[forecast test](../tests/test_her_actions_reach_her_selfhood.py),
+[draft intervention test](../tests/test_a_partial_post_inference_update_is_findable.py).
+
 ## What would count as closing the gap
 
 | Question | Testable result |

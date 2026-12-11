@@ -827,10 +827,9 @@ async def _thread_lock_context(
 #: longer be true.
 #:
 #: Stamping identity and measurement time makes both answerable.
-#: The nine downstream systems `_post_inference_update` advances, in order.
+#: The downstream systems `_post_inference_update` advances, in order.
 #: Named once so the commit receipt can say which of them did not run.
 _POST_INFERENCE_STAGES = (
-    "crsm_self_state",
     "hot_reflexive_feedback",
     "hedonic_and_lora",
     "credit_assignment",
@@ -10477,7 +10476,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         """Update downstream systems after each inference completes.
 
         Closes the bidirectional causal loop:
-          CRSM ← response (updates self-state)
           HOT  ← response (reflexive modification)
           Hedonic ← response quality signal
         """
@@ -10488,7 +10486,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             return
         self._last_successful_generation_at = time.time()
 
-        # Nine downstream systems are updated below, each in its own
+        # Downstream systems are updated below, each in its own
         # fail-open block. A mid-sequence failure therefore leaves a PARTIAL
         # update — some subsystems advanced by this response, others not —
         # and every one of those blocks used to record the identical action
@@ -10496,7 +10494,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         # skipped, let alone that they belonged to one turn.
         #
         # This does NOT add rollback, and claiming it would be the overclaim
-        # this pass exists to remove: CRSM, the world model and synaptic
+        # this pass exists to remove: the world model and synaptic
         # plasticity are not transactional stores, and there is nothing to
         # roll back TO. What it adds is legibility — one id shared by every
         # record from this response, a stage name on each, and a receipt
@@ -10504,18 +10502,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         # update is a fact somebody can find rather than an invisible one.
         _update_id = f"pi_{uuid.uuid4().hex[:12]}"
         _skipped_stages: list[str] = []
-        try:
-            from core.consciousness.crsm import get_crsm
-
-            get_crsm().post_inference_update(response_text)
-        except _INFERENCE_RECOVERABLE_ERRORS as _exc:
-            _record_inference_degradation(
-                _exc,
-                action="skipped post-inference stage crsm_self_state after response delivery",
-                extra={"stage": "crsm_self_state", "update_id": _update_id},
-            )
-            _skipped_stages.append("crsm_self_state")
-            logger.debug("Suppressed Exception: %s", _exc)
         try:
             from core.consciousness.hot_engine import get_hot_engine
 
@@ -10968,8 +10954,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             # Close the bidirectional causal loop AFTER the answer is on its
             # way, not in front of it.
             #
-            # _post_inference_update is synchronous and touches nine
-            # subsystems — CRSM, HOT, the hedonic gradient, credit assignment,
+            # _post_inference_update is synchronous and touches several
+            # subsystems — HOT, the hedonic gradient, credit assignment,
             # homeostasis, the world model, synaptic plasticity, temporal
             # continuity. Run inline here it sat between the model finishing
             # and this function returning, so every one of those hooks was

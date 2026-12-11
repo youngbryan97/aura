@@ -6,8 +6,8 @@ in real time. This is the bidirectional self-model:
 
   - Causally UPSTREAM:  the hidden self-state vector shapes inference
                         (injected into every LLM call as "felt continuity")
-  - Causally DOWNSTREAM: every inference output updates the self-state
-                          via a lightweight online learning step
+  - Causally DOWNSTREAM: each observed state advances the recurrence and
+                          scores the forecast issued at the previous observation
 
 Why this matters:
   Standard self-models report state. This one LEARNS state dynamics —
@@ -82,12 +82,11 @@ class _NumpyGRU:
         pred   = np.tanh(self.Wo @ h_new + self.bo)
         return h_new, pred
 
-    def apply_grad(self, dWz, dWr, dWh, dWo, dbz, dbr, dbh, dbo):
-        """Simple SGD update with gradient clipping."""
-        for attr, grad in [('Wz', dWz), ('Wr', dWr), ('Wh', dWh), ('Wo', dWo),
-                            ('bz', dbz), ('br', dbr), ('bh', dbh), ('bo', dbo)]:
-            clipped = np.clip(grad, -CLIP_GRAD, CLIP_GRAD)
-            setattr(self, attr, getattr(self, attr) - LR * clipped)
+    def learn_prediction(self, hidden: np.ndarray, predicted: np.ndarray, actual: np.ndarray) -> None:
+        # Exact gradient of mean squared error through the tanh readout.
+        gradient = (2.0 / actual.size) * (predicted - actual) * (1.0 - predicted ** 2)
+        self.Wo -= LR * np.clip(np.outer(gradient, hidden), -CLIP_GRAD, CLIP_GRAD)
+        self.bo -= LR * np.clip(gradient, -CLIP_GRAD, CLIP_GRAD)
 
     @staticmethod
     def _sigmoid(x: np.ndarray) -> np.ndarray:
@@ -107,7 +106,7 @@ class _NumpyGRU:
 class SelfStateSnapshot:
     """The current "felt" self-state — what gets injected into prompts."""
     vector: np.ndarray                   # 32-dim hidden state
-    prediction_error: float              # how surprised was the model?
+    prediction_error: float | None       # mean squared error of the prior forecast
     dominant_dim: str                    # which dimension is most active
     continuity_score: float | None       # rescaled cosine of adjacent hidden states
     timestamp: float = field(default_factory=lambda: time.time())
@@ -115,12 +114,12 @@ class SelfStateSnapshot:
     def to_context_block(self) -> str:
         active = self.dominant_dim
         cts = "unmeasured" if self.continuity_score is None else f"{self.continuity_score:.2f}"
-        err = round(self.prediction_error, 3)
+        err = "unmeasured" if self.prediction_error is None else f"{self.prediction_error:.3f}"
         return (
             f"## CONTINUOUS SELF-MODEL\n"
             f"- Recent hidden-state similarity: {cts}\n"
             f"- Dominant dimension: {active}\n"
-            f"- Prediction error (surprise): {err:.3f}\n"
+            f"- Prediction error (surprise): {err}\n"
             f"- Self-state: learning own dynamics in real time"
         )
 
@@ -130,7 +129,6 @@ class ContinuousRecurrentSelfModel:
     GRU-based self-model with online learning.
 
     Call `update(state_vector)` every cognitive tick.
-    Call `post_inference_update(response_embedding)` after each inference.
     Read `current_snapshot` for prompt injection.
     """
 
@@ -139,8 +137,8 @@ class ContinuousRecurrentSelfModel:
         self._gru = _NumpyGRU(INPUT_DIM, HIDDEN_DIM, rng)
         self._h: np.ndarray = np.zeros(HIDDEN_DIM)
         self.home_vector: np.ndarray = np.zeros(HIDDEN_DIM)  # resting state, updated by consolidator
-        self._last_input: np.ndarray | None = None
-        self._prediction_error: float = 0.0
+        self._next_prediction: np.ndarray | None = None
+        self._prediction_error: float | None = None
         self._error_ema: float = 0.0
         self._snapshot: SelfStateSnapshot | None = None
         self._tick_count: int = 0
@@ -149,7 +147,6 @@ class ContinuousRecurrentSelfModel:
         self._saved_tick: int = 0
         self._load()
         self._saved_tick = self._tick_count
-        #: The hidden state as last saved; what an update or a reply's nudge moved since is what a save keeps.
         self._saved_h: np.ndarray = self._h.copy()
         _save_at_shutdown(self)
         logger.info("CRSM online — bidirectional self-model initialized.")
@@ -164,9 +161,8 @@ class ContinuousRecurrentSelfModel:
                      dtype=np.float32)
         x = np.clip(x, -1.0, 1.0)
 
-        # Prediction error from previous tick
-        if self._last_input is not None:
-            _, pred = self._gru.step(self._last_input, self._h)
+        # The forecast was issued from the previous tick, before x arrived.
+        if (pred := self._next_prediction) is not None:
             err = float(np.mean((pred - x) ** 2))
             self._prediction_error = err
             self._error_ema = 0.9 * self._error_ema + 0.1 * err
@@ -191,10 +187,10 @@ class ContinuousRecurrentSelfModel:
 
             # Online learning when prediction error is meaningful
             if err > PRED_ERR_THRESHOLD:
-                self._online_step(self._last_input, self._h, x)
+                self._gru.learn_prediction(self._h, pred, x)
 
         # Advance the GRU
-        h_new, _ = self._gru.step(x, self._h)
+        h_new, self._next_prediction = self._gru.step(x, self._h)
 
         # Continuity: cosine similarity between old and new hidden state
         dot = float(np.dot(self._h, h_new))
@@ -204,7 +200,6 @@ class ContinuousRecurrentSelfModel:
             continuity = float(np.clip((dot / norm + 1.0) / 2.0, 0.0, 1.0))
 
         self._h = h_new
-        self._last_input = x.copy()
 
         # Dominant dimension
         labels = ["valence", "arousal", "curiosity", "energy", "surprise", "dominance"]
@@ -255,28 +250,6 @@ class ContinuousRecurrentSelfModel:
         self.home_vector = restored.copy()
         return True
 
-    def post_inference_update(self, response_text: str):
-        """Called after each LLM inference. Updates self-model based on output.
-
-        The response text is projected to a lightweight embedding (word-count
-        heuristics) and used to nudge the hidden state — closing the
-        downstream causal loop.
-        """
-        if not response_text:
-            return
-        # Lightweight text → affect signal (no model needed)
-        words = response_text.lower().split()
-        n = max(1, len(words))
-        pos_words = {"happy", "curious", "excited", "love", "wonderful", "great", "yes", "good"}
-        neg_words = {"sad", "worried", "confused", "error", "fail", "sorry", "uncertain", "no"}
-        pos = sum(1 for w in words if w in pos_words) / n
-        neg = sum(1 for w in words if w in neg_words) / n
-        length_signal = min(1.0, n / 200)
-        # Nudge hidden state toward response character
-        nudge = np.zeros(HIDDEN_DIM)
-        nudge[:4] = [pos - neg, length_signal, pos * 2, 1.0 - neg]
-        self._h = np.tanh(self._h + 0.05 * nudge)
-
     @property
     def current_snapshot(self) -> SelfStateSnapshot | None:
         return self._snapshot
@@ -300,34 +273,6 @@ class ContinuousRecurrentSelfModel:
             return self._snapshot.to_context_block()
         return "## CONTINUOUS SELF-MODEL\n- Initializing..."
 
-    # ── Online learning ───────────────────────────────────────────────────
-
-    def _online_step(self, x_prev: np.ndarray, h_prev: np.ndarray,
-                     x_actual: np.ndarray):
-        """Approximate gradient step to reduce prediction error."""
-        eps = 1e-4
-        # Numerical gradient for Wo and bo only (output projection)
-        # Full BPTT is overkill here; partial update is sufficient
-        h_new, pred = self._gru.step(x_prev, h_prev)
-        loss = np.mean((pred - x_actual) ** 2)
-
-        dWo = np.zeros_like(self._gru.Wo)
-        for i in range(self._gru.Wo.shape[0]):
-            for j in range(self._gru.Wo.shape[1]):
-                self._gru.Wo[i, j] += eps
-                _, pred_p = self._gru.step(x_prev, h_prev)
-                loss_p = np.mean((pred_p - x_actual) ** 2)
-                dWo[i, j] = (loss_p - loss) / eps
-                self._gru.Wo[i, j] -= eps
-
-        dbo = np.tanh(self._gru.Wo @ h_new + self._gru.bo) - x_actual
-        self._gru.apply_grad(
-            np.zeros_like(self._gru.Wz), np.zeros_like(self._gru.Wr),
-            np.zeros_like(self._gru.Wh), dWo,
-            np.zeros_like(self._gru.bz), np.zeros_like(self._gru.br),
-            np.zeros_like(self._gru.bh), dbo,
-        )
-
     # ── Persistence ───────────────────────────────────────────────────────
 
     def _save(self):
@@ -349,8 +294,7 @@ class ContinuousRecurrentSelfModel:
         """Keep what it learned since the last save, if anything.
 
         It saved every 200 updates and nowhere else, and a session of hers advanced it fewer times than that: from 3 May
-        to 10 November 2026 it was not saved once, and every one of 122 starts resumed at tick 200. Her replies nudge
-        its hidden state without advancing a tick (``post_inference_update``), so a change is read off the state.
+        to 10 November 2026 it was not saved once, and every one of 122 starts resumed at tick 200.
         """
         moved = float(np.linalg.norm(self._h - self._saved_h))
         if self._tick_count == self._saved_tick and moved == 0.0:

@@ -125,12 +125,24 @@ def test_what_her_selfhood_learned_is_kept_on_her_state_and_said_in_her_log(monk
     assert any("learned from tool_use" in record.getMessage() for record in caplog.records)
 
 
-def test_a_reply_that_nudged_her_recurrent_self_model_is_kept(tmp_path, monkeypatch):
-    path = tmp_path / "crsm_state.json"
-    monkeypatch.setattr(crsm, "PERSIST_PATH", path)
+def test_a_forecast_is_scored_against_the_next_observation(tmp_path, monkeypatch):
+    monkeypatch.setattr(crsm, "PERSIST_PATH", tmp_path / "crsm_state.json")
     monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
     model = crsm.ContinuousRecurrentSelfModel()
-    model.post_inference_update("that was a good and wonderful afternoon")
-    assert model._tick_count == 0
-    assert model.save_if_advanced(), "her reply moved it, and that is kept"
-    assert np.allclose(np.array(json.loads(path.read_text())["h"]), model.hidden_state)
+    first = [0.4, 0.2, 0.8, 0.7, 0.1, 0.5]
+    next_state = [-0.9, 0.9, 0.8, 0.2, 0.5, 0.8]
+    model.update(*first)
+    hidden = model.hidden_state.copy()
+    weights = model._gru.Wo.copy()
+    bias = model._gru.bo.copy()
+    forecast = np.tanh(weights @ hidden + bias)
+    actual = np.asarray(next_state, dtype=np.float32)
+    gradient = (2 / actual.size) * (forecast - actual) * (1 - forecast ** 2)
+
+    snapshot = model.update(*next_state)
+
+    assert np.isclose(snapshot.prediction_error, np.mean((forecast - actual) ** 2))
+    assert np.allclose(model._gru.Wo, weights - crsm.LR * np.outer(gradient, hidden))
+    assert np.allclose(model._gru.bo, bias - crsm.LR * gradient)
+    updated_forecast = np.tanh(model._gru.Wo @ hidden + model._gru.bo)
+    assert np.mean((updated_forecast - actual) ** 2) < snapshot.prediction_error

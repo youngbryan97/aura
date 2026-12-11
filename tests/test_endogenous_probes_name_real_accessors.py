@@ -118,14 +118,22 @@ def test_the_self_state_probe_never_starts_the_self_model(monkeypatch):
     assemble_state(max_age_s=0.0)
 
 
-def test_a_ticked_self_model_fills_the_channel():
-    from core.consciousness.crsm import get_crsm
+def test_two_observed_states_fill_the_continuity_and_drift_channels(tmp_path, monkeypatch):
+    from core.consciousness import crsm
 
-    model = get_crsm()
-    # One update is enough to produce a snapshot the probe can read.
+    monkeypatch.setattr(crsm, "PERSIST_PATH", tmp_path / "crsm_state.json")
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    model = crsm.ContinuousRecurrentSelfModel()
+    monkeypatch.setattr(crsm, "_crsm", model)
     model.update(valence=0.2, arousal=0.4, curiosity=0.6)
-    assert model.current_snapshot is not None
+    reset_state_cache()
+    state = assemble_state(max_age_s=0.0)
+    assert not state.is_present("self.continuity")
+    assert not state.is_present("self.drift")
+
+    model.update(valence=0.3, arousal=0.4, curiosity=0.6)
     reset_state_cache()
     state = assemble_state(max_age_s=0.0)
     assert state.is_present("self.continuity")
+    assert state.is_present("self.drift")
     assert state.sources["self_state"] == "live"

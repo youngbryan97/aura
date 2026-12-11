@@ -1,12 +1,12 @@
-"""Nine downstream systems, nine fail-open blocks, one invisible outcome.
+"""Downstream systems report the outcome of their post-inference updates.
 
-`_post_inference_update` advances CRSM, HOT, the hedonic gradient and LoRA
+`_post_inference_update` advances HOT, the hedonic gradient and LoRA
 bridge, credit assignment, homeostasis, the world model, synaptic plasticity
 and temporal continuity — each in its own `try/except` that records a
 degradation and continues. Fail-open is right here: a response has already
 reached the person, and no downstream bookkeeping is worth taking that back.
 
-What was wrong is that a PARTIAL update — some of the nine advanced by this
+What was wrong is that a PARTIAL update — some subsystems advanced by this
 response, others not — was invisible. Eight of the blocks recorded the
 identical action string, "skipped unavailable post-inference update hook
 after response delivery", so the trail could not say which hook was skipped,
@@ -16,8 +16,7 @@ This does NOT add rollback, and these tests assert that it doesn't claim to.
 CRSM, the world model and synaptic plasticity are not transactional stores;
 there is nothing to roll back to. What exists now is a shared id, a stage
 name on every record, and a receipt naming exactly which stages ran — so a
-run of half-updates is a rate somebody can find rather than nine anecdotes
-nobody connects.
+run of half-updates is a rate somebody can track.
 """
 from __future__ import annotations
 
@@ -57,7 +56,7 @@ def test_a_clean_sequence_reports_complete():
 
 
 def test_a_failing_stage_is_named_in_the_receipt(monkeypatch):
-    """The whole point: which of the nine did not run."""
+    """The whole point: which stage did not run."""
     import core.container
 
     real_get = core.container.ServiceContainer.get
@@ -201,3 +200,23 @@ def test_an_empty_response_updates_nothing():
     gate._post_inference_update("   ")
 
     assert gate.post_inference_receipt() == {}
+
+
+def test_draft_words_do_not_change_the_recurrent_self_model(tmp_path, monkeypatch):
+    import numpy as np
+
+    from core.consciousness import crsm
+
+    monkeypatch.setattr(crsm, "PERSIST_PATH", tmp_path / "crsm_state.json")
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    model = crsm.ContinuousRecurrentSelfModel()
+    monkeypatch.setattr(crsm, "_crsm", model)
+    model.update(valence=-0.3, energy=0.4)
+    before = model.hidden_state.copy()
+
+    gate = _gate()
+    gate._post_inference_update("happy curious excited love wonderful great yes good")
+    gate._post_inference_update("sad worried confused error fail sorry uncertain no")
+
+    assert np.array_equal(model.hidden_state, before)
+    assert model._tick_count == 1
