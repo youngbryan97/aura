@@ -410,7 +410,7 @@ class BeingRuntime:
             state, idle_elapsed_s=idle_elapsed, device_input=self.field.current_device_input(),
         )
         world = WorldState.from_aura_state(state, objective=objective)
-        prediction = self.interoception.compare(body, candidate_action=candidate_action or objective)
+        prediction = self.interoception.compare(body)
 
         # Feed raw body state into the body service before welfare is computed.
         self.body_service.update_body(body)

@@ -596,3 +596,18 @@ def test_current_device_memory_measurement_reaches_native_action_policy():
     state.soma.hardware["memory_sampled_at"] = observed_at - 1.0
     field_clock[0] += 4.0
     assert connected.sample(state).body.memory_pressure == 0.35
+
+
+def test_body_prediction_scores_new_measurements_against_an_independent_prior():
+    from core.being.aura_now import BodyState
+    from core.being.interoceptive_model import InteroceptiveModel
+
+    observer = InteroceptiveModel()
+    first = observer.compare(BodyState(cpu_pressure=0.2, memory_pressure=0.4))
+    assert first.predicted == {} and first.errors == {}
+    moved = observer.compare(BodyState(cpu_pressure=0.2, memory_pressure=0.8))
+    assert moved.predicted["memory_pressure"] == 0.4
+    assert moved.errors["memory_pressure"] == 0.4
+    settled = observer.compare(BodyState(cpu_pressure=0.2, memory_pressure=0.8))
+    assert settled.predicted["memory_pressure"] == 0.8
+    assert settled.free_energy == 0.0
