@@ -13,6 +13,20 @@ from tools import replay_binder_transfer as transfer
 from tools.replay_binder_ingress import replay
 
 
+def test_ingress_seal_preflight_checks_expected_types_without_binder_execution():
+    from tests.fixtures.inputs_to_work_out import Case
+    from tools.replay_binder_ingress import OpenBinding, ReplayCase, _validate_expected_arguments
+
+    case = Case("http", "Request text is out of scope for this check.", {"timeout_seconds": 13})
+    with pytest.raises(ValueError, match=r"encode timeout_seconds as 13\.0"):
+        _validate_expected_arguments([ReplayCase(case)])
+    _validate_expected_arguments([
+        ReplayCase(Case("http", case.said, {"timeout_seconds": 13.0}),
+                   open_binding=OpenBinding("get", ("url",))),
+        ReplayCase(Case("file", case.said, {"path": ["/tmp/one", "/tmp/two"]})),
+    ])
+
+
 def test_external_fixture_and_suite_are_read_from_the_recorded_seal(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 

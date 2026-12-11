@@ -195,6 +195,38 @@ def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
     return SHORT, [turn.notice or turn.status]
 
 
+def _validate_expected_arguments(cases: list[ReplayCase]) -> None:
+    """Check gold argument types without reading or binding any request text."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from core.cognition.procedure import _same_constant
+    from tools.measure_what_each_input_is import form_of
+
+    issues = []
+    for index, item in enumerate(cases, start=1):
+        case = item.expectation
+        fields = form_of(case).model_fields
+        # Pending questions can name semantic roles such as time or recipient
+        # scope before they can be projected onto executable arguments.
+        unknown = set(case.given) - fields.keys()
+        issues.extend(f"case {index}: unknown input {name}" for name in sorted(unknown))
+        for name, value in case.given.items():
+            if name in unknown:
+                continue
+            adapter = TypeAdapter(fields[name].rebuild_annotation())
+            for expected in value if isinstance(value, list) else [value]:
+                try:
+                    validated = adapter.validate_python(expected, strict=True)
+                except ValidationError:
+                    issues.append(f"case {index}: {name} does not satisfy its input type")
+                    continue
+                wire = adapter.dump_python(validated, mode="json")
+                if not _same_constant(wire, expected):
+                    issues.append(f"case {index}: encode {name} as {wire!r} to match its input type")
+    if issues:
+        raise ValueError("\n".join(issues))
+
+
 def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exact: float) -> dict[str, Any]:
     """Require correct typed clarification and exact handoffs on specified requests."""
     complete = Counter()
@@ -514,11 +546,23 @@ def _sealed_ingress_suite(path: Path, seal: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, help="Read a separately authored case file with optional catalog documents")
-    parser.add_argument("--output", required=True, type=Path, help="Write the case results and suite digest as JSON")
+    parser.add_argument("--output", type=Path, help="Write the case results and suite digest as JSON")
+    parser.add_argument("--validate-suite", action="store_true", help="Check the expectations before sealing, without running requests")
     parser.add_argument("--seal-commit", help="Verify manifest, runtime revision and parser assets before running")
     parser.add_argument("--require-complete", action="store_true", help="Fail for missing or incorrect final handoffs")
     parser.add_argument("--blind-minimum-exact", type=float, help="Require this exact fraction, typed open gaps, and zero wrong")
     options = parser.parse_args()
+    if options.validate_suite:
+        if options.suite is None or options.seal_commit:
+            parser.error("--validate-suite requires an explicit unsealed suite")
+        try:
+            cases, _, _ = _suite(options.suite)
+            _validate_expected_arguments(cases)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return 0
+    if options.output is None:
+        parser.error("--output is required to run the replay")
     minimum_exact = options.blind_minimum_exact
     if minimum_exact is not None and (options.suite is None or not 0 < minimum_exact <= 1):
         parser.error("--blind-minimum-exact needs an explicit suite and a fraction in (0, 1]")
@@ -540,6 +584,11 @@ def main() -> int:
             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
         }):
             cases, documents, digest = _suite(options.suite)
+            if options.seal_commit:
+                try:
+                    _validate_expected_arguments(cases)
+                except ValueError as exc:
+                    parser.error(str(exc))
             rows = asyncio.run(replay(root, cases, documents, token))
     resolved_totals = Counter(row.get("follow_up", row)["verdict"] for row in rows)
     blind_gate = _blind_gate(cases, rows, minimum_exact) if minimum_exact is not None else None
