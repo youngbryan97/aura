@@ -140,12 +140,7 @@ class CanonicalSelf:
     beliefs: List[RankedBelief] = field(default_factory=list)
 
     # ── CRSM (continuous recurrent self-model) ───────────────────────────
-    crsm_state: Dict[str, Any] = field(default_factory=lambda: {
-        "continuity_score": 1.0,
-        "prediction_error": 0.0,
-        "dominant_dim": "energy",
-        "hidden_norm": 0.0,
-    })
+    crsm_state: Dict[str, Any] = field(default_factory=dict)
 
     # ── Cognitive Mode ───────────────────────────────────────────────────
     mode: str = "reactive"
@@ -326,11 +321,15 @@ class CanonicalSelfEngine:
 
         # CRSM
         crsm = s.crsm_state
-        lines.append(
-            f"CRSM: continuity={crsm.get('continuity_score', 0):.2f}, "
-            f"surprise={crsm.get('prediction_error', 0):.3f}, "
-            f"dominant={crsm.get('dominant_dim', '?')}"
-        )
+        similarity = crsm.get("continuity_score")
+        sampled_at = crsm.get("sampled_at")
+        if similarity is not None and sampled_at is not None:
+            lines.append(
+                f"CRSM: last hidden-state similarity={similarity:.2f}, "
+                f"sampled_at={sampled_at:.3f}"
+            )
+        else:
+            lines.append("CRSM: hidden-state similarity unmeasured")
 
         # Goals
         if s.goals:
@@ -542,26 +541,24 @@ class CanonicalSelfEngine:
     def _pull_crsm(self) -> Dict[str, Any]:
         """Pull the current CRSM snapshot."""
         try:
-            from core.consciousness.crsm import get_crsm
-            crsm = get_crsm()
-            snap = crsm.current_snapshot
+            from core.consciousness.crsm import peek_crsm
+            crsm = peek_crsm()
+            snap = crsm.current_snapshot if crsm is not None else None
             if snap is not None:
-                return {
-                    "continuity_score": round(snap.continuity_score, 4),
+                reading = {
+                    "sampled_at": snap.timestamp,
                     "prediction_error": round(snap.prediction_error, 4),
                     "dominant_dim": snap.dominant_dim,
                     "hidden_norm": round(float(snap.vector.dot(snap.vector) ** 0.5), 4),
                 }
+                if snap.continuity_score is not None:
+                    reading["continuity_score"] = round(snap.continuity_score, 4)
+                return reading
         except (ImportError, AttributeError, RuntimeError) as _exc:
             record_degradation('canonical_self', _exc)
             logger.debug("Suppressed Exception: %s", _exc)
 
-        return {
-            "continuity_score": 1.0,
-            "prediction_error": 0.0,
-            "dominant_dim": "energy",
-            "hidden_norm": 0.0,
-        }
+        return {}
 
     # ── Derived Properties ───────────────────────────────────────────────
 
@@ -585,10 +582,6 @@ class CanonicalSelfEngine:
         crsm = self._pull_crsm()
         if crsm.get("prediction_error", 1.0) < 0.05:
             strengths.append("accurate self-prediction")
-
-        # High continuity
-        if crsm.get("continuity_score", 0.0) > 0.9:
-            strengths.append("smooth temporal continuity")
 
         # Good energy
         soma = self._current.soma if self._current else SomaSnapshot()
@@ -634,10 +627,6 @@ class CanonicalSelfEngine:
         if crsm.get("prediction_error", 0.0) > 0.3:
             limitations.append("self-model prediction uncertain")
 
-        # Low continuity = possible state rupture
-        if crsm.get("continuity_score", 1.0) < 0.5:
-            limitations.append("temporal continuity disrupted")
-
         # Dormant mode = limited processing
         if state.cognition.current_mode == CognitiveMode.DORMANT:
             limitations.append("dormant mode — minimal processing")
@@ -680,13 +669,6 @@ class CanonicalSelfEngine:
         if valence_delta > 0.5:
             threats.append(
                 f"sharp emotional swing (valence delta={valence_delta:.2f})"
-            )
-
-        # CRSM continuity rupture
-        crsm = self._pull_crsm()
-        if crsm.get("continuity_score", 1.0) < 0.3:
-            threats.append(
-                f"CRSM continuity rupture ({crsm['continuity_score']:.2f})"
             )
 
         # Core values list became empty (should never happen)
@@ -782,10 +764,10 @@ class CanonicalSelfEngine:
                 timestamp=now,
             ))
 
-        # CRSM continuity dropped significantly
-        prev_cont = prev.crsm_state.get("continuity_score", 1.0)
-        new_cont = new.crsm_state.get("continuity_score", 1.0)
-        if abs(prev_cont - new_cont) > 0.1:
+        # Compare only two measured state transitions.
+        prev_cont = prev.crsm_state.get("continuity_score")
+        new_cont = new.crsm_state.get("continuity_score")
+        if prev_cont is not None and new_cont is not None and abs(prev_cont - new_cont) > 0.1:
             deltas.append(SelfModelDelta(
                 field_changed="crsm.continuity_score",
                 old_value=round(prev_cont, 4),
@@ -934,9 +916,6 @@ class CanonicalSelfEngine:
 
             # Restore mode
             self._current.mode = data.get("mode", "reactive")
-
-            # Restore CRSM state
-            self._current.crsm_state = data.get("crsm_state", self._current.crsm_state)
 
             # Restore what she last held about herself. Her idle policy can defer the
             # first tick for a long time after a restart, and until it runs these are

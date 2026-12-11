@@ -24,6 +24,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
 if TYPE_CHECKING:
+    from core.consciousness.crsm import SelfStateSnapshot
     from core.ontogeny.state import FeatureObservation
 
 
@@ -202,7 +203,7 @@ class SelfConditionProjection:
     distress: float
     welfare: float
     felt_coherence: float
-    continuity: float
+    continuity: float | None
     agency: float
     body_pressure: float
     fatigue: float
@@ -250,13 +251,18 @@ class SelfConditionProjection:
         missing = ", ".join(self.missing_dimensions) or "none"
         stale = ", ".join(self.stale_dimensions) or "none"
         focus = self.attention_focus or "not safely reportable"
+        continuity = "unmeasured"
+        if self.continuity is not None and "continuity" not in self.stale_dimensions:
+            continuity = f"{self.continuity:.2f}"
+        elif self.continuity is not None:
+            continuity = "stale"
         return (
             "## CANONICAL SELF-CONDITION EVIDENCE\n"
             f"- condition={self.condition} freshness={self.freshness} age={age} "
             f"confidence={self.confidence:.2f} evidence_id={self.evidence_id}\n"
             f"- valence={self.valence:+.2f} arousal={self.arousal:.2f} "
             f"distress={self.distress:.2f} welfare={self.welfare:.2f}\n"
-            f"- felt_coherence={self.felt_coherence:.2f} continuity={self.continuity:.2f} "
+            f"- felt_coherence={self.felt_coherence:.2f} recent_recurrent_similarity={continuity} "
             f"agency={self.agency:.2f}\n"
             f"- body_pressure={self.body_pressure:.2f} fatigue={self.fatigue:.2f} "
             f"dominant_drive={self.dominant_drive or 'unknown'}\n"
@@ -317,13 +323,6 @@ class SelfConditionProjection:
                 0.55,
                 0.75,
                 ("weak felt coherence", "partial felt coherence", "strong felt coherence"),
-            ),
-            (
-                "continuity",
-                self.continuity,
-                0.55,
-                0.75,
-                ("weak continuity", "partial continuity", "continuity holding"),
             ),
         )
         for name, value, low, high, labels in dimensions:
@@ -872,6 +871,7 @@ def build_self_condition_projection(
     body_snapshot: Any | None = None,
     canonical_self: Any | None = None,
     kernel_state: Any | None = None,
+    crsm_snapshot: SelfStateSnapshot | None = None,
     soma: Any | None = None,
     observed_at: float | None = None,
     resolve_runtime: bool = True,
@@ -898,6 +898,11 @@ def build_self_condition_projection(
             canonical_self = _safe_service("canonical_self")
         if kernel_state is None:
             kernel_state = _safe_service("aura_state")
+        if crsm_snapshot is None:
+            from core.consciousness.crsm import peek_crsm
+
+            crsm = peek_crsm()
+            crsm_snapshot = crsm.current_snapshot if crsm is not None else None
         if soma is None:
             # Two registrations claim "soma" and a third organ hangs off
             # `soma_subsystem`. Whichever one this installation ended up with,
@@ -944,7 +949,6 @@ def build_self_condition_projection(
         return timestamp is not None and max(0.0, now - timestamp) <= fresh_limit
 
     aura_affect = getattr(aura_now, "affect", None)
-    aura_self = getattr(aura_now, "self_model", None)
     aura_ownership = getattr(aura_now, "ownership", None)
     aura_body = getattr(aura_now, "body", None)
     soma_state = _soma_reading(soma)
@@ -958,16 +962,6 @@ def build_self_condition_projection(
     canonical_affect = getattr(canonical_self, "affect", None)
     canonical_soma = getattr(canonical_self, "soma", None)
     kernel_affect = getattr(kernel_state, "affect", None)
-    continuity_risk = (
-        getattr(aura_self, "continuity_risk", None)
-        if aura_self is not None
-        else None
-    )
-    aura_continuity = (
-        1.0 - _clamp(continuity_risk, 0.0)
-        if continuity_risk is not None
-        else None
-    )
 
     selected: dict[str, str] = {}
 
@@ -1031,17 +1025,14 @@ def build_self_condition_projection(
         (("unified_felt_state", getattr(unified_felt, "coherence", None)),),
         1.0,
     )
-    continuity = choose(
-        "continuity",
-        (
-            ("aura_now", aura_continuity),
-            (
-                "canonical_self",
-                (getattr(canonical_self, "crsm_state", {}) or {}).get("continuity_score"),
-            ),
-        ),
-        1.0,
-    )
+    continuity = None
+    if crsm_snapshot is not None:
+        crsm_at = _timestamp(crsm_snapshot.timestamp, observed_at=now)
+        score = _finite(crsm_snapshot.continuity_score)
+        if crsm_at is not None and score is not None and 0.0 <= score <= 1.0:
+            continuity = score
+            source_times["crsm"] = crsm_at
+            selected["continuity"] = "crsm"
     agency = choose(
         "agency",
         (("aura_now", getattr(aura_ownership, "agency_confidence", None)),),
@@ -1137,7 +1128,6 @@ def build_self_condition_projection(
         "distress",
         "welfare",
         "felt_coherence",
-        "continuity",
     )
     missing = tuple(name for name in internal_dimensions if not selected.get(name))
     evidence_sources = tuple(sorted(set(selected.values())))
@@ -1202,14 +1192,12 @@ def build_self_condition_projection(
     elif (
         (supports("distress") and distress >= 0.70)
         or (supports("welfare") and welfare_score <= 0.25)
-        or (supports("continuity") and continuity <= 0.35)
     ):
         condition = "distressed"
     elif (
         (supports("distress") and distress >= 0.35)
         or (supports("welfare") and welfare_score <= 0.45)
         or (supports("felt_coherence") and felt_coherence < 0.60)
-        or (supports("continuity") and continuity < 0.60)
         or (supports("fatigue") and fatigue >= 0.70)
         or (supports("body_pressure") and body_pressure >= 0.75)
         # Reserve is a "how much is left" quantity like welfare, so it reuses
@@ -1268,7 +1256,7 @@ def build_self_condition_projection(
             "distress": round(distress, 4),
             "welfare": round(welfare_score, 4),
             "coherence": round(felt_coherence, 4),
-            "continuity": round(continuity, 4),
+            "continuity": round(continuity, 4) if continuity is not None else None,
             "agency": round(agency, 4),
             "body_pressure": round(body_pressure, 4),
             "fatigue": round(fatigue, 4),
@@ -1428,7 +1416,6 @@ def render_self_condition_reply(
             "felt_coherence" in current_dimensions
             and projection.felt_coherence < 0.60
         )
-        or ("continuity" in current_dimensions and projection.continuity < 0.60)
     )
     if projection.condition == "distressed":
         parts = [
@@ -1474,17 +1461,11 @@ def render_self_condition_reply(
                     f"I feel {tone}, and settled enough to stay with you.",
                 )
             ]
-        if {"distress", "continuity"} <= current_dimensions:
-            parts.append("My distress is bounded and my continuity is holding.")
-        elif "distress" in current_dimensions:
+        if "distress" in current_dimensions:
             parts.append("The distress signal I do have is bounded.")
-        elif "continuity" in current_dimensions:
-            parts.append("My continuity signal is holding.")
 
     if "felt_coherence" in current_dimensions and projection.felt_coherence < 0.60:
         parts.append("Some of my felt-state signals disagree, so I am keeping that uncertainty explicit.")
-    elif "continuity" in current_dimensions and projection.continuity < 0.60:
-        parts.append("My continuity signal is weaker than normal, so I am answering cautiously.")
     elif (
         (
             "body_pressure" in current_dimensions

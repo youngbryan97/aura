@@ -109,16 +109,16 @@ class SelfStateSnapshot:
     vector: np.ndarray                   # 32-dim hidden state
     prediction_error: float              # how surprised was the model?
     dominant_dim: str                    # which dimension is most active
-    continuity_score: float              # 0=ruptured, 1=smooth continuity
+    continuity_score: float | None       # rescaled cosine of adjacent hidden states
     timestamp: float = field(default_factory=lambda: time.time())
 
     def to_context_block(self) -> str:
         active = self.dominant_dim
-        cts = round(self.continuity_score, 2)
+        cts = "unmeasured" if self.continuity_score is None else f"{self.continuity_score:.2f}"
         err = round(self.prediction_error, 3)
         return (
             f"## CONTINUOUS SELF-MODEL\n"
-            f"- Felt continuity: {cts:.2f}  (0=ruptured, 1=smooth)\n"
+            f"- Recent hidden-state similarity: {cts}\n"
             f"- Dominant dimension: {active}\n"
             f"- Prediction error (surprise): {err:.3f}\n"
             f"- Self-state: learning own dynamics in real time"
@@ -141,7 +141,6 @@ class ContinuousRecurrentSelfModel:
         self.home_vector: np.ndarray = np.zeros(HIDDEN_DIM)  # resting state, updated by consolidator
         self._last_input: np.ndarray | None = None
         self._prediction_error: float = 0.0
-        self._continuity_score: float = 1.0
         self._error_ema: float = 0.0
         self._snapshot: SelfStateSnapshot | None = None
         self._tick_count: int = 0
@@ -199,12 +198,13 @@ class ContinuousRecurrentSelfModel:
 
         # Continuity: cosine similarity between old and new hidden state
         dot = float(np.dot(self._h, h_new))
-        norm = max(1e-8, np.linalg.norm(self._h) * np.linalg.norm(h_new))
-        continuity = (dot / norm + 1.0) / 2.0  # → [0, 1]
+        norm = float(np.linalg.norm(self._h) * np.linalg.norm(h_new))
+        continuity = None
+        if np.isfinite(dot) and np.isfinite(norm) and norm > 0.0:
+            continuity = float(np.clip((dot / norm + 1.0) / 2.0, 0.0, 1.0))
 
         self._h = h_new
         self._last_input = x.copy()
-        self._continuity_score = continuity
 
         # Dominant dimension
         labels = ["valence", "arousal", "curiosity", "energy", "surprise", "dominance"]
@@ -292,8 +292,8 @@ class ContinuousRecurrentSelfModel:
         return min(1.0, self._error_ema * 5.0)
 
     @property
-    def continuity(self) -> float:
-        return self._continuity_score
+    def continuity(self) -> float | None:
+        return self._snapshot.continuity_score if self._snapshot else None
 
     def get_context_block(self) -> str:
         if self._snapshot:

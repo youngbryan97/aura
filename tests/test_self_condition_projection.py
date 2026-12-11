@@ -790,3 +790,68 @@ def test_comparison_without_any_current_reading_keeps_the_gap_explicit():
     assert render_self_condition_comparison_reply(current, None) == (
         "I don't have a current condition reading to compare with my earlier ones."
     )
+
+
+@pytest.mark.parametrize("age", [3.0, 90.0])
+def test_recurrent_similarity_retains_its_source_time(age):
+    from core.consciousness.crsm import SelfStateSnapshot
+    from core.self.self_condition import build_self_condition_projection
+
+    aura_now, unified, welfare, body = _sources(timestamp=999.0)
+    canonical = SimpleNamespace(
+        timestamp=999.0,
+        crsm_state={"continuity_score": 1.0},
+    )
+    snapshot = SelfStateSnapshot(
+        vector=None,
+        prediction_error=0.0,
+        dominant_dim="energy",
+        continuity_score=0.1,
+        timestamp=1000.0 - age,
+    )
+    projection = build_self_condition_projection(
+        aura_now=aura_now,
+        unified_felt=unified,
+        welfare=welfare,
+        body_snapshot=body,
+        canonical_self=canonical,
+        crsm_snapshot=snapshot,
+        observed_at=1000.0,
+        resolve_runtime=False,
+    )
+    assert projection.continuity == 0.1
+    assert dict(projection.source_ages_s)["crsm"] == age
+    assert ("continuity" in projection.stale_dimensions) == (age == 90.0)
+    expected = "0.10" if age == 3.0 else "stale"
+    assert f"recent_recurrent_similarity={expected}" in projection.to_prompt_block()
+    assert projection.condition != "distressed"
+
+
+def test_proxy_cannot_supply_recurrent_similarity_and_cold_boot_cannot_measure_it(
+    monkeypatch, tmp_path,
+):
+    import core.consciousness.crsm as crsm_module
+    from core.self.self_condition import build_self_condition_projection
+
+    monkeypatch.setattr(crsm_module, "PERSIST_PATH", tmp_path / "crsm.json")
+    monkeypatch.setattr(crsm_module, "_save_at_shutdown", lambda model: None)
+    crsm = crsm_module.ContinuousRecurrentSelfModel()
+    assert crsm.current_snapshot is None
+    snapshot = crsm.update()
+    assert snapshot.continuity_score is None
+    assert "unmeasured" in snapshot.to_context_block()
+    aura_now, *_ = _sources(timestamp=snapshot.timestamp)
+    projection = build_self_condition_projection(
+        aura_now=aura_now,
+        canonical_self=SimpleNamespace(
+            timestamp=snapshot.timestamp,
+            crsm_state={"continuity_score": 1.0},
+        ),
+        crsm_snapshot=snapshot,
+        observed_at=snapshot.timestamp,
+        resolve_runtime=False,
+    )
+    assert projection.continuity is None
+    assert "continuity" in projection.missing_dimensions
+    assert "recent_recurrent_similarity=unmeasured" in projection.to_prompt_block()
+    assert crsm.update().continuity_score is not None
