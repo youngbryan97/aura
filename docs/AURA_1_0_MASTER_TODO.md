@@ -9557,6 +9557,20 @@ needs her 27B free (her app down, or her app's own influence trials).
         moves. Open: a draw after so many moves is not read, because rules count each player's moves without
         saying so and her reader takes "the previous 50 moves" for fifty in all (0.997, against 0.52 for fifty each); the
         sentence that says it also ranked 17th of 515, past the six nearest that are read.
+      - Her board reader reads a rule from the sentences nearest it in words as well as in meaning, and takes a thing as a
+        piece only from what speaks of it as a thing (11 December, F25). Sentences are ranked by BM25 on the stems her
+        paragraph index uses and by her encoder, the two fused by reciprocal rank as her search fuses its rankings; those
+        who play are not tried as pieces; and that a thing is a piece is read only from sentences that say its name as a
+        noun. On a second sealed key of 26 library articles, written before any reader ran on them, against main: courses
+        read went from 5 to 8, games with a right kind from 10 to 11, and Shogi reads all six of its kinds where it read
+        three. False kinds went from 7 to 10: Russian draughts' "ability" (a king is "gaining the ability to move
+        backwards"), Dameo's "bottom", and Makruk's "shell", one of its pieces named in English and not in the key. Arimaa's
+        "taking" was read as a piece by the fused ranking alone and is not now. On the first key nothing got worse: courses
+        read went from 7 to 8 and Chess reads its queen. The fused ranking is 7% to 13% slower; the noun check, timed in
+        turn with and without it in one process, is not slower. Open: an abstract noun cannot yet be told from a thing; a
+        page's own words for a move ("may move one space") are not read as her reader's ("moves one square"), so
+        Breakthrough's pieces read no way of moving; and where the pieces begin, the gap on 9 of the 26, is read only as
+        rows nearest each side, where most of these games say each kind's place in a row by what it stands next to.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
