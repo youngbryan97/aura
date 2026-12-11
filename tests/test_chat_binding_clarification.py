@@ -2093,6 +2093,59 @@ def test_nested_payload_can_supply_a_pending_operation_without_rebinding_its_des
         assert not failure and not supplied and still_open.pending == gap
 
 
+@pytest.mark.asyncio
+async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monkeypatch):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+    from tests.fixtures.binder_transfer_capabilities import SampleStatistics
+
+    skill = SampleStatistics()
+    catalog = _registry(monkeypatch, _registration(skill, "pure_compute"))
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    dispatched = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == skill.name and extra_context["authorised_effect_scope"] == "pure_compute"
+        dispatched.append(arguments)
+        return await skill.execute(skill.input_model.model_validate(arguments, strict=True), extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    session = f"structured-{uuid4().hex}"
+    original = f"{session}-original"
+
+    async def submit(message, key, *, reply_to=None, session_id=session):
+        body = chat.ChatRequest(message=message, session_id=session_id, binding_reply_to=reply_to)
+        request = SimpleNamespace(headers={"X-Idempotency-Key": key}, client=SimpleNamespace(host="test"))
+        response = await chat.api_chat(body, request, None, None)
+        return json.loads(response.body)
+
+    pending = await submit("Summarize 'boring log 9'.", original)
+    assert pending["binding_missing"] == ["samples"] and not dispatched
+    path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(path))
+    valid = '{"samples":[{"name":"clay","readings":[5,10]},{"name":"sand","readings":[20]}]}'
+    other = await submit(valid, f"{session}-other", reply_to=original, session_id=session + "-other")
+    assert other["status"] == "binding_reply_unavailable" and not dispatched
+    invalid = await submit('{"samples":[],"batch":"different"}', f"{session}-invalid", reply_to=original)
+    assert invalid["binding_missing"] == ["samples"] and not dispatched
+
+    replied = await submit(valid, f"{session}-valid", reply_to=original)
+    assert replied["status"] == "bound_operation_observed"
+    assert json.loads(replied["response"]) == {"batch": "boring log 9", "readings": 3, "total": 35}
+    assert dispatched == [{"verb": "summarize", "batch": "boring log 9", "samples": json.loads(valid)}]
+    repeated = await submit(valid, f"{session}-valid", reply_to=original)
+    assert repeated["turn_id"] == replied["turn_id"] and len(dispatched) == 1
+
+
 @pytest.mark.parametrize(("instruction", "expected"), [
     ("Generate an image of a ruined stone pier at 640 by 768 pixels.",
      {"prompt": "a ruined stone pier", "width": 640, "height": 768}),
