@@ -9,6 +9,7 @@ person's words with no reply of hers.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Callable
@@ -187,6 +188,7 @@ def no_reply_payload(
 
 async def recover_complete_runtime_answer(
     message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
+    required_output_kind: str | None = None,
 ) -> JSONResponse | None:
     """Deliver a complete native answer through the ordinary transcript and receipt path."""
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -202,8 +204,17 @@ async def recover_complete_runtime_answer(
     if answer is None:
         return None
     proof: dict[str, Any] = {}
-    verified = _enforce_final_requested_output_contract(proof, user_message=message, reply_text=answer.text)
+    verified = await asyncio.to_thread(
+        _enforce_final_requested_output_contract,
+        proof, user_message=message, reply_text=answer.text,
+        desktop_execution_contract=False if required_output_kind else None,
+    )
     if verified != answer.text or proof.get("final_requested_output_contract_satisfied") is not True:
+        return None
+    if required_output_kind and (
+        proof.get("final_requested_output_contract_required") is not True
+        or proof.get("final_requested_output_contract_kind") != required_output_kind
+    ):
         return None
     if exchange_id:
         await _chat_preflight._complete_logged_exchange(exchange_id, message, answer.text, record_experience=False)

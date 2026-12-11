@@ -579,7 +579,7 @@ async def _serve_the_capability_inventory(
     return _seam_early_response, lane, pending_exchange_id
 
 
-def _fail_closed_on_an_unproven_output_contract(
+async def _fail_closed_on_an_unproven_output_contract(
     *,
     _final_reply: Any,
     _live_turn_contract: Any,
@@ -589,88 +589,68 @@ def _fail_closed_on_an_unproven_output_contract(
     semantic_message: str,
     session_id: str,
     is_benchmark: bool = False,
+    pending_exchange_id: str | None = None,
 ) -> Any:
-    """Refuse the turn when the requested-output contract went unproven.
+    """Resolve terminal output using current-turn evidence and the requested form."""
+    from .chat import _SEAM_FELL_THROUGH
 
-    Moved out of ``_api_chat_turn`` by tools/extract_seam.py, which checks
-    the body against the original token for token before writing. The
-    block returns early, so it sits in a nested function and _SEAM_FELL_THROUGH
-    means it finished instead. It reads 5 name(s) and hands back
-    0.
-    """
-    from .chat import (
-        _SEAM_FELL_THROUGH,
-    )
-
-    def _block() -> Any:
-        if not bool(final_live_turn_contract.get("final_requested_output_contract_proven")):
-            logger.error(
-                "Final requested-output contract is unproven; failing closed (kind=%s reasons=%s).",
-                final_live_turn_contract.get("final_requested_output_contract_kind") or "unknown",
-                ",".join(
-                    final_live_turn_contract.get("final_requested_output_contract_reasons") or []
-                )
-                or "unknown",
-            )
-            fail_closed_reply = ""
-            _append_turn_text_mutation(
-                _live_turn_trace,
-                stage="chat.final_requested_output_contract_fail_closed",
-                method="deterministic_contract_failure_replacement",
-                reasons=["final_requested_output_contract_unproven"],
-                before=_final_reply,
-                after=fail_closed_reply,
-                deterministic=True,
-                authorship_effect="replaced_by_runtime",
-            )
-            _live_turn_trace.update(
-                {
-                    "cognitive_engine_reply_accepted": False,
-                    "cognitive_engine_reply_failed": True,
-                    "response_path": "requested_output_contract_not_proven",
-                }
-            )
-            failed_contract = _live_turn_contract(
-                lane_status=lane_status,
-                response_confidence="failed_closed",
-                status="requested_output_contract_not_proven",
-                reply_source="requested_output_contract_not_proven",
-            )
-            return _chat_no_reply.no_reply_payload(
-                why="Her draft for this message was held back: it could not be confirmed to be in the form asked for.",
-                held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
-                status="requested_output_contract_not_proven",
-                reason="requested_output_contract_not_proven",
-                conversation_lane=lane_status,
-                live_turn_contract=failed_contract,
-                status_code=503,
-            )
-        if not str(_final_reply or "").strip():
-            status = "no_reply_after_terminal_checks"
-            _live_turn_trace.update(
-                cognitive_engine_reply_accepted=False,
-                cognitive_engine_reply_failed=True,
-                response_path=status,
-            )
-            failed_contract = _live_turn_contract(
-                lane_status=lane_status,
-                response_confidence="failed_closed",
-                status=status,
-                reply_source=status,
-            )
-            return _chat_no_reply.no_reply_payload(
-                why="No reply remained after checking the draft against the turn record.",
-                held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
-                status=status,
-                reason=status,
-                conversation_lane=lane_status,
-                live_turn_contract=failed_contract,
-                status_code=503 if is_benchmark else 200,
-            )
+    unproven = not final_live_turn_contract.get("final_requested_output_contract_proven")
+    if not unproven and str(_final_reply or "").strip():
         return _SEAM_FELL_THROUGH
+    if unproven:
+        status = "requested_output_contract_not_proven"
+        why = "Her draft for this message was held back: it could not be confirmed to be in the form asked for."
+    else:
+        status = "no_reply_after_terminal_checks"
+        why = "No reply remained after checking the draft against the turn record."
 
-    _seam_early_response = _block()
-    return _seam_early_response
+    if not is_benchmark:
+        required_kind = (
+            final_live_turn_contract.get("final_requested_output_contract_kind")
+            if final_live_turn_contract.get("final_requested_output_contract_required") is True else None
+        )
+        recovered = await _chat_no_reply.recover_complete_runtime_answer(
+            semantic_message, lane=lane_status, failed_status=status,
+            exchange_id=pending_exchange_id, session_id=session_id, required_output_kind=required_kind,
+        )
+        if recovered is not None:
+            return recovered
+    if unproven:
+        logger.error(
+            "Final requested-output contract is unproven; failing closed (kind=%s reasons=%s).",
+            final_live_turn_contract.get("final_requested_output_contract_kind") or "unknown",
+            ",".join(final_live_turn_contract.get("final_requested_output_contract_reasons") or []),
+        )
+        _append_turn_text_mutation(
+            _live_turn_trace,
+            stage="chat.final_requested_output_contract_fail_closed",
+            method="deterministic_contract_failure_replacement",
+            reasons=["final_requested_output_contract_unproven"],
+            before=_final_reply,
+            after="",
+            deterministic=True,
+            authorship_effect="replaced_by_runtime",
+        )
+    _live_turn_trace.update(
+        cognitive_engine_reply_accepted=False,
+        cognitive_engine_reply_failed=True,
+        response_path=status,
+    )
+    failed_contract = _live_turn_contract(
+        lane_status=lane_status,
+        response_confidence="failed_closed",
+        status=status,
+        reply_source=status,
+    )
+    return _chat_no_reply.no_reply_payload(
+        why=why,
+        held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
+        status=status,
+        reason=status,
+        conversation_lane=lane_status,
+        live_turn_contract=failed_contract,
+        status_code=503 if is_benchmark else 200,
+    )
 
 
 async def _refuse_an_unmet_benchmark_contract(

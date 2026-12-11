@@ -88,7 +88,7 @@ def test_the_route_consults_it_before_replacing_the_reply() -> None:
 
 
 @pytest.mark.parametrize("gate", ["full_mind", "output_form"])
-def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monkeypatch, gate):
+async def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monkeypatch, gate):
     from interface.routes import chat_no_reply, chat_refusals
 
     def held(message, *, session_id):
@@ -105,14 +105,15 @@ def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monk
         "session_id": "this session",
     }
     if gate == "full_mind":
-        response, _ = chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
+        response, _ = await chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
             **args, _full_mind_unproven=True, is_benchmark=False,
             final_live_turn_contract={"full_mind_missing_proofs": ["engine_reply_failed"]},
         )
     else:
-        response = chat_refusals._fail_closed_on_an_unproven_output_contract(
+        response = await chat_refusals._fail_closed_on_an_unproven_output_contract(
             **args, final_live_turn_contract={"final_requested_output_contract_proven": False},
         )
+    assert response.status_code == 200
     payload = json.loads(response.body)
     assert payload["response"] == "" and payload["said_by"] == "runtime"
     assert "The file has 17 entries." in payload["notice"]
@@ -138,12 +139,12 @@ def test_missing_bookkeeping_cannot_confer_authorship(authored):
         draft, {**contract, "full_mind_missing_proofs": ["authored_answer_incomplete:generation_cut_off"]})
 
 
-def test_an_empty_terminal_draft_cannot_be_delivered_as_speech(monkeypatch):
+async def test_an_empty_terminal_draft_cannot_be_delivered_as_speech(monkeypatch):
     from interface.routes import chat_no_reply, chat_refusals
 
     trace = {"cognitive_engine_reply_accepted": True}
     monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_a, **_k: "")
-    response = chat_refusals._fail_closed_on_an_unproven_output_contract(
+    response = await chat_refusals._fail_closed_on_an_unproven_output_contract(
         _final_reply="",
         _live_turn_contract=lambda **fields: fields,
         _live_turn_trace=trace,
@@ -156,3 +157,51 @@ def test_an_empty_terminal_draft_cannot_be_delivered_as_speech(monkeypatch):
     assert payload["status"] == "no_reply_after_terminal_checks"
     assert payload["response"] == "" and payload["said_by"] == "runtime"
     assert trace["cognitive_engine_reply_accepted"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["matched", "wrong_request", "wrong_form", "wrong_contract", "benchmark"])
+async def test_terminal_recovery_preserves_request_custody_and_output_form(monkeypatch, variant):
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
+    from interface.routes import chat, chat_no_reply, chat_preflight, chat_refusals
+
+    question = "What is 23 times 17? Reply in one sentence."
+    sent = []
+
+    async def complete(exchange_id, user, answer, **_kwargs):
+        sent.append((exchange_id, user, answer))
+
+    async def emit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", emit)
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_a, **_k: "")
+    with bind_turn_evidence_custody(session_id="s", turn_id="t") as custody:
+        request = "What is 23 times 19?" if variant == "wrong_request" else question
+        answer = "The result is 391. I multiplied 23 by 17." if variant == "wrong_form" else "The answer is 391."
+        custody.record_complete_answer(CompleteRuntimeAnswer(request, answer, "verified_arithmetic_claim", "computed"))
+        response = await chat_refusals._fail_closed_on_an_unproven_output_contract(
+            _final_reply="An unverified draft.",
+            _live_turn_contract=lambda **fields: fields,
+            _live_turn_trace={},
+            final_live_turn_contract={
+                "final_requested_output_contract_proven": False,
+                "final_requested_output_contract_required": True,
+                "final_requested_output_contract_kind": "json" if variant == "wrong_contract" else "sentence_count",
+            },
+            lane_status={},
+            semantic_message=question,
+            session_id="s",
+            is_benchmark=variant == "benchmark",
+            pending_exchange_id="exchange",
+        )
+    payload = json.loads(response.body)
+    if variant == "matched":
+        assert sent == [("exchange", question, "The answer is 391.")]
+        assert payload["response"] == "The answer is 391."
+        assert payload["live_turn_contract"]["recovered_from"] == "requested_output_contract_not_proven"
+    else:
+        assert response.status_code == (503 if variant == "benchmark" else 200)
+        assert payload["response"] == "" and payload["said_by"] == "runtime"
+        assert not sent

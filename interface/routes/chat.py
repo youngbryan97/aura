@@ -11241,7 +11241,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             status=_final_status,
             reply_source=reply_source,
         )
-        _seam_early_response = _fail_closed_on_an_unproven_output_contract(
+        _seam_early_response = await _fail_closed_on_an_unproven_output_contract(
             _final_reply=_final_reply,
             _live_turn_contract=_live_turn_contract,
             _live_turn_trace=_live_turn_trace,
@@ -11250,6 +11250,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             semantic_message=_semantic_user_message,
             session_id=_chat_session_id,
             is_benchmark=is_benchmark,
+            pending_exchange_id=pending_exchange_id,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response
