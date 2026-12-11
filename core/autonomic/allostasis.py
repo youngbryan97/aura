@@ -898,9 +898,11 @@ class AllostasisEngine:
         with self._lock:
             last = self._last_ingest_at
             samples = sum(len(series) for series in self._series.values())
+            measured_at = self._latest_observation_at()
         now = self._now()
         age_s = None if last is None else max(0.0, now - last)
-        fresh = age_s is not None and age_s <= _INGEST_STALE_AFTER_S
+        observation_age = None if measured_at is None else now - measured_at
+        fresh = observation_age is not None and 0.0 <= observation_age <= _INGEST_STALE_AFTER_S
         # Before the first pulse the engine is starting, not broken: the
         # metabolic cycle feeds it within one 60 s pulse.
         booting = last is None and (now - self._created_at) <= _BOOT_GRACE_S
@@ -910,6 +912,7 @@ class AllostasisEngine:
             "booting": booting,
             "samples": samples,
             "last_ingest_age_s": None if age_s is None else round(age_s, 3),
+            "last_observation_age_s": None if observation_age is None else round(observation_age, 3),
             "stale_after_s": _INGEST_STALE_AFTER_S,
             "ingest_count": self._ingest_count,
         }
@@ -1632,13 +1635,22 @@ class AllostasisEngine:
     def _nearest_crisis(self, now: float) -> tuple[Optional[Forecast], Optional[float]]:
         nearest: Optional[Forecast] = None
         nearest_eta: Optional[float] = None
-        for fc in self._open_forecasts.values():
+        for fc in self._current_forecasts(now):
             if fc.threshold_name != "red":
                 continue
             eta_s = fc.eta_unix - now
             if nearest_eta is None or eta_s < nearest_eta:
                 nearest, nearest_eta = fc, eta_s
         return nearest, nearest_eta
+
+    def _current_forecasts(self, now: float) -> tuple[Forecast, ...]:
+        return tuple(
+            fc for fc in self._open_forecasts.values()
+            if self._vital_is_fresh(fc.vital, now) and now <= fc.eta_upper_unix + self._resolution_grace_s
+        )
+
+    def _latest_observation_at(self) -> float | None:
+        return max((series[-1][0] for series in self._series.values() if series), default=None)
 
     def _vital_is_fresh(self, key: str, now: float) -> bool:
         """True when this vital's newest sample still describes the body now.
@@ -1651,7 +1663,7 @@ class AllostasisEngine:
         series = self._series.get(key)
         if not series:
             return False
-        return (now - series[-1][0]) <= _INGEST_STALE_AFTER_S
+        return 0.0 <= now - series[-1][0] <= _INGEST_STALE_AFTER_S
 
     def _current_breach(self, now: Optional[float] = None) -> Optional[str]:
         at = self._now() if now is None else now
@@ -1706,9 +1718,10 @@ class AllostasisEngine:
             self._tier_driver_vital = None
             return AllostasisTier.CONSERVING, f"allostatic load elevated ({load:.2f})"
         self._tier_driver_vital = None
-        if self._open_forecasts or load >= 0.30:
+        current_forecasts = self._current_forecasts(now)
+        if current_forecasts or load >= 0.30:
             return AllostasisTier.VIGILANT, (
-                f"{len(self._open_forecasts)} open forecast(s), load {load:.2f}")
+                f"{len(current_forecasts)} current forecast(s), load {load:.2f}")
         return AllostasisTier.SETTLED, "no credible trajectory toward any limit"
 
     def _recompute_tier(self, now: float) -> str:
@@ -1777,9 +1790,15 @@ class AllostasisEngine:
         """Cheap, lock-guarded read for the hot body-state path."""
         if self._disabled:
             return {"anticipatory_pressure": 0.0, "allostatic_load": 0.0,
-                    "nearest_crisis_eta_s": None, "tier": "disabled"}
+                    "nearest_crisis_eta_s": None, "tier": "disabled", "observations_fresh": False}
         with self._lock:
-            return dict(self._felt)
+            now = self._now()
+            observed_at = self._latest_observation_at()
+            fresh = observed_at is not None and 0.0 <= now - observed_at <= _INGEST_STALE_AFTER_S
+            felt = dict(self._felt, observed_at=observed_at, observations_fresh=fresh)
+            if not fresh:
+                felt.update(anticipatory_pressure=0.0, nearest_crisis_eta_s=None)
+            return felt
 
     def should_defer_heavy_work(self) -> tuple[bool, str]:
         """True when new deferrable load should wait. Consulted by the
@@ -2000,8 +2019,8 @@ class AllostasisEngine:
                     f"{_fmt_eta(nearest.eta_upper_unix - now)}). "
                     f"I am {tier}."
                 )
-            if self._open_forecasts:
-                soonest = min(self._open_forecasts.values(), key=lambda f: f.eta_unix)
+            if current_forecasts := self._current_forecasts(now):
+                soonest = min(current_forecasts, key=lambda f: f.eta_unix)
                 spec = self._specs.get(soonest.vital)
                 return (
                     f"My {spec.label if spec else soonest.vital} is trending toward its "
@@ -2056,7 +2075,7 @@ class AllostasisEngine:
         travel WITH the sentence rather than live in a docstring the reader
         of the sentence never sees.
         """
-        last = self._last_ingest_at
+        last = self._latest_observation_at()
         if last is None:
             return " (no reading yet)"
         age = max(0.0, now - last)
@@ -2075,6 +2094,8 @@ class AllostasisEngine:
                     "label": spec.label,
                     "unit": spec.unit,
                     "current": round(last[1], 3) if last else None,
+                    "observed_at": round(last[0], 3) if last else None,
+                    "fresh": self._vital_is_fresh(key, now),
                     "amber": spec.amber,
                     "red": spec.red,
                     "samples": len(series),
@@ -2088,7 +2109,7 @@ class AllostasisEngine:
                 "tier_reason": self._tier_reason,
                 "tier_changed_at": self._tier_changed_at,
                 "narrative": self.narrative(),
-                "felt": dict(self._felt),
+                "felt": self.felt_contribution(),
                 "vitals": vitals,
                 "open_forecasts": [
                     {**fc.to_dict(), "eta_in_s": round(fc.eta_unix - now, 1)}

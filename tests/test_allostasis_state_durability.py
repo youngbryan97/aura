@@ -243,7 +243,8 @@ class TestReadinessIsEvidence:
     def test_a_dead_feed_is_not_ready(self, tmp_path):
         clock = {"t": 1_000.0}
         engine = _engine(tmp_path, now_fn=lambda: clock["t"])
-        engine._last_ingest_at = 1_000.0
+        vital = next(iter(engine._specs))
+        engine.ingest({vital: 20.0})
         # Three missed 60 s pulses.
         clock["t"] = 1_000.0 + allostasis._INGEST_STALE_AFTER_S + 1.0
         state = engine.readiness()
@@ -254,9 +255,29 @@ class TestReadinessIsEvidence:
     def test_a_fed_engine_is_ready(self, tmp_path):
         clock = {"t": 1_000.0}
         engine = _engine(tmp_path, now_fn=lambda: clock["t"])
-        engine._last_ingest_at = 1_000.0
+        vital = next(iter(engine._specs))
+        engine.ingest({vital: 20.0})
         clock["t"] = 1_030.0
         assert engine.is_ready() is True
+
+    def test_empty_pulses_cannot_keep_old_observations_fresh(self, tmp_path):
+        clock = {"t": 1_000.0}
+        engine = _engine(tmp_path, now_fn=lambda: clock["t"])
+        vital = next(iter(engine._specs))
+        engine.ingest({vital: 20.0})
+
+        clock["t"] += allostasis._INGEST_STALE_AFTER_S + 1.0
+        engine.ingest({vital: float("nan")})
+        state = engine.readiness()
+        assert state["last_ingest_age_s"] == 0.0
+        assert state["last_observation_age_s"] > allostasis._INGEST_STALE_AFTER_S
+        assert not state["ready"]
+        assert engine.status()["vitals"][vital]["fresh"] is False
+
+        clock["t"] += 1.0
+        engine.ingest({vital: 20.0})
+        assert engine.is_ready()
+        assert engine.status()["vitals"][vital]["fresh"] is True
 
     def test_kill_switch_still_wins(self, tmp_path):
         engine = _engine(tmp_path)

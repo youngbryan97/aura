@@ -494,6 +494,22 @@ class TestLedgerOutcomes:
         cal = engine.status()["calibration"][MEM]
         assert cal["miss_early"] == 1
 
+    def test_a_forecast_cannot_keep_a_stale_vital_in_anticipatory_control(self, tmp_path):
+        clock = FakeClock()
+        engine = make_engine(tmp_path, clock)
+        engine.ingest({MEM: 1_000.0})
+        forecast = _inject_open_forecast(engine, clock, eta_offset=300.0, band=60.0)
+        assert engine._nearest_crisis(clock.now())[0] is forecast
+        clock.advance(210.0)
+        assert engine._nearest_crisis(clock.now()) == (None, None)
+        felt = engine.felt_contribution()
+        assert felt["observations_fresh"] is False
+        assert felt["observed_at"] == forecast.issued_at
+        assert felt["nearest_crisis_eta_s"] is None
+        engine.ingest({})
+        assert "no current vitals" in engine.narrative()
+        assert forecast.status == "open"  # Its outcome still awaits evidence or expiry.
+
     def test_hit_inside_band(self, tmp_path):
         clock = FakeClock()
         engine = make_engine(tmp_path, clock)
