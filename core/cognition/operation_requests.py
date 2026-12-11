@@ -12,7 +12,7 @@ from core.cognition.what_each_input_is import (
     _written_in,
     requested_predicates,
 )
-from core.language.what_she_is_asked_to_do import denied_predicates
+from core.language.what_she_is_asked_to_do import denied_predicates, the_verbs_asked_of_her
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +112,8 @@ def result_consumer(
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    if root.lemma_ != predicate or requested_predicates(document) != {root.i} or denied_predicates(document):
+    if (root.lemma_ != predicate or requested_predicates(document) != {root.i} or denied_predicates(document)
+            or the_verbs_asked_of_her(document.text) != [predicate]):
         return None
     operands = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
     if len(operands) != 1:

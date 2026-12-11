@@ -448,6 +448,8 @@ def test_native_chain_leaves_unproved_destinations_open(goal):
     "Search the web for stalactites and write 'a different result' to report.md.",
     "Search the web for stalactites and save it to '/tmp/a.md' instead of '/tmp/b.md'.",
     "Search the web for stalactites and write it to report.md if it has measurements.",
+    "Search the web for stalactites. Could I save the result to report.md?",
+    "Search the web for stalactites. Do you save the result to report.md?",
 ])
 def test_native_chain_requires_the_requested_effect_and_source(goal):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
