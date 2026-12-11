@@ -61,6 +61,19 @@ def test_what_says_what_it_was_or_cannot_be_read_is_no_change():
     assert made_of_as_changed(ENGINE_APP, data, "made() { return { kinds: [] }; }") is None, "what is no JSON is not taken"
 
 
+def test_a_changed_game_whose_kinds_have_no_name_for_many_is_taken_as_it_now_says():
+    """A kind of piece is known by no name for many of it, and nothing of it is renamed. LIVE 11 December 2026 every changed
+    game raised KeyError here, both kinds known by None."""
+    from core.making.kits import IN_TURNS, KITS
+
+    kit = KITS[IN_TURNS]
+    data = kit.taken({"columns": 6, "rows": 6, "kinds": [{"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "empty"}]}],
+                      "start": [{"kind": "pawn", "side": "both", "rows": 1}], "ends": [{"when": "reach", "then": "wins"}]})
+    name = made_of_function(kit, data)
+    got = made_of_as_changed(kit, data, kit.written({**data, "rows": 7})[name])
+    assert got is not None and got[0]["rows"] == 7 and got[1] == {}
+
+
 def test_a_program_whose_data_her_model_changed_is_whole_as_its_data_now_says(tmp_path):
     data = engine_taken(EngineApp(**_RIDES))
     design = Design(name="Cycling Log", kind="app", about="rides", used=ON_ONE_ENGINE, rules=[Rule(says="rides")], state={"things": []},

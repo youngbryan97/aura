@@ -1110,9 +1110,11 @@ def made_of_as_changed(kit: Kit, before: dict[str, Any], written: str) -> tuple[
     if not isinstance(after, dict) or after == before:
         return None
     names: dict[str, str] = {}
-    was = {k.get("many"): k for k in before.get("kinds") or []}
+    # A kind of record is known by what many of it are called; a kind that has no such name (a kind of piece in a game) is
+    # renamed by nothing here. Every changed game crashed here on 11 December 2026: both kinds were known by None.
+    was = {k["many"]: k for k in before.get("kinds") or [] if k.get("many") is not None}
     for k in after.get("kinds") or []:
-        if k.get("many") in was:
+        if k.get("many") is not None and k["many"] in was:
             names.update(_renamed(was[k["many"]].get("fields") or [], k.get("fields") or []))
     names.update(_renamed(before.get("values") or [], after.get("values") or []))
     names.update(_renamed(before.get("given") or [], after.get("given") or []))
