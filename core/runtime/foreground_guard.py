@@ -122,12 +122,12 @@ def taken_up_again(tokens: list[str]) -> None:
                 _ACTIVE[token] = held
 
 
-def foreground_activity_reason() -> str:
+def foreground_activity_reason(*, include_quiet: bool = True) -> str:
     now = _now()
     with _LOCK:
         if _ACTIVE:
             return "foreground_chat_active"
-        if _QUIET_UNTIL > now:
+        if include_quiet and _QUIET_UNTIL > now:
             return "foreground_quiet_window"
     return ""
 

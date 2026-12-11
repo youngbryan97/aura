@@ -205,7 +205,7 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     from types import SimpleNamespace
 
     from core.conversation import sitting
-    from core.runtime import service_access
+    from core.runtime import foreground_guard, service_access
     from core.understanding.requests_of_her import MET, Request, line_of
     from interface.routes import chat_carrying_out
 
@@ -226,6 +226,13 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     sitting.record_desk_conversation(sitting.DeskConversation(
         desk.session_id, "owner-a", "e1", desk.delivered_at + 0.01, work_subject_id=request.id,
     ))
+    monkeypatch.setattr(foreground_guard, "_ACTIVE", {})
+    monkeypatch.setattr(foreground_guard, "_SET_ASIDE", {})
+    monkeypatch.setattr(foreground_guard, "_QUIET_UNTIL", time.time() + 120)
+    monkeypatch.setattr(foreground_guard, "_LAST_USER_AT", 0.0)
+    with foreground_guard.begin_foreground_turn():
+        await chat_carrying_out.tell_what_it_came_to(request)
+        assert not events and not store.get_recent_history(limit=10)
     await chat_carrying_out.tell_what_it_came_to(request)
 
     remark_id = events[0]["metadata"]["transcript_remark_id"]

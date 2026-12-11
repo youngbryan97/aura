@@ -40,11 +40,19 @@ class DeskConversation:
     delivered_at: float
     work_subject_id: str = ""
     user_message: str = field(default="", repr=False)
+    admitted_at: float | None = None
 
     def __post_init__(self) -> None:
         if not (self.session_id and self.principal and self.exchange_id
                 and math.isfinite(self.delivered_at) and self.delivered_at > 0):
             raise ValueError("a desk conversation needs a delivered exchange in an authenticated session")
+        if self.admitted_at is not None and (not math.isfinite(self.admitted_at) or self.admitted_at <= 0):
+            raise ValueError("a desk conversation needs a valid admission time")
+
+    @property
+    def turn_order(self) -> tuple[float, float]:
+        """Keep the last user turn when an older request takes longer to finish."""
+        return self.admitted_at or self.delivered_at, self.delivered_at
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +70,7 @@ def record_desk_conversation(conversation: DeskConversation) -> None:
     global _LAST_DESK_CONVERSATION
     with _DESK_LOCK:
         current = _LAST_DESK_CONVERSATION
-        if current is None or conversation.delivered_at > current.delivered_at:
+        if current is None or conversation.turn_order > current.turn_order:
             _LAST_DESK_CONVERSATION = conversation
 
 

@@ -792,7 +792,7 @@ def _attach_http_chat_delivery_receipt(
 ) -> None:
     response_text = str(payload.get("response") or "").strip()
     principal = _authenticated_chat_principal(request)
-    if not response_text or not principal:
+    if not principal or (not response_text and desk_conversation is None):
         return
     session_key = _chat_turn_session_key(request, body)
     status = str(payload.get("status") or "")
@@ -819,15 +819,16 @@ def _attach_http_chat_delivery_receipt(
             if desk_conversation is not None:
                 record_desk_conversation(desk_conversation)
                 _run_chat_delivery_commit_hooks(request, payload)
-            await _record_http_chat_delivery(
-                response_text,
-                principal=principal,
-                session_key=session_key,
-                status_code=answer_status_code,
-                status=status,
-                turn_id=turn_id,
-                terminal_at=terminal_at,
-            )
+            if response_text:
+                await _record_http_chat_delivery(
+                    response_text,
+                    principal=principal,
+                    session_key=session_key,
+                    status_code=answer_status_code,
+                    status=status,
+                    turn_id=turn_id,
+                    terminal_at=terminal_at,
+                )
 
     response.background = BackgroundTask(_after_send)
 
@@ -1461,7 +1462,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
             response.headers["X-Aura-Idempotency-Key"] = admission.record.identity.idempotency_key
             desk_conversation = None
             exchange = terminal_exchanges.exchanges.get(terminal_exchanges.primary_exchange_id)
-            if (committed and terminal_state is DeliveryState.COMPLETED and exact_principal
+            if (committed and (terminal_state is DeliveryState.COMPLETED or is_no_reply(payload)) and exact_principal
                     and request is not None and request_has_allowed_local_browser_origin(request)
                     and str(request.headers.get("X-Aura-Surface") or "").strip().casefold() == "desktop-ui"
                     and terminal_record.terminal_at is not None
@@ -1472,6 +1473,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     terminal_record.terminal_at,
                     work_subject_id=str((exchange.get("metadata") or {}).get("work_subject_id") or ""),
                     user_message=str(exchange.get("user") or ""),
+                    admitted_at=terminal_record.created_at,
                 )
             if desk_conversation is None:
                 _run_chat_delivery_commit_hooks(request, payload)

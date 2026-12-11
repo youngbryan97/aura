@@ -676,7 +676,8 @@ async def test_pending_answer_claim_released_when_response_receipt_cannot_attach
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("surface, committed", [("owner", True), ("paired_device", True), ("owner", False)])
-async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch, journal, surface, committed):
+@pytest.mark.parametrize("finished", [True, False])
+async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch, journal, surface, committed, finished):
     from core.conversation import sitting
     from interface.routes import chat as chat_mod, chat_preflight
 
@@ -691,8 +692,10 @@ async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch,
     async def settle(*_args, **_kwargs):
         return committed
 
-    async def record(*_args, **_kwargs):
-        return None
+    receipts = []
+
+    async def record(text, **_kwargs):
+        receipts.append(text)
 
     monkeypatch.setattr(chat_preflight, "finalize_terminal_exchanges", settle)
     monkeypatch.setattr(chat_preflight, "_schedule_chat_turn_memory_log", lambda **_kwargs: None)
@@ -705,7 +708,10 @@ async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch,
         capture.exchanges["exchange"] = {
             "session": body.session_id, "principal": "bryan", "surface": surface, "user": body.message,
         }
-        return JSONResponse({"response": "Sent from this conversation.", "status": "ok"})
+        if finished:
+            return JSONResponse({"response": "Sent from this conversation.", "status": "ok"})
+        return JSONResponse({"response": "", "notice": "No reply formed.", "status": "conversation_unavailable",
+                             "said_by": "runtime", "response_confidence": "failed"})
 
     scope = dict(_request("desk-context").scope)
     scope["headers"] = [*scope["headers"], (b"x-aura-surface", b"desktop-ui")]
@@ -714,8 +720,8 @@ async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch,
         request=Request(scope),
     )
     assert sitting.current_desk_conversation() is None
-    assert response.background is not None
-    await response.background()
+    if response.background is not None:
+        await response.background()
     active = sitting.current_desk_conversation()
     if surface == "owner" and committed:
         assert active is not None
@@ -723,6 +729,59 @@ async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch,
         assert active.user_message == "Next"
     else:
         assert active is None
+    assert receipts == (["Sent from this conversation."] if finished else [])
+
+
+@pytest.mark.asyncio
+async def test_an_older_completion_cannot_replace_a_newer_admitted_desk_turn(monkeypatch, journal):
+    from core.conversation import sitting
+    from interface.routes import chat as chat_mod, chat_preflight
+
+    patch_chat_lane(monkeypatch, "get_chat_delivery_journal", lambda: journal)
+    monkeypatch.setattr(_chat_delivery, "request_access_profile", lambda _: {"surface": "owner", "conversation_only": False})
+    monkeypatch.setattr(_chat_delivery, "_authenticated_chat_principal", lambda _request: "bryan")
+    monkeypatch.setattr(_chat_delivery, "_observe_authenticated_chat_turn", lambda *_args: "bryan")
+    monkeypatch.setattr(_chat_delivery, "request_has_allowed_local_browser_origin", lambda _request: True)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", None)
+
+    async def settle(*_args, **_kwargs):
+        return True
+
+    async def record(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_preflight, "finalize_terminal_exchanges", settle)
+    monkeypatch.setattr(_chat_delivery, "_record_http_chat_delivery", record)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    @chat_mod._paired_chat_response_boundary
+    async def handler(*, body, request):
+        capture = chat_preflight._TERMINAL_EXCHANGES.get()
+        capture.primary_exchange_id = body.message
+        capture.exchanges[body.message] = {
+            "session": body.session_id, "principal": "bryan", "surface": "owner", "user": body.message,
+        }
+        if body.message == "Older":
+            entered.set()
+            await release.wait()
+            return JSONResponse({"response": "Late answer.", "status": "ok"})
+        return JSONResponse({"response": "", "notice": "What topic?", "status": "inquiry_arguments_open",
+                             "said_by": "runtime", "awaiting_input": True})
+
+    async def submit(message):
+        scope = dict(_request(message).scope)
+        scope["headers"] = [*scope["headers"], (b"x-aura-surface", b"desktop-ui")]
+        return await handler(body=chat_mod.ChatRequest(message=message, session_id="desk-session"), request=Request(scope))
+
+    first = asyncio.create_task(submit("Older"))
+    await asyncio.wait_for(entered.wait(), 2)
+    second = await submit("Newer")
+    await second.background()
+    release.set()
+    late = await first
+    await late.background()
+    assert sitting.current_desk_conversation().exchange_id == "Newer"
 
 
 @pytest.mark.asyncio

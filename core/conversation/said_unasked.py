@@ -68,12 +68,15 @@ def primary_remark_delivered(decision: object) -> bool:
             and isinstance(receipt, str) and bool(receipt))
 
 
-def desk_remark_is_current(exchange_id: str) -> bool:
+def desk_remark_is_current(exchange_id: str, *, work_subject_id: str = "") -> bool:
     """Check the bound exchange and the foreground floor before a desk remark."""
     scope = desk_context()
     active = current_desk_conversation()
-    return (scope is not None and active is not None and scope.conversation == active
-            and active.exchange_id == exchange_id and not foreground_activity_reason())
+    if scope is None or active is None or scope.conversation != active or active.exchange_id != exchange_id:
+        return False
+    if work_subject_id:
+        return active.work_subject_id == work_subject_id and not foreground_activity_reason(include_quiet=False)
+    return not foreground_activity_reason()
 
 
 async def she_said_unasked(words: str, *, origin: str, remark_id: str = "") -> bool:

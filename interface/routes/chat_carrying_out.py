@@ -627,7 +627,7 @@ def the_message(request: Request) -> str:
 
 async def _show_in_its_conversation(message: str, request: Request) -> None:
     """Keep Work in its own record when the desktop conversation has another subject."""
-    from core.conversation.said_unasked import new_remark_id, she_said_unasked
+    from core.conversation.said_unasked import desk_remark_is_current, new_remark_id, she_said_unasked
     from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
     from core.runtime.service_access import resolve_orchestrator
 
@@ -642,9 +642,11 @@ async def _show_in_its_conversation(message: str, request: Request) -> None:
         return
     remark_id = new_remark_id()
     with bind_desk_conversation(conversation):
+        if not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id):
+            return
         kept = await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
-    if not kept or current_desk_conversation() != conversation:
-        return
-    publish({"type": "aura_message", "message": message,
-             "metadata": {"work_asked_for": request.id, "stands": request.stands,
-                          "transcript_remark_id": remark_id, "transcript_exchange_id": conversation.exchange_id}})
+        if not kept or request.removed_at or not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id):
+            return
+        publish({"type": "aura_message", "message": message,
+                 "metadata": {"work_asked_for": request.id, "stands": request.stands,
+                              "transcript_remark_id": remark_id, "transcript_exchange_id": conversation.exchange_id}})
