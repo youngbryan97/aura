@@ -2232,6 +2232,12 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
         assert bind_exact_literal_action(
             ImageGenInput, f"Make an image of ‘oranges on enamel’ in watercolor style. Keep ‘letters’ out of {target}.",
         )[0] == {"prompt": "oranges on enamel", "style": "watercolor", "negative_prompt": "letters"}
+    for style, identity in (("watercolor", "watercolor"), ("oil painting", "oil_painting")):
+        assert bind_exact_literal_action(
+            ImageGenInput, f"Draw ‘oranges on enamel’ in {style}. Keep ‘letters’ out of the image.",
+        )[0] == {"prompt": "oranges on enamel", "style": identity, "negative_prompt": "letters"}
+    for settings in ("my studio", "watercolor after we leave", "watercolor in oil painting"):
+        assert bind_exact_literal_action(ImageGenInput, f"Draw ‘oranges on enamel’ in {settings}.")[0] is None
     for target in ("another image", "the old image", "the image after I arrive"):
         assert bind_exact_literal_action(
             ImageGenInput, f"Make an image of ‘oranges on enamel’. Keep ‘letters’ out of {target}.",

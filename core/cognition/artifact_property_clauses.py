@@ -449,17 +449,23 @@ def attached_instruments(
 ) -> tuple[dict[str, Any], set[int], list[tuple[int, int]]] | None:
     """Resolve addressed adjuncts whose literal setting is distinct from the subject."""
     addresses: dict[tuple[str, str], set[str]] = {}
+    inventory = getattr(form, "literal_option_inventory", {})
+    option_relations: dict[str, set[str]] = {}
     for name, info in form.model_fields.items():
         metadata = _argument_metadata(info)
         for label in (rule.label for rule in metadata if isinstance(rule, ArgumentRole) and rule.adjunct):
             for rule in metadata:
                 if isinstance(rule, PrepositionalOperand) and rule.anchor in (None, content):
                     addresses.setdefault((rule.preposition, label), set()).add(name)
+        if name in inventory:
+            for rule in metadata:
+                if isinstance(rule, PrepositionalOperand) and rule.anchor in (None, content):
+                    option_relations.setdefault(rule.preposition, set()).add(name)
     allowed_heads = {root.i, *(word.i for word in artifact.subtree)}
     supplied: dict[str, Any] = {}
     covered: set[int] = set()
     spans: list[tuple[int, int]] = []
-    if not addresses:
+    if not addresses and not option_relations:
         return supplied, covered, spans
     for marker in root.sent:
         if marker.i <= after or marker.head.i not in allowed_heads or marker.i in covered:
@@ -477,6 +483,30 @@ def attached_instruments(
                      | addresses.get((relation, word.lemma_.casefold()), set())) for word in targets]
         addressed = [(word, fields) for word, fields in possible if fields]
         if not addressed:
+            if len(targets) != 1 or relation not in option_relations:
+                continue
+            target, = targets
+            terms = tuple(word for word in target.subtree if not word.is_punct)
+            if (not terms or terms[0].i != marker.i + 1
+                    or terms != tuple(root.doc[terms[0].i:terms[-1].i + 1])
+                    or any(word.pos_ not in {"NOUN", "PROPN", "ADJ"} for word in terms)
+                    or {word.i for word in marker.subtree if not word.is_punct} != {marker.i, *(word.i for word in terms)}):
+                continue
+            begin, end = offset(terms[0])[0], offset(terms[-1])[1]
+            value = "_".join(said[begin:end].casefold().split())
+            matches = [name for name in option_relations[relation] if value in inventory[name]]
+            if not matches:
+                continue
+            if len(matches) != 1 or matches[0] in supplied:
+                return None
+            name, = matches
+            observed = Held(value, "words", "registered option", "what was said", (begin, end))
+            valid, typed = _could_be(observed, form.model_fields[name], _semantic_type(form.model_fields[name]))
+            if not valid:
+                return None
+            supplied[name] = typed
+            covered.update((marker.i, *(word.i for word in terms)))
+            spans.append((offset(marker)[0], end))
             continue
         if len(addressed) != 1 or len(targets) != 1:
             return None

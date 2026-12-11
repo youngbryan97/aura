@@ -69,18 +69,31 @@ def _record_imagegen_degradation(
     )
 
 
+_STYLE_PREFIXES = {
+    "photorealistic": "photorealistic, ultra-detailed photograph, ",
+    "anime": "anime style, studio ghibli, vibrant colors, ",
+    "oil_painting": "oil painting on canvas, impasto technique, ",
+    "watercolor": "delicate watercolor painting, soft edges, ",
+    "digital_art": "professional digital artwork, concept art, ",
+    "3d_render": "3D rendered scene, octane render, volumetric lighting, ",
+    "pixel_art": "pixel art, retro game style, 8-bit, ",
+    "sketch": "detailed pencil sketch, cross-hatching, ",
+}
+
+
 class ImageGenInput(BaseModel):
     literal_content_question: ClassVar[str] = "What should the image depict?"
     literal_property_clauses: ClassVar[bool] = True
     literal_measure_predicate: ClassVar[str] = "measure"
     literal_product_units: ClassVar[tuple[tuple[str, str, str], ...]] = (("dimensions", "pixel", "at"),)
+    literal_option_inventory: ClassVar[dict[str, tuple[str, ...]]] = {"style": tuple(_STYLE_PREFIXES)}
 
     prompt: Annotated[
         str, ArtifactSubject("of", operation="draw"),
         LiteralAction("generate", object_kind="image"), LiteralAction("create", object_kind="image"),
         LiteralAction("make", object_kind="image"), LiteralAction("draw", object_kind="image"),
         LiteralAction("generate", requires_option="width"),
-        LiteralAction("draw", requires_option=("width", "seed")),
+        LiteralAction("draw", requires_option=("width", "seed", "style")),
         LiteralAction("illustrate", requires_option=("width", "seed")),
     ] = Field(..., description="Description of the image to generate or edit.")
 
@@ -417,21 +430,11 @@ class ImageGenSkill(BaseSkill):
         "internal associative canvas: silent in the foreground…" into a sunlit
         plaza. Callers who mean their prompt literally pass enhance=False.
         """
-        style_prefixes = {
-            "photorealistic": "photorealistic, ultra-detailed photograph, ",
-            "anime": "anime style, studio ghibli, vibrant colors, ",
-            "oil_painting": "oil painting on canvas, impasto technique, ",
-            "watercolor": "delicate watercolor painting, soft edges, ",
-            "digital_art": "professional digital artwork, concept art, ",
-            "3d_render": "3D rendered scene, octane render, volumetric lighting, ",
-            "pixel_art": "pixel art, retro game style, 8-bit, ",
-            "sketch": "detailed pencil sketch, cross-hatching, ",
-        }
 
         prefix = ""
         if style:
             normalized_style = style.lower().replace(" ", "_")
-            prefix = style_prefixes.get(
+            prefix = _STYLE_PREFIXES.get(
                 normalized_style,
                 f"{style} style, ",
             )
