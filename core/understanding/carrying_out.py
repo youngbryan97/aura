@@ -46,6 +46,7 @@ from core.understanding.workbench import PutDown, get_workbench, this_work, work
 
 if TYPE_CHECKING:
     from core.interiority.service import Arbitrated, InteriorityService
+    from core.runtime.chat_delivery_journal import DeliveryIdentity, DeliveryRecord
 
 logger = logging.getLogger("Aura.Understanding")
 
@@ -163,6 +164,7 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
     prior_basis = ""
     away = 0
     while not request.removed_at:
+        request.chat_admission = None
         await ledger.changed(request, stands=WORKING, now="")
         began = time.time()
         basis = await asyncio.to_thread(retry_basis, request)
@@ -297,26 +299,51 @@ def _asked_of_them(request: Request, words: str, goes_with: str, asks: Callable[
 
 
 async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitable[None]], asks: Callable[[Request, Any], Awaitable[None]] | None = None,
-                                ready: Callable[[], bool] = lambda: True, ledger: RequestsOfHer | None = None, waits_s: float = 5.0) -> list[Request]:
-    """Go on with what she was in the middle of for somebody when she was closed, one after another, without being told to:
-    they asked her for it, and being closed is not having finished. What was taken up.
+                                ready: Callable[[], bool] = lambda: True, ledger: RequestsOfHer | None = None,
+                                waits_s: float = 5.0,
+                                read_delivery: Callable[[DeliveryIdentity], Awaitable[DeliveryRecord | None]] | None = None) -> list[Request]:
+    """Recover interrupted work and exact sealed admissions that never started."""
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournalError, get_chat_delivery_journal
 
-    What was her own is hers to go on with or not, among all else she could do on her own time (core/agency/
-    what_she_could_do.py). LIVE 30 November 2026 a program of her own was taken up here, and held all the rest of what she
-    chooses from for two hours: none of 45 looks at it came to an act."""
     ledger, taken = ledger or get_requests_of_her(), []
-    for request in ledger.left_off():
-        if request.conversation == HERSELF or is_held(request):
+    interrupted = {request.id for request in ledger.left_off()}
+    for request in ledger.all():
+        admission = request.chat_admission
+        sealed_reply = ""
+        if request.removed_at or request.conversation == HERSELF or is_held(request):
+            continue
+        if admission is not None:
+            if admission.basis != request.admission_basis():
+                continue
+            try:
+                lookup = read_delivery or get_chat_delivery_journal().get
+                delivery = await lookup(admission.identity)
+            except ChatDeliveryJournalError as exc:
+                record_degradation("carrying_out.admission", exc, action="left the saved work admission unresolved")
+                continue
+            if delivery is None or not admission.is_sealed(delivery, request.id):
+                continue
+            sealed_reply = str((delivery.response or {})["response"])
+        elif request.id not in interrupted:
             continue
         while not ready() or any(not task.done() for task in _UNDER_WAY.values()):
             await asyncio.sleep(waits_s)
-        if request.stands != CUT_SHORT or is_held(request):
+        if request.chat_admission != admission or request.removed_at or is_held(request):
             continue
+        if admission is None:
+            if request.stands != CUT_SHORT:
+                continue
+        else:
+            if admission.basis != request.admission_basis():
+                continue
+            if not request.tries and not request.told:
+                request.told = sealed_reply[:1600]
         if begin(request, tell=tell, told=told, asks=asks, ledger=ledger, by_them=False):
             taken.append(request)
             work = get_workbench().get(request.id)
             if work is not None:
-                work.says("I was closed in the middle of this, so I'm going on with it.")
+                work.says("I’m starting this from its saved acknowledgement." if admission is not None
+                          else "I was closed in the middle of this, so I'm going on with it.")
     return taken
 
 
@@ -433,6 +460,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
             if held_back is not None:
                 bench.says(held_back)
                 stands = SET_ASIDE if request.stands in {OPEN, ASKED} else None
+                request.chat_admission = None
                 await (ledger or get_requests_of_her()).changed(request, stands=stands, now=held_back)
                 return
             with working_on(bench):

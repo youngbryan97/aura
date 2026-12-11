@@ -250,6 +250,122 @@ def test_what_is_taken_up_when_she_is_opened_waits_on_nothing_once_they_were_tol
     assert asyncio.run(run()) == [request] and works.counted == [counts] and request.stands == MET
 
 
+@pytest.mark.asyncio
+async def test_only_an_exact_sealed_work_admission_survives_the_start_gap(works, tmp_path):
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, DeliveryIdentity, DeliveryState
+    from core.understanding.requests_of_her import WorkAdmission
+
+    works.ends = 1
+    journal = ChatDeliveryJournal(tmp_path / "chat.sqlite3")
+    no_start = []
+    for kind in ("sealed", "unsealed", "different_work", "different_generation", "changed_inputs", "held"):
+        request = _asked(works, "studio")
+        identity = DeliveryIdentity.create(principal="owner", session_id="studio", idempotency_key=kind)
+        admitted = await journal.reserve(identity, "a" * 64)
+        record = admitted.record
+        request.chat_admission = WorkAdmission(
+            identity, record.turn_id, record.generation, request.admission_basis(),
+        )
+        if kind != "unsealed":
+            await journal.finalize(admitted, state=DeliveryState.COMPLETED, http_status=200, response={
+                "response": "Queued in Work.",
+                "status": "work_admitted",
+                "turn_id": record.turn_id,
+                "idempotency_key": identity.idempotency_key,
+                "delivery_state": "completed",
+                "delivery_generation": record.generation + (kind == "different_generation"),
+                "work_admission": request.chat_admission.marker("unrelated" if kind == "different_work" else request.id),
+            })
+        if kind == "changed_inputs":
+            request.added.append("Use a different design.")
+        if kind == "held":
+            request.user_held = True
+        if kind == "sealed":
+            expected_id = request.id
+        else:
+            no_start.append(request.id)
+    await works.ledger.keep()
+    works.ledger = RequestsOfHer(works.ledger._where())
+    fresh_journal = ChatDeliveryJournal(journal.db_path)
+    reports = []
+
+    async def told(request):
+        reports.append(request.id)
+
+    async def recover():
+        taken = await carrying_out.take_up_what_was_left(
+            tell=lambda _line: None, told=told, ledger=works.ledger, read_delivery=fresh_journal.get,
+        )
+        await asyncio.gather(*carrying_out._UNDER_WAY.values())
+        return taken
+
+    (started,) = await recover()
+    assert started.id == expected_id and started.stands == MET and started.told == "Queued in Work."
+    assert started.chat_admission is None
+    assert all(works.ledger.get(request_id).stands == "open" for request_id in no_start)
+    assert await recover() == [] and reports == [expected_id] and works.looks == 1
+
+
+@pytest.mark.asyncio
+async def test_owner_chat_admits_work_and_runs_it_without_waiting_on_the_response_socket(works, monkeypatch, tmp_path):
+    import json
+    from unittest.mock import AsyncMock
+
+    from starlette.requests import Request as HttpRequest
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal
+    from core.runtime.what_this_turn_asks import Asked, hold
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_carrying_out, chat_delivery
+
+    works.ends = 1
+    journal = ChatDeliveryJournal(tmp_path / "chat.sqlite3")
+    monkeypatch.setattr(chat_delivery, "get_chat_delivery_journal", lambda: journal)
+    monkeypatch.setattr(chat_carrying_out, "get_requests_of_her", lambda: works.ledger)
+    monkeypatch.setattr(chat_carrying_out, "get_workbench", lambda: works.bench)
+    monkeypatch.setattr(chat_carrying_out, "tell_what_it_came_to", AsyncMock())
+    monkeypatch.setattr("interface.auth.local_owner_principal_id", lambda: "work-probe-owner")
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    async def read(said, **_):
+        asked = Asked(said=said, effect="program", decision="act", asking=0.9, sure=0.9,
+                      by_effect={"program": 0.9, "talk": 0.1})
+        hold(asked)
+        return asked
+
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", read)
+    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", AsyncMock(
+        side_effect=AssertionError("a work acknowledgement does not need language generation"),
+    ))
+    body = chat.ChatRequest(message="Build me a tide clock.", session_id="work-admission-studio")
+    request = HttpRequest({
+        "type": "http", "method": "POST", "path": "/api/chat", "scheme": "http",
+        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+        "headers": [
+            (b"host", b"127.0.0.1:8000"), (b"origin", b"http://127.0.0.1:8000"),
+            (b"x-aura-surface", b"desktop-ui"), (b"x-idempotency-key", b"admission-tide-clock"),
+        ],
+    })
+    response = await chat.api_chat(body, request, None, None)
+    payload = json.loads(response.body)
+    assert response.status_code == 200 and payload["status"] == "work_admitted", payload
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    work_id = payload["work_admission"]["request_id"]
+    task = carrying_out._UNDER_WAY.get(work_id)
+    if task is not None:
+        await asyncio.wait_for(task, timeout=3)
+    held = works.ledger.get(work_id)
+    assert held.stands == MET and held.chat_admission is None and works.looks == 1
+    chat_carrying_out.tell_what_it_came_to.assert_awaited_once_with(held)
+    replay = await chat.api_chat(body, request, None, None)
+    assert json.loads(replay.body)["turn_id"] == payload["turn_id"] and works.looks == 1
+
+
 @pytest.mark.parametrize("tries", [[], [_TOLD], [_TOLD, _CUT]])
 def test_what_they_begin_is_waited_for_however_often_they_were_told_of_it(works, tries):
     """Asked again, or told to go on with it, it is theirs and waited for now."""

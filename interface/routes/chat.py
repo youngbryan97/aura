@@ -9282,10 +9282,14 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             except _CHAT_RECOVERABLE_ERRORS as provenance_context_exc:
                 record_degradation("chat.answer_provenance_context", provenance_context_exc)
 
+        work_admission: dict[str, str] | None = None
+
         def watch_work_delivery(request_id: str) -> None:
+            nonlocal work_admission
             _chat_delivery.register_chat_delivery_commit_hook(
                 request, _chat_carrying_out.work_delivery_commit(request_id),
             )
+            work_admission = _chat_carrying_out.work_admission_for_reply(request_id)
 
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
             from core.conversation.her_operational_self import read_longitudinal_self_report
@@ -9321,6 +9325,34 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 on_admitted=watch_work_delivery,
             )
         )
+        if taken_up and work_admission is not None:
+            from core.verify.turn_receipt import record_response_path
+
+            status = "work_admitted"
+            text = "I’ve queued this in Work. You can follow its progress and see the outcome there."
+            record_response_path(status, model_generation=False)
+            metadata = _current_exchange_metadata(text, response_path=status)
+            if pending_exchange_id:
+                await _chat_preflight._complete_logged_exchange(
+                    pending_exchange_id, _semantic_user_message, text, exchange_metadata=metadata,
+                    record_experience=False,
+                )
+                pending_exchange_id = None
+            else:
+                await _chat_preflight._log_exchange(
+                    _original_user_message, text, session_id=_chat_session_id, exchange_metadata=metadata,
+                    record_experience=False,
+                )
+            return JSONResponse({
+                "response": text, "status": status, "response_confidence": "observed",
+                "work_admission": work_admission,
+                "live_turn_contract": {
+                    "response_authority_kind": "work_admission",
+                    "response_authority_proven": True,
+                    "semantic_completion_satisfied": False,
+                    "model_generation_used": False,
+                },
+            })
         if (not taken_up and not is_benchmark and not conversation_only_surface
                 and not _qualified_state_serialization_owner and not body.attachments
                 and _chat_carrying_out.typed_by_them(body) == _semantic_user_message.strip()):

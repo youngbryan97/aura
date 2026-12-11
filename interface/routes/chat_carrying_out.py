@@ -29,6 +29,7 @@ from core.understanding.requests_of_her import (
     SET_ASIDE,
     Ask,
     Request,
+    WorkAdmission,
     get_requests_of_her,
     line_of,
 )
@@ -372,11 +373,22 @@ async def _take_up(
     from core.skills.screen_pursuit import _tell
 
     begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them, wait_for_reply=True)
+    if begun and his:
+        from core.conversation.our_shared_past import current_shared_past_scope
+        from core.runtime.chat_delivery_progress import current_chat_delivery_record
+
+        scope = current_shared_past_scope()
+        delivery = current_chat_delivery_record()
+        if scope is not None and scope.principal_surface == "owner" and scope.session_id == session_id and delivery is not None:
+            request.chat_admission = WorkAdmission(
+                delivery.identity, delivery.turn_id, delivery.generation, request.admission_basis(),
+            )
+            await ledger.keep()
     if begun and on_admitted is not None:
         on_admitted(request.id)
     _recorded(said, {"status": "queued" if begun else "not_started", "working_on": _what_is_met(request),
-                     "for": request.what, "where": "in the background, after this reply",
-                     "when_done": "what it came to is said here, in the conversation",
+                     "for": request.what, "request_id": request.id,
+                     **({"where": "in Work, after this reply", "outcome": "recorded in Work"} if begun else {}),
                      **({"how_it_stood": the_message(request)} if request.tries else {})}, ok=begun, request=request)
     logger.info("Request %s (%s) %s.", request.id, request.effect, "queued" if begun else "not queued")
     return True
@@ -440,6 +452,7 @@ def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]
     ledger = get_requests_of_her()
     request = ledger.get(request_id)
     launch = carrying_out.reply_for(request_id)
+    admission = request.chat_admission if request is not None else None
     clarification = request.waits_on() if request is not None else None
 
     def commit(payload: Mapping[str, Any]) -> None:
@@ -453,6 +466,9 @@ def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]
         if launch is not None:
             if carrying_out.reply_for(request_id) is not launch or launch.done():
                 return
+            if admission is not None:
+                delivered = (admission == request.chat_admission and request.admission_basis() == admission.basis
+                             and admission.accepts_payload(payload, request_id))
             if delivered and not request.tries and not request.told:
                 request.told = reply[:1600]
             launch.set_result(None if delivered else held_back)
@@ -468,6 +484,23 @@ def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]
             get_task_tracker().create_task(ask_them(request, clarification), name=f"request.asks.{request.id}")
 
     return commit
+
+
+def work_admission_for_reply(request_id: str) -> dict[str, str] | None:
+    """Project an admitted Work record from the same delivery generation."""
+    from core.runtime.chat_delivery_progress import current_chat_delivery_record
+    from core.understanding.carrying_out import reply_for
+
+    delivery = current_chat_delivery_record()
+    request = get_requests_of_her().get(request_id)
+    launch = reply_for(request_id)
+    if delivery is None or request is None or request.removed_at or launch is None or launch.done():
+        return None
+    admission = request.chat_admission
+    if (admission is None or admission.identity != delivery.identity or admission.turn_id != delivery.turn_id
+            or admission.generation != delivery.generation or admission.basis != request.admission_basis()):
+        return None
+    return admission.marker(request_id)
 
 
 async def ask_them(request: Request, ask: Ask) -> None:

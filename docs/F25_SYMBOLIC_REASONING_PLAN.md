@@ -1171,3 +1171,20 @@ the URL. The private inbox request preserves the search term and month and
 asks for the year. The original gold expects the entire phrase as undated
 search text. These differences are preserved in the receipt. The inspected
 unified regression gate passed through the same owner route.
+
+### Owner chat acknowledgement and Work launch recovery (2026-12-11)
+
+Work tied to an owner chat records the delivery identity, turn generation,
+and a digest of the request and its bound steps before acknowledging that
+it queued. The acknowledgement reports admission. The Work result still
+comes from the carrier and its checks. The terminal chat journal seals the
+acknowledgement before releasing the launch, so a lost response socket
+cannot strand accepted work. If the process ends in that gap, startup
+matches the saved admission to the journal before starting the request.
+
+The owner `/api/chat` regression uses the real delivery journal and Work
+ledger with a controlled carrier. It starts one task without a browser
+delivery callback or language generation and replays the same turn without
+starting another. The restart regression reopens both stores and recovers
+the sealed admission. Missing seals, another request's marker, stale
+generations, changed inputs, and a user hold leave work unstarted.

@@ -18,10 +18,12 @@ import logging
 import re
 import secrets
 import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from core.runtime.chat_delivery_journal import DeliveryIdentity, DeliveryRecord, DeliveryState
 from core.runtime.matched_progress import CheckRun, MatchedProgress
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
@@ -96,6 +98,36 @@ class Ask:
     answer: str = ""
 
 
+@dataclass(frozen=True)
+class WorkAdmission:
+    """A saved Work launch tied to one generation of its initiating chat."""
+
+    identity: DeliveryIdentity
+    turn_id: str
+    generation: int
+    basis: str
+
+    def marker(self, request_id: str) -> dict[str, str]:
+        return {"request_id": request_id, "basis": self.basis}
+
+    def accepts_payload(self, payload: Mapping[str, Any], request_id: str) -> bool:
+        return (
+            payload.get("status") == "work_admitted"
+            and payload.get("delivery_state") == DeliveryState.COMPLETED.value
+            and payload.get("turn_id") == self.turn_id
+            and payload.get("idempotency_key") == self.identity.idempotency_key
+            and payload.get("delivery_generation") == self.generation
+            and bool(str(payload.get("response") or "").strip())
+            and payload.get("work_admission") == self.marker(request_id)
+        )
+
+    def is_sealed(self, delivery: DeliveryRecord | None, request_id: str) -> bool:
+        if (delivery is None or delivery.identity != self.identity or delivery.turn_id != self.turn_id
+                or delivery.generation != self.generation or delivery.state is not DeliveryState.COMPLETED):
+            return False
+        return self.accepts_payload(delivery.response or {}, request_id)
+
+
 @dataclass
 class Request:
     id: str
@@ -121,6 +153,7 @@ class Request:
     steps: list[Step] = field(default_factory=list)
     #: The sealed reply accompanying admission, retained as conversation history.
     told: str = ""
+    chat_admission: WorkAdmission | None = None
     #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
     purpose: str = ""
@@ -151,6 +184,12 @@ class Request:
         """Identify the current request inputs independently of its latest outcome."""
         basis = (self.effect, self.said, self.added, self.materials, self.theirs)
         return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode()).hexdigest()
+
+    def admission_basis(self) -> str:
+        """Identify what a saved work acknowledgement actually admitted."""
+        steps = [(step.do, step.goes_on_from, step.skill_arguments) for step in self.steps]
+        basis = (self.conversation, self.retry_basis(), steps)
+        return hashlib.sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
     @property
     def what(self) -> str:
@@ -254,6 +293,15 @@ class RequestsOfHer:
                 row["tries"] = [Try(**attempt) for attempt in row.get("tries") or ()]
                 row["asks"] = [Ask(**ask) for ask in row.get("asks") or ()]
                 row["steps"] = [Step(**step) for step in row.get("steps") or ()]
+                if (admission := row.get("chat_admission")) is not None:
+                    try:
+                        row["chat_admission"] = WorkAdmission(
+                            DeliveryIdentity(**admission["identity"]),
+                            admission["turn_id"], admission["generation"], admission["basis"],
+                        )
+                    except (TypeError, KeyError, ValueError) as exc:
+                        record_degradation("requests_of_her", exc, action="discarded an invalid work admission")
+                        row["chat_admission"] = None
                 frontier = {}
                 stored_frontier = row.get("sandbox_progress_frontier")
                 for run in stored_frontier.values() if isinstance(stored_frontier, dict) else ():

@@ -1475,7 +1475,14 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     user_message=str(exchange.get("user") or ""),
                     admitted_at=terminal_record.created_at,
                 )
-            if desk_conversation is None:
+            if payload.get("work_admission") is not None and terminal_state is DeliveryState.COMPLETED:
+                # The journal already holds the acknowledgement the launch waits
+                # for. Losing the socket while sending it cannot revoke the work.
+                if desk_conversation is not None:
+                    record_desk_conversation(desk_conversation)
+                    desk_conversation = None
+                _run_chat_delivery_commit_hooks(request, payload)
+            elif desk_conversation is None:
                 _run_chat_delivery_commit_hooks(request, payload)
             _attach_http_chat_delivery_receipt(
                 response,

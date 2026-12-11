@@ -21,6 +21,7 @@ from core.runtime.chat_delivery_journal import (
     ChatDeliveryFenceLost,
     ChatDeliveryJournalError,
     DeliveryAdmission,
+    DeliveryRecord,
 )
 
 logger = logging.getLogger("Aura.Chat.Progress")
@@ -38,12 +39,17 @@ _CURRENT_BINDING: ContextVar[ChatDeliveryProgressBinding | None] = ContextVar(
 )
 
 
+def current_chat_delivery_record() -> DeliveryRecord | None:
+    """The admitted delivery record for another component to bind to."""
+    binding = _CURRENT_BINDING.get()
+    return binding.admission.record if binding is not None else None
+
+
 def current_chat_delivery_identity() -> dict[str, str | int] | None:
     """Identify public events without exposing principal or owner credentials."""
-    binding = _CURRENT_BINDING.get()
-    if binding is None:
+    record = current_chat_delivery_record()
+    if record is None:
         return None
-    record = binding.admission.record
     return {
         "idempotency_key": record.identity.idempotency_key,
         "turn_id": record.turn_id,
@@ -218,6 +224,7 @@ async def invoke_progress_callback(
 
 __all__ = [
     "bind_chat_delivery_progress",
+    "current_chat_delivery_record",
     "current_task_progress_callback",
     "invoke_progress_callback",
     "report_chat_delivery_progress",
