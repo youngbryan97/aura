@@ -264,3 +264,20 @@ def test_a_rule_said_only_as_a_condition_is_not_read_as_a_rule_of_the_game(follo
     assert rules.given("If a player can capture, capturing is compulsory.", [board_game.MUST_TAKE_SAID]) == [0.9]
     assert rules.given("Capturing is compulsory.", [board_game.MUST_TAKE_SAID]) == [0.9]
     assert board_game._supposed("A player loses if they have no legal moves.") == [("they have no legal moves", "A player loses.")]
+
+
+def test_a_draw_by_the_same_position_is_read_with_its_number_and_a_count_of_moves_is_not(follows):
+    """A game the rules draw when the same position comes so many times ends there in the board engine and in her player. A
+    draw after so many moves is not read: rules count each player's moves without saying so, and read as moves in all it would
+    end a game at half its length."""
+    follows += [("two players", "two players play against each other."), ("5 by 5", "the board is 5 by 5."),
+                ("steps one square", "moves one square in any direction."), ("row nearest", "soldiers along the row nearest"),
+                ("begins with soldiers", "a soldier is one of the playing pieces"), ("cannot move loses", "cannot make a move loses"),
+                ("forty moves each", "each player has made 40 moves in a row"), ("threefold", "occurs 3 times")]
+    got = board_game.read("Two players play on a 5 by 5 board, and each begins with soldiers on the row nearest them. A soldier "
+                          "steps one square any way. A player who cannot move loses. After forty moves each with no capture the game "
+                          "is drawn, and so is a threefold repetition of the same position.")
+    assert got.course is not None, got.gaps
+    assert {"when": "repeats", "n": 3, "then": "draws"} in got.course["ends"], got.course["ends"]
+    assert not [e for e in got.course["ends"] if e["when"] == "count"], got.course["ends"]
+    assert board_game._NUMBER_WORDS["fifty"] == 50 and board_game._NUMBER_WORDS["threefold"] == 3

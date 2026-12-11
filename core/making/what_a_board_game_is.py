@@ -121,6 +121,13 @@ MUST_TAKE_SAID = "A player who is able to capture must capture."
 
 #: How it ends, in the game piece's own terms.
 LINE_SAID = "A player who gets {} of their pieces in a row wins."
+#: A draw by the same position so many times, which the board engine ends on ("repeats"). A draw by so many moves with nothing
+#: taken is not read: rules count each player's moves without saying so (chess's "during the previous 50 moves" is fifty of
+#: each), her reader takes "50 moves" for fifty in all (0.997, against 0.52 for fifty each), and a count read so would end a
+#: game at half its length.
+REPEATS_SAID = "The game is a draw when the same position occurs {} times."
+#: No bound on how many: a repeat is whatever number the rules give for it.
+INFINITE = float("inf")
 ENDS_SAID: dict[str, tuple[dict[str, Any], str]] = {
     "no moves loses": ({"when": "no moves", "then": "loses"}, "A player who cannot make a move loses."),
     "no moves draws": ({"when": "no moves", "then": "draws"}, "If the player to move has no legal move, the game is a draw."),
@@ -135,10 +142,13 @@ ENDS_SAID: dict[str, tuple[dict[str, Any], str]] = {
 #: played by two, bore out "the puzzle is solved when only one piece is left" (0.61), and its course was won by losing pieces.
 ENDS_OF_ONE_ALONE = frozenset({"one left wins"})
 
-#: Small numbers as words, for rules that say "eight rows": the language's own, not a game's.
+#: Numbers as words, for rules that say "eight rows" or "fifty moves": the language's own, not a game's. A number said as so
+#: many times over ("threefold") is the number.
 _NUMBER_WORDS = {w: n for n, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
                                               "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
                                               "nineteen", "twenty"))}
+_NUMBER_WORDS |= {w: 10 * n for n, w in enumerate(("thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"), start=3)}
+_NUMBER_WORDS |= {"hundred": 100} | {f"{w}fold": n for w, n in list(_NUMBER_WORDS.items()) if 1 < n <= 20}
 
 #: How many of a page's sentences nearest a part are read for it.
 NEAREST = 6
@@ -297,7 +307,7 @@ def _followed(rules: _Rules, said: dict[Any, str], fill: str | None = None) -> d
     return None if got is None else dict(zip(said, got, strict=True))
 
 
-def _number(rules: _Rules, sentence: str, least: int, most: int) -> tuple[int | None, float]:
+def _number(rules: _Rules, sentence: str, least: int, most: float) -> tuple[int | None, float]:
     """The number the rules most likely give in ``sentence``, where one more likely follows than not."""
     tried = [n for n in rules.numbers([sentence.format("some")]) if least <= n <= most]
     if not tried:
@@ -429,6 +439,11 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
         if chance > 0.5 and (two == 1 or name not in ENDS_OF_ONE_ALONE):
             ends.append(dict(ENDS_SAID[name][0]))
             said.append(ENDS_SAID[name][1][:1].lower() + ENDS_SAID[name][1][1:].rstrip("."))
+    if moving:
+        again, _r = _number(rules, REPEATS_SAID, 2, INFINITE)
+        if again:
+            ends.append({"when": "repeats", "n": again, "then": "draws"})
+            said.append(f"the same position {again} times draws")
     if any(k.get("royal") for k in kinds):
         stuck = [e for e in ends if e["when"] == "no moves"]
         ends = [e for e in ends if e["when"] != "no moves"] + [{"when": "no moves", "then": "loses",
