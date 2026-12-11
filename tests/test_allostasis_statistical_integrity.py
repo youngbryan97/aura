@@ -19,7 +19,6 @@ Pins the third allostasis cluster:
 from __future__ import annotations
 
 import inspect
-import math
 
 import pytest
 
@@ -27,6 +26,7 @@ from core.autonomic import allostasis
 from core.autonomic.allostasis import (
     AllostasisEngine,
     AllostasisTier,
+    Forecast,
     mann_kendall,
 )
 
@@ -90,28 +90,36 @@ class TestFalseDiscoveryControl:
 
 
 class TestBetweenSampleCrossings:
-    def test_peak_since_reads_the_history(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("samples", "resolved_at", "expected", "crossed_at"),
+        [
+            ([(160.0, 5.0), (220.0, 42.0), (280.0, 6.0)], 600.0, "hit", 220.0),
+            ([(100.0, 99.0), (160.0, 5.0), (280.0, 6.0), (430.0, 6.0)], 600.0, "false_alarm", 0.0),
+            ([(160.0, 5.0), (600.0, 6.0)], 600.0, "unobserved", 0.0),
+            ([(160.0, 5.0), (280.0, 6.0), (430.0, 42.0)], 430.0, "miss_late", 430.0),
+            ([(600.0, 42.0)], 600.0, "unobserved", 600.0),
+            ([], 600.0, "unobserved", 0.0),
+            ([(700.0, 42.0)], 600.0, "unobserved", 0.0),
+        ],
+    )
+    def test_scoring_uses_actual_observation_times(self, tmp_path, samples, resolved_at, expected, crossed_at):
         engine = _engine(tmp_path)
         vital = next(iter(engine._specs))
-        engine._series[vital].extend([(100.0, 5.0), (160.0, 42.0), (220.0, 6.0)])
-        # The spike between pulses is in the record even though it recovered.
-        assert engine._peak_since(vital, 100.0) == 42.0
-
-    def test_peak_since_ignores_samples_before_the_forecast(self, tmp_path):
-        engine = _engine(tmp_path)
-        vital = next(iter(engine._specs))
-        engine._series[vital].extend([(100.0, 99.0), (160.0, 5.0), (220.0, 6.0)])
-        assert engine._peak_since(vital, 150.0) == 6.0
-
-    def test_no_samples_in_window_is_nan(self, tmp_path):
-        engine = _engine(tmp_path)
-        vital = next(iter(engine._specs))
-        assert math.isnan(engine._peak_since(vital, 1_000.0))
-
-    def test_resolution_scores_the_high_water_mark(self):
-        source = inspect.getsource(AllostasisEngine._resolve_due_forecasts)
-        assert "_peak_since" in source
-        assert "observed_peak >= fc.threshold_value" in source
+        forecast = Forecast(
+            forecast_id="sampled-window", vital=vital, threshold_name="red", threshold_value=30.0,
+            regime_id="trial", issued_at=150.0, level_at_issue=5.0, slope_per_s=0.25,
+            slope_lower=0.1, slope_upper=0.4, eta_unix=250.0, eta_lower_unix=200.0, eta_upper_unix=300.0,
+            band_open=False, p_value=0.01, widen_factor=1.0, first_eta_unix=250.0,
+        )
+        engine._open_forecasts[(vital, "red")] = forecast
+        engine._series[vital].extend(samples)
+        assert engine._resolve_due_forecasts(resolved_at) == ["sampled-window"]
+        assert forecast.status == expected
+        assert forecast.crossed_at == crossed_at
+        assert forecast.to_dict()["observed_through"] <= resolved_at
+        report = engine._calibration[vital]
+        assert report.scored == (expected != "unobserved")
+        assert type(report).from_dict(report.to_dict()).unobserved == (expected == "unobserved")
 
 
 class TestStrainAccounting:

@@ -23,7 +23,7 @@ before the crisis, not after. Concretely, per vital sign:
     and headed toward a threshold, the engine issues a dated, falsifiable
     prediction: "memory_rss_mb crosses its red line at T, 90 % band [T₁, T₂]".
 4.  **A calibration ledger** — every forecast is scored when its deadline
-    passes: HIT, MISS_EARLY, FALSE_ALARM, INTERVENED, or SUPERSEDED. Empirical
+    passes: HIT, MISS_EARLY, FALSE_ALARM, INTERVENED, SUPERSEDED, or UNOBSERVED. Empirical
     interval coverage feeds back into band widths, so Aura *knows how well she
     knows her own body* and her uncertainty honestly widens when she has been
     wrong. Forecasts are persisted through the governed write gateway.
@@ -553,6 +553,7 @@ class ForecastOutcome(enum.StrEnum):
     FALSE_ALARM = "false_alarm"    # band expired, no crossing, no excuse
     INTERVENED = "intervened"      # no crossing, but regulation fired after issue
     SUPERSEDED = "superseded"      # regime changed / process restarted under it
+    UNOBSERVED = "unobserved"      # missing acquisition coverage
 
 
 class AllostasisTier(enum.IntEnum):
@@ -594,6 +595,7 @@ class Forecast:
     resolved_at: float = 0.0
     crossed_at: float = 0.0
     resolution_note: str = ""
+    observed_through: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -621,6 +623,7 @@ class Forecast:
             "status": self.status,
             "resolved_at": round(self.resolved_at, 3),
             "crossed_at": round(self.crossed_at, 3),
+            "observed_through": round(self.observed_through, 3),
             "resolution_note": self.resolution_note,
         }
 
@@ -635,11 +638,11 @@ class _VitalCalibration:
     false_alarms: int = 0
     intervened: int = 0
     superseded: int = 0
+    unobserved: int = 0
 
     @property
     def scored(self) -> int:
-        """Outcomes that count toward interval coverage (interventions and
-        supersessions are excluded: the world changed under the forecast).
+        """Outcomes with enough observation to judge the issued band.
 
         MISS_LATE counts. A crossing after the deadline is a failed
         forecast, and omitting it from the denominator would let late
@@ -652,8 +655,8 @@ class _VitalCalibration:
 
     @property
     def censored(self) -> int:
-        """Outcomes removed from scoring because the world changed under them."""
-        return self.intervened + self.superseded
+        """Outcomes without comparable observation conditions or coverage."""
+        return self.intervened + self.superseded + self.unobserved
 
     @property
     def censored_fraction(self) -> Optional[float]:
@@ -693,6 +696,7 @@ class _VitalCalibration:
             "false_alarms": self.false_alarms,
             "intervened": self.intervened,
             "superseded": self.superseded,
+            "unobserved": self.unobserved,
             "scored": self.scored,
             "censored": self.censored,
             "censored_fraction": (
@@ -705,7 +709,7 @@ class _VitalCalibration:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> _VitalCalibration:
         out = cls()
-        for key in ("hits", "miss_early", "miss_late", "false_alarms", "intervened", "superseded"):
+        for key in ("hits", "miss_early", "miss_late", "false_alarms", "intervened", "superseded", "unobserved"):
             try:
                 setattr(out, key, max(0, int(data.get(key, 0))))
             except (TypeError, ValueError):
@@ -1106,7 +1110,7 @@ class AllostasisEngine:
                 if vital_dt > 0:
                     self._accrue_load(key, spec, value, vital_dt, previous=prev_value)
 
-            resolved.extend(self._resolve_due_forecasts(now, snapshot))
+            resolved.extend(self._resolve_due_forecasts(now))
             new_forecasts.extend(self._refresh_forecasts(now))
             tier_reason = self._recompute_tier(now)
             self._refresh_felt(now)
@@ -1191,6 +1195,7 @@ class AllostasisEngine:
                     self._finalize_forecast(
                         fc,
                         ForecastOutcome.SUPERSEDED,
+                ForecastOutcome.UNOBSERVED,
                         now,
                         note=note,
                     )
@@ -1434,23 +1439,20 @@ class AllostasisEngine:
                 )
         return issued
 
-    def _peak_since(self, vital: str, since_unix: float) -> float:
-        """Highest value this vital reached in the samples taken since a time.
-
-        The history deque is the only record of what happened between pulses,
-        so it is the evidence a forecast is scored against. NaN when the
-        vital has no sample in the window at all.
-        """
-        series = self._series.get(vital)
-        if not series:
-            return float("nan")
-        peak = float("nan")
-        for at, value in reversed(series):
-            if at < since_unix:
+    def _observed_forecast_window(self, fc: Forecast, now: float) -> tuple[float | None, float]:
+        """Earliest threshold observation and uninterrupted acquisition coverage."""
+        covered_through = previous = fc.issued_at
+        for at, value in self._series[fc.vital]:
+            if at < fc.issued_at:
+                continue
+            if at > now:
                 break
-            if math.isnan(peak) or value > peak:
-                peak = value
-        return peak
+            if previous == covered_through and at - previous <= _INGEST_STALE_AFTER_S:
+                covered_through = at
+            if value >= fc.threshold_value:
+                return at, covered_through
+            previous = at
+        return None, covered_through
 
     def _trend_pass(
         self, now: float,
@@ -1522,64 +1524,42 @@ class AllostasisEngine:
                 threshold = p
         return threshold
 
-    def _resolve_due_forecasts(self, now: float, snapshot: dict[str, Any]) -> list[str]:
+    def _resolve_due_forecasts(self, now: float) -> list[str]:
         resolved: list[str] = []
-        for fc_key in list(self._open_forecasts.keys()):
-            fc = self._open_forecasts[fc_key]
-            vital, _threshold_name = fc_key
-            raw = snapshot.get(vital, None)
-            value = _finite(raw, default=float("nan")) if raw is not None else float("nan")
-            # BETWEEN-SAMPLE CROSSINGS. Scoring only the instantaneous value
-            # means a threshold that was crossed and recovered between two
-            # 60 s pulses is invisible: the forecast that correctly predicted
-            # it is then recorded as a false alarm. The high-water mark over
-            # the samples taken since the forecast was issued is what the
-            # forecast actually claimed — that the vital would REACH the line.
-            peak_since_issue = self._peak_since(vital, fc.issued_at)
-            observed_peak = max(
-                v for v in (value, peak_since_issue) if not math.isnan(v)
-            ) if not (math.isnan(value) and math.isnan(peak_since_issue)) else float("nan")
-            crossed = (not math.isnan(observed_peak)) and observed_peak >= fc.threshold_value
-            scored_upper_open = fc.first_eta_upper_unix or fc.eta_upper_unix
-            if crossed:
-                del self._open_forecasts[fc_key]
-                # SCORE THE PREREGISTERED BAND. Revisions move the operational
-                # band while preserving forecast_id, so scoring the live band
-                # graded the forecast against a claim edited after the fact —
-                # the prediction moved with the evidence and could not fail.
-                scored_lower = fc.first_eta_lower_unix or fc.eta_lower_unix
-                scored_upper = fc.first_eta_upper_unix or fc.eta_upper_unix
-                if now < scored_lower - self._resolution_grace_s:
-                    outcome = ForecastOutcome.MISS_EARLY
-                    note = f"crossed {_fmt_eta(scored_lower - now)} before issued band"
-                elif now > scored_upper + self._resolution_grace_s:
-                    # A crossing after the deadline is a failed forecast. This
-                    # branch runs BEFORE the expiry branch below, so without
-                    # this check every not-too-early crossing scored as a HIT
-                    # no matter how late it arrived.
+        for fc_key, fc in tuple(self._open_forecasts.items()):
+            # Operational revisions can inform control but cannot change the
+            # intervals used to score the forecast that actually went out.
+            scored_lower = fc.first_eta_lower_unix or fc.eta_lower_unix
+            scored_upper = fc.first_eta_upper_unix or fc.eta_upper_unix
+            deadline = scored_upper + self._resolution_grace_s
+            crossing_at, covered_through = self._observed_forecast_window(fc, now)
+            if crossing_at is None and now <= deadline:
+                continue
+            if crossing_at is not None and crossing_at < scored_lower - self._resolution_grace_s:
+                outcome = ForecastOutcome.MISS_EARLY
+                note = "threshold observed before the issued band"
+            elif covered_through < min(crossing_at or deadline, deadline):
+                outcome = ForecastOutcome.UNOBSERVED
+                note = "acquisition gap in the interval needed to score the issued band"
+            elif crossing_at is not None:
+                if crossing_at > deadline:
                     outcome = ForecastOutcome.MISS_LATE
-                    note = f"crossed {_fmt_eta(now - scored_upper)} after issued band"
+                    note = "first threshold observation followed the issued band"
                 else:
                     outcome = ForecastOutcome.HIT
-                    note = "crossed inside issued band"
-                fc.crossed_at = now
-                self._finalize_forecast(fc, outcome, now, note=note)
-                resolved.append(fc.forecast_id)
-                continue
-            # The DEADLINE is the issued one too. Revisions could otherwise
-            # push eta_upper forward indefinitely, keeping a failing forecast
-            # permanently "open" and deferring judgment forever.
-            if now <= scored_upper_open + self._resolution_grace_s:
-                continue
-            # Deadline passed without a crossing.
-            del self._open_forecasts[fc_key]
-            intervention = self._intervention_since(fc.issued_at, vital=fc.vital, through=scored_upper_open)
-            if intervention is not None:
-                outcome = ForecastOutcome.INTERVENED
-                note = f"no crossing after {intervention['action']}"
+                    note = "threshold observed inside the issued band"
             else:
-                outcome = ForecastOutcome.FALSE_ALARM
-                note = "band expired without crossing"
+                intervention = self._intervention_since(fc.issued_at, vital=fc.vital, through=scored_upper)
+                if intervention is not None:
+                    outcome = ForecastOutcome.INTERVENED
+                    note = f"no threshold observation after {intervention['action']}"
+                else:
+                    outcome = ForecastOutcome.FALSE_ALARM
+                    note = "band expired with sampled coverage and no threshold observation"
+            fc.observed_through = covered_through
+            if crossing_at is not None:
+                fc.crossed_at = crossing_at
+            del self._open_forecasts[fc_key]
             self._finalize_forecast(fc, outcome, now, note=note)
             resolved.append(fc.forecast_id)
         return resolved
@@ -1601,6 +1581,8 @@ class AllostasisEngine:
             book.false_alarms += 1
         elif outcome is ForecastOutcome.INTERVENED:
             book.intervened += 1
+        elif outcome is ForecastOutcome.UNOBSERVED:
+            book.unobserved += 1
         else:
             book.superseded += 1
         self._resolved_recent.append(fc)
@@ -1611,6 +1593,7 @@ class AllostasisEngine:
                 ForecastOutcome.HIT,
                 ForecastOutcome.INTERVENED,
                 ForecastOutcome.SUPERSEDED,
+                ForecastOutcome.UNOBSERVED,
             )
             else logger.warning
         )
@@ -1627,7 +1610,7 @@ class AllostasisEngine:
         """Record a measured change after an intervention on the same vital."""
         if (vital not in self._specs or not action
                 or not all(math.isfinite(value) for value in (before, after, started_at, observed_at))
-                or after >= before or not 0.0 < started_at <= observed_at <= self._now()):
+                or after >= before or not 0.0 < started_at < observed_at <= self._now()):
             return
         with self._lock:
             self._interventions.append({

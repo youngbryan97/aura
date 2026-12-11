@@ -478,8 +478,9 @@ class TestLedgerOutcomes:
         clock = FakeClock()
         engine = make_engine(tmp_path, clock)
         _inject_open_forecast(engine, clock, eta_offset=300.0, band=60.0)
-        clock.advance(600.0)  # past eta_upper + grace (120)
-        engine.ingest({MEM: 900.0}, at=clock.now())
+        for _ in range(5):
+            clock.advance(120.0)
+            engine.ingest({MEM: 900.0}, at=clock.now())
         cal = engine.status()["calibration"][MEM]
         assert cal["false_alarms"] == 1
         assert engine.status()["recently_resolved"][-1]["status"] == "false_alarm"
@@ -497,7 +498,9 @@ class TestLedgerOutcomes:
         clock = FakeClock()
         engine = make_engine(tmp_path, clock)
         _inject_open_forecast(engine, clock, eta_offset=300.0, band=120.0)
-        clock.advance(300.0)
+        clock.advance(120.0)
+        engine.ingest({MEM: 900.0}, at=clock.now())
+        clock.advance(180.0)
         engine.ingest({MEM: 1250.0}, at=clock.now())
         assert engine.status()["calibration"][MEM]["hits"] == 1
 
@@ -510,8 +513,9 @@ class TestLedgerOutcomes:
             vital=MEM, before=1050.0, after=900.0, started_at=fc.issued_at + 10.0,
             observed_at=clock.now(), action="verified test reclamation",
         )
-        clock.advance(580.0)
-        engine.ingest({MEM: 900.0}, at=clock.now())
+        for _ in range(5):
+            clock.advance(116.0)
+            engine.ingest({MEM: 900.0}, at=clock.now())
         assert engine.status()["calibration"][MEM]["intervened"] == 1
 
 

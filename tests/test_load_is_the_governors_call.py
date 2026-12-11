@@ -168,8 +168,15 @@ async def test_repair_credit_keeps_missing_organ_measurements_distinct(
     assert engine._strategy_success[action.strategy] == ([] if expected_release is None else [improved])
 
 
-@pytest.mark.parametrize("after_percent,freed_bytes,expected", [(85.0, 8192, True), (91.0, None, False), (95.0, 8192, False)])
-def test_allostasis_receives_only_observed_reclamation(monkeypatch, after_percent, freed_bytes, expected):
+@pytest.mark.parametrize(
+    ("after_percent", "freed_bytes", "after_at", "event_at", "expected"),
+    [(85.0, 8192, 12.0, 11.0, True), (91.0, None, 12.0, 11.0, False),
+     (95.0, 8192, 12.0, 11.0, False), (85.0, 8192, 10.0, 11.0, False),
+     (85.0, 8192, 12.0, 9.0, False), (85.0, 8192, 12.0, 13.0, False)],
+)
+def test_allostasis_receives_only_observed_reclamation(
+    monkeypatch, after_percent, freed_bytes, after_at, event_at, expected,
+):
     from core.container import ServiceContainer
     from core.runtime.resource_observation import ObservationProvenance, ObservationSource
 
@@ -179,7 +186,7 @@ def test_allostasis_receives_only_observed_reclamation(monkeypatch, after_percen
             provenance=ObservationProvenance(ObservationSource.HOST, "", captured_at=at),
         )
 
-    values = iter((reading(95.0, 10.0), reading(after_percent, 12.0)))
+    values = iter((reading(95.0, 10.0), reading(after_percent, after_at)))
     record = []
 
     def observe_measured_relief(**evidence):
@@ -189,7 +196,7 @@ def test_allostasis_receives_only_observed_reclamation(monkeypatch, after_percen
     monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: (
         SimpleNamespace(observe_measured_relief=observe_measured_relief) if name == "allostasis_engine" else default
     ))
-    shed = oom_policy.ShedEvent(11.0, "owned cache", 1, freed_bytes, "pressure")
+    shed = oom_policy.ShedEvent(event_at, "owned cache", 1, freed_bytes, "pressure")
     monkeypatch.setattr(oom_policy, "get_oom_policy", lambda: SimpleNamespace(shed_until=lambda **_: [shed]))
     governor = resource_governor.ResourceGovernor(observer=SimpleNamespace(memory=lambda: next(values)))
     assert governor._shed_the_order(resource_governor.EvictionTier.SOFT) == (shed,)

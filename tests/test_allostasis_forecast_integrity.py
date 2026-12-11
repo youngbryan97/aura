@@ -20,15 +20,6 @@ class TestLateCrossingIsNotAHit:
     def test_miss_late_outcome_exists(self):
         assert ForecastOutcome.MISS_LATE.value == "miss_late"
 
-    def test_resolution_checks_the_upper_deadline(self):
-        from core.autonomic import allostasis
-
-        source = inspect.getsource(allostasis.AllostasisEngine._resolve_due_forecasts)
-        # The crossed branch runs before the expiry branch, so it must reject
-        # late crossings itself or they can never be scored as misses.
-        assert "ForecastOutcome.MISS_LATE" in source
-        assert "now > scored_upper + self._resolution_grace_s" in source
-
     def test_miss_late_counts_toward_coverage(self):
         book = _VitalCalibration()
         book.hits = 1

@@ -469,13 +469,17 @@ class ResourceGovernor:
             return
         try:
             after = observer.memory()
+            started = before.provenance.captured_at
+            observed = after.provenance.captured_at
             if (not after.available or before.provenance.source != after.provenance.source
-                    or before.provenance.scenario_id != after.provenance.scenario_id):
+                    or before.provenance.scenario_id != after.provenance.scenario_id
+                    or before.provenance.observer != after.provenance.observer
+                    or before.total_bytes != after.total_bytes
+                    or not any(event.reclaimed and started < event.at <= observed for event in events)):
                 return
             allostasis.observe_measured_relief(
                 vital="memory_pct", before=before.percent, after=after.percent,
-                started_at=before.provenance.captured_at,
-                observed_at=after.provenance.captured_at, action="memory reclamation",
+                started_at=started, observed_at=observed, action="memory reclamation",
             )
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("resource_governor", exc, severity="debug",
