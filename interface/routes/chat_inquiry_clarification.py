@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.cognition.inquiry_sources import ReferencedInquiry, registered_inquiry_sources
 from core.cognition.invoking_herself import (
     discoverable_skills,
     observe_read_arguments,
@@ -137,7 +138,7 @@ def build_inquiry_clarification(
 
 def _registered_source_clarification(said: str, catalog: Mapping[str, Any]) -> BindingClarification | None:
     """Offer actual local holdings when the person's source name is unresolved."""
-    from core.cognition.inquiry_sources import admits_inquiry_relation, registered_inquiry_sources
+    from core.cognition.inquiry_sources import admits_inquiry_relation
     from core.cognition.invoking_herself import form_of
     from core.cognition.what_each_input_is import (
         _source_qualified_inquiry,
@@ -341,6 +342,40 @@ def _restore_inquiry(prior: Mapping[str, Any], session_id: str) -> list[InquiryR
     return [(name, registration, source, arguments, "")]
 
 
+def _resolve_inquiry_topic(
+    requested: InquiryReading, prior: InquiryReading,
+) -> InquiryReading | None:
+    """Transfer a scoped topic while preserving the newly observed settings."""
+    from core.cognition.invoking_herself import _validate_bound_read
+    from core.skills.action_scope import resolve_skill_target
+
+    name, registration, source, _, gap = requested
+    prior_name, prior_registration, prior_source, prior_arguments, _ = prior
+    if not isinstance(gap, ReferencedInquiry) or len(gap.missing) != 1 or prior_arguments is None:
+        return None
+    destination, = gap.missing
+    if (name, source) != (prior_name, prior_source):
+        # A public or unclassified destination needs the explicit topic from
+        # this turn, rather than a reference to local conversational material.
+        targets = [candidate for candidate in registered_inquiry_sources(resolve_skill_target(registration))
+                   if candidate.identity == source and candidate.available
+                   and all(gap.observed.get(key) == value for key, value in candidate.parameters)]
+        if not targets or any(candidate.access != "offline" for candidate in targets):
+            return None
+    fields = {
+        field for annotation in ("auraInquirySource", "auraOptionalInquirySource")
+        if (query := _query_field(prior_registration, annotation)) is not None
+        for field, identity in (query,) if identity == prior_source
+    }
+    if len(fields) != 1:
+        return None
+    value = prior_arguments.get(next(iter(fields)))
+    if not isinstance(value, str) or not value:
+        return None
+    arguments, _ = _validate_bound_read(registration, dict(gap.observed) | {destination: value}, include_defaults=False)
+    return (name, registration, source, arguments, "") if arguments is not None else None
+
+
 def _observed_entries(
     result: Mapping[str, Any], identity: str, limit: int, collection: str, *, require_read_pages: bool = False,
 ) -> list[str]:
@@ -415,15 +450,17 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     if bound is None:
         bound = await asyncio.to_thread(_bound_inquiries, said)
     reference_exchange = ""
-    if not bound:
-        if not await asyncio.to_thread(points_back_to_an_inquiry, said):
-            instruction = await asyncio.to_thread(read_search_request, said, grammar_only=True)
-            if instruction.decided_by == "instruction" and not instruction.local_place:
-                return await notice(
-                    "Aura could not establish the source, topic, or settings of this search from the request.",
-                    "inquiry_arguments_open",
-                )
-            return None
+    reference_span = None
+    topic_needed = len(bound) == 1 and isinstance(bound[0][4], ReferencedInquiry)
+    if not bound and not await asyncio.to_thread(points_back_to_an_inquiry, said):
+        instruction = await asyncio.to_thread(read_search_request, said, grammar_only=True)
+        if instruction.decided_by == "instruction" and not instruction.local_place:
+            return await notice(
+                "Aura could not establish the source, topic, or settings of this search from the request.",
+                "inquiry_arguments_open",
+            )
+        return None
+    if topic_needed or not bound:
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
         )
@@ -431,8 +468,12 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
             prior = recent[-1]
             earlier = await asyncio.to_thread(_restore_inquiry, prior, scope.session_id)
             if len(earlier) == 1 and earlier[0][3] is not None:
-                bound = earlier
-                reference_exchange = str(prior["exchange_id"])
+                resolved = await asyncio.to_thread(_resolve_inquiry_topic, bound[0], earlier[0]) if topic_needed else earlier[0]
+                if resolved is not None:
+                    if topic_needed:
+                        reference_span = bound[0][4].topic_span
+                    bound = [resolved]
+                    reference_exchange = str(prior["exchange_id"])
         if not bound:
             question = "What would you like Aura to search for?"
             sources = tuple(_source_registrations("auraOptionalInquirySource"))
@@ -457,7 +498,9 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-inquiry"):
         return await notice("This turn already has an inquiry attempt.", "inquiry_attempt_exists")
 
-    output = await execute_bound_inquiry(said, name, identity, arguments, reference_exchange=reference_exchange)
+    output = await execute_bound_inquiry(
+        said, name, identity, arguments, reference_exchange=reference_exchange, reference_span=reference_span,
+    )
     if output.status not in {"bound_inquiry_observed", "bound_inquiry_partial"}:
         return await notice(output.text, output.status)
     record_response_path(output.status, model_generation=False)
@@ -470,7 +513,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
 
 async def execute_bound_inquiry(
     said: str, name: str, identity: str, arguments: dict[str, Any], *,
-    reference_exchange: str = "", body_limit: int = 12_000,
+    reference_exchange: str = "", reference_span: tuple[int, int] | None = None, body_limit: int = 12_000,
 ) -> OperationOutput:
     """Run one admitted inquiry without settling its enclosing turn."""
     from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
@@ -489,6 +532,7 @@ async def execute_bound_inquiry(
         "utterance_digest": utterance_digest, "binding_digest": binding_digest, "source": identity,
         "capability": name, "arguments": sorted(arguments),
         **({"query_from_exchange": reference_exchange} if reference_exchange else {}),
+        **({"query_reference_span": reference_span} if reference_span else {}),
     }, once=True)
     route = "chat.required_search_evidence" if identity == "public_web" else "chat.bound_inquiry"
     requested = arguments.get("limit", arguments.get("num_results"))

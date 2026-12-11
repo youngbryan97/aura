@@ -1579,6 +1579,15 @@ async def test_referential_inquiry_reuses_the_complete_same_session_source_contr
         assert json.loads(opened.body)["status"] == "inquiry_arguments_open"
     assert calls == [(web.name, {"query": "coastal dune restoration"})]
 
+    selected = "Search the Field Archive for it."
+    with _owned_turn("selected-local"), bind_turn(TurnOutcome()) as outcome:
+        result = await clarification.run_bound_inquiry(selected)
+        assert json.loads(result.body)["status"] == "replay_effect_intercepted"
+        receipt, = [row for row in outcome.receipts() if row["kind"] == "inquiry_arguments_bound"]
+        assert receipt["payload"]["query_from_exchange"] == "owned-referent"
+        assert selected[slice(*receipt["payload"]["query_reference_span"])] == "it"
+    assert calls[-1] == (library.name, {"query": "coastal dune restoration", "collection": "Field Archive"})
+
     history[-1]["user"] = "From the Field Archive, find 2 entries on `coastal dune restoration`."
     with _owned_turn("local-repeat"), bind_turn(TurnOutcome()) as outcome:
         result = await clarification.run_bound_inquiry("Search that")
@@ -1589,6 +1598,12 @@ async def test_referential_inquiry_reuses_the_complete_same_session_source_contr
     assert calls[-1] == (library.name, {
         "query": "coastal dune restoration", "limit": 2, "collection": "Field Archive",
     })
+
+    count = len(calls)
+    with _owned_turn("local-to-public"), bind_turn(TurnOutcome()):
+        result = await clarification.run_bound_inquiry("Search online for it.")
+    assert json.loads(result.body)["status"] == "inquiry_arguments_open"
+    assert len(calls) == count
 
 
 @pytest.mark.asyncio

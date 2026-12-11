@@ -7,7 +7,7 @@ import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.cognition.what_each_input_is import (
@@ -68,6 +68,13 @@ def registered_inquiry_sources(owner: Any) -> tuple[InquirySource, ...]:
     if snapshot is not None:
         snapshot[identity] = sources
     return sources
+
+
+@dataclass(frozen=True, slots=True)
+class ReferencedInquiry(PendingArguments):
+    """A proved source and settings whose topic is a discourse reference."""
+
+    topic_span: tuple[int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,7 +481,10 @@ def _read_direct_source(
     topic_span = span(topic_words[0], topic_words[-1])
     value = text(*topic_span)
     observation = next((item for item in observations if item.at == topic_span and item.value == value
-                        and not (item.reference or item.asks or item.outside)), None)
+                        and not (item.asks or item.outside)), None)
+    if observation is not None and observation.reference:
+        return None, ReferencedInquiry(operation, fixed, frozenset({field}),
+                                       "What should Aura look up in that source?", topic_span)
     if observation is None:
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What exact topic should Aura look up in that source?")
@@ -788,8 +798,11 @@ def _read_adverbial_inquiry(
             _back(written, topic.right_edge.idx + len(topic.right_edge.text) - ahead))
     interrogative = topic.dep_ in {"ccomp", "pcomp"} and topic.pos_ in {"VERB", "AUX"}
     observations = [item for item in held_in(request) if item.at == span and item.asks == interrogative
-                    and not (item.outside or item.reference)]
-    if not observations or len({item.value for item in observations}) != 1:
+                    and not item.outside]
+    if observations and all(item.reference for item in observations):
+        return None, ReferencedInquiry(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
+                                       frozenset({field}), "What should Aura look up in that source?", span)
+    if not observations or any(item.reference for item in observations) or len({item.value for item in observations}) != 1:
         return None, PendingArguments(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
                                       frozenset({field}), "What should Aura look up in that source?")
     valid, value = _could_be(observations[0], form.model_fields[field])
@@ -1031,13 +1044,11 @@ def bind_registered_inquiry_arguments(
             if supplied.keys() & setting.keys() or (isinstance(gap, PendingArguments) and gap.missing & setting.keys()):
                 return None, "The requested delivery settings conflict with another binding."
             if isinstance(gap, PendingArguments):
-                return None, PendingArguments(gap.operation, supplied | setting, gap.missing, gap.question)
+                return None, replace(gap, observed=supplied | setting)
             return supplied | setting, ""
         if isinstance(gap, InquiryScopeGap):
             # This gap describes the anchor only. The current turn owns the
             # whole request, including the separate delivery settings.
-            from dataclasses import replace
-
             supplied = dict(gap.retained_settings)
             if isinstance(setting, str) or supplied.keys() & setting.keys():
                 return None, "The requested delivery settings conflict with another binding."
@@ -1087,9 +1098,9 @@ def bind_registered_inquiry_arguments(
     scope = scope if scope is not None else _active_scope()
     if scope is None or not scope.principal_id or not scope.session_id:
         return None, "The named inquiry source needs an authenticated turn scope"
-    if topic.reference:
-        return None, PendingArguments(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
-                                      frozenset({field}), "What should Aura look up in that source?")
+    if topic.reference and topic.at is not None:
+        return None, ReferencedInquiry(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
+                                       frozenset({field}), "What should Aura look up in that source?", topic.at)
 
     now = time.time()
     witnessed = ReferenceObservation(source.identity, ArgumentType.INQUIRY_SOURCE, mention,
