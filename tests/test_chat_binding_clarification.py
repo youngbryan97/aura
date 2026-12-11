@@ -237,9 +237,13 @@ def test_a_complete_excerpt_never_grants_dispatch_for_a_longer_request(monkeypat
 
 @pytest.mark.asyncio
 async def test_both_inquiry_readings_are_delivered_and_rebind_in_a_new_turn(monkeypatch):
+    import asyncio
+
+    from core.language.english_grammar import parse
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat, chat_no_reply
 
+    assert await asyncio.to_thread(parse, AMBIGUOUS) is not None
     web = _registration(EnhancedWebSearchSkill)
     _registry(monkeypatch, web)
     closed = []
@@ -3880,10 +3884,13 @@ def test_scopes_compose_only_through_registered_catalog_containment(monkeypatch)
     expected = {"collection": "Regional Maps", "query": "tidal deltas"}
     assert bind("In the Regional Maps collection, find `tidal deltas` in your library.") == (expected, "")
     assert bind("In your library, find `tidal deltas` in the Regional Maps collection.") == (expected, "")
+    assert bind("In your library, look up `tidal deltas` in the Regional Maps collection.") == (expected, "")
     for words in (
         "In your library, find `tidal deltas` in the Charts collection.",
         "In the Charts collection, find `tidal deltas` in the Regional Maps collection.",
         "In your library, find `tidal deltas` in the Regional Maps collection if the site is down.",
+        "In your library, look up `tidal deltas` in the Charts collection.",
+        "In your library, look up `tidal deltas` in the Regional Maps collection if the site is down.",
     ):
         result, reason = bind(words)
         assert result is None and reason

@@ -400,17 +400,26 @@ def _read_direct_source(
         return next((value for _, value, first, last in written if (first, last) == (begin, end)),
                     request[begin:end])
 
+    def literal_subjects(predicate: Any) -> tuple[tuple[Any, Any | None], ...]:
+        direct = ((word, None) for word in predicate.children if word.dep_ in {"dobj", "obj"})
+        phrasal = (
+            (word, particle) for particle in predicate.children
+            if particle.dep_ in {"prep", "prt"}
+            and (predicate.lemma_, particle.lemma_) in contract.topic_particles
+            for word in particle.children if word.dep_ in {"pobj", "obj"}
+        )
+        return tuple(
+            (word, particle) for word, particle in (*direct, *phrasal)
+            if (index := positions.get(word.idx - ahead)) is not None and written[index][0] == "quoted words"
+        )
+
     for position in requested:
         predicate = document[position]
         governing_act = predicate.lemma_.casefold()
         children = tuple(predicate.children)
         nouns = [(noun, None) for noun in children if noun.dep_ in {"dobj", "obj"}
                  and governing_act in ({operation, selection} | carriers)]
-        literal_topics = [
-            word for word in children if word.dep_ in {"dobj", "obj"}
-            and (index := positions.get(word.idx - ahead)) is not None and written[index][0] == "quoted words"
-        ]
-        for topic in literal_topics:
+        for topic, _ in literal_subjects(predicate):
             nouns.extend((noun, edge) for edge in (*children, *topic.children)
                          if edge.dep_ == "prep" and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
                          for noun in edge.children if noun.dep_ == "pobj")
@@ -502,8 +511,11 @@ def _read_direct_source(
     if any((predicate.lemma_, word.lemma_) not in contract.topic_particles for word in particles):
         return None, ""
     if source_locator is not None:
-        topics.extend((None, word) for word in predicate.children if word.dep_ in {"dobj", "obj"}
-                      and (index := positions.get(word.idx - ahead)) is not None and written[index][0] == "quoted words")
+        for literal_topic, particle in literal_subjects(predicate):
+            if particle != source_locator:
+                topics.append((None, literal_topic))
+                if particle is not None:
+                    particles.append(particle)
     fixed = dict(source.parameters)
     if fixed.keys() & chosen_modes.keys():
         return None, "The requested settings conflict with the source's scope."
