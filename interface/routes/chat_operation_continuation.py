@@ -364,9 +364,9 @@ def _advance_operation(reading: _OperationReading, said: str) -> tuple[_Operatio
     if schedules and pending.missing - supplied.keys():
         from core.cognition.located_arguments import read_located_action
 
-        complete, replayed_operation, _ = read_located_action(form, said)
-        if complete is not None and replayed_operation == pending.operation:
-            supplied = complete
+        complete, replayed_operation, incomplete = read_located_action(form, said, scheduled_reply_to=pending.operation)
+        if replayed_operation == pending.operation:
+            supplied = supplied | (complete or (dict(incomplete.observed) if incomplete is not None else {}))
     if not supplied and pending.operation_options:
         from core.cognition.invoking_herself import bind_scoped_operation_arguments
 

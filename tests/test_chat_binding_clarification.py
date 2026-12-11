@@ -3364,7 +3364,15 @@ async def test_file_operations_resume_with_a_single_durable_mutation_claim(monke
 
 
 @pytest.mark.asyncio
-async def test_chat_schedules_one_durable_reminder_from_a_linked_answer(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("request_text", "missing", "reply"),
+    [
+        ("Set a reminder for me.", ["delay", "message"], "In two hours to water the plants."),
+        ("Remind me to water the plants.", ["delay"], "In two hours."),
+        ("Remind me in two hours.", ["message"], "To water the plants."),
+    ],
+)
+async def test_chat_schedules_one_durable_reminder_from_a_linked_answer(monkeypatch, tmp_path, request_text, missing, reply):
     from uuid import uuid4
 
     from core.agency import reminders, reminders_delivered
@@ -3401,19 +3409,23 @@ async def test_chat_schedules_one_durable_reminder_from_a_linked_answer(monkeypa
 
     denied = await skill.execute({"delay": 3600.0, "message": "invented request"}, {})
     assert denied["error"] == "reminder_inputs_unverified"
-    pending = await submit("Set a reminder for me.", "initial")
-    assert pending["binding_missing"] == ["delay", "message"], pending
+    pending = await submit(request_text, "initial")
+    assert pending["binding_missing"] == missing, pending
     assert not reminders.pending_reminders()
     journal_path = get_chat_delivery_journal().db_path
     monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
 
     original = f"{session}-initial"
-    partial = await submit("In one hour.", "partial", original)
-    assert partial["binding_missing"]
-    assert "binding_continuation" not in partial
+    conditional = await submit("In an hour if I ask again.", "conditional", original)
+    assert conditional["status"] in {"binding_reply_unavailable", "operation_arguments_open"}, conditional
     assert not reminders.pending_reminders()
 
-    reply = "Remind me in two hours to water the plants."
+    if len(missing) > 1:
+        partial = await submit("In one hour.", "partial", original)
+        assert partial["binding_missing"] == ["message"]
+        assert "binding_continuation" not in partial
+        assert not reminders.pending_reminders()
+
     completed = await submit(reply, "complete", original)
     assert completed["status"] == "bound_operation_observed", completed
     assert "water the plants" in completed["response"]

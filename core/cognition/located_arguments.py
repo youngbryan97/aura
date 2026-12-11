@@ -477,7 +477,7 @@ def _read_budgeted_operation(
 
 
 def read_located_action(
-    form: Any, said: str, *, _read_budget: bool = True,
+    form: Any, said: str, *, _read_budget: bool = True, scheduled_reply_to: str = "",
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
     """Keep the literal value and its locator on the same affirmative act."""
     scheduled = [(field, rule) for field, info in form.model_fields.items() for rule in _argument_metadata(info)
@@ -486,7 +486,13 @@ def read_located_action(
         from core.cognition.scheduled_arguments import read_scheduled_arguments
 
         message, spec = scheduled[0]
-        if spec.delay_field in form.model_fields and (schedule := read_scheduled_arguments(said)) is not None:
+        schedule = read_scheduled_arguments(said)
+        if schedule is None and scheduled_reply_to == spec.operation:
+            # A linked answer can supply the complements of the established
+            # scheduling action. The existing reader must account for all
+            # the answer's text before projecting the delay and payload.
+            schedule = read_scheduled_arguments(f"Remind me {said}")
+        if spec.delay_field in form.model_fields and schedule is not None:
             fields = {message: schedule.message, spec.delay_field: schedule.delay}
             supplied = {field: value for field, value in fields.items() if value is not None}
             missing = fields.keys() - supplied.keys()
