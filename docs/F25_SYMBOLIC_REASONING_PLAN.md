@@ -1328,3 +1328,19 @@ The complete threshold was met and the overall gate failed. The four misses
 were a file deletion lacking its path, a nominal HTTP action with an
 explicit exclusion, a named local collection lacking its query, and an inbox
 request phrased without identifying the message channel.
+
+### Lichen owner-ingress assessment, 11 December 2026
+
+The implementation session sealed the [fixture](../tests/fixtures/binder_ingress_lichen_seal_20261211.json)
+at `46892ab268deac270857dc038a4f0b247151165b` before running it against
+`50f70bb1145c485af643a75731262258e0286ae2`. The suite SHA-256 is
+`41badc00a7c05d83385ed901d174247eb6b716951a0108a5ae3767600347b4fb`.
+
+The [first-run receipt](evidence/F25_BINDER_LICHEN_SEALED_2026-12-11.json)
+has SHA-256 `1f34ff89420edf1020d369fd90d10cb900c2b9e7346646b478a23e19c41a4043`.
+Of 32 fully specified stages, 29 bound exactly and three stayed short.
+Nine of ten intentionally incomplete requests retained their typed gap.
+Both linked answers reached the executor. No wrong handoff, blocked
+network attempt, or missing generation receipt was recorded. The gate
+failed on the missing audience gap for reading a quote aloud. The other
+misses involved a named record in an append request and two HTTP clauses.
