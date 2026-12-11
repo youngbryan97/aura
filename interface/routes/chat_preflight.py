@@ -1162,66 +1162,65 @@ def _chat_turn_memory_log_foreground_delay() -> float | None:
 
 
 async def _drain_chat_turn_memory_log_queue(*, honor_foreground: bool = True) -> None:
+    if (delay := await _drain_memory_log_pass(honor_foreground=honor_foreground)) is not None:
+        _schedule_chat_turn_memory_log_retry(delay)
+
+
+async def _drain_memory_log_pass(*, honor_foreground: bool) -> float | None:
+    """Run bounded durable work and return when another pass is due."""
     persistence = ServiceContainer.get("persistence", default=None)
     claim = getattr(persistence, "claim_memory_log_batch", None)
+    release = getattr(persistence, "release_unstarted_memory_log_item", None)
     settle = getattr(persistence, "settle_memory_log_item", None)
     status = getattr(persistence, "memory_log_outbox_status", None)
     if not callable(claim) or not callable(settle):
-        return
+        return None
 
-    # Transcript custody comes before optional learning and its quiet window.
-    # This same supervised worker runs at startup, after writes, and shutdown.
+    # The transcript stays recoverable even while foreground delays learning.
+    recovery_delay_s = None
     try:
         if await reconcile_terminal_history():
-            _schedule_chat_turn_memory_log_retry(1.0)
+            recovery_delay_s = 1.0
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.terminal_transcript_recovery", exc)
-        _schedule_chat_turn_memory_log_retry(1.0)
-
-    if honor_foreground:
-        foreground_delay = _chat_turn_memory_log_foreground_delay()
-        if foreground_delay is not None:
-            logger.debug(
-                "Chat memory learning retained in its durable outbox for %.2fs "
-                "while foreground conversation has priority.",
-                foreground_delay,
-            )
-            _schedule_chat_turn_memory_log_retry(foreground_delay)
-            return
+        recovery_delay_s = 1.0
 
     processed = 0
-    retry_delay_s: float | None = None
+    retry_delay_s = recovery_delay_s
     while processed < _CHAT_TURN_MEMORY_LOG_RUN_MAX:
+        if honor_foreground and (delay := _chat_turn_memory_log_foreground_delay()) is not None:
+            return min(delay, recovery_delay_s) if recovery_delay_s is not None else delay
+        limit = 1 if honor_foreground else _CHAT_TURN_MEMORY_LOG_BATCH_MAX
         try:
             items = await asyncio.to_thread(
-                claim,
-                limit=min(
-                    _CHAT_TURN_MEMORY_LOG_BATCH_MAX,
-                    _CHAT_TURN_MEMORY_LOG_RUN_MAX - processed,
-                ),
+                claim, limit=min(limit, _CHAT_TURN_MEMORY_LOG_RUN_MAX - processed),
             )
         except (sqlite3.Error, OSError, RuntimeError) as exc:
             record_degradation("chat.memory_log_outbox_claim", exc)
-            _schedule_chat_turn_memory_log_retry(1.0)
-            return
+            return 1.0
         if not items:
             break
         for payload in items:
+            operation_id = str(payload.get("operation_id") or "")
+            if honor_foreground and callable(release):
+                # Foreground can take ownership while the claim is on its worker thread.
+                if (delay := _chat_turn_memory_log_foreground_delay()) is not None:
+                    try:
+                        await asyncio.to_thread(release, operation_id, claimed_at=payload["claimed_at"])
+                    except (sqlite3.Error, OSError, RuntimeError) as exc:
+                        record_degradation("chat.memory_log_outbox_release", exc)
+                        return _CHAT_TURN_MEMORY_LOG_LEASE_RECHECK_S
+                    return min(delay, recovery_delay_s) if recovery_delay_s is not None else delay
             outcome, error = await _run_chat_turn_memory_log_item(payload)
             attempts = max(1, int(payload.get("attempts") or 1))
             delay_s = min(60.0, float(2 ** min(6, attempts - 1)))
             try:
                 terminal_state = await asyncio.to_thread(
-                    settle,
-                    str(payload.get("operation_id") or ""),
-                    outcome=outcome,
-                    error=error,
-                    retry_delay_s=delay_s,
+                    settle, operation_id, outcome=outcome, error=error, retry_delay_s=delay_s,
                 )
             except (sqlite3.Error, OSError, RuntimeError) as exc:
                 record_degradation("chat.memory_log_outbox_settle", exc)
-                _schedule_chat_turn_memory_log_retry(_CHAT_TURN_MEMORY_LOG_LEASE_RECHECK_S)
-                return
+                return _CHAT_TURN_MEMORY_LOG_LEASE_RECHECK_S
             if terminal_state == "pending":
                 retry_delay_s = delay_s if retry_delay_s is None else min(retry_delay_s, delay_s)
             processed += 1
@@ -1230,27 +1229,19 @@ async def _drain_chat_turn_memory_log_queue(*, honor_foreground: bool = True) ->
         outbox_status = await asyncio.to_thread(status) if callable(status) else {}
     except (sqlite3.Error, OSError, RuntimeError) as exc:
         record_degradation("chat.memory_log_outbox_status", exc)
-        _schedule_chat_turn_memory_log_retry(1.0)
-        return
-    pending = int(outbox_status.get("pending") or 0)
-    processing = int(outbox_status.get("processing") or 0)
-    if pending > 0 or processing > 0:
-        delay_s = retry_delay_s or (0.05 if pending > 0 else _CHAT_TURN_MEMORY_LOG_LEASE_RECHECK_S)
-        _schedule_chat_turn_memory_log_retry(delay_s)
+        return 1.0
+    if int(outbox_status.get("pending") or 0) > 0:
+        return retry_delay_s or 0.05
+    if int(outbox_status.get("processing") or 0) > 0:
+        return retry_delay_s or _CHAT_TURN_MEMORY_LOG_LEASE_RECHECK_S
+    return retry_delay_s
 
 
 async def _retry_chat_turn_memory_log_after(delay_s: float) -> None:
-    next_delay = max(0.01, float(delay_s))
-    while True:
-        await asyncio.sleep(next_delay)
-        foreground_delay = _chat_turn_memory_log_foreground_delay()
-        if foreground_delay is None:
-            break
-        next_delay = foreground_delay
-    # This retry task is the one durable owner of the deferred wake. Calling
-    # the regular foreground branch here would see itself in TaskTracker and
-    # decline to schedule a duplicate, then exit with no future wake at all.
-    await _drain_chat_turn_memory_log_queue(honor_foreground=False)
+    next_delay: float | None = delay_s
+    while next_delay is not None:
+        await asyncio.sleep(max(0.01, next_delay))
+        next_delay = await _drain_memory_log_pass(honor_foreground=True)
 
 
 async def _drain_chat_turn_memory_log_queue_on_shutdown() -> None:

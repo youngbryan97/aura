@@ -5118,26 +5118,51 @@ async def test_chat_turn_memory_log_shutdown_flush_ignores_stale_quiet_window(mo
 
 
 @pytest.mark.asyncio
-async def test_chat_turn_memory_log_retry_waits_until_foreground_is_clear(monkeypatch):
+async def test_chat_turn_memory_log_retry_retains_ownership_until_work_is_done(monkeypatch):
     from interface.routes import chat as chat_routes
 
     delays = iter((0.001, 0.001, None))
-    drains = []
+    passes = []
 
-    monkeypatch.setattr(
-        _chat_preflight,
-        "_chat_turn_memory_log_foreground_delay",
-        lambda: next(delays),
-    )
+    async def _pass(*, honor_foreground):
+        passes.append(honor_foreground)
+        return next(delays)
 
-    async def _drain(*, honor_foreground=True):
-        drains.append(honor_foreground)
-
-    monkeypatch.setattr(_chat_preflight, "_drain_chat_turn_memory_log_queue", _drain)
+    monkeypatch.setattr(_chat_preflight, "_drain_memory_log_pass", _pass)
 
     await chat_routes._retry_chat_turn_memory_log_after(0.001)
 
-    assert drains == [False]
+    assert passes == [True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_chat_turn_memory_log_releases_claim_if_foreground_resumes(monkeypatch, tmp_path):
+    from core.conversation.persistence import ConversationPersistence
+
+    persistence = ConversationPersistence(tmp_path / "foreground-memory-outbox.db")
+    persistence.record_exchange(
+        "meaningful question",
+        "meaningful durable answer",
+        cid="foreground",
+        session_id="foreground-session",
+        enqueue_memory_log=True,
+    )
+    monkeypatch.setattr(
+        _chat_preflight.ServiceContainer,
+        "get",
+        staticmethod(lambda name, default=None: persistence if name == "persistence" else default),
+    )
+    monkeypatch.setattr(_chat_preflight, "reconcile_terminal_history", lambda: asyncio.sleep(0, result=False))
+    delays = iter((None, 1.0))
+    monkeypatch.setattr(_chat_preflight, "_chat_turn_memory_log_foreground_delay", lambda: next(delays))
+
+    async def _must_not_run(_payload):
+        pytest.fail("Foreground resumed before this work could start")
+
+    monkeypatch.setattr(_chat_preflight, "_run_chat_turn_memory_log_item", _must_not_run)
+    assert await _chat_preflight._drain_memory_log_pass(honor_foreground=True) == 1.0
+    item, = persistence.claim_memory_log_batch(limit=1)
+    assert item["attempts"] == 1
 
 
 @pytest.mark.asyncio

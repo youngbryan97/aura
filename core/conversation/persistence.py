@@ -1047,6 +1047,17 @@ class ConversationPersistence:
             claimed.append(item)
         return claimed
 
+    def release_unstarted_memory_log_item(self, operation_id: str, *, claimed_at: float) -> None:
+        """Return the same lease without spending an attempt on unstarted work."""
+        with self._write_lock, connecting(self._connect()) as con:
+            con.execute(
+                "UPDATE conversation_memory_outbox SET state='pending', claimed_at=NULL, "
+                "attempts=attempts-1, updated_at=? "
+                "WHERE operation_id=? AND state='processing' AND claimed_at=?",
+                (time.time(), operation_id, claimed_at),
+            )
+            con.commit()
+
     def settle_memory_log_item(
         self,
         operation_id: str,
