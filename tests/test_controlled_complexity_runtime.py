@@ -429,6 +429,27 @@ async def test_emit_spontaneous_message_routes_autonomous_output_through_authori
 
     authority.release_expression.assert_awaited_once()
     orchestrator.output_gate.emit.assert_not_awaited()
+    assert orchestrator._last_self_initiated_contact == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", [None, {}, {"action": "released", "target": "primary"}, {"action": "unknown"}])
+async def test_unconfirmed_autonomous_emission_cannot_bypass_authority(service_container, monkeypatch, decision):
+    orchestrator = RobustOrchestrator.__new__(RobustOrchestrator)
+    orchestrator._last_self_initiated_contact = 0.0
+    orchestrator.output_gate = SimpleNamespace(emit=AsyncCallRecorder())
+    authority = SimpleNamespace(release_expression=AsyncCallRecorder(decision))
+    monkeypatch.setattr("core.agency_bus.AgencyBus.get", lambda: SimpleNamespace(submit=lambda _payload: True))
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda _orchestrator=None: SimpleNamespace(approve_expression=AsyncCallRecorder((True, "", None))),
+    )
+    monkeypatch.setattr("core.consciousness.executive_authority.get_executive_authority", lambda _orch: authority)
+    result = await RobustOrchestrator.emit_spontaneous_message(orchestrator, "There may be a better proof.", origin="work")
+    assert result["action"] == "suppressed" and result["reason"] == "executive_route_failed"
+    assert orchestrator._last_self_initiated_contact == 0.0
+    authority.release_expression.assert_awaited_once()
+    orchestrator.output_gate.emit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -451,6 +472,7 @@ async def test_emit_spontaneous_message_defers_visible_presence_temporal_block_t
                 "ok": True,
                 "action": "released",
                 "target": "primary",
+                "output_receipt_id": "presence-1",
             }
         )
     )
@@ -481,6 +503,7 @@ async def test_emit_spontaneous_message_defers_visible_presence_temporal_block_t
         )
 
     assert result["target"] == "primary"
+    assert orchestrator._last_self_initiated_contact > 0.0
     constitution.approve_expression.assert_awaited_once()
     authority.release_expression.assert_awaited_once()
     orchestrator.output_gate.emit.assert_not_awaited()

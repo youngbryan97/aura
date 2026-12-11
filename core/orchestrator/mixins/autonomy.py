@@ -1136,10 +1136,6 @@ class AutonomyMixin:
                     "source": origin,
                 }
 
-        # Permanent Evolution 4: Spontaneous contact logging
-        self._last_self_initiated_contact = time.time()
-        logger.debug("Sovereign: Spontaneous contact logged.")
-
         # AgencyBus gate — prevents triple-fire from multiple autonomous systems
         from core.agency_bus import AgencyBus
 
@@ -1169,23 +1165,19 @@ class AutonomyMixin:
                         **extra_metadata,
                     },
                 )
-                # [CONSTITUTIONAL] If the executive made ANY decision, honor it.
-                # Do NOT fall through to direct output_gate.emit.
-                action = decision.get("action", "")
-                if action in {"released", "suppressed", "deferred"}:
-                    logger.debug(
-                        "emit_spontaneous_message: executive decision=%s for origin=%s",
-                        action,
-                        origin,
-                    )
-                    return decision
-                # If action is unrecognized but decision was returned, still trust it
-                if decision:
-                    logger.debug(
-                        "emit_spontaneous_message: executive returned unrecognized action=%s, honoring as release",
-                        action,
-                    )
-                    return decision
+                action = decision.get("action") if isinstance(decision, dict) else None
+                if action not in ("released", "suppressed", "deferred"):
+                    raise RuntimeError("The executive returned no recognized expression decision")
+                if action == "released":
+                    target = decision.get("target")
+                    if target not in ("primary", "secondary"):
+                        raise RuntimeError("The executive did not identify the expression route")
+                    if target == "primary":
+                        receipt = decision.get("output_receipt_id")
+                        if not isinstance(receipt, str) or not receipt:
+                            raise RuntimeError("The executive did not confirm user-visible delivery")
+                        self._last_self_initiated_contact = time.time()
+                return decision
             except (ImportError, AttributeError, RuntimeError) as exc:
                 _record_autonomy_degradation(
                     exc,
