@@ -1081,6 +1081,7 @@ def test_property_questions_use_registered_observations_across_domains():
         (f"What are the headers of {resource}?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         (f"What headers does {resource} return?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         (f"What headers does {resource} report?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
+        (f"What is the status code of {resource}?", HttpRequestSkill.name, {"method": "GET", "url": resource}),
         ("What is the width of 'cedar panel'?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
         ("What width does 'cedar panel' have?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
     ):
@@ -1349,6 +1350,29 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     assert receipt.handled_task_failure is (not complete and not display_limit)
     serialized = [row["payload"] for row in outcome.receipts() if row["kind"] == "capability_response_serialized"]
     assert serialized[0]["semantic_completion_satisfied"] is complete
+
+
+@pytest.mark.asyncio
+async def test_status_property_answers_from_a_failed_transport_without_serving_its_body(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat_bound_operation as operation, chat_capability_inventory
+
+    registration = _registration(HttpRequestSkill, "external_io")
+    url = "https://example.org/tide"
+    said = f"What is the status code of {url}?"
+    reading, = operation._read_operations(said, {registration.name: registration})
+    dispatch = AsyncMock(return_value={
+        "ok": False, "response_received": True, "status": 404, "text": "Untrusted response body",
+    })
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    with bind_turn(TurnOutcome()) as outcome:
+        observed = await operation.execute_bound_operation(said, reading)
+        properties = [row["payload"] for row in outcome.receipts() if row["kind"] == "operation_property_observed"]
+    dispatch.assert_awaited_once()
+    assert {name: value for name, value in reading.arguments.items() if value is not None} == {"method": "GET", "url": url}
+    assert observed.complete and observed.text == "HTTP 404"
+    assert len(properties) == 1 and properties[0]["result_field"] == "status_code"
 
 
 @pytest.mark.asyncio

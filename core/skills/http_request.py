@@ -165,6 +165,8 @@ class HttpRequestInput(OperationInput):
         UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
         OperationObservation("header", "HEAD", result_field="headers", source_predicate="return"),
         OperationObservation("header", "HEAD", result_field="headers", source_predicate="report"),
+        OperationObservation("status code", "GET", result_field="status_code", source_predicate="return"),
+        OperationObservation("status code", "GET", result_field="status_code", source_predicate="report"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )
@@ -274,6 +276,7 @@ class HttpRequestResult(BaseModel):
 
     ok: bool
     headers: dict[str, str] | None = None
+    status_code: Annotated[int, Field(ge=100, le=599)] | None = None
 
     @model_validator(mode="after")
     def validate_header_names(self) -> HttpRequestResult:

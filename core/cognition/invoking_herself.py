@@ -428,9 +428,7 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
     property_read = read_operation_observation(
         HttpRequestInput, utterance, selector="method", eligible={method.lower() for method in READ_METHODS},
     )
-    if property_read is not None and (
-        property_read[1] is None or any(rule.operation != "GET" for rule in property_read[0])
-    ):
+    if property_read is not None:
         return None
     operations = operation_argument_contracts(HttpRequestInput, "method")
     mentioned = _operation_mentions(utterance, HttpRequestInput.model_fields["method"], operations)

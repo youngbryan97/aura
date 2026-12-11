@@ -272,6 +272,11 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     if name == HttpRequestSkill.name:
         if http is None:
             return OperationOutput("The request returned without an HTTP status.", status="operation_unverified")
+        if reading.observation is not None and reading.observation.result_field == "status_code":
+            return _observed_property_output(
+                said, reading, result | {"status_code": http.status}, verified=True,
+                body_limit=body_limit, text=f"HTTP {http.status}",
+            )
         read_only = effect_scope == "read_only"
         if not http.succeeded and turn is not None:
             turn.record_error(f"HTTP {http.status} response received" + (
