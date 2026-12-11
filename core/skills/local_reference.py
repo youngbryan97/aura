@@ -87,7 +87,8 @@ class LocalReferenceSearchSkill(BaseSkill):
         )
         return (library, *(InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
                                         (("collection", collection),), access=library.access,
-                                        principal_owned=library.principal_owned) for collection in collections))
+                                        principal_owned=library.principal_owned,
+                                        parent_label=library.label) for collection in collections))
 
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         if isinstance(params, dict):

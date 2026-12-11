@@ -3827,3 +3827,40 @@ async def test_owned_inbox_month_waits_for_a_year_then_reads_the_exact_window(mo
     assert sent == [("SEARCH", "CHARSET", "UTF-8", "SINCE", "01-Mar-2025", "BEFORE", "01-Apr-2025", "TEXT", b'"invoices"')]
     replay = await submit("2025", "year", f"{session}-initial")
     assert replay["turn_id"] == result["turn_id"] and len(sent) == 1
+
+
+def test_scopes_compose_only_through_registered_catalog_containment(monkeypatch):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.runtime.inquiry_source_contract import InquirySource
+    from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+
+    library = InquirySource("local_corpus", "Library", "library", principal_owned=True)
+    maps = InquirySource(
+        "local_corpus", "Regional Maps", "maps",
+        (("collection", "Regional Maps"),), parent_label=library.label,
+    )
+    archives = InquirySource("local_corpus", "Archives", "archives")
+    charts = InquirySource(
+        "local_corpus", "Charts", "charts",
+        (("collection", "Charts"),), parent_label=archives.label,
+    )
+    monkeypatch.setattr(LocalReferenceSearchSkill, "inquiry_sources", staticmethod(
+        lambda: (library, maps, archives, charts),
+    ))
+    scope = SimpleNamespace(principal_id="owner", session_id="atlas")
+
+    def bind(text):
+        return bind_registered_inquiry_arguments(
+            LocalReferenceSearchSkill, LocalReferenceInput, text, scope=scope,
+        )
+
+    expected = {"collection": "Regional Maps", "query": "tidal deltas"}
+    assert bind("In the Regional Maps collection, find `tidal deltas` in your library.") == (expected, "")
+    assert bind("In your library, find `tidal deltas` in the Regional Maps collection.") == (expected, "")
+    for words in (
+        "In your library, find `tidal deltas` in the Charts collection.",
+        "In the Charts collection, find `tidal deltas` in the Regional Maps collection.",
+        "In your library, find `tidal deltas` in the Regional Maps collection if the site is down.",
+    ):
+        result, reason = bind(words)
+        assert result is None and reason

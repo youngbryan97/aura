@@ -177,6 +177,23 @@ def _matching_sources(mention: str, sources: Iterable[InquirySource], *, scope_o
     }
 
 
+def _enclosing_sources(source: InquirySource, catalog: tuple[InquirySource, ...]) -> set[InquirySource]:
+    """Read registered ancestry while preserving each ancestor's constraints."""
+    ancestors = {source}
+    while source.parent_label:
+        parents = [entry for entry in catalog
+                   if entry.identity == source.identity and entry.label == source.parent_label]
+        if len(parents) != 1:
+            break
+        parent, = parents
+        if (parent in ancestors or not parent.available
+                or not set(parent.parameters) <= set(source.parameters)):
+            break
+        ancestors.add(parent)
+        source = parent
+    return ancestors
+
+
 def _active_scope() -> SharedPastScope | None:
     scope, custody = current_shared_past_scope(), current_turn_evidence_custody()
     if (scope is None or custody is None or not scope.principal_surface or scope.session_id != custody.session_id
@@ -402,8 +419,6 @@ def _read_direct_source(
                          and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
                          for noun in edge.children if noun.dep_ == "pobj")
         for noun, source_locator in dict.fromkeys(nouns):
-            if fronted is not None and source_locator != fronted:
-                continue
             if noun.pos_ not in {"NOUN", "PROPN"}:
                 continue
             if sources is None:
@@ -441,9 +456,28 @@ def _read_direct_source(
         return None, "The source description has a restriction the catalog could not verify."
     if not readings:
         return None, ""
-    if len(readings) != 1 or len(readings[0][4]) != 1:
+    if (any(len(reading[4]) != 1 for reading in readings)
+            or (fronted is not None and not any(reading[2] == fronted for reading in readings))):
         return None, "Which registered source should Aura search?"
-    predicate, noun, source_locator, attached_locator, matched, chosen_modes, topic_markers = readings[0]
+    reading = readings[0]
+    additional_scope_tokens = set()
+    if len(readings) > 1:
+        # All locators must restrict one act and its same explicitly bounded
+        # topic. A narrower source discharges the broader constraints only
+        # when the registered catalog declares the containment.
+        if (len({item[0] for item in readings}) != 1
+                or len({item[2] for item in readings}) != len(readings)
+                or any(item[2] is None or item[3] is not None or item[5] for item in readings)):
+            return None, "Which registered source should Aura search?"
+        scopes = [(item, next(iter(item[4]))) for item in readings]
+        sources_named = {source for _, source in scopes}
+        narrow = [(item, source) for item, source in scopes if source.available
+                  and sources_named <= _enclosing_sources(source, sources)]
+        if len(narrow) != 1:
+            return None, "Which registered source should Aura search?"
+        reading, _ = narrow[0]
+        additional_scope_tokens = {word.i for _, _, locator, *_ in readings for word in locator.subtree}
+    predicate, noun, source_locator, attached_locator, matched, chosen_modes, topic_markers = reading
     source, = matched
     if not source.available:
         return None, "The named inquiry source is currently unavailable."
@@ -488,7 +522,8 @@ def _read_direct_source(
         return None, "More information is needed to bind the topic to that source."
     if len(topics) > 1:
         return None, "More information is needed to bind the topic to that source."
-    covered = {predicate.i, *result_terms, *(word.i for word in (*noun.subtree, *particles))}
+    covered = {predicate.i, *result_terms, *additional_scope_tokens,
+               *(word.i for word in (*noun.subtree, *particles))}
     if source_locator is not None:
         covered.add(source_locator.i)
     covered.update(word.i for pair in beneficiaries for word in pair)

@@ -25,8 +25,13 @@ class InquirySource:
     access: str = ""
     record_kind: str = ""
     principal_owned: bool = False
+    parent_label: str = ""
 
     def __post_init__(self) -> None:
+        if type(self.parent_label) is not str or (
+            self.parent_label and (not self.parent_label.strip() or self.parent_label == self.label)
+        ):
+            raise ValueError("the parent label must name another source in the same catalog")
         if not all(isinstance(value, str) and value.strip() for value in (self.identity, self.label, self.root)):
             raise ValueError("an inquiry source needs an identity, label and provenance")
         if any(not isinstance(name, str) or not name.isidentifier() or not isinstance(value, str) or not value
