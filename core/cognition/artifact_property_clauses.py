@@ -367,7 +367,7 @@ def attached_property_spans(
 
 
 def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
-    """Read one nominal label and one quoted value in an attached property."""
+    """Read a declared nominal role with an explicitly bounded value."""
     written = _written_in(clause)
     if len(written) == 1 and written[0][2] == 0 and written[0][3] < len(clause.rstrip(" .!?")):
         # An explicit role after the literal uses the same as-complement
@@ -378,9 +378,9 @@ def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
             return {name: replace(held, at=(held.at[0] - len(prefix), held.at[1] - len(prefix)))
                     for name, held in readings.items() if held.at is not None}
         return None
-    if len(written) != 1 or written[0][0] != "quoted words":
+    if len(written) != 1:
         return None
-    _, value, start, end = written[0]
+    sort, value, start, end = written[0]
     if clause[end:].strip(" .!?"):
         return None
     from core.language.english_grammar import parse
@@ -396,7 +396,8 @@ def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
     noun, = nouns
     if len(tuple(noun.subtree)) != len(locator) - 1:
         return None
-    roles = {_role_label(noun), noun.lemma_}
+    role_words = _role_words(noun)
+    roles = {_role_label(noun), " ".join(word.text.casefold() for word in role_words)}
     candidates = [
         (name, info) for name, info in form.model_fields.items()
         if any(isinstance(rule, ArgumentRole) and roles.intersection({rule.label, rule.designation})
@@ -405,7 +406,7 @@ def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
     if len(candidates) != 1:
         return None
     name, info = candidates[0]
-    observed = Held(value, "quoted words", "attached property", "what was said", (start, end))
+    observed = Held(value, sort, "attached property", "what was said", (start, end))
     valid, typed = _could_be(observed, info, _semantic_type(info))
     return {name: replace(observed, value=typed)} if valid else None
 
@@ -520,6 +521,19 @@ def compose_artifact_request(
     anchor = said[start:end].strip()
     pending: list[PendingArguments] = []
     fixed, operation, _ = read_anchor(anchor, pending.append)
+    if fixed is None and not pending and uses_attached_properties:
+        from core.cognition.located_arguments import read_located_action
+
+        located, located_operation, _ = read_located_action(form, anchor)
+        fields = {name for values in settings if values is not None for name in values}
+        # A named property may accompany a located act when the schema
+        # anchors that property to the operand the act supplied.
+        if located is not None and all(
+            any(isinstance(rule, PrepositionalOperand) and rule.anchor in located
+                for rule in _argument_metadata(form.model_fields[name]))
+            for name in fields
+        ):
+            fixed, operation = located, located_operation
     if fixed is None and not uses_attached_properties and getattr(form, "literal_composition_requires_located_pending", False):
         from core.cognition.located_arguments import read_located_action
 

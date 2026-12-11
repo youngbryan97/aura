@@ -2738,6 +2738,7 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
     for said in (
         "In the terminal, run `printf hello` inside /tmp/aura/reviews.",
         "Run `printf hello` inside /tmp/aura/reviews in the terminal.",
+        "Run `printf hello` in the terminal with working directory /tmp/aura/reviews.",
     ):
         with _owned_turn(), bind_turn(TurnOutcome()):
             result = await chat_bound_operation.run_bound_operation(said)
@@ -2751,6 +2752,8 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
             "In the terminal, run `printf hello` inside /tmp/aura and inside /tmp/reviews.",
             "In the terminal, run `printf hello` inside /tmp/aura if it has finished copying.",
             "In the terminal, do not run `printf hello` inside /tmp/aura.",
+            "Run `printf hello` in the terminal with temporary directory /tmp/aura.",
+            "Run `printf hello` in the terminal with working directory /tmp/aura if the ferry arrives.",
         ):
             held = await chat_bound_operation.run_bound_operation(said)
             assert held is None or json.loads(held.body)["status"] == "operation_arguments_open"
