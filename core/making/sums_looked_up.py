@@ -354,19 +354,15 @@ def read(asked: str, pages: Sequence[Any]) -> Reading:
     return reading
 
 
-async def looked_up(asked: str, *, most: int = 5) -> list[tuple[str, str]]:
-    """Pages that say how what was asked is worked out: the web's first, read whole. [(where, text)]."""
-    from core.search.engines_in_her_browser import search_in_her_browser
-    from core.search.pages_read_whole import pages_from_browser_results
+async def looked_up(asked: str, *, most: int = 5, library: Any = None) -> list[tuple[str, str]]:
+    """Pages that say how what was asked is worked out: the web's first, read whole; where the web gives none, the article her
+    library has on each thing asked for (core/making/looking_it_up.py). [(where, text)], with what was looked at as ``.why``."""
+    import asyncio
 
-    question = f"{asked.strip().rstrip('.?!')} formula"
-    try:
-        results = await search_in_her_browser([question], at_most=most + 1, principal="research_pipeline")
-        pages = await pages_from_browser_results((results.get(question) or [])[:most])
-    except Exception as exc:  # noqa: BLE001 - a page that cannot be had is one not read
-        logger.info("how %r is worked out could not be looked up: %s", asked, exc)
-        return []
-    return [(f"{page.title} <{page.resolved_url or page.url}>", page.text[:60_000]) for page in pages if getattr(page, "text", "")]
+    from core.making.looking_it_up import names_in, pages_on
+
+    names = (await asyncio.to_thread(names_in, asked))[:3]
+    return await pages_on([f"{asked.strip().rstrip('.?!')} formula"], asked=asked, names=names, library=library, most=most)
 
 
 async def sums_of(asked: str) -> Reading:
@@ -377,6 +373,7 @@ async def sums_of(asked: str) -> Reading:
 
     pages = await looked_up(asked)
     if not pages:
-        return Reading(gaps=["how it is worked out: nothing was found on the web"])
+        why = "; ".join(getattr(pages, "why", ()) or ())
+        return Reading(gaps=["how it is worked out: nothing was found" + (f" ({why})" if why else "")])
     read_pages = await asyncio.to_thread(lambda: [read_page(text, where) for where, text in pages])
     return await asyncio.to_thread(read, asked, read_pages)

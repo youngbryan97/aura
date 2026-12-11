@@ -18,7 +18,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 
-__all__ = ["what_is_named", "with_what_is_named"]
+__all__ = ["the_article_on", "what_is_named", "with_what_is_named"]
 
 #: How much of an article is read for its opening: past an image's caption, short of the body.
 _OPENING_CHARS = 1500
@@ -40,7 +40,7 @@ def _opening(library: Any, hit: Any) -> str:
     return " ".join(sentences[:2]) if sentences else ""
 
 
-def _titled(library: Any, name: str, around: list[str]) -> Any:
+def the_article_on(library: Any, name: str, around: list[str]) -> Any:
     """The article on the thing ``name`` names: titled with the name in a sense the words ``around`` it share, else
     titled with the name itself, else titled with it in the first sense listed."""
     wanted = name.lower()
@@ -98,7 +98,7 @@ def what_is_named(asked: str, *, library: Any = None, most: int = 3) -> list[tup
                 continue
             name = " ".join(t.text for t in named)
             around = [t.text for t in doc if t.pos_ in {"NOUN", "PROPN", "VERB"} and t not in named]
-            hit = _titled(library, name, around)
+            hit = the_article_on(library, name, around)
             if hit is None or any(str(hit.title) == title for title, _said in found):
                 continue
             said = _opening(library, hit)

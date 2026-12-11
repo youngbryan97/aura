@@ -543,42 +543,25 @@ def _whole_start(how: str, kind: str, columns: int, rows: int) -> list[dict[str,
 RULES_SAID = "This explains the rules of a game played with pieces on a board."
 
 
-def _rules_of_a_board_game(text: str) -> bool:
-    """Whether a page is the rules of a game on a board: read where it is nearest saying so."""
-    rules = _Rules("", [text])
-    got = rules.likely([RULES_SAID])
-    return bool(got and got[0] > 0.5)
+def _how_likely_rules(text: str) -> float | None:
+    """How likely a page is the rules of a game on a board, read where it is nearest saying so; None where her reader cannot
+    be had."""
+    got = _Rules("", [text]).likely([RULES_SAID])
+    return None if not got else got[0]
 
 
-async def rules_looked_up(asked: str) -> list[tuple[str, str]]:
-    """The rules of what was asked, looked up where it says nothing of how it is played: each thing it names is asked about
-    on the web, as a person who did not know the game would, and the pages read whole. [(where, text)]; [] where nothing is
-    found."""
+async def rules_looked_up(asked: str, *, library: Any = None) -> list[tuple[str, str]]:
+    """The rules of what was asked, looked up where it says nothing of how it is played: each thing it names asked about on
+    the web, as a person who did not know the game would, then the article her library has on it, each page read whole and
+    kept where her reader takes it as rules (core/making/looking_it_up.py). [(where, text)], with what was looked at and why
+    as ``.why``; [] where nothing is found."""
     import asyncio
 
-    from core.language.english_grammar import parse
-    from core.search.engines_in_her_browser import search_in_her_browser
-    from core.search.pages_read_whole import pages_from_browser_results
+    from core.making.looking_it_up import names_in, pages_on
 
-    doc = parse(asked)
-    names = [" ".join(t.text for t in chunk if t.dep_ != "det") for chunk in (doc.noun_chunks if doc is not None else [])
-             if chunk.root.pos_ in {"NOUN", "PROPN"}]
-    found: list[tuple[str, str]] = []
-    for name in names[:3]:
-        question = f"What are the rules of {name}?"
-        try:
-            results = await search_in_her_browser([question], at_most=2, principal="research_pipeline")
-            pages = await pages_from_browser_results((results.get(question) or [])[:2])
-        except Exception as exc:  # noqa: BLE001 - a page that cannot be had is one not read
-            logger.info("the rules of %r could not be looked up: %s", name, exc)
-            continue
-        for page in pages:
-            text = getattr(page, "text", "")[:60_000]
-            if text and await asyncio.to_thread(_rules_of_a_board_game, text):
-                found.append((f"{page.title} <{page.resolved_url or page.url}>", text))
-        if found:
-            break
-    return found
+    names = (await asyncio.to_thread(names_in, asked))[:3]
+    return await pages_on([f"What are the rules of {name}?" for name in names], asked=asked, names=names,
+                          says=_how_likely_rules, library=library)
 
 
 async def course_of(asked: str) -> Reading:
@@ -591,7 +574,8 @@ async def course_of(asked: str) -> Reading:
         return reading
     pages = await rules_looked_up(asked)
     if not pages:
-        reading.gaps.append("its rules, which were not found")
+        why = "; ".join(getattr(pages, "why", ()) or ())
+        reading.gaps.append("its rules, which were not found" + (f" ({why})" if why else ""))
         return reading
     again = await asyncio.to_thread(read, asked, [text for _where, text in pages])
     again.where = [where for where, _text in pages]

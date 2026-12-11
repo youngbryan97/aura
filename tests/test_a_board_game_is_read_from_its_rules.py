@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from core.making import maker
+from core.making import looking_it_up, maker
 from core.making import what_a_board_game_is as board_game
 from core.making.design import Design
 from core.making.kits import GAME, IN_TURNS, KITS, GameCourse, game_controls, kit_named
@@ -119,3 +119,90 @@ def test_a_game_that_cannot_be_read_is_made_as_before_and_what_was_missing_said(
     made = maker._Maker("Make go.", ask=None, write=None, work=work, folder=tmp_path, browser=object())
     design = Design(name="Go", kind="game", about="x", played=IN_TURNS)
     assert asyncio.run(made._on_a_kit(design, KITS[IN_TURNS])) is design
+
+
+class _Library:
+    """Her library, stood in for: one article, found by its title."""
+
+    def __init__(self, title: str, body: str) -> None:
+        self.title, self.text = title, body
+
+    def search_titles(self, name, limit=8, about=()):
+        return [type("Hit", (), {"title": self.title, "doc_id": 1})()] if name.lower() == self.title.lower() else []
+
+    def by_title(self, spelling):
+        return type("Hit", (), {"title": self.title, "doc_id": 1})() if spelling.lower() == self.title.lower() else None
+
+    def body(self, _doc_id, max_chars=0):
+        return self.text
+
+
+def _no_web(monkeypatch):
+    import core.search.engines_in_her_browser as engines
+    import core.search.pages_read_whole as pages
+
+    async def nothing(*_args, **_kwargs):
+        return {}
+
+    async def no_pages(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(engines, "search_in_her_browser", nothing)
+    monkeypatch.setattr(pages, "pages_from_browser_results", no_pages)
+
+
+def test_rules_the_web_does_not_give_are_read_from_her_library_and_why_is_said(monkeypatch):
+    """LIVE 10 December 2026, "Make me a game of Halma": the web gave nothing kept, in under a second and saying nothing of
+    why, and the game was made by her model. Her library has the article."""
+    _no_web(monkeypatch)
+    monkeypatch.setattr(looking_it_up, "names_in", lambda _asked: ["Halma"])
+    monkeypatch.setattr(board_game, "_how_likely_rules", lambda text: 0.9 if "jump" in text else 0.1)
+    library = _Library("Halma", "Halma is a board game. Each player moves one piece a turn, or jumps over pieces.")
+    got = asyncio.run(board_game.rules_looked_up("Make me a game of Halma", library=library))
+    assert [where for where, _text in got] == ["the article Halma in her library"]
+    assert got.why == ["no page could be read from the web for 'What are the rules of Halma?'"]
+
+
+def test_a_page_her_reader_could_not_read_when_it_came_is_read_again(monkeypatch):
+    """Her reader is not to be had while another part of her is loading it: that is not the page failing to be rules."""
+    _no_web(monkeypatch)
+    monkeypatch.setattr(looking_it_up, "names_in", lambda _asked: ["Halma"])
+    tries: list[str] = []
+
+    def busy_then_read(_text):
+        tries.append("read")
+        return None if len(tries) == 1 else 0.9
+
+    monkeypatch.setattr(board_game, "_how_likely_rules", busy_then_read)
+    got = asyncio.run(board_game.rules_looked_up("Make me a game of Halma", library=_Library("Halma", "Pieces jump.")))
+    assert len(got) == 1 and len(tries) == 2
+
+
+def test_what_was_looked_at_is_said_where_no_rules_are_found(follows, monkeypatch):
+    async def looked(_what):
+        return looking_it_up.Looked([], ["her library has no article on Corners"])
+
+    monkeypatch.setattr(board_game, "rules_looked_up", looked)
+    got = asyncio.run(board_game.course_of("Make a game of Corners."))
+    assert "its rules, which were not found (her library has no article on Corners)" in got.gaps
+
+
+def test_a_thing_named_by_a_word_her_reader_does_not_know_is_looked_up_first(monkeypatch):
+    from core.epistemics import what_her_record_refutes as refutes
+
+    monkeypatch.setattr(refutes, "spelled_whole", lambda word: word.lower() not in {"corners"})
+    assert looking_it_up.names_in("Make a game of Corners.") == ["Corners", "game"]
+    monkeypatch.setattr(refutes, "spelled_whole", lambda _word: True)
+    assert looking_it_up.names_in("Make a game of Corners.") == ["game", "Corners"], "where every word is known, as said"
+
+
+def test_how_an_app_works_something_out_is_read_from_her_library_where_the_web_gives_nothing(monkeypatch):
+    """The formula lookup goes the same way: an app asked to work out a body mass index with no web has her library's
+    article, every page kept that has text, for the formula reader to choose among."""
+    from core.making import sums_looked_up
+
+    _no_web(monkeypatch)
+    monkeypatch.setattr(looking_it_up, "names_in", lambda _asked: ["body mass index"])
+    library = _Library("body mass index", "The BMI is the body mass divided by the square of the body height.")
+    got = asyncio.run(sums_looked_up.looked_up("a body mass index calculator", library=library))
+    assert [where for where, _text in got] == ["the article body mass index in her library"]
