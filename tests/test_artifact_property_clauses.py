@@ -39,7 +39,7 @@ from core.skills.speak import SpeakInput
         (
             ImageGenInput,
             'Generate an image of a yellow bicycle. Use pastel as the style and 73 as the seed.',
-            "generate",
+            "draw",
             {"prompt": "a yellow bicycle", "style": "pastel", "seed": 73},
         ),
         (
@@ -69,19 +69,19 @@ from core.skills.speak import SpeakInput
         (
             ImageGenInput,
             'Generate an image of a red wheelbarrow. Use a pastel style and dimensions of 800 by 600.',
-            "generate",
+            "draw",
             {"prompt": "a red wheelbarrow", "style": "pastel", "width": 800, "height": 600},
         ),
         (
             ImageGenInput,
             'Create a 704×512 image of a gas lamp. Exclude signage and lettering.',
-            "create",
+            "draw",
             {"prompt": "a gas lamp", "width": 704, "height": 512, "negative_prompt": "signage and lettering"},
         ),
         (
             ImageGenInput,
             'Create an image of a blue teapot at 768 × 512 pixels. Exclude "bright reflections".',
-            "create",
+            "draw",
             {"prompt": "a blue teapot", "width": 768, "height": 512, "negative_prompt": "bright reflections"},
         ),
     ],
@@ -98,7 +98,7 @@ def test_properties_join_a_single_owned_action(form, utterance, operation, expec
         (NotifyUserInput, 'Show a notification. Use “After hours” as the title.', "show", "message",
          {"title": "After hours"}),
         (SpeakInput, 'Read something aloud.', "read aloud", "text", {}),
-        (ImageGenInput, 'Create an image. Use a pastel style.', "create", "prompt", {"style": "pastel"}),
+        (ImageGenInput, 'Create an image. Use a pastel style.', "draw", "prompt", {"style": "pastel"}),
         (ImageGenInput, 'Draw me something', "draw", "prompt", {}),
     ],
 )

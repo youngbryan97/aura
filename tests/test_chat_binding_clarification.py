@@ -904,6 +904,19 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
     for field, spelling in {"method": "HEAD", "url": endpoint, "timeout_seconds": "sixteen seconds"}.items():
         start, stop = bound.came_from[field].at
         assert said[start:stop] == spelling
+    for setting in ("The time limit is eleven seconds.", "Its time limit is eleven seconds."):
+        request = f"Send a HEAD request to {endpoint}. {setting}"
+        bound, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"head"})
+        assert bound is not None and bound.given == {"method": "HEAD", "url": endpoint, "timeout_seconds": 11.0}
+        assert request[slice(*bound.came_from["timeout_seconds"].at)] == "eleven seconds"
+    for setting in (
+        "The proxy's time limit is eleven seconds.",
+        "The time limit is eleven seconds if I approve.",
+        "The time limit is eleven seconds. The timeout is five seconds.",
+    ):
+        assert bind_exact_operation_request(
+            HttpRequestInput, f"Send a HEAD request to {endpoint}. {setting}", eligible={"head"},
+        )[0] is None
 
     pending = unresolved_named_endpoint_request(
         HttpRequestInput, "Send a HEAD request to the collection proxy.", eligible={"head"},
@@ -958,6 +971,8 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
         (f"Read lines 12 to 15 from `{path}`.", {"action": "read", "start_line": 12, "end_line": 15}),
         (f"Show me lines 2 to 6 in `{path}`.", {"action": "read", "start_line": 2, "end_line": 6}),
         (f"Show lines 14 through 29 of {path}", {"action": "read", "start_line": 14, "end_line": 29}),
+        (f"Show the text on lines 7 through 9 of {path}.", {"action": "read", "start_line": 7, "end_line": 9}),
+        (f"Could you show me the text on lines 42 through 46 of {path}?", {"action": "read", "start_line": 42, "end_line": 46}),
         (f"Read the first 4 lines in `{path}`.", {"action": "read", "start_line": 1, "end_line": 4}),
         (f"Does anything exist at `{path}`?", {"action": "exists"}),
         (f"Is there a file at `{path}`?", {"action": "exists"}),
@@ -2041,6 +2056,13 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         SpeakInput, "Speak 'Departure in five minutes' out loud at a rate of 165.",
     ) == ({"text": "Departure in five minutes", "rate": 165}, "speak", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Say ‘Attention, quai fermé’ out loud in the Alex voice.",
+    ) == ({"text": "Attention, quai fermé", "voice": "Alex"}, "say", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Please say ‘Take the second pallet, not the first’ to me out loud.",
+    ) == ({"text": "Take the second pallet, not the first"}, "say", "")
+    assert bind_exact_literal_action(SpeakInput, "Say ‘Attention’ out loud to Bob.")[0] is None
     pending = []
     arguments, _, _ = bind_exact_literal_action(
         SpeakInput, "Speak out loud in the Samantha voice.", on_pending=pending.append,

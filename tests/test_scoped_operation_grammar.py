@@ -22,6 +22,8 @@ from core.skills.install_package import InstallPackageParams, InstallPackageSkil
     "Please use pip to install `attrs`.",
     "I need you to install attrs with pip.",
     "Install the Python distribution `attrs` using pip.",
+    "Would you install the package attrs using pip?",
+    "Run pip install attrs for me.",
 ])
 def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
     calls = []
@@ -79,6 +81,9 @@ def test_a_distribution_description_must_match_its_installed_import_namespace(mo
     "I need you to install attrs with pip tomorrow.",
     "Install the Python distribution `attrs` using pip tomorrow.",
     "Install the Python distribution `attrs` using gcc.",
+    "Run pip install attrs for Jamie.",
+    "Run pip install attrs and pytest.",
+    "Run pip install attrs --upgrade.",
 ])
 def test_a_command_instrument_keeps_scope_on_the_affirmative_act(said):
     def no_inventory(*_):

@@ -174,7 +174,9 @@ class FileOpInput(OperationInput):
                 evidence += (replace(member, role_label="entry kind"),)
             return file_operation_evidence(request, source=container.source, requested=expected,
                                            observed_arguments=arguments), evidence
-        selection = literal_ordered_selection(request, ArgumentType.FILESYSTEM_PATH, unit="line")
+        selection = literal_ordered_selection(
+            request, ArgumentType.FILESYSTEM_PATH, unit="line", result_kind=FileResult.TEXT.value,
+        )
         if selection is not None:
             operand, start, end = selection
             expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.TEXT.value),))

@@ -2045,7 +2045,7 @@ def literal_owned_referent(
 
 
 def literal_ordered_selection(
-    said: str, kind: ArgumentType, *, unit: str,
+    said: str, kind: ArgumentType, *, unit: str, result_kind: str | None = None,
 ) -> tuple[Held, Held, Held] | None:
     """Prove the requested closed interval of a typed resource."""
     from core.conversation.request_coverage import _count_value
@@ -2064,6 +2064,22 @@ def literal_ordered_selection(
                  and written[index][0] != "number" and word.dep_ == "pobj"
                  and word.head.dep_ == "prep" and word.head.lemma_ in {"of", "in", "from"}]
     axes = [word for word in root.children if word.lemma_.casefold() == unit and word.dep_ in {"dobj", "obj", "ccomp"}]
+    result_terms: set[int] = set()
+    result_heads: set[Any] = set()
+    if not axes and result_kind is not None:
+        results = [noun for noun in root.children if noun.dep_ in {"dobj", "obj"} and noun.lemma_ == result_kind]
+        if len(results) == 1:
+            result, = results
+            located = [(edge, noun) for owner in (result, root) for edge in owner.children
+                       if edge.i > result.i and edge.dep_ == "prep" and edge.lemma_ == "on"
+                       for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ == unit]
+            if len(located) == 1:
+                (relation, axis), = located
+                axes = [axis]
+                result_heads.add(result)
+                result_terms.update((result.i, relation.i))
+                result_terms.update(word.i for word in result.children
+                                    if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     if len(locations) != 1 or len(axes) != 1:
         return None
     place, = locations
@@ -2083,7 +2099,8 @@ def literal_ordered_selection(
                   utterance_digest=digest, clause_content=ClauseContent.DIRECT_OPERAND)
     if not _has_the_semantic_type(source, kind):
         return None
-    covered = {root.i, axis.i, place.i, place.head.i, *(word.i for word in recipients)}
+    covered = {root.i, axis.i, place.i, place.head.i, *result_terms, *(word.i for word in recipients)}
+    interval_heads = {axis, root, *result_heads}
     covered.update(word.i for word in axis.lefts if word.dep_ == "advmod" and word.lemma_ in {"just", "only"})
     covered.update(word.i for word in place.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
 
@@ -2093,7 +2110,7 @@ def literal_ordered_selection(
     ordinal = [word for word in axis.lefts if word.lemma_ == "first" and word.dep_ == "amod"]
     extents = [word for word in axis.lefts if word.dep_ == "nummod" and word.like_num]
     if ordinal:
-        if (place.head.head not in (axis, root) or len(ordinal) != 1 or len(extents) != 1
+        if (place.head.head not in interval_heads or len(ordinal) != 1 or len(extents) != 1
                 or not ordinal[0].i < extents[0].i < axis.i < place.head.i):
             return None
         count = _count_value(extents[0].text)
@@ -2108,10 +2125,10 @@ def literal_ordered_selection(
         if len(following) not in {1, 3}:
             return None
         last = following[-1]
-        if place.head.head not in (axis, last, root):
+        if place.head.head not in interval_heads | {last}:
             return None
         interval = re.fullmatch(r"([0-9]{1,12})[-–]([0-9]{1,12})", last.text)
-        if interval is not None and last.i == axis.i + 1 and last.head in (axis, root):
+        if interval is not None and last.i == axis.i + 1 and last.head in interval_heads:
             range_begin, _ = raw(last)
             lower = int(interval[1]), (range_begin + interval.start(1), range_begin + interval.end(1))
             upper = int(interval[2]), (range_begin + interval.start(2), range_begin + interval.end(2))
@@ -2120,10 +2137,10 @@ def literal_ordered_selection(
             if last.i != axis.i + 3:
                 return None
             first, bridge, last = following
-            linked = (first.head in (axis, root) and last.dep_ == "pobj" and last.head == bridge
-                      and bridge.dep_ == "prep" and bridge.head in (axis, root))
+            linked = (first.head in interval_heads and last.dep_ == "pobj" and last.head == bridge
+                      and bridge.dep_ == "prep" and bridge.head in interval_heads)
             quantifies = (first.head == last and first.dep_ == "quantmod" and bridge.head == last
-                          and bridge.dep_ == "quantmod" and last.head in (axis, root))
+                          and bridge.dep_ == "quantmod" and last.head in interval_heads)
             if (not (linked or quantifies) or bridge.lemma_ not in {"through", "to"}
                     or not first.like_num or not last.like_num):
                 return None
@@ -2775,13 +2792,14 @@ def _instrumented_command(
     def named_instrument(token: Any) -> bool:
         return token.text.casefold() == executable and not tuple(token.children)
 
-    if directed == root and root.lemma_ == operation and len(written) == 1 and written[0][0] == "quoted words":
+    if directed == root and root.lemma_ == operation and not any(kind != "quoted words" for kind, *_ in written):
+        objects = tuple(word for word in root.children if word.dep_ in {"dobj", "obj"})
         adjuncts = [
             using for using in root.sent if using.lemma_ == "use" and using.tag_ == "VBG"
             and using.dep_ in {"advcl", "acl"} and tuple(using.subtree) == (using, using.right_edge)
             and using.right_edge.dep_ in {"obj", "dobj"} and named_instrument(using.right_edge)
-            and (using.head == root or using.head.idx - ahead in positions)
-            and _back(written, using.idx - ahead) >= written[0][3]
+            and (using.head == root or using.head in objects or using.head.idx - ahead in positions)
+            and all(_back(written, using.idx - ahead) >= end for _, _, _, end in written)
             and all(word.is_space or word.is_punct or word.dep_ == "intj" and word.head == root
                     for word in document[using.right_edge.i + 1:])
         ]
@@ -2876,8 +2894,26 @@ def _instrumented_command(
 
 
 def _wrapped_command(said: str, command: CommandOperand, role: ArgumentRole) -> Held | None:
-    """Authorize a quoted command only through its declared subcommand grammar."""
+    """Bind a command operand only through its declared subcommand grammar."""
     written = _written_in(said)
+    if not written:
+        tokens = tuple(re.finditer(r"\S+", said))
+        spans = [(tokens[index].start(), tokens[index + len(form)].end()) for form in command.executable_forms
+                 for index in range(1, len(tokens) - len(form))
+                 if tuple(token[0].casefold() for token in tokens[index:index + len(form)]) == form]
+        if len(spans) != 1:
+            return None
+        begin, end = spans[0]
+        end = begin + len(trim_sentence_punctuation(said[begin:end]))
+        if any(mark in said[begin:end] for mark in ("'", '"', "`", "\n", "\r")):
+            return None
+        projected = said[:begin] + "`" + said[begin:end] + "`" + said[end:]
+        operand = _wrapped_command(projected, command, role)
+        if operand is None or operand.at is None:
+            return None
+        start, stop = operand.at
+        return replace(operand, at=(start - 1, stop - 1),
+                       utterance_digest=hashlib.sha256(said.encode()).hexdigest())
     if len(written) != 1 or written[0][0] != "quoted words":
         return None
     _, literal, begin, end = written[0]
@@ -2902,6 +2938,7 @@ def _wrapped_command(said: str, command: CommandOperand, role: ArgumentRole) -> 
     quoted, = objects
     covered = {root.i, quoted.i, *(word.i for word in quoted.children if word.dep_ == "det")}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    covered.update(_caller_beneficiary_terms(root) | _caller_beneficiary_terms(quoted))
     purposes = [word for word in (*root.children, *quoted.children)
                 if (word.dep_ == "xcomp" and word.head == root or word.dep_ == "relcl" and word.head == quoted)
                 and word.lemma_ == command.introducer[-1]]
@@ -4529,12 +4566,22 @@ def _compose_operation_properties(
     if not 0 < end < len(said):
         return None
     anchor_text = said[:end]
+    anchor, _ = bind_exact_operation_request(form, anchor_text, eligible=eligible, action_selector=selector)
+    if anchor is None:
+        return None
+    selected = anchor.given.get(selector, form.model_fields[selector].default)
+    if selected not in operations or selected.casefold() not in eligible:
+        return None
+    available = (set(fields) & operations[selected].optional) - anchor.given.keys()
+    if not available:
+        return None
+
     digest = hashlib.sha256(said.encode()).hexdigest()
     additions = {}
     for start, end in settings:
         clause = said[start:end]
         first = start + len(clause) - len(clause.lstrip())
-        readings = read_property_clause(form, said[first:end].rstrip(), allowed_fields=fields)
+        readings = read_property_clause(form, said[first:end].rstrip(), allowed_fields=available, same_artifact=True)
         if readings is None or readings.keys() & additions.keys():
             return None
         for name, evidence in readings.items():
@@ -4544,14 +4591,6 @@ def _compose_operation_properties(
             additions[name] = replace(evidence, at=(first + low, first + high),
                                       construction_span=(first, end), utterance_digest=digest)
 
-    anchor, _ = bind_exact_operation_request(form, anchor_text, eligible=eligible, action_selector=selector)
-    if anchor is None:
-        return None
-    selected = anchor.given.get(selector, form.model_fields[selector].default)
-    if selected not in operations or selected.casefold() not in eligible:
-        return None
-    if additions.keys() & anchor.given.keys() or not additions.keys() <= operations[selected].optional:
-        return None
     return replace(anchor, given=anchor.given | {name: part.value for name, part in additions.items()},
                    came_from={name: replace(part, utterance_digest=digest) for name, part in anchor.came_from.items()}
                    | additions)
@@ -5170,9 +5209,14 @@ def _literal_action_manner(
         for word in owner.children:
             if word.dep_ != "advmod":
                 continue
-            phrase = tuple(word.subtree)
+            # A separate argument can attach to a manner word. It still
+            # has to bind through the action's own adjunct contract below.
+            modifiers = [word]
+            for modifier in modifiers:
+                modifiers.extend(item for item in modifier.children if item.dep_ == "advmod")
+            phrase = tuple(sorted(modifiers, key=lambda item: item.i))
             if (tuple(item.lemma_.casefold() for item in phrase) == terms
-                    and all(item.pos_ == "ADV" and item.dep_ == "advmod" for item in phrase)
+                    and all(item.dep_ == "advmod" for item in phrase)
                     and tuple(root.doc[phrase[0].i:phrase[-1].i + 1]) == phrase):
                 matches.append(phrase)
     return matches[0] if len(matches) == 1 else ()
