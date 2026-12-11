@@ -1,7 +1,7 @@
 //# game: a whole game of pieces on a board of squares, played in turns: where each side's pieces start, how each kind may move (a step, a slide, a leap, a hop over another), what may be put on the board, what a move takes or turns over, and how it ends. Draughts, noughts and crosses, four in a row, reversi, chess and pegs hopped off a board are each only what the program says of these; how it is laid out, pressed, answered by a rival who looks ahead, ended and drawn is this piece's
-//  needs: scene, particles, ease
+//  needs: scene, particles, ease, floor
 //  The program's own functions, each a line: initial() { return game.begin(this.course()); }  update(s, e) { game.step(s, e, this); }  draw(s, g) { game.draw(s, g, this); }  score(s) { return s.score; }  over(s) { return game.over(s); }  hud(s) { return game.hud(s); }  targets(s) { return game.targets(s); }
-//  course() returns { columns, rows, sides: 1 (played alone) or 2 (against a rival), depth (how many moves the rival looks ahead; where not said, as many as still lets the player win), checkered, kinds: [{ name, picture, worth, royal (never left where it can be taken), moves: [{ how: "step|slide|leap|hop", dirs: "orthogonal|diagonal|all|forward|backward|sideways|forward diagonal|backward diagonal" or a list of them, by: [a, b] (a leap, turned every way), n (how far a step goes), to: "empty|rival|either", first (a piece's first move only), over: "rival|any" (what a hop goes over), takes (false where a hop takes nothing), again (a hop may go on) }], becomes (what it is on reaching the far row) }], start: [{ kind, side: 0|1|"both", at: [[column, row counted from that side's own back row]], rows (that many rows nearest the side filled), squares: "all|dark|light" }], adds: [{ kind, drop (it falls to the lowest free square of its column), flank (only where it closes a line of the rival's pieces, which turn to its side) }], must_take, ends: [{ when: "line|no moves|taken|left|reach|full", n (for reach, how many of a side's pieces, or "all"), kind, at (for reach: "far row", "rival's start", { rows: n } nearest the rival, or squares counted from the rival's back row), then: "wins|loses|draws|most", safe (for no moves: what it is where no royal piece can be taken) }], faces: [each side's picture], table: "#rrggbb" }
+//  course() returns { columns, rows, sides: 1 (played alone) or 2 (against a rival), depth (how many moves the rival looks ahead; where not said, as many as still lets the player win), checkered, kinds: [{ name, picture, worth, royal (never left where it can be taken), moves: [{ how: "step|slide|leap|hop", dirs: "orthogonal|diagonal|all|forward|backward|sideways|forward diagonal|backward diagonal" or a list of them, by: [a, b] (a leap, turned every way), n (how far a step goes), to: "empty|rival|either", first (a piece's first move only), over: "rival|any" (what a hop goes over), takes (false where a hop takes nothing), again (a hop may go on) }], becomes (what it is on reaching the far row) }], start: [{ kind, side: 0|1|"both", at: [[column, row counted from that side's own back row]], rows (that many rows nearest the side filled), squares: "all|dark|light" }], adds: [{ kind, drop (it falls to the lowest free square of its column), flank (only where it closes a line of the rival's pieces, which turn to its side) }], must_take, ends: [{ when: "line|no moves|taken|left|reach|full|holds", term and said (for holds: a floor term, given the board as each side sees it now and as it began, game.reading), n (for reach, how many of a side's pieces, or "all"), kind, at (for reach: "far row", "rival's start", { rows: n } nearest the rival, or squares counted from the rival's back row), then: "wins|loses|draws|most", safe (for no moves: what it is where no royal piece can be taken) }], faces: [each side's picture], table: "#rrggbb" }
 //  Side 0 is whoever plays, at the bottom, and forward is up for it; the rival is side 1. Where the side to play can do nothing and no end says what that is, its turn passes.
 //  game.moves(s) -> every move the side to play may make: { from: [c, r] or null, to: [c, r], takes: [[c, r]], flips: [[c, r]] }; game.play(s, m) -> the state after it, the one given unchanged; game.result(s) -> null while it goes on, or { winner: 0|1|null, say }
 const game = {
@@ -39,7 +39,7 @@ const game = {
     // Each kind each side began with, so that one taken is known.
     s.had = [0, 1].map((side) => [...new Set(s.cells.flat().filter((p) => p && p.side === side).map((p) => p.k))]);
     // Where each side's pieces began: the place a side may be told to reach is where the other began.
-    s.peak = game.count(s);
+    s.peak = game.count(s); s.first = s.cells.map((row) => row.slice());
     s.began = [0, 1].map((side) => s.cells.flatMap((row, r) => row.flatMap((p, c) => (p && p.side === side ? [[c, r]] : []))));
     // An end that already holds as it begins ends it as it begins, as any other: the course says so, and it is not hidden
     // until the first move. LIVE 10 December 2026 a game of Halma put the rival's pieces on the player's far row, and the
@@ -176,18 +176,52 @@ const game = {
   // having no move, which is the engine's to tell. "left" holds of a side once it has had more than so many on the board,
   // so that a side that has put nothing down yet has lost nothing.
   held(s, n = game.count(s)) {
+    for (const e of s.course.ends || []) { const r = game.holds(s, e, n); if (r) return r; }
+    return null;
+  },
+  // Whether one end the course says holds of where the pieces stand, as { winner, say }, or null. "no moves" is the engine's
+  // to tell after a move, and is not held here. An end the course writes as a floor term ({ when: "holds", term, said }) is
+  // given the board as each side sees it now and as it began (game.reading), and holds for that side where the term says so.
+  holds(s, e, n = game.count(s)) {
     const o = s.course, sides = o.sides === 1 ? [0] : [0, 1];
     const peak = [0, 1].map((i) => Math.max((s.peak || [0, 0])[i], n[i]));
     const most = (say) => (n[0] === n[1] || o.sides === 1 ? { winner: null, say: say || `${n[0]} each` } : { winner: n[0] > n[1] ? 0 : 1, say: `${Math.max(...n)} to ${Math.min(...n)}` });
-    const of = (e, side, say) => (e.then === "most" ? most(say) : e.then === "draws" || side == null ? { winner: null, say } : { winner: e.then === "loses" ? (o.sides === 1 ? null : 1 - side) : side, say, lost: e.then === "loses" });
-    for (const e of o.ends || []) {
-      if (e.when === "line") { const side = game.line(s, e.n || 3); if (side != null) return of(e, side, `${e.n || 3} in a row`); }
-      if (e.when === "taken") { const k = game.kindOf(s, e.kind); for (const side of sides) if (k >= 0 && s.had[side].includes(k) && !s.cells.flat().some((p) => p && p.side === side && p.k === k)) return of(e, side, `the ${e.kind} taken`); }
-      if (e.when === "left") for (const side of sides) if (n[side] <= (e.n || 0) && peak[side] > (e.n || 0)) return of(e, side, `${n[side]} left`);
-      if (e.when === "reach") for (const side of sides) { const got = game.reached(s, e, side); if (got) return of(e, side, got); }
-      if (e.when === "full" && s.cells.every((row) => row.every(Boolean))) return of(e, null, "no square left");
+    const of = (side, say) => (e.then === "most" ? most(say) : e.then === "draws" || side == null ? { winner: null, say } : { winner: e.then === "loses" ? (o.sides === 1 ? null : 1 - side) : side, say, lost: e.then === "loses" });
+    if (e.when === "line") { const side = game.line(s, e.n || 3); if (side != null) return of(side, `${e.n || 3} in a row`); }
+    if (e.when === "taken") { const k = game.kindOf(s, e.kind); for (const side of sides) if (k >= 0 && s.had[side].includes(k) && !s.cells.flat().some((p) => p && p.side === side && p.k === k)) return of(side, `the ${e.kind} taken`); }
+    if (e.when === "left") for (const side of sides) if (n[side] <= (e.n || 0) && peak[side] > (e.n || 0)) return of(side, `${n[side]} left`);
+    if (e.when === "reach") for (const side of sides) { const got = game.reached(s, e, side); if (got) return of(side, got); }
+    if (e.when === "full" && s.cells.every((row) => row.every(Boolean))) return of(null, "no square left");
+    if (e.when === "holds" && e.term) for (const side of sides) {
+      try { if (floor.holds(e.term, [floor.value(game.reading(s, side)), floor.value(game.reading(s, side, s.first || s.cells))], e.fuel || 100000)) return of(side, e.said || "it holds"); }
+      catch (err) { s.stuck = `${e.said || "an end"}: ${err && err.message ? err.message : err}`; }
     }
     return null;
+  },
+  // The board as the floor is given it, as ``side`` sees it: a row each from its own back row, each square 0 where it is
+  // empty, the number of its kind from 1 where a piece of ``side``'s stands, and that number below nothing for the other's.
+  reading(s, side, cells = s.cells) { const rows = side === 0 ? cells.slice().reverse() : cells; return rows.map((row) => row.map((p) => (!p ? 0 : (p.side === side ? 1 : -1) * (p.k + 1)))); },
+  // Each way the course says it ends, as the board stands: what it is, whether it holds now, and how it ends where it does.
+  conditions(s) {
+    const n = game.count(s), ms = s.chain ? null : game.moves(s);
+    return (s.course.ends || []).map((e) => {
+      const r = e.when === "no moves" ? (ms && !ms.length ? { say: "no move left" } : null) : game.holds(s, e, n);
+      return { said: game.said(e), holds: !!r, then: e.then || "wins" };
+    });
+  },
+  // What the course told it that it could not do, in words: a piece put where one stands already or off the board, and an end
+  // written as a floor term that was stuck.
+  untold(s) {
+    const whose = (side) => (side === 0 ? "the player's" : "the rival's");
+    return [...(s.unplaced || []).map((u) => `${whose(u.side)} ${u.kind} at column ${u.at[0] + 1}, row ${s.rows - u.at[1]} could not be put there: ${u.why}`),
+      ...(s.stuck ? [`an end could not be read: ${s.stuck}`] : [])];
+  },
+  // An end in words.
+  said(e) {
+    const n = e.n, at = e.at == null || e.at === "far row" ? "the far side" : e.at === "rival's start" ? "the squares the rival began on" : e.at.rows ? `the ${e.at.rows} rows nearest the rival` : "the squares to be reached";
+    const what = { line: `${n || 3} in a row`, "no moves": "the side to play cannot move", taken: `the ${e.kind} taken`, left: `${n || 0} or fewer pieces left`, full: "no square left",
+      reach: `${n === "all" ? "every piece" : Number(n) > 1 ? `${n} pieces` : "a piece"}${e.kind ? ` (${e.kind})` : ""} on ${at}`, holds: e.said || "what it is told holds" }[e.when] || String(e.when);
+    return `${what}: ${e.then === "most" ? "most pieces win" : e.then || "wins"}`;
   },
   // The squares an end tells a side to reach: its far row; the rows nearest the rival ({ rows: n }); where the rival began
   // ("rival's start"); or squares counted as the rival counts its own, from its back row. Each as "c,r".

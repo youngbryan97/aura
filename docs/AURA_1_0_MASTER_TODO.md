@@ -9490,6 +9490,22 @@ needs her 27B free (her app down, or her app's own influence trials).
         by the first version: 24 of 32 (alone 19). The 38 other requests of the kit set: 32 either way. Open: a name her
         reader spells whole is not looked up, though it may not know the thing by it ("Battleship" is the warship to it,
         "Breakthrough" an event), and a request that names no game but describes one is read as before.
+      - Every build says how it ends and what it could not do, and the frame holds it to that (11 December, F25). Live on
+        10 December, "Make me a game of Halma" chose the board kit, found no rules on the web within a second, and was
+        written by her model. Its course put the rival's pieces in absolute rows where the engine counts from each side's
+        own back row. The engine checked its ends only after a move, and its "reach" took any one piece on the far row and
+        ignored the 19 it was told. So the trial passed "it begins", and the rival won as the first move was made; her
+        model's three diagnoses were all wrong. Now a program on a kit has `conditions(s)`, each way it says it ends and
+        whether it holds now, and `untold(s)`, what its course told it that it could not do. The board engine and the
+        world engine end by their own lists. The frame holds any build to them, written once: an end that holds as it
+        begins, and a piece put where one already stands, fail "it begins" in their own words. "Each way it says it ends
+        can come about" names what play never showed, without calling it impossible. Her mind's floor runs in the page
+        (core/making/pieces/floor.js): 8,498 terms give the same result there as in her mind, step for step, and a board
+        end may be written as one. Her Halma program, tried again with the new engine, now begins. It never ends in play,
+        and the frame's look ahead spends its six seconds on the rival's thinking. Open: her reader reads every noun of a
+        rules page as a kind of piece, so a lookup that finds the rules builds nonsense; what a course says cannot be is
+        found only once it runs in the page; nothing yet writes an end as a floor term; an app has no ways it ends to be
+        held to.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.

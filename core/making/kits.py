@@ -120,6 +120,10 @@ def kit_program(kit: str, course: dict[str, Any]) -> dict[str, str]:
         "score": "score(s) { return s.score; }",
         "over": f"over(s) {{ return {kit}.over(s); }}",
         "hud": f"hud(s) {{ return {kit}.hud(s); }}",
+        # Each way it says it ends, as it stands (core/making/frame.js holds every build to what this says).
+        "conditions": f"conditions(s) {{ return {kit}.conditions ? {kit}.conditions(s) : []; }}",
+        # What its course told it that it could not do, in words.
+        "untold": f"untold(s) {{ return {kit}.untold ? {kit}.untold(s) : []; }}",
     }
 
 

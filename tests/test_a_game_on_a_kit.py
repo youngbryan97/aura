@@ -130,7 +130,7 @@ def test_a_course_is_what_the_kit_takes_and_the_program_is_written_from_it():
     assert side_controls(data) == [{"input": "Space", "does": "jumps (ArrowUp too)"}, {"input": "ArrowLeft", "does": "brakes (ArrowDown too)"}]
     for kit in KITS.values():
         program = kit_program(kit.name, {"length": 1})
-        assert set(program) == {"initial", "course", "update", "draw", "score", "over", "hud"} and f"{kit.name}.step(s, e, this)" in program["update"]
+        assert set(program) == {"initial", "course", "update", "draw", "score", "over", "hud", "conditions", "untold"} and f"{kit.name}.step(s, e, this)" in program["update"]
 
 
 @pytest.mark.parametrize(("design", "course", "kit", "controls", "painted"), _WHOLE, ids=[d.name for d, *_ in _WHOLE])
@@ -373,3 +373,46 @@ def test_a_game_the_world_engine_holds_is_made_with_no_design_of_her_models(tmp_
     assert design.about == what_it_is(about)
     assert design.kind == "game" and design.pieces == ["world"] and made._a_kit_game() is not None
     assert painted <= {p.name for p in design.pictures}, "what is in it is painted"
+
+
+def _tried(tmp_path, name, about, played, who, course, kit=None):
+    async def run(browser):
+        made = maker._Maker(about, ask=None, write=None, work=Work("w", name), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game(name, about, played, who), kit or KITS[played], (kit or KITS[played]).taken(course))
+        await made.coded([r.says for r in made.design.rules])
+        return await try_page(page_of(made.design, made.parts.code(), tests=""), tmp_path / "trial.html", browser)
+
+    return _in_a_browser(run)
+
+
+def test_a_game_whose_end_holds_as_it_begins_fails_as_it_begins_and_says_why(tmp_path):
+    """LIVE 10 December 2026 a game of Halma began with the rival's pieces on the player's far row, its trial passed "it
+    begins", and the rival won as the first move was made. An end that holds as it begins is now said where it begins."""
+    course = GameCourse(columns=5, rows=5, kinds=[{"name": "man", "moves": [{"how": "step", "dirs": "all", "to": "empty"}]}],
+                        start=[{"kind": "man", "side": 0, "at": [[0, 0]]}, {"kind": "man", "side": 1, "at": [[2, 4]]}],
+                        ends=[{"when": "reach", "then": "wins"}])
+    trial = _tried(tmp_path, "Crossing", "Walk a man to the far side first.", IN_TURNS, "man", course)
+    begins = next(r for r in trial.generic if r.name == "it begins")
+    assert not begins.ok and "the rival won: the far side reached" in begins.why, begins.why
+
+
+def test_how_a_game_says_it_ends_is_held_to_the_same_way_on_a_board_and_in_a_world(tmp_path):
+    """Each way a build says it ends is played for by one check of the frame, whatever it is built on: on the board engine
+    and on the world engine, what came about and what was never seen are said."""
+    board = GameCourse(columns=3, rows=3, kinds=[{"name": "piece"}], adds=[{"kind": "piece"}],
+                       ends=[{"when": "line", "n": 3, "then": "wins"}, {"when": "full", "then": "draws"}])
+    name, about, played, who, world, _controls, _painted = _WORLDS[3]
+    for got in (_tried(tmp_path / "board", "Corners", "Three in a row wins.", IN_TURNS, "counter", board),
+                _tried(tmp_path / "world", name, about, played, who, world)):
+        said = next(r for r in got.generic if r.name == "each way it says it ends can come about")
+        assert said.ok and "came about" in said.why, said.why
+
+
+def test_what_a_course_says_that_cannot_be_is_said_where_it_begins(tmp_path):
+    """Both sides told to begin on one square: the second was left off the board without a word. Now it is said."""
+    course = GameCourse(columns=5, rows=5, kinds=[{"name": "man", "moves": [{"how": "step", "dirs": "all", "to": "empty"}]}],
+                        start=[{"kind": "man", "side": 0, "at": [[2, 0]]}, {"kind": "man", "side": 1, "at": [[2, 4]]}],
+                        ends=[{"when": "reach", "then": "wins"}])
+    trial = _tried(tmp_path, "Crossing", "Walk a man to the far side first.", IN_TURNS, "man", course)
+    begins = next(r for r in trial.generic if r.name == "it begins")
+    assert not begins.ok and "the rival's man at column 3, row 1 could not be put there: a piece is there already" in begins.why, begins.why

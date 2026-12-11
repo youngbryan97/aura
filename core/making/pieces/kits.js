@@ -1354,13 +1354,23 @@ const world = {
     particles.burst(s.sparks, o.x, o.y, { n: 14, speed: 170, life: 0.5, color: "#ffffff", size: 3, gravity: s.seen === "side" ? 500 : 0 }); s.texts.push({ x: o.x, y: o.y - o.size * 0.5, words: `+${worth}`, life: 0.8 });
     if (program && program.beaten) program.beaten(s, o); },
   ends: (s) => {
-    if (s.ended) return; const c = s.game, done = (won, say) => { s.ended = { won, say }; play(won ? "win" : "lose"); };
-    if (c.goal && s.score >= c.goal) return done(true, `${s.score} scored`);
-    if (s.goal && s.player.grounded && s.player.x >= s.goal.x) return done(true, `${s.score} scored`);
-    if (s.view === "onward" && s.player.x >= s.length) return done(true, `${s.score} scored`);
+    if (s.ended) return;
+    const e = world.conditions(s).find((x) => x.holds && x.ends);
+    if (e) { s.ended = { won: e.then === "wins", say: e.say }; play(e.then === "wins" ? "win" : "lose"); }
+  },
+  // Each way the world says it ends, as it stands: what it is, whether it holds now, how it ends, and what is said where it
+  // does. The world ends by the first that holds, so what is checked of how it ends is what ends it. The last life lost is
+  // ended where the life is lost, and is here so that it is said with the rest.
+  conditions: (s) => {
+    const c = s.game, scored = `${s.score} scored`, out = [];
+    if (c.goal) out.push({ said: `the score reaches ${c.goal}: wins`, holds: s.score >= c.goal, then: "wins", say: scored, ends: true });
+    if (s.goal) out.push({ said: "the goal is reached: wins", holds: !!(s.player.grounded && s.player.x >= s.goal.x), then: "wins", say: scored, ends: true });
+    if (s.view === "onward") out.push({ said: "the far end is reached: wins", holds: s.player.x >= s.length, then: "wins", say: scored, ends: true });
     const placed = (c.things || []).filter((k) => !k.harms && k.worth && (k.comes || "placed") === "placed" && k.back === false);
-    if (placed.length && placed.length === (c.things || []).filter((k) => !k.harms && k.worth).length && !s.things.some((o) => !o.gone && !world.kind(s, o.name).harms)) return done(true, "everything was taken");
-    if (c.time && s.t >= c.time) return done(!c.goal, c.goal ? `${s.score} of ${c.goal}` : `${s.score} scored`);
+    if (placed.length && placed.length === (c.things || []).filter((k) => !k.harms && k.worth).length) out.push({ said: "everything to be had is taken: wins", holds: !s.things.some((o) => !o.gone && !world.kind(s, o.name).harms), then: "wins", say: "everything was taken", ends: true });
+    if (c.time) out.push({ said: `time runs out after ${c.time} seconds: ${c.goal ? "loses" : "wins"}`, holds: s.t >= c.time, then: c.goal ? "loses" : "wins", say: c.goal ? `${s.score} of ${c.goal}` : scored, ends: true });
+    if (c.lives) out.push({ said: "the last life is lost: loses", holds: s.lives <= 0, then: "loses", say: "the last life lost", ends: false });
+    return out;
   },
   // Where pressing the pointer does something, for a player who follows it: toward each thing to be had, on the view.
   targets: (s) => (s.ended || s.moves !== "follows the pointer" && !(s.seen === "above" && s.moves === "any way") ? [] : s.things.filter((o) => !o.gone && !world.kind(s, o.name).harms)

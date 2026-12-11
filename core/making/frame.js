@@ -66,6 +66,8 @@ const Frame = (() => {
     return typeof said === "object" ? { won: !!said.won, say: String(said.say || "") } : { won: false, say: "" };
   }
   const scoreOf = (state) => (P.score ? Number(P.score(state)) || 0 : 0);
+  // Each way it says it ends, as it stands (a program on a kit says so: core/making/kits.py kit_program), [] where it says none.
+  const conditionsOf = (state) => { if (typeof P.conditions !== "function") return []; try { return (P.conditions(state) || []).filter((c) => c && c.said); } catch (e) { return []; } };
 
   // ── sound ──────────────────────────────────────────────────────────────────────────────────────────────────────
   let audio = null;
@@ -498,8 +500,9 @@ const Frame = (() => {
     for (let i = 0; i < held.length; i++) for (let j = i + 1; j < held.length; j++) ways.push({ held: { ...held[i].held, ...held[j].held } });
     const points = one.some((w) => w.pointer); let z = 11; const r = () => (z = (z * 48271) % 2147483647) / 2147483647, any = (list) => list[Math.floor(r() * list.length)];
     const places = (s) => { const said = targetsOf(s); if (said) return said; const at = []; const of = (x, d) => { if (!x || typeof x !== "object" || d > 3 || at.length > 24) return; if (Number.isFinite(x.x) && Number.isFinite(x.y)) at.push(x); for (const k of Object.keys(x)) of(x[k], d + 1); }; of(s, 0); return at; };
-    seed = 7; const first = P.initial(), got = { base: scoreOf(first), score: -Infinity, over: null, won: null, ends: 0, tries: 0, newest: 0, does: new Set() };
-    const known = new Map(), all = []; const put = (s) => { const k = situation(s); if (!known.has(k)) { const c = { s: copy(s), seed, seen: 0, score: scoreOf(s) }; known.set(k, c); all.push(c); got.newest = got.tries; } };
+    seed = 7; const first = P.initial(), got = { base: scoreOf(first), score: -Infinity, over: null, won: null, ends: 0, tries: 0, newest: 0, does: new Set(), came: new Set() };
+    const came = (s) => { for (const c of conditionsOf(s)) if (c.holds) got.came.add(c.said); };
+    const known = new Map(), all = []; const put = (s) => { const k = situation(s); if (!known.has(k)) { const c = { s: copy(s), seed, seen: 0, score: scoreOf(s) }; known.set(k, c); all.push(c); got.newest = got.tries; came(s); } };
     put(first);
     while (performance.now() - began < most && all.length < 9000 && got.tries - got.newest < 300 && !(enough && enough(got, all))) {
       let from = any(all); for (let i = 0; i < 5; i++) { const c = any(all); if (c.seen < from.seen || (c.seen === from.seen && c.score > from.score)) from = c; }
@@ -514,7 +517,7 @@ const Frame = (() => {
         } else s = run(s, 0.3, way);
         got.score = Math.max(got.score, scoreOf(s));
         const e = P.over ? ended(s) : null;
-        if (e) { got.ends++; got.over = got.over || e; if (e.won) got.won = e; break; }
+        if (e) { got.ends++; got.over = got.over || e; if (e.won) got.won = e; came(s); break; }
         put(s);
       }
     }
@@ -724,7 +727,7 @@ const Frame = (() => {
     const out = []; const check = (name, act) => { if (!only || only.includes(name)) out.push(tryOne(name, act)); };
     const ways = inputsOf();
     const wander = (from, seconds, sd, take) => { seed = sd; let s = from === null ? P.initial() : copy(from); let left = seconds; while (left > 0 && !(P.over && ended(s))) { const way = take ? take(s) : ways.length ? ways[Math.floor(rnd() * ways.length)] : null; s = run(s, 0.25, way); left -= 0.25; } return s; };
-    check("it begins", () => { seed = 7; const s = P.initial(); must(s && typeof s === "object", "initial() gives no state"); must(JSON.stringify(s) === JSON.stringify(copy(s)), "its state is not plain data"); const w = wrong(s, "state", 0); must(!w, w); if (P.over) must(!ended(s), "it is over as it begins"); });
+    check("it begins", () => { seed = 7; const s = P.initial(); must(s && typeof s === "object", "initial() gives no state"); must(JSON.stringify(s) === JSON.stringify(copy(s)), "its state is not plain data"); const w = wrong(s, "state", 0); must(!w, w); if (P.over) { const e = ended(s); must(!e, `it is over as it begins${e && e.say ? `: ${e.say}` : ""}`); } const now = conditionsOf(s).filter((c) => c.holds && c.ends !== false); must(!now.length, `it says it ends where ${now.map((c) => `“${c.said}”`).join(" and ")}, and ${now.length > 1 ? "those hold" : "that holds"} as it begins`); const untold = typeof P.untold === "function" ? (P.untold(s) || []) : []; must(!untold.length, `what it was made of says what cannot be: ${untold.slice(0, 4).join("; ")}`); });
     if (out[0] && out[0].ok === false) return out;
     // What it draws is what was painted for it, and what was painted for it is drawn. LIVE 29 November 2026 a hedgehog game drew a
     // puddle that had never been painted, as the plain square put where a picture is not, and never drew the hillside painted for it.
@@ -750,7 +753,11 @@ const Frame = (() => {
       for (const c of P.controls || []) check(`${shownKey(c.input)} does something (${c.does})`, () => { const g = explored(); if (!g.does.has(c.input)) must(false, `pressing it changes nothing while it is played, in ${g.all.length} different situations come upon`); });
       if (P.score) check("it can be scored in", () => { const g = explored(); must(g.score > g.base, `played ${g.tries} times over, from ${g.all.length} different situations, its score never rose from ${g.base}. While it was played: ${ran(g.all.map((c) => c.s))}`); return `played, it scored ${Math.round(g.score - g.base)}`; });
       if (P.over) check("it can be lost or won", () => { const g = explored(); let e = g.over; if (!e) { seed = 1; const s = run(P.initial(), 240, null); e = ended(s); } must(e, `it never ended: left alone for four minutes, or played ${g.tries} times over. While it was played: ${ran(g.all.map((c) => c.s))}`); });
-      if (P.over) check("it is not over before it can be played", () => { seed = 7; const s = run(P.initial(), 2, null); must(!ended(s), "it is over within two seconds of beginning"); });
+      // Each way it says it ends, played to find what can come of it: one seen to hold is shown to come about. One never seen
+      // is not shown never to: it is said, for whoever mends it, and not failed.
+      if (P.over && conditionsOf(P.initial()).length) check("each way it says it ends can come about", () => { const g = explored(), all = conditionsOf(P.initial()).map((c) => c.said), never = all.filter((x) => !g.came.has(x));
+        return never.length ? `played ${g.tries} times over, ${all.length - never.length} of ${all.length} came about; never seen: ${never.map((x) => `“${x}”`).join(", ")}, and not shown it cannot` : `each of the ${all.length} came about`; });
+      if (P.over) check("it is not over before it can be played", () => { seed = 7; const s = run(P.initial(), 2, null), e = ended(s); must(!e, `it is over within two seconds of beginning${e && e.say ? `: ${e.say}` : ""}`); });
       check("it is drawn", () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const ctx = c.getContext("2d", { willReadFrequently: true }); const pic = (s, tm) => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); P.draw(s, pen(ctx, tm)); return ctx.getImageData(0, 0, W, H).data; }; seed = 7; const s0 = P.initial(); const a = pic(s0, 0).slice(0); let other = 0, blank = 0; for (let i = 0; i < a.length; i += 4 * 97) { if (a[i] !== a[0] || a[i + 1] !== a[1] || a[i + 2] !== a[2]) other++; if (a[i + 3] === 0) blank++; } const n = a.length / (4 * 97); must(other > n * 0.005, "nothing is drawn but one colour"); must(blank < n * 0.5, "most of it is left undrawn: begin draw with g.clear(colour)"); const s1 = wander(null, 4, 2); const b = pic(s1, 4); let moved = 0; for (let i = 0; i < a.length; i += 4 * 97) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) moved++; must(moved > 0, "the picture is the same after four seconds of play"); for (let sd = 1; sd <= 3; sd++) pic(wander(null, 20, sd), sd); });
       check("the picture is filled wherever play goes", () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const ctx = c.getContext("2d", { willReadFrequently: true }); const most = (s, tm) => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(0, 0, W, H); P.draw(s, pen(ctx, tm)); const d = ctx.getImageData(0, 0, W, H).data, seen = new Map(); let n = 0, top = 0, what = ""; for (let i = 0; i < d.length; i += 4 * 53) { const k = d[i + 3] < 8 ? "nothing at all" : "#" + [d[i], d[i + 1], d[i + 2]].map((v) => (v >> 3 << 3).toString(16).padStart(2, "0")).join(""); const m = (seen.get(k) || 0) + 1; seen.set(k, m); n++; if (m > top) { top = m; what = k; } } return { share: top / n, what }; };
         seed = 7; const first = most(P.initial(), 0), all = explored().all, later = []; for (let i = 1; i <= 8; i++) later.push(most(all[Math.floor((all.length - 1) * (i / 8))].s, 3 + i)); later.sort((a, b) => a.share - b.share); const mid = later[4];
@@ -791,7 +798,7 @@ const Frame = (() => {
         // reached counts too, a score alone never had or a win alone never came to.
         const well = playedWell(PLAYED_FOR, 11, PLAY_MS), alone = leftAlone(well.t, 11), found = explored(), longer = leftAlone(PLAYED_FOR, 11);
         if (found.score > Math.max(alone.most, longer.most) || (found.won && !(longer.over && longer.over.won))) return `played to find what can come of it, it ${found.score > Math.max(alone.most, longer.most) ? `scored ${Math.round(found.score)}` : "was won"}; left alone, ${longer.over ? `it was ${longer.over.won ? "won" : "lost"}` : "it went on"}, scoring at most ${Math.round(longer.most)}`;
-        const said = (r) => `${r.over ? `it was ${r.over.won ? "won" : "lost"} after ${r.t.toFixed(1)} seconds` : `it went on for ${r.t.toFixed(1)} seconds`}${P.score ? `, scoring ${Math.round(r.score)}` : ""}`;
+        const said = (r) => `${r.over ? `it was ${r.over.won ? "won" : "lost"}${r.over.say ? ` (${r.over.say})` : ""} after ${r.t.toFixed(1)} seconds` : `it went on for ${r.t.toFixed(1)} seconds`}${P.score ? `, scoring ${Math.round(r.score)}` : ""}`;
         const rank = (r) => [r.over && r.over.won ? 1 : 0, r.over && !r.over.won ? 0 : 1, r.over && !r.over.won ? r.t : Infinity, r.score];
         const better = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] > b[i]) return true; if (a[i] < b[i]) return false; } return false; };
         must(better(rank(well), rank(alone)), `played by looking ahead at what each thing the player can do comes to, ${said(well)}; left alone, ${said(alone)}: nothing the player does comes to more than leaving it alone, so there is nothing to play for`);
