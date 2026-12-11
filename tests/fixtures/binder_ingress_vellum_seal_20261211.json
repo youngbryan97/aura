@@ -1,0 +1,540 @@
+{
+  "runtime_revision": "c72f3d07b06b703309652e6309cbbd610658293f",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "These requests were authored by the implementation session and held unexecuted before sealing. The cases include declared package names available in the local inventory. Every request and linked answer uses the same owner chat ingress.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Show only the first eleven lines in /tmp/aura-vellum/ledger.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-vellum/ledger.txt",
+        "start_line": 1,
+        "end_line": 11
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move /tmp/aura-vellum/proof.txt into /tmp/aura-vellum/old/. Do not leave a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-vellum/proof.txt",
+        "destination": "/tmp/aura-vellum/old/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/aura-vellum/plates.json to /tmp/aura-vellum/published/plates.json.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/aura-vellum/plates.json",
+        "destination": "/tmp/aura-vellum/published/plates.json",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append ‘Revisar después del almuerzo’ to /tmp/aura-vellum/queue.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/aura-vellum/queue.txt",
+        "content": "Revisar después del almuerzo"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Please delete the old folder.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/aura-vellum/retired-plates",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/aura-vellum/retired-plates"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Allow nine seconds for the HEAD request against https://register.example.org/manifest.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://register.example.org/manifest",
+        "timeout_seconds": 9.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Request DELETE at https://register.example.org/sandbox/loose-sheet.",
+      "given": {
+        "method": "DELETE",
+        "url": "https://register.example.org/sandbox/loose-sheet"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "HEAD https://register.example.org/edition.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://register.example.org/edition"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a POST request to https://register.example.org/sandbox/edition with JSON body {\"name\":\"proof\",\"sheets\":4}.",
+      "given": {
+        "method": "POST",
+        "url": "https://register.example.org/sandbox/edition",
+        "json_body": {
+          "name": "proof",
+          "sheets": 4
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check the typesetting endpoint with an HTTP request.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package ‘Pygments’.",
+      "given": {
+        "package_name": "pygments"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install click for me?",
+      "given": {
+        "package_name": "click"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Use pip to install the distribution ‘beautifulsoup4’.",
+      "given": {
+        "package_name": "beautifulsoup4"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Set up the numpy package for Python.",
+      "given": {
+        "package_name": "numpy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please use pip to install a package for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find six web results on ‘watermarks in Venetian paper’.",
+      "given": {
+        "query": "watermarks in Venetian paper",
+        "num_results": 6
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the internet, search ‘early maps of Mantua’.",
+      "given": {
+        "query": "early maps of Mantua"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘seventeenth-century typefounding’. Show me four results.",
+      "given": {
+        "query": "seventeenth-century typefounding",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find fresh web results on ‘temperature limits for photopolymer plates’.",
+      "given": {
+        "query": "temperature limits for photopolymer plates",
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you look something up on the internet for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries about ‘linen rag paper’ in the Materials Register collection.",
+      "given": {
+        "query": "linen rag paper",
+        "collection": "Materials Register",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your library, look up ‘raised bands’ in the Bookbinding Notes collection.",
+      "given": {
+        "query": "raised bands",
+        "collection": "Bookbinding Notes"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Show me an entry on ‘linen rag paper’ from your local library.",
+      "given": {
+        "query": "linen rag paper",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Materials Register collection, search for ‘linen rag paper’ and show two results.",
+      "given": {
+        "query": "linen rag paper",
+        "collection": "Materials Register",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Bookbinding Notes collection for the search.",
+      "given": {
+        "collection": "Bookbinding Notes"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "raised bands",
+          "given": {
+            "query": "raised bands",
+            "collection": "Bookbinding Notes"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Make a notification with the title ‘Drying rack’ and the message ‘Use the top shelf now’.",
+      "given": {
+        "title": "Drying rack",
+        "message": "Use the top shelf now"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a desktop notification that says ‘The book block is dry’.",
+      "given": {
+        "message": "The book block is dry"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification titled ‘Misprint’ saying ‘Check the page numbers once more’.",
+      "given": {
+        "title": "Misprint",
+        "message": "Check the page numbers once more"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Control’ in the title of a notification and ‘Se cerró la tapa’ in its message.",
+      "given": {
+        "title": "Control",
+        "message": "Se cerró la tapa"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification titled ‘Seal check’.",
+      "given": {
+        "title": "Seal check"
+      },
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Using the Alex voice, say ‘Four copies are ready’.",
+      "given": {
+        "text": "Four copies are ready",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Dépose la feuille à plat’ aloud.",
+      "given": {
+        "text": "Dépose la feuille à plat"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Lift both corners together’ at a rate of 169.",
+      "given": {
+        "text": "Lift both corners together",
+        "rate": 169
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak out loud ‘The bench is clear’.",
+      "given": {
+        "text": "The bench is clear"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Bring the larger roller’ aloud to somebody.",
+      "given": {
+        "text": "Bring the larger roller"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘archival glue’ in April 2024.",
+      "given": {
+        "mode": "search",
+        "query": "archival glue",
+        "received_month": 4,
+        "received_year": 2024,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to bindery@example.org with the body ‘We have ten loose signatures’.",
+      "given": {
+        "mode": "draft",
+        "to": "bindery@example.org",
+        "body": "We have ten loose signatures"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email distribution@example.net with subject ‘Proof sheets’ and message ‘All corrections are marked in blue’.",
+      "given": {
+        "mode": "send",
+        "to": "distribution@example.net",
+        "subject": "Proof sheets",
+        "body": "All corrections are marked in blue"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest seven.",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 7
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘folding jig’ from July.",
+      "given": {
+        "mode": "search",
+        "query": "folding jig",
+        "search_field": "TEXT",
+        "received_month": 7
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "email",
+          "said": "2023",
+          "given": {
+            "mode": "search",
+            "query": "folding jig",
+            "search_field": "TEXT",
+            "received_month": 7,
+            "received_year": 2023
+          }
+        }
+      ]
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a book press surrounded by offcuts’ in oil painting. Keep ‘labels’ out of the image.",
+      "given": {
+        "prompt": "a book press surrounded by offcuts",
+        "style": "oil painting",
+        "negative_prompt": "labels"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘a brass composing stick’, 896 pixels wide and 640 pixels high.",
+      "given": {
+        "prompt": "a brass composing stick",
+        "width": 896,
+        "height": 640
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘stitched paper on a stone table’ and use seed 290.",
+      "given": {
+        "prompt": "stitched paper on a stone table",
+        "seed": 290
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a monotype tray with scattered lead letters’ in watercolor.",
+      "given": {
+        "prompt": "a monotype tray with scattered lead letters",
+        "style": "watercolor"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you create an image for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Give `pwd` twenty-three seconds in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "timeout": 23
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/aura-vellum/tests/typesetting.log in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-vellum/tests/typesetting.log"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `git status --short` in the terminal with working directory /tmp/aura-vellum/typesetting.",
+      "given": {
+        "action": "execute",
+        "command": "git status --short",
+        "cwd": "/tmp/aura-vellum/typesetting"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Allow twenty seconds to run `printf '%s' 'ready for proof'` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'ready for proof'",
+        "timeout": 20
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Could you execute a command in the terminal for me?",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "Rag sorting",
+      "source": "Materials Register",
+      "text": "Linen rag paper was made by beating linen fibres into pulp."
+    },
+    {
+      "title": "Cloth and sizing",
+      "source": "Materials Register",
+      "text": "Linen rag paper can be sized with gelatin after the sheet dries."
+    },
+    {
+      "title": "Sewing the spine",
+      "source": "Bookbinding Notes",
+      "text": "Raised bands follow the sewing supports along a book's spine."
+    }
+  ]
+}
