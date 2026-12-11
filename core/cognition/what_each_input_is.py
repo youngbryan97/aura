@@ -4215,7 +4215,9 @@ def _compose_operation_properties(
     doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
     if doc is None:
         return None
-    clauses = property_clause_spans(said, doc, ahead, written)
+    # This reader proves the entire second clause against the first
+    # operation's typed settings, even if its head parsed as a nominal.
+    clauses = property_clause_spans(said, doc, ahead, written, reparse_setting=True)
     if not clauses:
         return None
 

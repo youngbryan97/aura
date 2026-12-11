@@ -192,6 +192,7 @@ class HttpRequestInput(OperationInput):
     timeout_seconds: Annotated[
         float | None, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),
         PrepositionalOperand("with", anchor="url"), OperationDeadline("give", "up"), OperationDeadline("stop"),
+        OperationDeadline("time", "out"),
     ] = Field(
         None, gt=0, le=MAX_TIMEOUT_SECONDS, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )

@@ -1026,13 +1026,15 @@ def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
     from core.skills.http_request import HttpRequestInput
 
     endpoint = "https://example.org/river"
-    said = f"Fetch {endpoint} and give up after 15 seconds."
-    proof, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"get"})
-    assert proof is not None, detail
-    assert HttpRequestInput.model_validate(proof.given).timeout_seconds == 15.0
-    assert said[slice(*proof.came_from["timeout_seconds"].at)] == "15 seconds"
-    assert document_read_arguments(said, endpoint) == {"method": "GET", "url": endpoint, "timeout_seconds": 15.0}
-    for suffix in ("and stop after 12 minutes", "and stop after 15 seconds if alerted", "and send the data on"):
+    for phrase in ("give up", "time out"):
+        said = f"Fetch {endpoint} and {phrase} after 15 seconds."
+        proof, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"get"})
+        assert proof is not None, detail
+        assert HttpRequestInput.model_validate(proof.given).timeout_seconds == 15.0
+        assert said[slice(*proof.came_from["timeout_seconds"].at)] == "15 seconds"
+        assert document_read_arguments(said, endpoint) == {"method": "GET", "url": endpoint, "timeout_seconds": 15.0}
+    for suffix in ("and stop after 12 minutes", "and stop after 15 seconds if alerted", "and send the data on",
+                   "and time out after 15 seconds if alerted", "and time the other request after 15 seconds"):
         assert document_read_arguments(f"Fetch {endpoint} {suffix}", endpoint) is None
 
 

@@ -211,6 +211,8 @@ def property_clause_spans(
     document: Any,
     ahead: int,
     written: Sequence[tuple[str, str, int, int]],
+    *,
+    reparse_setting: bool = False,
 ) -> tuple[tuple[int, int], ...]:
     """Locate an initial request followed by separately addressed clauses."""
     sentences = tuple(document.sents)
@@ -222,7 +224,7 @@ def property_clause_spans(
         return tuple(zip(boundaries[:-1], boundaries[1:], strict=True))
     conjunctions = [token for token in root.children if token.dep_ == "cc" and token.lemma_ == "and"]
     requested = requested_predicates(document)
-    joined = [token for token in root.children if token.dep_ == "conj" and token.i in requested]
+    joined = [token for token in root.children if token.dep_ == "conj" and (token.i in requested or reparse_setting)]
     if len(conjunctions) != 1 or len(joined) != 1 or conjunctions[0].i + 1 != joined[0].i:
         return ()
     start = _back(written, conjunctions[0].idx - ahead)
