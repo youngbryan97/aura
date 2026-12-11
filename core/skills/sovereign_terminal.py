@@ -93,9 +93,14 @@ class TerminalInput(BaseModel):
             words = tuple(lexer)
         except ValueError:
             return "The shell command could not be read."
-        # The shell reads the canonical quoting as one argv, without
-        # interpreting its contents as an expansion or another command.
-        literal = r"[ \t]+".join(re.escape(shlex.quote(word)) for word in words)
+        # Prove each argument's spelling denotes exactly its parsed value.
+        # The command name retains its existing canonical requirement.
+        spellings = [re.escape(shlex.quote(word)) for word in words]
+        for index, word in enumerate(words[1:], start=1):
+            if "'" not in word and shlex.quote(word) == word:
+                quoted = re.escape("'" + word + "'")
+                spellings[index] = f"(?:{spellings[index]}|{quoted})"
+        literal = r"[ \t]+".join(spellings)
         if not re.fullmatch(literal, command.strip()):
             return "This request needs a single executable invocation with literal arguments."
         if not words or not shutil.which(words[0]):

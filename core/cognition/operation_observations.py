@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 
 from core.cognition.what_each_input_is import (
     Held,
     Inputs,
+    _ITSELF,
     _argument_metadata,
     _back,
     _could_be,
@@ -53,6 +54,25 @@ def read_operation_observation(
         return None
     written = _written_in(said)
     plain, positions = _in_plain_words(said, written)
+    primary = _read_property_request(form, said, declarations, selector, written, plain, positions)
+    if primary is None or primary[1] is not None or len(written) != 1 or written[0][0] == "number":
+        return primary
+    # Use a second projection of the same opaque operand. A personal
+    # pronoun cannot turn the following verb into a compound noun.
+    position, = positions
+    start = written[0][2]
+    stop = position + len(_ITSELF)
+    alternative = plain[:start] + " " * (position - start) + "it".ljust(len(_ITSELF)) + plain[stop:]
+    restored = _read_property_request(form, said, declarations, selector, written, alternative, positions)
+    if restored is not None and restored[1] is not None and set(restored[0]) <= set(primary[0]):
+        return restored
+    return primary
+
+
+def _read_property_request(
+    form: type, said: str, declarations: Sequence[tuple[str, OperationObservation]], selector: str,
+    written: Sequence[tuple[str, str, int, int]], plain: str, positions: Mapping[int, int],
+) -> tuple[tuple[OperationObservation, ...], Inputs | PendingArguments | None] | None:
     document, ahead = _read_as_asked(plain)
     if document is None:
         return None
@@ -117,6 +137,14 @@ def read_operation_observation(
         return None
     owned_rules = tuple(dict.fromkeys(candidate[1] for candidate in admitted))
     compatible = [candidate for candidate in admitted if root.lemma_ in {"be", candidate[1].source_predicate}]
+    if root.lemma_ == "be":
+        # Distinct lexical descriptions of the same read operation say
+        # the same thing when the question uses a copula.
+        by_effect = {}
+        for candidate in compatible:
+            field, rule, operand, *_ = candidate
+            by_effect[(field, rule.operation, rule.result_field, operand.i)] = candidate
+        compatible = list(by_effect.values())
     if not predicate_matches or len(compatible) != 1:
         return owned_rules, None
     (field, rule, operand, grammar, observed, value), = compatible

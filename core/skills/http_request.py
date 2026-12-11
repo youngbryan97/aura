@@ -164,6 +164,7 @@ class HttpRequestInput(OperationInput):
         PrepositionalOperand("against"), PrepositionalOperand("for"),
         UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
         OperationObservation("header", "HEAD", result_field="headers", source_predicate="return"),
+        OperationObservation("header", "HEAD", result_field="headers", source_predicate="report"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )

@@ -1080,6 +1080,7 @@ def test_property_questions_use_registered_observations_across_domains():
     for said, capability, args in (
         (f"What are the headers of {resource}?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         (f"What headers does {resource} return?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
+        (f"What headers does {resource} report?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
         ("What is the width of 'cedar panel'?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
         ("What width does 'cedar panel' have?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
     ):
@@ -1095,7 +1096,7 @@ def test_property_questions_use_registered_observations_across_domains():
     arguments, gap = observe_read_arguments(catalog[PanelWithObservation.name], question)
     assert arguments is None and isinstance(gap, PendingArguments) and gap == partial.pending
     for said, attribute in (
-        (f"What headers does {resource} report?", "header"),
+        (f"What headers does {resource} send?", "header"),
         ("What width did 'cedar panel' have?", "width"),
     ):
         (unproved,) = _read_operations(said, catalog)
@@ -2510,6 +2511,12 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
     name, arguments, scope = calls.pop()
     assert name == registration.name and scope == "privileged_mutation"
     assert arguments["command"] == "printf hello" and arguments["cwd"] == "/tmp/aura/reviews"
+    literal = "printf '%s' 'space remains'"
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        result = await chat_bound_operation.run_bound_operation(f"Execute `{literal}` inside /tmp/aura/reviews.")
+    assert json.loads(result.body)["approval"] == {"id": "terminal-approval"}
+    _, arguments, scope = calls.pop()
+    assert arguments["command"] == literal and scope == "privileged_mutation"
 
     for said in (
         "In the terminal, run `printf hello` inside /tmp/aura/reviews.",
