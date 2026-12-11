@@ -232,3 +232,41 @@ async def test_output_gate_preserves_conversation_turn_lineage_on_the_bus(
     assert len(aura_payloads) == 1
     assert aura_payloads[0]["metadata"]["conversation_id"] == CONVERSATION_ID
     assert aura_payloads[0]["metadata"]["conversation_turn_id"] == TURN_ID
+
+
+@pytest.mark.asyncio
+async def test_spontaneous_output_uses_its_transport_without_claiming_an_inherited_reply(monkeypatch, service_container):
+    from types import SimpleNamespace
+
+    from core import event_bus
+    from core.conversation.tagged_reply_queue import TaggedReplyQueue, reply_delivery_scope
+    from core.utils.output_gate import AutonomousOutputGate
+
+    queue = TaggedReplyQueue()
+    orchestrator = SimpleNamespace(reply_queue=queue, conversation_history=[])
+    gate = AutonomousOutputGate(orchestrator)
+    published = []
+    monkeypatch.setattr(event_bus, "get_event_bus", lambda: SimpleNamespace(
+        publish_threadsafe=lambda topic, payload: published.append((topic, payload)),
+    ))
+
+    async def received(*args, **kwargs):
+        return "output-receipt"
+
+    monkeypatch.setattr(gate, "_emit_output_receipt", received)
+    with conversation_session_scope(CONVERSATION_ID), reply_delivery_scope("user", TURN_ID):
+        token = conversation_turn_var.set(TURN_ID)
+        try:
+            receipt = await gate._send_to_primary(
+                "A separate observation.", "work", {"spontaneous": True, "autonomous": True, "voice": False},
+            )
+            assert receipt == "output-receipt" and queue.empty() and not orchestrator.conversation_history
+            await gate._send_to_primary("The answer.", "user", {"voice": False})
+        finally:
+            conversation_turn_var.reset(token)
+
+    assert await queue.get_for_origin("user", TURN_ID, timeout=0.5) == "The answer."
+    first, second = (payload for topic, payload in published if topic == "aura_message")
+    assert "conversation_turn_id" not in first["metadata"]
+    assert "conversation_id" not in first["metadata"]
+    assert second["metadata"]["conversation_turn_id"] == TURN_ID

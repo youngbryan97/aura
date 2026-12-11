@@ -523,28 +523,37 @@ class AutonomousOutputGate:
             from core.conversation.said_unasked import new_remark_id
 
             metadata["transcript_remark_id"] = new_remark_id()
-        try:
-            from core.conversation.session_scope import (
-                current_conversation_session,
-                current_conversation_turn,
-            )
+        spontaneous = bool(metadata.get("autonomous") or metadata.get("spontaneous"))
+        if spontaneous:
+            # A task can inherit the foreground context that launched it.
+            # That context does not give a separate expression reply custody.
+            metadata.pop("conversation_id", None)
+            metadata.pop("conversation_turn_id", None)
+            metadata.pop("reply_origin", None)
+            metadata.pop("reply_session_id", None)
+        else:
+            try:
+                from core.conversation.session_scope import (
+                    current_conversation_session,
+                    current_conversation_turn,
+                )
 
-            conversation_id = current_conversation_session()
-            conversation_turn_id = current_conversation_turn()
-            if conversation_id:
-                metadata.setdefault("conversation_id", conversation_id)
-            if conversation_turn_id:
-                metadata.setdefault("conversation_turn_id", conversation_turn_id)
-        except (ImportError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation(
-                "output_gate.conversation_custody",
-                exc,
-                severity="warning",
-                action="continued output delivery without conversation-turn metadata",
-            )
+                conversation_id = current_conversation_session()
+                conversation_turn_id = current_conversation_turn()
+                if conversation_id:
+                    metadata.setdefault("conversation_id", conversation_id)
+                if conversation_turn_id:
+                    metadata.setdefault("conversation_turn_id", conversation_turn_id)
+            except (ImportError, RuntimeError, TypeError, ValueError) as exc:
+                record_degradation(
+                    "output_gate.conversation_custody",
+                    exc,
+                    severity="warning",
+                    action="continued output delivery without conversation-turn metadata",
+                )
         accepted_sinks: list[str] = []
         orch = self.orchestrator or resolve_orchestrator()
-        if orch and hasattr(orch, "reply_queue"):
+        if not spontaneous and orch and hasattr(orch, "reply_queue"):
             is_interim = metadata.get("interim", False)
             
             if not is_interim:
