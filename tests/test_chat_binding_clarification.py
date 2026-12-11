@@ -2061,6 +2061,38 @@ def test_nested_payload_accepts_a_destination_attached_to_the_notation_or_act():
         )[0] is None
 
 
+def test_nested_payload_can_supply_a_pending_operation_without_rebinding_its_destination():
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments
+    from interface.routes.chat_bound_operation import _OperationReading
+    from interface.routes.chat_operation_continuation import _advance_operation
+    from tests.fixtures.binder_transfer_capabilities import SampleStatistics
+
+    registration = _registration(SampleStatistics(), "pure_compute")
+    pending = []
+    arguments, _ = bind_scoped_operation_arguments(
+        registration, "Summarize 'sample Delta'.", scopes=frozenset({"pure_compute"}), on_pending=pending.append,
+    )
+    assert arguments is None
+    gap, = pending
+    assert gap.missing == {"samples"}
+    reading = _OperationReading(registration.name, registration, "summarize", "pure_compute", None, "", gap)
+    literal = '{"samples":[{"name":"creek","readings":[2,4]}]}'
+    complete, supplied, failure = _advance_operation(reading, literal)
+    assert not failure and supplied == ["samples"] and complete.pending is None
+    assert complete.arguments == {"verb": "summarize", "batch": "sample Delta", "samples": json.loads(literal)}
+    for invalid in (
+        '{"samples":[{"name":"creek","readings":[2],"ignored":true}]}',
+        '{"samples":[{"name":"creek","readings":[true]}]}',
+        '{"samples":[{"name":"creek","readings":[1e999]}]}',
+        '{"samples":[],"samples":[]}',
+        '{"samples":[],"batch":"different"}',
+        '[1, 2]',
+        literal + " and count 'sample C'.",
+    ):
+        still_open, supplied, failure = _advance_operation(reading, invalid)
+        assert not failure and not supplied and still_open.pending == gap
+
+
 @pytest.mark.parametrize(("instruction", "expected"), [
     ("Generate an image of a ruined stone pier at 640 by 768 pixels.",
      {"prompt": "a ruined stone pier", "width": 640, "height": 768}),

@@ -221,11 +221,14 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
 
 def _supplied_values(form: type, pending: PendingArguments, said: str) -> dict[str, Any]:
     from core.cognition.artifact_property_clauses import read_property_reply
+    from core.cognition.structured_operation_arguments import read_payload_reply
     from core.cognition.what_each_input_is import _could_be, _semantic_type, held_in
 
     if said.rstrip().endswith("?"):
         return {}
     missing = pending.missing
+    if payload := read_payload_reply(form, said, missing=missing):
+        return payload
     if properties := read_property_reply(form, said, allowed_fields=missing | pending.observed.keys()):
         return {name: source.value for name, source in properties.items()}
     if len(missing) != 1:

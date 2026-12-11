@@ -8,6 +8,8 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from core.cognition.what_each_input_is import (
     Held, Inputs, _argument_metadata, _back, _could_be, _in_plain_words, _operation_carrier, _operation_grammar,
     _read_as_asked, _semantic_type, _written_in, requested_predicates, the_verbs_asked_of_her,
@@ -34,6 +36,31 @@ def _finite_decimal(text: str) -> float:
 
 
 _JSON = json.JSONDecoder(object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite, parse_float=_finite_decimal)
+
+
+def read_payload_reply(form: type, said: str, *, missing: frozenset[str]) -> dict[str, Any]:
+    """Supply one complete structured literal to a pending payload field."""
+    literal = said.strip()
+    if not literal.startswith(("{", "[")):
+        return {}
+    fields = [
+        name for name in missing
+        if any(isinstance(rule, OperationPayload) for rule in _argument_metadata(form.model_fields[name]))
+    ]
+    if len(fields) != 1:
+        return {}
+    name, = fields
+    try:
+        document = _JSON.decode(literal)
+        if not isinstance(document, (dict, list)):
+            return {}
+        adapter = TypeAdapter(form.model_fields[name].rebuild_annotation())
+        adapter.validate_python(document, strict=True, extra="forbid")
+    except (ValidationError, ValueError, RecursionError):
+        return {}
+    # Keep the JSON wire shape so partial replies can survive the durable
+    # journal and the completed operation can validate the entire input.
+    return {name: document}
 
 
 def bind_written_payload(
