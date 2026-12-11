@@ -112,6 +112,8 @@ include_rules = [
     "+core.tasks",
     "+core.terminal_monitor",
     "+core.thought_stream",
+    # Boot starts the Work ledger's managed storage reconciliation.
+    "+core.understanding.project_lifecycle",
     "+core.utils",
     "+core.values",
     "+core.verification",

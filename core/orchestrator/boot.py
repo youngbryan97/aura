@@ -965,6 +965,12 @@ class OrchestratorBootMixin(
                 _spawn_boot_task(
                     self._cognitive_heartbeat_task(), "orchestrator.cognitive_heartbeat"
                 )
+                from core.understanding.project_lifecycle import maintain_project_storage
+
+                _spawn_boot_task(
+                    maintain_project_storage(lambda: getattr(self, "_running", True)),
+                    "orchestrator.work_project_retention",
+                )
 
                 # Step 3 & 4: (DEFERRED)
                 async def _final_steps():

@@ -7,7 +7,7 @@ import os
 import plistlib
 import re
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 EXPERIMENT_LIMIT = 3
 EXPERIMENT_BYTES = 128 * 1024**2
 EXPERIMENT_LIFETIME_S = 7 * 24 * 60 * 60
+RETENTION_CHECK_INTERVAL_S = 300.0
 
 _lock = checked_async_lock("understanding.project_lifecycle")
 _preparing_removal: tuple[frozenset[int], frozenset[str]] = (frozenset(), frozenset())
@@ -408,12 +409,25 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
 async def expire(ledger: RequestsOfHer) -> None:
     from core.runtime.errors import record_degradation
 
-    for request in ledger.all():
-        if not request.experiment or request.retained_at or request.opened_at + EXPERIMENT_LIFETIME_S > time.time():
-            continue
-        if request.removed_at and not request.removal_paths:
+    now = time.time()
+    for request in await asyncio.to_thread(ledger.all):
+        pending_removal = bool(request.removed_at and request.removal_paths and not request.removed_with)
+        due = (not request.removed_at and request.experiment and not request.retained_at
+               and request.opened_at + EXPERIMENT_LIFETIME_S <= now)
+        if not pending_removal and not due:
             continue
         try:
-            await remove(request, ledger, expired=True)
-        except (ProjectConflictError, OSError) as exc:
-            record_degradation("work.experiment_expiry", exc, action="preserved an experiment that could not be removed")
+            await remove(request, ledger, expired=due)
+        except (ProjectConflictError, OSError, ValueError) as exc:
+            record_degradation(
+                "work.project_retention", exc, action="preserved a project whose removal could not be completed",
+            )
+
+
+async def maintain_project_storage(running: Callable[[], bool]) -> None:
+    """Reconcile owned storage on the runtime's maintenance cadence."""
+    from core.understanding.requests_of_her import get_requests_of_her
+
+    while running():
+        await expire(get_requests_of_her())
+        await asyncio.sleep(RETENTION_CHECK_INTERVAL_S)

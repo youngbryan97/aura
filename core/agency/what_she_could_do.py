@@ -696,13 +696,12 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
 
     async def made(step: objectives.ObjectiveStep) -> tuple[str, CameOf]:
         from core.runtime.disk_budget import DiskBudgetRefusal
-        from core.understanding.project_lifecycle import ProjectConflictError, expire, start_experiment
+        from core.understanding.project_lifecycle import ProjectConflictError, start_experiment
 
         ledger = get_requests_of_her()
         request = ledger.get(step.key) if step.key else None
         if request is None:
             try:
-                await expire(ledger)
                 request = await start_experiment(
                     ledger, step.description, effect=HER_PROGRAM, basis=step.identity, purpose=step.purpose,
                     made={OBJECTIVE: True}, added=list(step.given), recover_existing=True,
@@ -807,10 +806,6 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
     hers.offers("set aside", lambda: as_done_now(put_down_for_later()))
     if make is not None:
         async def makes() -> list[Option]:
-            from core.understanding.project_lifecycle import expire
-            from core.understanding.requests_of_her import get_requests_of_her
-
-            await expire(get_requests_of_her())
             return await asyncio.to_thread(lambda: as_done_now(things_to_make(make)))
 
         hers.offers("makes", makes)

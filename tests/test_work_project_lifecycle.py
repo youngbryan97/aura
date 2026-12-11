@@ -220,6 +220,33 @@ async def test_interrupted_delete_is_fenced_and_retries_after_reload(ledger, tmp
 
 
 @pytest.mark.asyncio
+async def test_maintenance_recovers_committed_deletion_without_an_autonomous_build(ledger, tmp_path, monkeypatch):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    request = _project(ledger, temporary=False)
+    base = tmp_path / "programs"
+    monkeypatch.setattr(projects, "_known_build_roots", lambda: (base,))
+    page = _write(base / request.id)
+    request.made["page"] = str(page)
+    gateway = get_file_write_gateway()
+
+    async def fail_once(*args, **kwargs):
+        raise OSError("delete unavailable")
+
+    with monkeypatch.context() as override:
+        override.setattr(gateway, "delete_path_async", fail_once)
+        with pytest.raises(OSError, match="unavailable"):
+            await projects.remove(request, ledger)
+    assert page.exists() and request.removal_paths
+    restored = RequestsOfHer(tmp_path / "requests.json")
+    monkeypatch.setattr("core.understanding.requests_of_her.get_requests_of_her", lambda: restored)
+    runs = iter((True, False))
+    monkeypatch.setattr(projects, "RETENTION_CHECK_INTERVAL_S", 0)
+    await projects.maintain_project_storage(lambda: next(runs))
+    assert not page.exists() and not restored.get(request.id).removal_paths
+
+
+@pytest.mark.asyncio
 async def test_successful_gateway_return_without_artifact_removal_leaves_work_pending(ledger, monkeypatch):
     from core.runtime.file_write_gateway import get_file_write_gateway
 
