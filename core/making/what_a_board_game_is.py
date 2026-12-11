@@ -131,6 +131,9 @@ ENDS_SAID: dict[str, tuple[dict[str, Any], str]] = {
     "most": ({"when": "full", "then": "most"}, "The winner is the player who has the most pieces of their colour on the board when the game ends."),
     "one left wins": ({"when": "left", "n": 1, "then": "wins"}, "The puzzle is solved when only one piece is left."),
 }
+#: Ends said of a puzzle one person solves alone, read only of a game played alone. LIVE 11 December 2026 Hexapawn's rules,
+#: played by two, bore out "the puzzle is solved when only one piece is left" (0.61), and its course was won by losing pieces.
+ENDS_OF_ONE_ALONE = frozenset({"one left wins"})
 
 #: Small numbers as words, for rules that say "eight rows": the language's own, not a game's.
 _NUMBER_WORDS = {w: n for n, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -382,7 +385,7 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
         said.append(f"{line} in a row wins")
     other = _followed(rules, {k: s for k, (_e, s) in ENDS_SAID.items()}) or {}
     for name, chance in other.items():
-        if chance > 0.5:
+        if chance > 0.5 and (two == 1 or name not in ENDS_OF_ONE_ALONE):
             ends.append(dict(ENDS_SAID[name][0]))
             said.append(ENDS_SAID[name][1][:1].lower() + ENDS_SAID[name][1][1:].rstrip("."))
     if any(k.get("royal") for k in kinds):
@@ -490,16 +493,20 @@ def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
     said = [s.format(name) for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
     texts = [rules.asked, *rules.sentences, *rules._near(said, most=2 * NEAREST)[1:]]
     # What a colon is followed by is a clause of its own: read across it, "A puzzle ...: jump a peg over ..." made the
-    # puzzle what jumps (9 December 2026).
-    texts = [part for text in texts for part in re.split(r":\s+", text) if part.strip()]
+    # puzzle what jumps (9 December 2026). What "it" or "they" after the colon is said of is the kind before it: "a pawn may
+    # be moved in two different ways: it may be moved one square vertically forward, or it may capture a pawn one square
+    # diagonally ahead of it" lost both of its ways, read apart (11 December 2026).
+    parts = [(i, part) for i, text in enumerate(texts) for part in re.split(r":\s+", text) if part.strip()]
     out: list[str] = []
-    for text in texts:
+    before = None
+    for at, (i, text) in enumerate(parts):
+        if at == 0 or parts[at - 1][0] != i:
+            before = None
         # The large model, which reads "moves ... and captures by moving onto it" as two doings where the medium one reads a
         # plural "captures" (9 December 2026).
         doc = parse(text, LARGE)
         if doc is None:
             continue
-        before = None
         for sentence in doc.sents:
             this = None
             for verb in sentence:
@@ -520,9 +527,12 @@ def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
                 words = " ".join(t.text for t in verb.subtree if t.i not in skip).strip()
                 if not words:
                     continue
+                # What a player is to do to it, said with "to", is an aim and not a way of playing: "for a player to either
+                # advance a pawn to the opposite end of the board" bore out moving one square any way (11 December 2026).
+                aim = any(c.tag_ == "TO" or (c.dep_ in {"aux", "mark"} and c.lower_ == "to") for c in verb.children)
                 if who == name or (who == A_PIECE and not own):
                     out.append(f"A {name} {words}.")
-                elif subject is None and any(c.dep_ in {"dobj", "obj"} and c.lemma_.lower() == name for c in verb.children):
+                elif subject is None and not aim and any(c.dep_ in {"dobj", "obj"} and c.lemma_.lower() == name for c in verb.children):
                     out.append(f"A player {words}.")
             before = this or before
     return list(dict.fromkeys(out))

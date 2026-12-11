@@ -219,3 +219,35 @@ def test_what_is_said_of_a_piece_in_general_makes_no_other_word_a_kind(follows):
     got = board_game.read("On an 8 by 8 board each player has pieces on the two rows nearest them. A piece moves one square in "
                           "any direction. The camp holds the pieces. The objective is reaching the far side.")
     assert [k["name"] for k in got.course["kinds"]] == ["piece"], got.course["kinds"]
+
+
+def test_what_it_does_after_a_colon_is_said_of_the_kind_before_the_colon(follows):
+    """LIVE 11 December 2026 Hexapawn's rules said "a pawn may be moved in two different ways: it may be moved one square
+    vertically forward, or it may capture a pawn one square diagonally ahead of it", and both ways were lost: read apart, "it"
+    after the colon was said of nothing."""
+    clauses = board_game._clauses(board_game._Rules("A pawn may be moved in two different ways: it may be moved one square forward, "
+                                                    "or it may capture a pawn one square diagonally ahead of it."), "pawn")
+    assert "A pawn may be moved one square forward." in clauses, clauses
+    assert any(c.startswith("A pawn may capture a pawn one square diagonally") for c in clauses), clauses
+
+
+def test_what_a_player_is_to_do_to_a_piece_said_with_to_is_an_aim_and_not_a_way_it_moves(follows):
+    clauses = board_game._clauses(board_game._Rules("The aim of the game is for a player to either advance a pawn to the opposite end "
+                                                    "of the board or capture every pawn."), "pawn")
+    assert not any(c.startswith("A player") for c in clauses), clauses
+    told = board_game._clauses(board_game._Rules("Jump a peg over another peg into an empty hole."), "peg")
+    assert any(c.lower().startswith("a player jump") for c in told), "what a player is told to do to it is still read"
+
+
+def test_an_end_of_a_puzzle_solved_alone_is_not_read_of_a_game_two_play(follows):
+    """LIVE 11 December 2026 Hexapawn's rules, played by two, bore out "the puzzle is solved when only one piece is left", and
+    its course was won by losing pieces."""
+    follows += [("two players", "two players play against each other."), ("5 by 5", "the board is 5 by 5."),
+                ("steps one square forward", "moves one square forward."), ("row nearest", "soldiers along the row nearest"),
+                ("begins with soldiers", "a soldier is one of the playing pieces"), ("far side wins", "far side of the board wins"),
+                ("only one piece is left", "only one piece is left")]
+    got = board_game.read("Two players play on a 5 by 5 board, and each begins with soldiers on the row nearest them. A soldier "
+                          "steps one square forward. Reaching the far side wins. Play stops when only one piece is left.")
+    assert got.course is not None, got.gaps
+    assert {"when": "left", "n": 1, "then": "wins"} not in got.course["ends"], got.course["ends"]
+    assert {"when": "reach", "then": "wins"} in got.course["ends"]
