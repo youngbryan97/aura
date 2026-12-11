@@ -475,3 +475,43 @@ def test_what_else_a_game_she_made_could_be_is_tried_as_the_game_is_and_leaves_i
     ran = [change for change, trial in tried if not trial.breaks()]
     assert len(set(made._played_already) - played) == len(ran), [c.said() for c, _t in tried]
     assert sum(record.held.values()) == sum(1 for _c, t in tried if all(r.ok for r in t.generic))
+
+
+def test_what_else_a_kept_game_could_be_is_tried_from_its_folder_and_kept_beside_it(tmp_path, monkeypatch):
+    """A program she kept is opened from its folder and what else it could be is tried there, beside the other programs she
+    made on the same kit; every change tried is kept beside it (what_else.json), what came of each kind of change is kept
+    with what has worked, and the program stays as it was. Her model is asked nothing."""
+    import json
+
+    from core.making.what_else_it_could_be import KEPT_AS, KINDS_OF_CHANGE
+    from core.making.what_has_worked import Kept
+
+    kept = Kept(tmp_path / "what_has_worked.json")
+    monkeypatch.setattr(maker, "get_kept", lambda: kept)
+    course = GameCourse(columns=6, rows=6, kinds=[{"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "empty"},
+                                                                             {"how": "step", "dirs": "forward diagonal", "to": "rival"}]}],
+                        start=[{"kind": "pawn", "side": "both", "rows": 2}],
+                        ends=[{"when": "reach", "then": "wins"}, {"when": "no moves", "then": "loses"}])
+    folder = tmp_path / "builds" / "crossing"
+    folder.mkdir(parents=True)
+
+    async def run(browser):
+        made = maker._Maker("Race your pawns to the far side.", ask=None, write=None, work=Work("w", "Crossing"), folder=folder, browser=browser)
+        made.design = await made._begun_on(_game("Crossing", "Race your pawns to the far side.", IN_TURNS, "pawn"), KITS[IN_TURNS],
+                                           KITS[IN_TURNS].taken(course))
+        await made.coded([r.says for r in made.design.rules])
+        made.trial = await made.tried(quiet=True)
+        await made.kept()
+        before = json.loads((folder / "program.json").read_text("utf-8"))
+        tried = await maker.what_else(folder, work=Work("w", "Crossing"), browser=browser, most=2)
+        return before, tried
+
+    before, tried = _in_a_browser(run)
+    assert len(tried) == 2
+    assert json.loads((folder / "program.json").read_text("utf-8"))["design"] == before["design"]
+    rows = json.loads((folder / maker.WHAT_ELSE).read_text("utf-8"))["tried"]
+    assert [row["said"] for row in rows] == [change.said() for change, _trial in tried]
+    assert all(row["course"] != before["design"]["course"] for row in rows)
+    counted = {kind: kept.counted(KEPT_AS.format(kind)) for kind in KINDS_OF_CHANGE}
+    assert sum(t for t, _k in counted.values()) == 2 and (tmp_path / "what_has_worked.json").is_file()
+    assert sum(k for _t, k in counted.values()) == sum(1 for row in rows if row["held"])

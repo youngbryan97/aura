@@ -1432,30 +1432,45 @@ class _Maker:
         settled = {r.name for r in found}
         return [r for r in generic if r.name not in settled] + list(found)
 
-    async def what_else_it_could_be(self, *, most: int, others: Sequence[dict[str, Any]] = (), record: Record | None = None,
-                                    chance: random.Random | None = None) -> list[tuple[Change, Trial]]:
+    async def what_else_it_could_be(self, *, most: int | None, others: Sequence[dict[str, Any]] = (), record: Record | None = None,
+                                    chance: random.Random | None = None, within_s: float | None = None,
+                                    stop: Callable[[], bool] | None = None) -> list[tuple[Change, Trial]]:
         """What else the program made on a kit could be, each tried as it is (F26): what it is made of changed in one part, as
         its kit's shape and the other things she has made on the kit allow (core/making/what_else_it_could_be.py), and each
-        tried on its page and, for a game, by her own player. Whether one holds is whether every check of any program on its
-        kit holds; what came of it is kept in ``record``. Nothing where it is not made on a kit."""
+        tried on its page and, for a game, by her own player, until ``most`` are tried, ``within_s`` has gone or ``stop`` says
+        to (somebody's work waits). Whether one
+        holds is whether every check of any program on its kit holds. What came of each kind of change is kept in ``record``,
+        or where none is given in what she keeps of what has worked, which then says which kinds she tries first. Nothing
+        where it is not made on a kit."""
         from core.making.kits import made_of_function
-        from core.making.what_else_it_could_be import variants_of
+        from core.making.what_else_it_could_be import KEPT_AS, variants_of
 
         design = self.design
         kit = next((k for name in design.pieces if (k := kit_named(name))), None) if design is not None and design.course else None
         name = made_of_function(kit, design.course) if kit is not None else None
         if kit is None or name is None:
             return []
+        kept = get_kept() if record is None else None
+        if kept is not None:
+            record = Record.as_counted(kept.counted)
+        assert record is not None
         shape = kit.shaped() if kit.shaped else kit.shape
+        began = time.monotonic()
         out: list[tuple[Change, Trial]] = []
         for change in variants_of(shape, design.course, others, most=most, chance=chance or random.Random(_sha(self.asked)),
                                   record=record):
+            if out and ((within_s is not None and time.monotonic() - began >= within_s) or (stop is not None and stop())):
+                break
             parts = self.parts.copy()
             parts.functions[name] = kit.written(change.course)[name]
             trial = await self.tried(parts, f"Trying what else it could be: {change.said()}", quiet=True)
-            if record is not None:
-                record.came_of(change.kind, not any(not r.ok for r in trial.generic))
+            held = all(r.ok for r in trial.generic)
+            record.came_of(change.kind, held)
+            if kept is not None:
+                kept.tried(KEPT_AS.format(change.kind), kept=held)
             out.append((change, trial))
+        if kept is not None and out:
+            await asyncio.to_thread(kept.keep)
         return out
 
     async def _as_its_kit_has_it(self, design: Design, parts: Parts) -> Design:
@@ -3396,6 +3411,51 @@ async def mend(folder: Path, *, ask: Asks, write: Writes, work: Work, browser: A
     maker.last_view = await asyncio.to_thread(_her_view_of, folder)
     maker._diagnosed, maker._tried_for, maker.came_from = await asyncio.to_thread(_mending_of, folder)
     return await _run(maker, maker.gone_on_with)
+
+
+#: Where what else a program could be, as it was tried, is kept beside it.
+WHAT_ELSE = "what_else.json"
+
+
+async def what_else(folder: Path, *, work: Work, browser: Any, most: int | None, within_s: float | None = None,
+                    stop: Callable[[], bool] | None = None) -> list[tuple[Change, Trial]]:
+    """What else a program she made could be, each tried as it is (F26, ``_Maker.what_else_it_could_be``), beside the other
+    programs she made on the same kit; and every change tried kept beside it, whether it held and what failed, in
+    ``what_else.json``. What she made stays as it was. Nothing is asked of her model."""
+    from core.rebuilding.her_build_writes import governed
+
+    async def nothing_asked(*_args: Any, **_how: Any) -> Any:
+        raise RuntimeError("trying what else a program could be asks nothing of her model")
+
+    design, parts, was_asked = await asyncio.to_thread(parts_of, folder)
+    maker = _Maker(was_asked, ask=nothing_asked, write=nothing_asked, work=work, folder=folder, browser=browser)
+    maker.design, maker.parts = with_an_icon(design), parts
+    others = await asyncio.to_thread(_made_beside_on_its_kit, folder, design)
+    tried = await maker.what_else_it_could_be(most=most, others=others, within_s=within_s, stop=stop)
+    if tried:
+        rows = [{"said": change.said(), "kind": change.kind, "at": list(change.at), "course": change.course,
+                 "far_from_hers": change.far_from_hers, "far_from_any": change.far_from_any,
+                 "held": all(r.ok for r in trial.generic), "failing": [r.name for r in trial.generic if not r.ok]}
+                for change, trial in tried]
+        await asyncio.to_thread(governed, "write_text", Path(folder) / WHAT_ELSE,
+                                json.dumps({"at": time.time(), "tried": rows}, indent=1, ensure_ascii=False))
+    return tried
+
+
+def _made_beside_on_its_kit(folder: Path, design: Design) -> list[dict[str, Any]]:
+    """What the other programs kept beside this one, made on the same kit, are made of."""
+    kits = {k.name for name in design.pieces if (k := kit_named(name))}
+    out: list[dict[str, Any]] = []
+    for other in sorted(Path(folder).parent.glob("*/program.json")):
+        if other.parent == Path(folder):
+            continue
+        try:
+            theirs = Design.model_validate(json.loads(other.read_text("utf-8"))["design"])
+        except (OSError, ValueError, KeyError):
+            continue
+        if theirs.course and kits & {k.name for name in theirs.pieces if (k := kit_named(name))}:
+            out.append(theirs.course)
+    return out
 
 
 def parts_of(folder: Path) -> tuple[Design, Parts, str]:

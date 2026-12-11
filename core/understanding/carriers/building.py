@@ -11,7 +11,7 @@ import logging
 import re
 import subprocess
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -198,6 +198,34 @@ async def build(request: Request, tell: Tell) -> CameTo:
         return CameTo(how="read what was asked as a design", came_to="no design of it could be had",
                       parts=[Part("the program exists", "unmet", "no design of it came that held everything asked")])
     return await _as_it_came_out(request, made)
+
+
+async def what_else_it_could_be(request: Request, *, within_s: float, stop: Callable[[], bool] | None = None) -> tuple[int, int] | None:
+    """What else a program she made for herself on a kit could be, each change tried in its experiment workspace for up to
+    ``within_s`` seconds or until ``stop`` says to (F26, core/making/maker.py ``what_else``): how many were tried and how
+    many held. None where there is no program of hers to try, or it is not in its workspace."""
+    from contextlib import nullcontext
+
+    from core.making import maker
+    from core.rebuilding.her_build_writes import bounded_build_storage
+    from core.understanding.project_lifecycle import check_build_write, project_root
+    from core.understanding.requests_of_her import get_requests_of_her
+
+    experiment = project_root(request) if request.experiment else None
+    page = Path(str(request.made.get("page") or ""))
+    if not request.made.get("page") or not await asyncio.to_thread(page.is_file):
+        return None
+    folder = page.parent
+    scope = nullcontext()
+    if experiment is not None:
+        if not await asyncio.to_thread(lambda: experiment.resolve() == experiment and folder.resolve().is_relative_to(experiment)):
+            return None
+        ledger = get_requests_of_her()
+        scope = bounded_build_storage(lambda path, size: check_build_write(request, ledger, path, size))
+    async with _a_browser(experiment=experiment) as browser:
+        with scope:
+            tried = await maker.what_else(folder, work=_this(request), browser=browser, most=None, within_s=within_s, stop=stop)
+    return len(tried), sum(1 for _change, trial in tried if all(r.ok for r in trial.generic))
 
 
 async def change(request: Request, tell: Tell) -> CameTo:

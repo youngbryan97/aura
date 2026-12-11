@@ -23,18 +23,21 @@ from __future__ import annotations
 import random
 import types
 import typing
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
-__all__ = ["KINDS_OF_CHANGE", "Change", "Record", "far", "variants_of"]
+__all__ = ["KEPT_AS", "KINDS_OF_CHANGE", "Change", "Record", "far", "variants_of"]
 
 Path = tuple[Any, ...]
 
 #: The kinds of change, by name: which are tried follows what came of each before (Record).
 KINDS_OF_CHANGE = ("a number moved", "a choice turned", "one left out", "one taken in", "a part put in its place")
+#: What came of each kind of change is kept with what came of every other way she has of changing what she makes
+#: (core/making/what_has_worked.py), each under this name.
+KEPT_AS = "what else it could be: {}"
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,14 @@ class Record:
 
     tried: dict[str, int] = field(default_factory=dict)
     held: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def as_counted(cls, counted: Callable[[str], tuple[int, int]]) -> Record:
+        """What came of each kind of change as it is kept: ``counted`` gives how many of a sort were tried and kept."""
+        record = cls()
+        for kind in KINDS_OF_CHANGE:
+            record.tried[kind], record.held[kind] = counted(KEPT_AS.format(kind))
+        return record
 
     def came_of(self, kind: str, held: bool) -> None:
         self.tried[kind] = self.tried.get(kind, 0) + 1
@@ -244,10 +255,11 @@ def _candidates(course: dict[str, Any], shape: type[BaseModel], donors: Sequence
     return out
 
 
-def variants_of(shape: type[BaseModel], course: dict[str, Any], donors: Sequence[dict[str, Any]] = (), *, most: int,
+def variants_of(shape: type[BaseModel], course: dict[str, Any], donors: Sequence[dict[str, Any]] = (), *, most: int | None,
                 chance: random.Random, record: Record | None = None) -> list[Change]:
-    """Up to ``most`` courses, each changed from ``course`` in one part, each taken whole by ``shape``: the kinds of change in the
-    order her record draws them, a change of each kind in turn, each kind's changes in a random order."""
+    """Up to ``most`` courses (every one there is, where None), each changed from ``course`` in one part, each taken whole by
+    ``shape``: the kinds of change in the order her record draws them, a change of each kind in turn, each kind's changes in
+    a random order."""
     record = record or Record()
     # Each as its shape has it, so that what a shape fills in by itself is not counted as a change.
     course = shape.model_validate(course).model_dump(exclude_none=True)
@@ -258,7 +270,7 @@ def variants_of(shape: type[BaseModel], course: dict[str, Any], donors: Sequence
     kinds = [k for k in record.drawn(KINDS_OF_CHANGE, chance) if candidates[k]]
     out: list[Change] = []
     seen = {repr(course)}
-    while kinds and len(out) < most:
+    while kinds and (most is None or len(out) < most):
         for kind in list(kinds):
             if not candidates[kind]:
                 kinds.remove(kind)
@@ -275,6 +287,6 @@ def variants_of(shape: type[BaseModel], course: dict[str, Any], donors: Sequence
                 continue
             out.append(Change(whole, at, kind, was, now, d, far(whole, course),
                               min((far(whole, other) for other in donors), default=far(whole, course))))
-            if len(out) >= most:
+            if most is not None and len(out) >= most:
                 break
     return out

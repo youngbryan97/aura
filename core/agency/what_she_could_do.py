@@ -25,7 +25,7 @@ from core.agency.what_she_does_next import CameOf, Option
 from core.runtime.matched_progress import matched_completion_fraction
 
 __all__ = ["OBJECTIVE", "act_of_a_goal", "begin_her_own_time", "doers_of_her_objectives", "goals_of_hers", "her_own_makes", "left_unmet",
-           "reading_into", "things_to_find_out", "things_to_make", "things_to_tell"]
+           "reading_into", "things_to_find_out", "things_to_imagine", "things_to_make", "things_to_tell"]
 
 #: A goal that asks for something to be known or found is looked up; one that asks for something to be built or changed is
 #: about her, and is worked in her own source. One that asks for anything else is done by whatever in her addresses it. A
@@ -41,6 +41,8 @@ LooksInto = Callable[[Inquiry, Callable[[Any], Any]], Awaitable[Answered | None]
 OF_A_SORT = 4
 #: How long a request of somebody's that came to less than was asked is still gone on with unasked, in seconds.
 STILL_WANTED_S = 2 * 86400.0
+#: How long a turn at going on with something she makes takes, in seconds; trying what else it could be is given as long.
+GOING_ON_S = 900.0
 
 
 #: Where her own time is joined to what does each act: how her pages are found and read, her model asked, and her words said.
@@ -55,6 +57,7 @@ DOES: dict[str, tuple[str, ...]] = {
     "objective": ("core/agency/her_objectives.py", "core/agency/her_inquiries.py", "core/agency/her_goal_at_work.py",
                   "core/understanding/carriers/building.py", _JOINED),
     "make": ("core/understanding/carriers/building.py", "core/making/*.py", "core/making/*.js", _JOINED),
+    "imagine": ("core/understanding/carriers/building.py", "core/making/*.py", "core/making/*.js", "core/agency/*.py"),
     "act": ("core/understanding/carriers/turning_to_herself.py", "core/understanding/steps_of_a_promise.py",
             "core/cognition/invoking_herself.py", _JOINED),
 }
@@ -447,7 +450,7 @@ def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
         met = sum(1 for p in request.parts if p.stands == "met")
         out.append(Option(f"make:{request.id}", "make", f"go on making {_the_work(request)}", f"{len(request.missing())} of it is not so yet",
                           known={"met": met / max(1, len(request.parts)), "tried": len(request.tries) / (len(request.tries) + 2.0)},
-                          drives={"competence": _asking("competence")}, cost_s=900.0, does=lambda request=request: _made(request, make)))
+                          drives={"competence": _asking("competence")}, cost_s=GOING_ON_S, does=lambda request=request: _made(request, make)))
         if len(out) >= OF_A_SORT - 1:
             break
     ledger = get_requests_of_her()
@@ -469,6 +472,77 @@ def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
             known={**common, "interest utility": want.priority}, drives=drives, cost_s=1200.0,
             does=lambda want=want: _make_something(make, want),
         ))
+    return out
+
+
+def _made_on_a_kit(request: Any) -> Path | None:
+    """The folder of a program she made that is made on a kit, so that what it is made of can be changed a part at a time;
+    None where it is not."""
+    from core.making.kits import kit_named
+
+    page = Path(str(request.made.get("page") or ""))
+    if not request.made.get("page") or not page.is_file():
+        return None
+    try:
+        design = json.loads((page.parent / "program.json").read_text("utf-8")).get("design") or {}
+    # not a failure: a program whose record cannot be read is one there is nothing to change a part of.
+    except (OSError, ValueError):
+        return None
+    return page.parent if design.get("course") and any(kit_named(str(name)) for name in design.get("pieces") or []) else None
+
+
+def _imagined_before(folder: Path) -> tuple[int, int]:
+    """How many changes to a program she made were tried when she last imagined what else it could be, and how many held."""
+    from core.making.maker import WHAT_ELSE
+
+    try:
+        rows = json.loads((folder / WHAT_ELSE).read_text("utf-8")).get("tried") or []
+    # not a failure: where nothing was kept, she has not imagined it yet.
+    except (OSError, ValueError):
+        return 0, 0
+    return len(rows), sum(1 for row in rows if row.get("held"))
+
+
+async def _imagined(request: Any) -> CameOf:
+    """What else a thing she made could be, tried (F26): how far it got is how many of the changes tried held."""
+    from core.runtime.foreground_guard import foreground_activity_reason
+    from core.runtime.work_somebody_asked_for import under_way
+    from core.understanding.carriers.building import what_else_it_could_be
+
+    def waits() -> bool:
+        return bool(foreground_activity_reason()) or under_way()
+
+    if waits():
+        return CameOf(put_down=True, what="somebody's work comes first")
+    began = time.monotonic()
+    got = await what_else_it_could_be(request, within_s=GOING_ON_S, stop=waits)
+    if got is None:
+        return CameOf(declined=True, what=f"nothing of {_the_work(request)} could be tried another way")
+    tried, held = got
+    return CameOf(got=held / max(1, tried), seconds=time.monotonic() - began,
+                  what=f"what else {_the_work(request)} could be: {held} of {tried} changes tried held, each kept beside it")
+
+
+def things_to_imagine() -> list[Option]:
+    """What else each thing she made on a kit could be, offered beside everything else she could do (F26). No threshold
+    makes it an act: she chooses it as she chooses anything, by what came of imagining before."""
+    from core.understanding import carrying_out
+
+    out = []
+    for request in reversed(her_own_makes()):
+        if carrying_out.is_under_way(request) or request.retained_at:
+            continue
+        folder = _made_on_a_kit(request)
+        if folder is None:
+            continue
+        tried, held = _imagined_before(folder)
+        out.append(Option(f"imagine:{request.id}", "imagine", f"imagine what else {_the_work(request)} could be",
+                          "it is made of parts that can each be changed and tried",
+                          known={"tried": tried / (tried + 2.0), "held": (held + 1) / (tried + 2.0)},
+                          drives={"curiosity": _asking("curiosity")}, cost_s=GOING_ON_S,
+                          does=lambda request=request: _imagined(request)))
+        if len(out) >= OF_A_SORT:
+            break
     return out
 
 
@@ -831,6 +905,7 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
             return await asyncio.to_thread(lambda: as_done_now(things_to_make(make)))
 
         hers.offers("makes", makes)
+        hers.offers("imagined", lambda: asyncio.to_thread(lambda: as_done_now(things_to_imagine())))
     from core.agency.her_objectives import objectives_of_hers
 
     doers = doers_of_her_objectives(hers, looks, make)

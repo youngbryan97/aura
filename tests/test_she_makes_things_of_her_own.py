@@ -152,7 +152,12 @@ def test_she_makes_nothing_of_her_own_where_nothing_would_make_it(tmp_path):
 @pytest.mark.asyncio
 async def test_optional_work_records_observed_progress_before_affect(ledger, monkeypatch):
     from core.cognition import a_decision_asked_of_her_mind
-    from core.runtime.matched_progress import CHECK_PROGRESS_SCHEMA, CHECK_PROGRESS_SOURCE, CheckRun, MatchedProgress
+    from core.runtime.matched_progress import (
+        CHECK_PROGRESS_SCHEMA,
+        CHECK_PROGRESS_SOURCE,
+        CheckRun,
+        MatchedProgress,
+    )
     from core.understanding import carrying_out
     from core.understanding.requests_of_her import Part, RequestsOfHer
 
@@ -233,3 +238,55 @@ async def test_an_unwritten_result_does_not_advance_sandbox_progress(ledger, mon
     assert not project.sandbox_progress_frontier
     assert "sandbox_progress_receipt" not in project.made
     assert await ledger.keep_sandbox_result(project, progress, stands="met") == progress
+
+
+def _on_a_kit(folder: Path, *, imagined: list[bool] | None = None) -> None:
+    from core.making.kits import GAME
+
+    design = {"name": "Crossing", "kind": "game", "pieces": [GAME],
+              "course": {"columns": 6, "rows": 6, "kinds": [{"name": "pawn", "moves": [{"how": "step", "dirs": "forward"}]}],
+                         "start": [{"kind": "pawn", "side": "both", "rows": 1}], "ends": [{"when": "reach", "then": "wins"}]}}
+    (folder / "program.json").write_text(json.dumps({"design": design, "tried": [{"ok": True}]}), encoding="utf-8")
+    if imagined is not None:
+        (folder / "what_else.json").write_text(json.dumps({"tried": [{"held": h} for h in imagined]}), encoding="utf-8")
+
+
+def test_what_else_a_thing_she_made_on_a_kit_could_be_is_offered_beside_what_else_she_could_do(tmp_path, ledger, monkeypatch):
+    """F26: what else a thing she made could be is offered among everything she could do, and nothing makes it an act; what she
+    knows of it is what came of imagining it before."""
+    from core.understanding.carriers import building
+
+    on_a_kit = ledger.asked("A race of pawns to practise turns.", effect="program", conversation="herself")
+    on_a_kit.experiment = True
+    _on_a_kit(_built(tmp_path, on_a_kit, 1, 1), imagined=[True, False, False])
+    by_hand = ledger.asked("A pond of ripples to practise motion.", effect="program", conversation="herself")
+    by_hand.experiment = True
+    _built(tmp_path, by_hand, 1, 1)
+
+    (option,) = what_she_could_do.things_to_imagine()
+    assert option.id == f"imagine:{on_a_kit.id}" and option.kind == "imagine" and "race of pawns" in option.what
+    assert option.known == {"tried": 3 / 5, "held": 2 / 5}
+
+    asked = {}
+
+    async def what_else_it_could_be(request, *, within_s, stop=None):
+        asked.update(request=request, within_s=within_s, stops=stop())
+        return 4, 1
+
+    monkeypatch.setattr(building, "what_else_it_could_be", what_else_it_could_be)
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda **_k: "")
+    monkeypatch.setattr("core.runtime.work_somebody_asked_for.under_way", lambda: False)
+    came = asyncio.run(option.does())
+    assert asked["request"] is on_a_kit and asked["within_s"] == what_she_could_do.GOING_ON_S and asked["stops"] is False
+    assert came.got == 0.25 and "1 of 4 changes tried held" in came.what
+
+
+def test_imagining_waits_for_somebody_s_work(tmp_path, ledger, monkeypatch):
+    on_a_kit = ledger.asked("A race of pawns to practise turns.", effect="program", conversation="herself")
+    on_a_kit.experiment = True
+    _on_a_kit(_built(tmp_path, on_a_kit, 1, 1))
+    (option,) = what_she_could_do.things_to_imagine()
+    assert option.known == {"tried": 0.0, "held": 0.5}
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda **_k: "a person is typing")
+    came = asyncio.run(option.does())
+    assert came.put_down and came.got == 0.0

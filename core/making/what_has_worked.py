@@ -62,6 +62,12 @@ class Kept:
             row[0] += 1
             row[1] += int(kept)
 
+    def counted(self, sort: str) -> tuple[int, int]:
+        """How many of a sort were tried, and how many of those were kept."""
+        with self._lock:
+            tried, kept = self._load()["sorts"].get(sort, (0, 0))
+        return int(tried), int(kept)
+
     def pays(self, sort: str) -> float:
         """How likely a mend of a sort is to be kept, as it has gone: once in two where it has never been tried."""
         with self._lock:
