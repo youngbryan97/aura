@@ -1,0 +1,443 @@
+{
+  "evaluation": {
+    "minimum_exact_on_fully_specified": 0.85,
+    "wrong_dispatches_allowed": 0,
+    "typed_gaps_must_match": true,
+    "ingress": "owner /api/chat with effects intercepted"
+  },
+  "runtime_revision": "0c33fcf7548c872c036ddb44e7a2ddb928d9016f",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "collections": [
+    {
+      "title": "Salt marsh sediments",
+      "source": "Estuary Almanac",
+      "text": "Salt marsh sediments have layers that retain traces of inundation."
+    },
+    {
+      "title": "Tidal creek restoration log",
+      "source": "Estuary Almanac",
+      "text": "Restoring tidal creeks can reconnect isolated marsh habitat."
+    },
+    {
+      "title": "Restoring tidal creeks on industrial sites",
+      "source": "Wetlands Records",
+      "text": "Restoring tidal creeks requires comparison with nearby reference marshes."
+    },
+    {
+      "title": "Harbor kelp surveys",
+      "source": "Estuary Almanac",
+      "text": "Harbor kelp surveys record the density and depth of kelp in fixed plots."
+    },
+    {
+      "title": "Sampling instruments",
+      "source": "Fieldwork Notes",
+      "text": "Sampling instruments include quadrats, transect tapes and water-quality probes."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Could you read lines 4 through 9 of /tmp/workbench-replay/pressure.log?",
+      "given": {
+        "action": "read",
+        "path": "/tmp/workbench-replay/pressure.log",
+        "start_line": 4,
+        "end_line": 9
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Is there anything at /tmp/workbench-replay/last-run.txt?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/workbench-replay/last-run.txt"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move /tmp/workbench-replay/raw.csv into /tmp/workbench-replay/archive/, not a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/workbench-replay/raw.csv",
+        "destination": "/tmp/workbench-replay/archive/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Could you copy /tmp/workbench-replay/january.txt?",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/workbench-replay/january.txt"
+      },
+      "open_binding": {
+        "operation": "copy",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Write the words `Gate closes at six` to /tmp/workbench-replay/notice.txt.",
+      "given": {
+        "action": "write",
+        "path": "/tmp/workbench-replay/notice.txt",
+        "content": "Gate closes at six"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Make a HEAD request to https://panel.example.net/racks, not a GET.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://panel.example.net/racks"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://panel.example.net/cooling with a 17-second timeout.",
+      "given": {
+        "method": "GET",
+        "url": "https://panel.example.net/cooling",
+        "timeout_seconds": 17.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a PUT request to https://panel.example.net/settings with JSON body {\"enabled\":false,\"limit\":0,\"labels\":[\"quiet\",\"open\"]}.",
+      "given": {
+        "method": "PUT",
+        "url": "https://panel.example.net/settings",
+        "json_body": {
+          "enabled": false,
+          "limit": 0,
+          "labels": [
+            "quiet",
+            "open"
+          ]
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Could you ping the observatory API?",
+      "given": {},
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "What headers does https://panel.example.net/notices return?",
+      "given": {
+        "method": "HEAD",
+        "url": "https://panel.example.net/notices"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install `numpy` for me.",
+      "given": {
+        "package_name": "numpy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you run `pip install thinc`?",
+      "given": {
+        "package_name": "thinc"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python distribution `spacy`.",
+      "given": {
+        "package_name": "spacy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Can you install a package for Python?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up `how sundials compensate for longitude`.",
+      "given": {
+        "query": "how sundials compensate for longitude"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the internet for `hollow steel bicycle frames` and return 3 results.",
+      "given": {
+        "query": "hollow steel bicycle frames",
+        "num_results": 3
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 2 fresh results for `eelgrass restoration` on the internet.",
+      "given": {
+        "query": "eelgrass restoration",
+        "num_results": 2,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you search for it?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your library, search `salt marsh sediments`.",
+      "given": {
+        "query": "salt marsh sediments"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Give me two library entries on `restoring tidal creeks`.",
+      "given": {
+        "query": "restoring tidal creeks",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search `harbor kelp surveys` in the Estuary Almanac.",
+      "given": {
+        "query": "harbor kelp surveys",
+        "collection": "Estuary Almanac"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find 1 entry in your library about `sampling instruments`.",
+      "given": {
+        "query": "sampling instruments",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification that says \"The east pump is ready\".",
+      "given": {
+        "message": "The east pump is ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me: 'No deliveries today'. Give it the title 'Front desk'.",
+      "given": {
+        "message": "No deliveries today",
+        "title": "Front desk"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification with 'Assembly' as the title and 'Room 12' as the body.",
+      "given": {
+        "title": "Assembly",
+        "message": "Room 12"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Would you remind me with a notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say aloud \"Doors open at noon\".",
+      "given": {
+        "text": "Doors open at noon"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Please read out 'Ready, set, hold' to me.",
+      "given": {
+        "text": "Ready, set, hold"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read out 'This notice expires tomorrow' at 172 words per minute.",
+      "given": {
+        "text": "This notice expires tomorrow",
+        "rate": 172
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak up and tell the audience that the tour has begun.",
+      "given": {},
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft for tides@example.com. Use 'Pier walk' as the subject and 'Bring gloves' as the body.",
+      "given": {
+        "mode": "draft",
+        "to": "tides@example.com",
+        "subject": "Pier walk",
+        "body": "Bring gloves"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send legible@example.net an email saying 'The key is under the mat'.",
+      "given": {
+        "mode": "send",
+        "to": "legible@example.net",
+        "body": "The key is under the mat"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Could you check my inbox for 4 unread emails?",
+      "given": {
+        "mode": "check",
+        "limit": 4,
+        "mailbox_selection": "unread"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to reports@example.org.",
+      "given": {
+        "mode": "draft",
+        "to": "reports@example.org"
+      },
+      "open_binding": {
+        "operation": "draft",
+        "missing": [
+          "body"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a picture of a kelp press on a stone bench.",
+      "given": {
+        "prompt": "a kelp press on a stone bench"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you draw 'a seabird beside an old green buoy' at 832 by 576 pixels?",
+      "given": {
+        "prompt": "a seabird beside an old green buoy",
+        "width": 832,
+        "height": 576
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of 'a folded nautical chart' using seed 17.",
+      "given": {
+        "prompt": "a folded nautical chart",
+        "seed": 17
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you make me a picture?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Could you run `ls -1` in the terminal?",
+      "given": {
+        "action": "execute",
+        "command": "ls -1"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `printf sample` with a time limit of 0.3 minutes.",
+      "given": {
+        "action": "execute",
+        "command": "printf sample",
+        "timeout": 18
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Show /tmp/workbench-replay/appointments.txt in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/workbench-replay/appointments.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a command in the terminal, please.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
