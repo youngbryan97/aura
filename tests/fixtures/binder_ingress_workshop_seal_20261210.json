@@ -1,0 +1,481 @@
+{
+  "evaluation": {
+    "minimum_exact_on_fully_specified": 0.85,
+    "wrong_dispatches_allowed": 0,
+    "typed_gaps_must_match": true,
+    "ingress": "owner /api/chat with effects intercepted"
+  },
+  "authoring": "Created after implementation was frozen by the same engineering session, with unrouted cases and no trial readouts.",
+  "runtime_revision": "e6ad1cf9f1ec1446a0380d3bd6f619b7072bacd7",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "collections": [
+    {
+      "title": "Maintaining a theatre stage hinge",
+      "source": "Workshop Handbook",
+      "text": "Stage hinge maintenance begins with removing dirt at the pin. Check the fasteners separately."
+    },
+    {
+      "title": "Stage hinge maintenance during seasonal closings",
+      "source": "Workshop Handbook",
+      "text": "Stage hinge maintenance includes checking fasteners for wear after the auditorium closes."
+    },
+    {
+      "title": "The anatomy of handmade linen paper",
+      "source": "Conservation Reference",
+      "text": "Linen paper conservation protects vulnerable folded edges and avoids repeated handling."
+    },
+    {
+      "title": "Foxing on watercolor paper",
+      "source": "Conservation Reference",
+      "text": "Foxing on watercolor paper can be uneven and should be documented before treatment."
+    },
+    {
+      "title": "Maintaining the stage hinge in a school auditorium",
+      "source": "Venue Packing Records",
+      "text": "Stage hinge maintenance is documented as a distinct step in the auditorium checklist."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "I have a document at `/tmp/aura-proof/obsolete agenda.md`. Please remove it.",
+      "given": {
+        "action": "delete",
+        "path": "/tmp/aura-proof/obsolete agenda.md"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move /tmp/aura-proof/edge-maps.svg into /tmp/aura-proof/archive/, not a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-proof/edge-maps.svg",
+        "destination": "/tmp/aura-proof/archive/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append the text ‘Mise à jour: réglé’ to /tmp/aura-proof/journal.md.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/aura-proof/journal.md",
+        "content": "Mise à jour: réglé"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "From line 3 through line 7, read /tmp/aura-proof/bus-schedule.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-proof/bus-schedule.txt",
+        "start_line": 3,
+        "end_line": 7
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Does the file /tmp/aura-proof/ready.flag exist?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/aura-proof/ready.flag"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Could you move /tmp/aura-proof/studio-layout.pdf?",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-proof/studio-layout.pdf"
+      },
+      "open_binding": {
+        "operation": "move",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Could you make a HEAD request to https://dispatch.example.org/status instead of GET?",
+      "given": {
+        "url": "https://dispatch.example.org/status",
+        "method": "HEAD"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://dispatch.example.org/arrivals?stop=7 and time out after 12 seconds.",
+      "given": {
+        "url": "https://dispatch.example.org/arrivals?stop=7",
+        "method": "GET",
+        "timeout_seconds": 12.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://dispatch.example.org/inventory with JSON body {\"rack\":0,\"available\":false,\"label\":\"Café\"}.",
+      "given": {
+        "url": "https://dispatch.example.org/inventory",
+        "method": "POST",
+        "json_body": {
+          "rack": 0,
+          "available": false,
+          "label": "Café"
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "What headers does https://dispatch.example.org/map.json report?",
+      "given": {
+        "url": "https://dispatch.example.org/map.json",
+        "method": "HEAD"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Make an HTTP request without an endpoint yet.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install `pytest` for me.",
+      "given": {
+        "package_name": "pytest"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Get the packaging package installed for Python.",
+      "given": {
+        "package_name": "packaging"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install the distribution `pydantic`?",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "I need a Python package installed.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the internet, search for ‘why do snowflakes have six sides’.",
+      "given": {
+        "query": "why do snowflakes have six sides"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me four results about `quiet folding bicycle hubs` from the web.",
+      "given": {
+        "query": "quiet folding bicycle hubs",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find two fresh web results on ‘nocturnal pollination by moths’.",
+      "given": {
+        "query": "nocturnal pollination by moths",
+        "num_results": 2,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look it up on the internet, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your library for `linen paper conservation`.",
+      "given": {
+        "query": "linen paper conservation"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries on ‘stage hinge maintenance’ in the Workshop Handbook collection.",
+      "given": {
+        "query": "stage hinge maintenance",
+        "limit": 2,
+        "collection": "Workshop Handbook"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search ‘foxing on watercolor paper’ in the Conservation Reference.",
+      "given": {
+        "query": "foxing on watercolor paper",
+        "collection": "Conservation Reference"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find it in the Workshop Handbook collection.",
+      "given": {
+        "collection": "Workshop Handbook"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me: ‘Check panel 4, not panel 3’.",
+      "given": {
+        "message": "Check panel 4, not panel 3"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification. Use ‘Load in’ for the title and ‘The hall is open’ for the message.",
+      "given": {
+        "title": "Load in",
+        "message": "The hall is open"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification with the title ‘Café’ that reads ‘The coffee is ready’.",
+      "given": {
+        "title": "Café",
+        "message": "The coffee is ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification that says ‘The technician arrived’. Give it the title ‘Workshop’.",
+      "given": {
+        "message": "The technician arrived",
+        "title": "Workshop"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Can you remind me with a desktop notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Turn left after the bridge’ aloud to me.",
+      "given": {
+        "text": "Turn left after the bridge"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Premier essai’ with the voice Daniel.",
+      "given": {
+        "text": "Premier essai",
+        "voice": "Daniel"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Please announce ‘The lift is back in service’ at 125 words per minute.",
+      "given": {
+        "text": "The lift is back in service",
+        "rate": 125
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘No, don't delete the source’ out loud.",
+      "given": {
+        "text": "No, don't delete the source"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak ‘The group can go in now’ to someone.",
+      "given": {
+        "text": "The group can go in now"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email draft for editor@example.net. The body is ‘The caption is in the attachment’. Its subject should be ‘Figure 2’.",
+      "given": {
+        "mode": "draft",
+        "to": "editor@example.net",
+        "subject": "Figure 2",
+        "body": "The caption is in the attachment"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email studio@example.com with ‘Booking’ as the subject and ‘Please reserve room 3’ as the body.",
+      "given": {
+        "mode": "send",
+        "to": "studio@example.com",
+        "subject": "Booking",
+        "body": "Please reserve room 3"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Could you check my inbox for the last 3 emails?",
+      "given": {
+        "mode": "check",
+        "limit": 3,
+        "mailbox_selection": "all"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to contact@example.org.",
+      "given": {
+        "mode": "draft",
+        "to": "contact@example.org"
+      },
+      "open_binding": {
+        "operation": "draft",
+        "missing": [
+          "body"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a 576 by 832 picture of a blue umbrella leaning against a drum.",
+      "given": {
+        "prompt": "a blue umbrella leaning against a drum",
+        "width": 576,
+        "height": 832
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘an empty railway bridge in mist’ at 768 by 896 pixels.",
+      "given": {
+        "prompt": "an empty railway bridge in mist",
+        "width": 768,
+        "height": 896
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Illustrate ‘an open newspaper by a bowl of apricots’ with seed 81.",
+      "given": {
+        "prompt": "an open newspaper by a bowl of apricots",
+        "seed": 81
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Would you draw a picture?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Could you show `/tmp/aura-proof/shift A.txt` as text in the terminal?",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-proof/shift A.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `printf '%s' 'quiet room'` with `/tmp/aura-proof/workshop` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s' 'quiet room'",
+        "cwd": "/tmp/aura-proof/workshop"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Please execute `pwd` with a time limit of half a minute.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "timeout": 30
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Use the terminal to execute `ls -a` inside `/tmp/aura-proof/records`.",
+      "given": {
+        "action": "execute",
+        "command": "ls -a",
+        "cwd": "/tmp/aura-proof/records"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run the shell command in `/tmp/aura-proof/dispatch`.",
+      "given": {
+        "action": "execute",
+        "cwd": "/tmp/aura-proof/dispatch"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
