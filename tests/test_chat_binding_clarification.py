@@ -2597,6 +2597,44 @@ def test_blind_gate_requires_generation_evidence_for_every_credited_turn():
     assert not result["passed"] and result["missing_generation_receipts"] == 1
 
 
+def test_sealed_replay_checks_every_declared_continuation(tmp_path):
+    from tools.replay_binder_ingress import _blind_gate, _suite, _validate_expected_arguments
+
+    path = tmp_path / "suite.json"
+    case = {
+        "ability": "http", "said": "Use GET, but I'll give you the URL next.",
+        "given": {"method": "GET"}, "open_binding": {"operation": "get", "missing": ["url"]},
+        "continuations": [
+            {"ability": "http", "said": "https://example.org/index",
+             "given": {"method": "GET", "url": "https://example.org/index"}},
+        ],
+    }
+    path.write_text(json.dumps({"cases": [case]}))
+    cases, _, _ = _suite(path)
+    _validate_expected_arguments(cases)
+    assert cases[0].continuations[0].expectation.given["method"] == "GET"
+    initial = {"verdict": "open", "model_generation": False}
+    exact = {"verdict": "exact", "model_generation": False}
+    rows = [{**initial, "continuations": [exact]}]
+    assert _blind_gate(cases, rows, 0.85)["passed"]
+
+    for change, field in (
+        ({"verdict": "wrong"}, "wrong"),
+        ({"model_generation": None}, "missing_generation_receipts"),
+        ({"model_generation": True}, "wrong"),
+        ({"blocked_network": ["socket.connect"]}, "blocked_network"),
+    ):
+        evidence = _blind_gate(cases, [{**initial, "continuations": [exact | change]}], 0.85)
+        assert not evidence["passed"] and evidence[field] == 1
+    evidence = _blind_gate(cases, [initial], 0.85)
+    assert not evidence["passed"] and evidence["not_reached"] == 1
+
+    case["continuations"][0]["given"]["method"] = "BIND"
+    path.write_text(json.dumps({"cases": [case]}))
+    with pytest.raises(ValueError, match="method does not satisfy its input type"):
+        _validate_expected_arguments(_suite(path)[0])
+
+
 @pytest.mark.asyncio
 async def test_visual_artifact_uses_a_proved_subject_and_the_saved_image_receipt(monkeypatch):
     from core.cognition import invoking_herself

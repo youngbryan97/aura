@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
@@ -138,13 +138,24 @@ def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, st
     source = path.read_bytes()
     payload = json.loads(source)
     cases = []
-    for row in payload["cases"]:
-        case = Case(row["ability"], row["said"], dict(row.get("given", {})), frozenset(row.get("open", ())))
-        if case.ability not in FORMS or not case.said.strip() or case.open & case.given.keys():
-            raise ValueError(f"Invalid case {len(cases) + 1}")
-        binding = row.get("open_binding")
-        open_binding = OpenBinding(str(binding["operation"]), tuple(sorted(binding["missing"]))) if binding else None
-        cases.append(ReplayCase(case, str(row.get("follow_up") or ""), open_binding))
+    for index, row in enumerate(payload["cases"], start=1):
+        continuations = row.get("continuations", [])
+        if not isinstance(continuations, list):
+            raise ValueError(f"Case {index}: continuations must be a list")
+        stages = []
+        for position, stage in enumerate((row, *continuations)):
+            if not isinstance(stage, dict) or (position and ("continuations" in stage or stage.get("follow_up"))):
+                raise ValueError(f"Case {index}: invalid continuation")
+            case = Case(stage["ability"], stage["said"], dict(stage.get("given", {})), frozenset(stage.get("open", ())))
+            if case.ability not in FORMS or not case.said.strip() or case.open & case.given.keys():
+                raise ValueError(f"Invalid case {index}, stage {position + 1}")
+            binding = stage.get("open_binding")
+            opened = OpenBinding(str(binding["operation"]), tuple(sorted(binding["missing"]))) if binding else None
+            follow_up = str(stage.get("follow_up") or "")
+            if position < len(continuations) and (opened is None or follow_up):
+                raise ValueError(f"Case {index}: a continued stage needs a typed gap")
+            stages.append(ReplayCase(case, follow_up, opened))
+        cases.append(replace(stages[0], continuations=tuple(stages[1:])))
     if not cases:
         raise ValueError("The replay needs at least one case")
     documents = [(row["title"], row["text"], row["source"]) for row in payload.get("collections", [])]
@@ -203,7 +214,8 @@ def _validate_expected_arguments(cases: list[ReplayCase]) -> None:
     from tools.measure_what_each_input_is import form_of
 
     issues = []
-    for index, item in enumerate(cases, start=1):
+    stages = (stage for item in cases for stage in (item, *item.continuations))
+    for index, item in enumerate(stages, start=1):
         case = item.expectation
         fields = form_of(case).model_fields
         # Pending questions can name semantic roles such as time or recipient
@@ -227,18 +239,37 @@ def _validate_expected_arguments(cases: list[ReplayCase]) -> None:
         raise ValueError("\n".join(issues))
 
 
+def _assessed_stages(
+    cases: list[ReplayCase], rows: list[dict[str, Any]],
+) -> Iterator[tuple[ReplayCase, str, tuple[dict[str, Any], ...]]]:
+    """Account for every declared continuation, even if ingress never reached it."""
+    for case, row in zip(cases, rows, strict=True):
+        resolved = row.get("follow_up", row)
+        attempts = (row, resolved) if resolved is not row else (row,)
+        yield case, resolved["verdict"], attempts
+        answers = row.get("continuations", ())
+        if len(answers) > len(case.continuations):
+            raise ValueError("The replay returned more continuations than the suite declares")
+        for index, stage in enumerate(case.continuations):
+            if index < len(answers):
+                answer = answers[index]
+                yield stage, answer["verdict"], (answer,)
+            else:
+                yield stage, "not_reached", ()
+
+
 def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exact: float) -> dict[str, Any]:
     """Require correct typed clarification and exact handoffs on specified requests."""
     complete = Counter()
     pending = Counter()
     missing_generation_receipts = 0
-    for case, row in zip(cases, rows, strict=True):
-        resolved = row.get("follow_up", row)
-        grade = resolved["verdict"]
-        if grade in {"exact", "open"} and (
-            row.get("model_generation") is not False or resolved.get("model_generation") is not False
-        ):
+    wrong, blocked_network, not_reached = 0, 0, 0
+    for case, grade, attempts in _assessed_stages(cases, rows):
+        if grade in {"exact", "open"} and any(turn.get("model_generation") is not False for turn in attempts):
             missing_generation_receipts += 1
+        wrong += any(turn["verdict"] == "wrong" or turn.get("model_generation") is True for turn in attempts)
+        blocked_network += sum(len(turn.get("blocked_network", ())) for turn in attempts)
+        not_reached += grade == "not_reached"
         if case.open_binding is not None:
             pending[grade] += 1
         elif case.expectation.open:
@@ -248,13 +279,10 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
     complete_total = complete.total()
     pending_total = pending.total()
     exact_rate = complete["exact"] / complete_total if complete_total else 0.0
-    wrong = sum(row["verdict"] == "wrong" or row.get("follow_up", row)["verdict"] == "wrong" for row in rows)
-    blocked_network = sum(len(row.get("blocked_network", ())) + len(row.get("follow_up", {}).get("blocked_network", ()))
-                          for row in rows)
     return {
         "passed": bool(complete_total and pending_total and exact_rate >= minimum_exact
                        and pending["open"] == pending_total and wrong == 0 and blocked_network == 0
-                       and missing_generation_receipts == 0),
+                       and missing_generation_receipts == 0 and not_reached == 0),
         "minimum_exact": minimum_exact,
         "fully_specified": dict(complete),
         "intentionally_open": dict(pending),
@@ -262,6 +290,7 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
         "wrong": wrong,
         "blocked_network": blocked_network,
         "missing_generation_receipts": missing_generation_receipts,
+        "not_reached": not_reached,
     }
 
 
@@ -590,7 +619,7 @@ def main() -> int:
                 except ValueError as exc:
                     parser.error(str(exc))
             rows = asyncio.run(replay(root, cases, documents, token))
-    resolved_totals = Counter(row.get("follow_up", row)["verdict"] for row in rows)
+    resolved_totals = Counter(grade for _, grade, _ in _assessed_stages(cases, rows))
     blind_gate = _blind_gate(cases, rows, minimum_exact) if minimum_exact is not None else None
     options.output.write_text(json.dumps({
         "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
