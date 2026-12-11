@@ -398,9 +398,11 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     waited for it. Bryan: "Absolutely should not take precedence over this. Especially since this was asked for."
     """
     from core.utils.task_tracker import get_task_tracker
+    from core.understanding.project_lifecycle import removal_is_preparing
 
     carrier = carrier or carriers().get(request.effect)
-    if carrier is None or request.removed_at or request.legacy_model_offer or is_under_way(request) or is_held(request):
+    if (carrier is None or request.removed_at or removal_is_preparing(request)
+            or request.legacy_model_offer or is_under_way(request) or is_held(request)):
         return False
 
     bench = get_workbench().begin(request.id, _title(request), request.effect)

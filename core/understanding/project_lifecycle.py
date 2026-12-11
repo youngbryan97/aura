@@ -26,6 +26,7 @@ EXPERIMENT_BYTES = 128 * 1024**2
 EXPERIMENT_LIFETIME_S = 7 * 24 * 60 * 60
 
 _lock = checked_async_lock("understanding.project_lifecycle")
+_preparing_removal: tuple[frozenset[int], frozenset[str]] = (frozenset(), frozenset())
 
 
 class ProjectConflictError(RuntimeError):
@@ -272,7 +273,9 @@ def _directory_identity(path: Path) -> list[int]:
 
 def claim_existing_build(request: Request, folder: Path, ledger: RequestsOfHer) -> bool:
     """Publish the work's custody before the carrier yields to another task."""
-    if any(str(folder) in item.removal_paths for item in ledger.all() if item.removed_at):
+    if str(folder) in _preparing_removal[1] or any(
+        str(folder) in item.removal_paths for item in ledger.all() if item.removed_at
+    ):
         return False
     request.made["page"] = request.made.get("page") or str(folder / "index.html")
     return True
@@ -294,11 +297,15 @@ def _can_remove(path: Path, identity: list[int], request: Request, ledger: Reque
     return True
 
 
+def removal_is_preparing(request: Request) -> bool:
+    return id(request) in _preparing_removal[0]
+
+
 def project_is_busy(request: Request) -> bool:
     from core.understanding.carrying_out import is_under_way
     from core.understanding.requests_of_her import WORKING
 
-    return request.stands == WORKING or is_under_way(request)
+    return removal_is_preparing(request) or request.stands == WORKING or is_under_way(request)
 
 
 def _assert_idle(request: Request) -> None:
@@ -358,6 +365,7 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
 
+    global _preparing_removal
     async with _lock:
         if request.removed_with:
             primary = ledger.get(request.removed_with)
@@ -374,12 +382,13 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
             paths, installed_copy_left, aliases = await asyncio.to_thread(_removal_plan, request, ledger)
             for item in [request, *aliases]:
                 _assert_idle(item)
-            request.removal_paths = paths
-            request.installed_copy_left = installed_copy_left
-            request.removed_at = time.time()
-            for item in aliases:
-                item.removed_at, item.removed_with = request.removed_at, request.id
-        await _complete_project_io(ledger.keep())
+            _preparing_removal = (frozenset(id(item) for item in (request, *aliases)), frozenset(paths))
+            try:
+                await _complete_project_io(
+                    ledger.keep_project_removal(request, tuple(aliases), paths, installed_copy_left=installed_copy_left)
+                )
+            finally:
+                _preparing_removal = (frozenset(), frozenset())
         # Revalidate custody before a retry. Never delete a path acquired by a
         # different work while a prior attempt was incomplete.
         for raw, identity in request.removal_paths.items():

@@ -275,10 +275,10 @@ class RequestsOfHer:
             record_degradation("requests_of_her", exc, severity="warning",
                                action="what was asked before this start is not held")
 
-    def _snapshot(self, extra: Request | None = None, *, replacing: Request | None = None) -> dict[str, Any]:
+    def _snapshot(self, extra: Request | None = None, *, replacing: tuple[Request, ...] = ()) -> dict[str, Any]:
         self._load()
-        requests = [asdict(replacing if replacing is not None and request.id == replacing.id else request)
-                    for request in self._held.values()]
+        replacements = {revision.id: revision for revision in replacing}
+        requests = [asdict(replacements.get(request.id, request)) for request in self._held.values()]
         if extra is not None:
             requests.append(asdict(extra))
         return {
@@ -318,7 +318,7 @@ class RequestsOfHer:
                 if self._held.get(request.id) is not request or request.removed_at:
                     raise ValueError("work control requires the current request")
                 revision = replace(request, user_held=held, stands=SET_ASIDE if stopped else request.stands)
-                kept = self._snapshot(replacing=revision)
+                kept = self._snapshot(replacing=(revision,))
             await self._write_snapshot(kept)
             with self._lock:
                 request.user_held = held
@@ -338,11 +338,36 @@ class RequestsOfHer:
                     retained_at=request.retained_at if retained_at is None else retained_at,
                     removal_paths={} if removal_completed else request.removal_paths,
                 )
-                kept = self._snapshot(replacing=revision)
+                kept = self._snapshot(replacing=(revision,))
             await self._write_snapshot(kept)
             with self._lock:
                 request.retained_at = revision.retained_at
                 request.removal_paths = revision.removal_paths
+
+    async def keep_project_removal(
+        self, request: Request, aliases: tuple[Request, ...], paths: dict[str, list[int]], *,
+        installed_copy_left: bool,
+    ) -> None:
+        """Commit one removal plan for the project and the work that revised it."""
+        async with self._writing:
+            with self._lock:
+                self._load()
+                originals = (request, *aliases)
+                if any(self._held.get(item.id) is not item or item.removed_at for item in originals):
+                    raise ValueError("project removal requires the current ledger records")
+                at = time.time()
+                revisions = (
+                    replace(request, removed_at=at, removal_paths=paths, installed_copy_left=installed_copy_left),
+                    *(replace(item, removed_at=at, removed_with=request.id) for item in aliases),
+                )
+                kept = self._snapshot(replacing=revisions)
+            await self._write_snapshot(kept)
+            with self._lock:
+                for item, revision in zip(originals, revisions, strict=True):
+                    item.removed_at = revision.removed_at
+                    item.removed_with = revision.removed_with
+                    item.removal_paths = revision.removal_paths
+                    item.installed_copy_left = revision.installed_copy_left
 
     async def keep_sandbox_result(
         self, request: Request, progress: MatchedProgress, *, stands: str,
@@ -378,7 +403,7 @@ class RequestsOfHer:
                         made["sandbox_progress_receipt"] = admitted.receipt
                 request.stands, request.now, request.changed_at = stands, "", time.time()
                 revision = replace(request, sandbox_progress_frontier=frontier, made=made)
-                kept = self._snapshot(replacing=revision)
+                kept = self._snapshot(replacing=(revision,))
             await self._write_snapshot(kept)
             with self._lock:
                 request.sandbox_progress_frontier = revision.sandbox_progress_frontier

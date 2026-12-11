@@ -146,6 +146,50 @@ async def test_api_fences_nonowner_working_and_shared_deletions(ledger, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_failed_initial_removal_write_unfences_the_project_and_its_revisions(ledger, tmp_path, monkeypatch):
+    from core.understanding.carrying_out import begin
+
+    base = tmp_path / "builds"
+    monkeypatch.setattr(projects, "_known_build_roots", lambda: (base,))
+    request, revision = (_project(ledger, temporary=False) for _ in range(2))
+    revision.effect = "program_changed"
+    page = _write(base / request.id)
+    request.made["page"] = revision.made["page"] = str(page)
+    await ledger.keep()
+    original_write = ledger._write_snapshot
+    preparing, release = asyncio.Event(), asyncio.Event()
+
+    async def fail_initial(kept):
+        staged = [row for row in kept["requests"] if row["id"] in {request.id, revision.id}]
+        assert len(staged) == 2 and all(row["removed_at"] for row in staged)
+        preparing.set()
+        await release.wait()
+        raise OSError("could not commit deletion")
+
+    monkeypatch.setattr(ledger, "_write_snapshot", fail_initial)
+    deletion = asyncio.create_task(projects.remove(request, ledger))
+    try:
+        await asyncio.wait_for(preparing.wait(), timeout=5)
+        assert all(projects.removal_is_preparing(item) and not item.removed_at for item in (request, revision))
+        assert not begin(revision, tell=None, told=None, carrier=object(), ledger=ledger)
+        assert not projects.claim_existing_build(request, page.parent, ledger)
+        assert page.exists() and all(work._visible(item) for item in (request, revision))
+    finally:
+        release.set()
+    with pytest.raises(OSError, match="could not commit deletion"):
+        await deletion
+
+    restored = RequestsOfHer(tmp_path / "requests.json")
+    assert page.exists()
+    for item in (request, revision):
+        assert not item.removed_at and not item.removal_paths and not projects.removal_is_preparing(item)
+        assert not restored.get(item.id).removed_at
+    monkeypatch.setattr(ledger, "_write_snapshot", original_write)
+    await projects.remove(request, ledger)
+    assert not page.exists() and revision.removed_with == request.id
+
+
+@pytest.mark.asyncio
 async def test_interrupted_delete_is_fenced_and_retries_after_reload(ledger, tmp_path, monkeypatch):
     from core.runtime.file_write_gateway import get_file_write_gateway
 
