@@ -9538,9 +9538,14 @@ needs her 27B free (her app down, or her app's own influence trials).
         pawn ever arrives. On the five where pieces are put down she does no better: her player cannot hold them. Open: the
         reader takes what is said of another game, or said only as a supposition, as said of this one; it still misreads
         Connect Four as played alone and Nine men's morris as on a 2 by 3 board; her player cannot hold pieces put down;
-        the board engine has no draw by a count of moves, so two courses her player tried never end between good players;
         nothing writes an end as a term yet; no check says a game whose every play ends the same way in a few moves is
         thin.
+      - A board game may be drawn by a count of moves or by the same position (11 December, F25). The board engine had
+        neither, so a course of men and kings, or with a royal piece, never ended between good players, though her player's
+        rules held both. A course may now end after so many moves in a row that could each be undone, or with the same
+        position so many times, a position being what stands where, which pieces have not moved and whose turn it is. On
+        twenty random games of two courses, the engine and her player drew every game at the same move. Open: her reader
+        reads neither end from a game's rules.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
