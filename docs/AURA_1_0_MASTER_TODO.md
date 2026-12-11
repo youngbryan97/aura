@@ -10069,6 +10069,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     model generation, or attempted network retrieval. The signed app on the
     measured revision also completed a linked local-library follow-up and an
     exact file-range read without generation. The wider F25 programme remains open.
+  - The [outside-author Gemini owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#outside-author-gemini-owner-ingress-assessment-11-december-2026)
+    replayed 40 independently authored requests (30 specified, 10 open) against the exact
+    Observatory runtime (`ed72640cf`) and failed the blind gate: 14 of 30 specified requests
+    exact (46.7%), 13 short, 1 clarification offered, 2 wrong (a private unread-email check
+    routed to `web_search` and a file copy with `into` given `destination_mode="directory"`),
+    and 6 of 10 open requests preserved, with zero model generation or network attempts.
+    Outside-author transfer remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

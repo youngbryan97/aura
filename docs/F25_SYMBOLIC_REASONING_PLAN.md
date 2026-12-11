@@ -1090,3 +1090,41 @@ receipts prove semantic completion and response authority with zero model
 generation. The health endpoint reported ready without integrity blockers
 after those probes. These two native probes cover local reading and linked
 clarification. The owner-ingress replay supplies the ten-family evidence.
+
+### Outside-author Gemini owner-ingress assessment, 11 December 2026
+
+The [outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_20261211.json)
+was committed and pushed at `bd5d97d6b9976caf4b270adec82e090f3c91c999` before
+its first execution. It pinned the exact Observatory runtime
+`ed72640cf740b328642b8f7342928bef48d6784b` and the installed parser assets.
+The suite SHA-256 is
+`de934e86f6191f39b9e61ad7da02cfaebfca4e248e70e4b86ba7ea002c4fe724`.
+Gemini (Antigravity) authored the 40 requests (30 fully specified and 10
+intentionally open across all ten capability families) after reading only the
+replay harness, the grader, the ten Pydantic skill input schemas, and the
+Observatory metadata header — without reading the binder implementation or
+Observatory's request list.
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_2026-12-11.json)
+has SHA-256 `cddc65891586d3bc0621d801d50af9a50e534414802a2fc49c57c80fa962bcb7`.
+The blind gate failed. Of 30 fully specified requests, 14 bound exactly
+(46.7%), 13 stayed short, 1 offered clarification, and 2 were graded wrong.
+Of 10 intentionally open requests, 6 returned the expected open gap and 4
+stayed short (the suite declared `open` rather than `open_binding`, so the
+gate recorded them as untyped expectations). There were zero blocked network
+attempts, zero timeouts, and zero missing zero-generation receipts.
+
+The two wrong handoffs exposed two genuine bugs on fresh phrasing:
+1. `"Check my unread emails and show the latest 5"` routed a private inbox
+   query to `web_search` (`query="Check my unread emails"`, `num_results=5`,
+   `force_refresh=True`), which the harness intercepted.
+2. `"Copy /tmp/harbor/notes.md into /tmp/harbor/backup/notes.md"` bound
+   `destination_mode="directory"` because of `"into"`, despite the explicit
+   `.md` file target.
+
+By capability family on specified requests: `http` (3/3) and `notify` (3/3)
+transferred cleanly; `terminal` (2/3) and `image` (2/3) mostly transferred;
+`file`, `search`, `library`, and `speak` each bound 1/3; `package` (0/3) and
+`email` (0/3) bound none. The Observatory gate verdict remains its own
+prospective record, while this independent outside-author run keeps
+outside-author transfer open.
