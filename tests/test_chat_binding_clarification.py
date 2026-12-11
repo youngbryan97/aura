@@ -2262,6 +2262,8 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
     expected = {"to": "lin@example.org", "subject": "Shared notes", "body": "The tables are ready", "mode": "send"}
     for instruction in (
         "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready'.",
+        "Email lin@example.org with subject 'Shared notes' and message 'The tables are ready'.",
+        "Email lin@example.org with message 'The tables are ready' and subject 'Shared notes'.",
         "Send an email to lin@example.org saying 'The tables are ready' with subject 'Shared notes'.",
         "Send an email to lin@example.org. Use the subject 'Shared notes'. The body is 'The tables are ready'.",
     ):
@@ -2269,6 +2271,8 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
 
     for instruction in (
         "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready' if the train leaves.",
+        "Email lin@example.org with subject 'Shared notes' and message 'The tables are ready' and body 'Send it tomorrow'.",
+        "Email lin@example.org with subject 'Shared notes' and message 'The tables are ready' for another inbox.",
         "Email lin@example.org with subject 'Shared notes' and subject 'The tables are ready'.",
         "Send lin@example.org or mae@example.org an email titled 'Shared notes' saying 'The tables are ready'.",
         "Send lin@example.org an email titled 'Shared notes' saying 'The tables are ready' if it is finished.",

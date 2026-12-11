@@ -222,7 +222,7 @@ class EmailInput(BaseModel):
         QuotedNominalProperty("with"), QuotedProperty("use"), QuotedProperty("title", identifies=True),
     ] = Field(None, description="Email subject (for 'send' mode)")
     body: Annotated[
-        str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text", designation="body"),
+        str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text", designation="body"), ArgumentRole("message"),
         ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND, QuotedProperty("say"),
         LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
         LiteralAction("send", object_kind="email", fixed_input=("mode", "send"), required_inputs=("subject", "body"), recipient="to"),
