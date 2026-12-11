@@ -62,6 +62,23 @@ def test_every_entity_can_describe_itself(memory: AssociativeEntityMemory) -> No
     assert sentence.strip()
 
 
+def test_the_standing_snapshot_keeps_each_entities_evidence_separate(memory: AssociativeEntityMemory) -> None:
+    workshop = memory.resolve("workshop", kind=EntityKind.PLACE, create=True)
+    gauge = memory.resolve("gauge", kind=EntityKind.THING, create=True)
+    assert workshop is not None and gauge is not None
+    for _ in range(3):
+        memory.note_mention(workshop.entity_id)
+    memory.note_fact(workshop, "has", "good ventilation", valence=0.6)
+    memory.note_fact(gauge, "needs", "calibration", valence=-0.6)
+    for (entity, snapshot), original in zip(memory.standing_stances(), (workshop, gauge), strict=True):
+        current = memory.stance(original)
+        assert entity.entity_id == snapshot.entity_id == original.entity_id
+        assert snapshot.valence == pytest.approx(current.valence)
+        assert snapshot.familiarity == pytest.approx(current.familiarity)
+        assert snapshot.why[0].description == current.why[0].description
+    assert [entity.entity_id for entity, _ in memory.standing_stances(limit=1)] == [workshop.entity_id]
+
+
 @pytest.mark.parametrize("reader", ["empty", "unavailable"])
 def test_the_phase_mirrors_the_current_reader_into_the_prompt(memory, tmp_path, monkeypatch, reader):
     from core.brain.llm.context_assembler import ContextAssembler

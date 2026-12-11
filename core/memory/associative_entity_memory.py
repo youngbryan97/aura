@@ -861,6 +861,55 @@ class AssociativeEntityMemory:
 
     # -- stance: the derived feeling ---------------------------------------
 
+    def standing_stances(self, limit: int = 12) -> list[tuple[Entity, Stance]]:
+        """Read canonical entity identities and their strongest evidence in one database snapshot."""
+        if limit <= 0 or not self.available:
+            return []
+        try:
+            with self._lock:
+                rows = self._conn.execute(
+                    """
+                    WITH known AS (
+                        SELECT * FROM entities
+                        ORDER BY mention_count DESC, last_seen DESC, entity_id
+                        LIMIT ?
+                    )
+                    SELECT k.entity_id AS known_id, k.kind AS known_kind, k.canonical_name, k.created_at,
+                           k.last_seen, k.mention_count, a.*
+                    FROM known k
+                    LEFT JOIN associations a ON a.rowid IN (
+                        SELECT rowid FROM associations
+                        WHERE entity_id = k.entity_id
+                        ORDER BY count DESC, strength DESC, rowid
+                        LIMIT 256
+                    )
+                    ORDER BY k.mention_count DESC, k.last_seen DESC, k.entity_id,
+                             a.count DESC, a.strength DESC, a.rowid
+                    """,
+                    (limit,),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            record_degradation("associative_entity_memory", exc, severity="warning",
+                               action="could not read standing entity evidence")
+            return []
+        snapshots: dict[str, tuple[Entity, list[Association]]] = {}
+        for row in rows:
+            identifier = row["known_id"]
+            if identifier not in snapshots:
+                snapshots[identifier] = (
+                    Entity(
+                        entity_id=identifier, kind=EntityKind.coerce(row["known_kind"]),
+                        canonical_name=row["canonical_name"], created_at=float(row["created_at"]),
+                        last_seen=float(row["last_seen"]), mention_count=int(row["mention_count"]),
+                    ),
+                    [],
+                )
+            if row["entity_id"] is not None:
+                snapshots[identifier][1].append(self._row_to_association(row))
+        now = time.time()
+        return [(entity, self._stance_from_evidence(entity, associations, now))
+                for entity, associations in snapshots.values()]
+
     def _recency_weight(self, at: float, now: float) -> float:
         """Older evidence counts less, on an explicit half-life.
 
@@ -885,9 +934,9 @@ class AssociativeEntityMemory:
         if entity_obj is None:
             return Stance(entity_id=entity_id)
 
-        assocs = self.associations(entity_obj.entity_id, limit=256)
-        now = time.time()
+        return self._stance_from_evidence(entity_obj, self.associations(entity_obj.entity_id, limit=256), time.time())
 
+    def _stance_from_evidence(self, entity_obj: Entity, assocs: Sequence[Association], now: float) -> Stance:
         # Familiarity is objective: how much contact, over how long, in how
         # many distinct kinds of association. It does not depend on liking.
         distinct_contexts = len({(a.kind, a.key) for a in assocs})

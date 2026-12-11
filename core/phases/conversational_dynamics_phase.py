@@ -8,6 +8,7 @@ Position in pipeline: after SensoryIngestion, before CognitiveRouting.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from typing import TYPE_CHECKING, Any
@@ -296,7 +297,7 @@ class ConversationalDynamicsPhase(Phase):
             )
 
             memory = get_associative_entity_memory()
-            known = memory.best_known()
+            known = memory.standing_stances()
             # Rebuilt from memory every turn, keeping what the rest of her had
             # noted on each entity it still lists. A plain rebuild dropped
             # those notes, so the mark that says she has already weighed
@@ -307,10 +308,10 @@ class ConversationalDynamicsPhase(Phase):
                 entity.canonical_name: {
                     **(before.get(entity.canonical_name) if isinstance(before.get(entity.canonical_name), dict) else {}),
                     "kind": str(entity.kind.value),
-                    "description": memory.stance(entity).sentence(entity.canonical_name),
+                    "description": stance.sentence(entity.canonical_name),
                     "met": entity.mention_count,
                 }
-                for entity in known
+                for entity, stance in known
             }
         except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("the standing list of what she knows was not mirrored: %s", exc)
@@ -567,7 +568,7 @@ class ConversationalDynamicsPhase(Phase):
             )
         except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("the person record did not see this turn: %s", exc)
-        ConversationalDynamicsPhase._let_the_entity_record_see_this_turn(state, partner)
+        await asyncio.to_thread(ConversationalDynamicsPhase._let_the_entity_record_see_this_turn, state, partner)
 
     @staticmethod
     def _let_the_entity_record_see_this_turn(state: AuraState, partner: str) -> None:
@@ -642,7 +643,9 @@ class ConversationalDynamicsPhase(Phase):
         # could tell the difference before. See core/expression/register.py.
         await self._let_the_record_see_this_turn(new_state, objective, active_user_id)
         _let_theory_of_mind_watch(engine, active_user_id, dynamics, state)
-        self._read_register(new_state, objective)
+        # Reading the register also records social evidence and mirrors
+        # the entity ledger into this phase's private derived state.
+        await asyncio.to_thread(self._read_register, new_state, objective)
         self._read_witness(new_state)
         self._read_recognition(new_state, objective)
         self._read_cadence(new_state)

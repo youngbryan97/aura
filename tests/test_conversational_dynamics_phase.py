@@ -172,6 +172,38 @@ def test_humor_phase_updates_observed_banter_without_emitting_style_guidance(mon
     assert "humor_guidance" not in result.response_modifiers
 
 
+def test_social_evidence_is_read_off_the_loop_before_the_turn_consumes_it(monkeypatch):
+    import threading
+
+    phase = ConversationalDynamicsPhase(kernel=None)
+    phase._engine = FakeDynamicsEngine()
+    state = AuraState()
+    state.cognition.current_partner = "person"
+    calls = []
+
+    def record(_state, _partner):
+        assert threading.current_thread() is not threading.main_thread()
+        calls.append("recorded")
+
+    def read(derived, _message):
+        assert threading.current_thread() is not threading.main_thread()
+        calls.append("read")
+        derived.world.known_entities = {"workshop": {"kind": "place"}}
+
+    def witness(derived):
+        assert threading.current_thread() is threading.main_thread()
+        assert derived.world.known_entities["workshop"]["kind"] == "place"
+        calls.append("consumed")
+
+    monkeypatch.setattr(phase, "_read_register", read)
+    monkeypatch.setattr(phase, "_read_witness", witness)
+    monkeypatch.setattr(ConversationalDynamicsPhase, "_let_the_entity_record_see_this_turn", staticmethod(record))
+
+    derived = asyncio.run(phase.execute(state, "Read this with me.", origin="user"))
+    assert derived is not state and not state.world.known_entities
+    assert calls == ["recorded", "read", "consumed"]
+
+
 def test_the_phase_updates_discourse_without_asking_the_model(monkeypatch):
     from core.brain.discourse_tracker import DiscourseTracker
     from core.conversation.session_scope import conversation_session_scope, conversation_turn_var
