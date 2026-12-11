@@ -636,3 +636,24 @@ def test_device_acquisition_drives_the_native_field_until_its_observation_expire
     assert not field.observe_device(
         source=receipt.source, sampled_ns=sampled_ns, max_age_s=3.0, channels={"memory_percent": 0.9},
     )
+
+
+@pytest.mark.parametrize("memory_observed", [True, False])
+def test_an_unavailable_resource_does_not_become_a_pressure_observation(monkeypatch, memory_observed):
+    from core.perception import perceptual_pump
+    from core.runtime import resource_observation, resource_psutil
+
+    compute = SimpleNamespace(cpu_percent=100.0, cpu_percent_readable=False)
+    monkeypatch.setattr(resource_observation, "get_resource_observer", lambda: SimpleNamespace(compute=lambda: compute))
+    monkeypatch.setattr(resource_psutil, "virtual_memory", lambda: SimpleNamespace(
+        percent=80.0 if memory_observed else 100.0, observation_available=memory_observed,
+    ))
+    monkeypatch.setattr(resource_psutil, "sensors_battery", lambda: None)
+    monkeypatch.setattr(resource_psutil, "sensors_temperatures", lambda: {"test": [SimpleNamespace(current=60.0)]})
+    monkeypatch.setattr(resource_psutil, "disk_io_counters", lambda: None)
+    sample = perceptual_pump._collect_system_state()
+    assert not sample.cpu_observed
+    assert sample.memory_observed is memory_observed
+    assert sample.available is memory_observed
+    expected = {"memory_percent": 0.8, "thermal": 0.0} if memory_observed else {}
+    assert sample.normalized_channels() == expected

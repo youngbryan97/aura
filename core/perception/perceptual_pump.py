@@ -202,13 +202,23 @@ class SystemState:
     confidence: float = 0.0
     missing_reason: MissingReason | None = MissingReason.UNAVAILABLE
 
+    cpu_observed: bool = True
+    memory_observed: bool = True
+
     def observed_channels(self) -> dict[str, float]:
         if not self.available:
             return {}
         return {
-            "cpu_percent": self.cpu_percent,
-            "memory_percent": self.memory_percent,
+            **({"cpu_percent": self.cpu_percent} if self.cpu_observed else {}),
+            **({"memory_percent": self.memory_percent} if self.memory_observed else {}),
             **({"thermal": self.thermal_pressure} if self.thermal_observed else {}),
+        }
+
+
+    def normalized_channels(self) -> dict[str, float]:
+        return {
+            name: value / 100.0 if name in {"cpu_percent", "memory_percent"} else value
+            for name, value in self.observed_channels().items()
         }
 
 
@@ -422,13 +432,21 @@ def _collect_system_state() -> SystemState:
 
     try:
         from core.runtime import resource_psutil as psutil
-        state.cpu_percent = psutil.cpu_percent(interval=0)
+        from core.runtime.resource_observation import get_resource_observer
+
+        compute = get_resource_observer().compute()
         mem = psutil.virtual_memory()
-        state.memory_percent = mem.percent
-        state.available = True
+        state.cpu_observed = bool(compute.cpu_percent_readable)
+        state.memory_observed = bool(mem.observation_available)
+        if state.cpu_observed:
+            state.cpu_percent = compute.cpu_percent
+        if state.memory_observed:
+            state.memory_percent = mem.percent
+        state.available = state.cpu_observed or state.memory_observed
         state.source = "resource_psutil"
-        state.confidence = 0.98
-        state.missing_reason = None
+        if state.available:
+            state.confidence = 0.98
+            state.missing_reason = None
         battery = psutil.sensors_battery()
         if battery:
             state.battery_percent = battery.percent
@@ -1017,10 +1035,11 @@ class PerceptualPump:
 
     def _ingest_system_state(self, state: SystemState) -> None:
         missing = state.missing_reason if not state.available else None
-        device_claims = [
-            PerceptualClaim("device.cpu_percent", round(state.cpu_percent, 4), 0.98),
-            PerceptualClaim("device.memory_percent", round(state.memory_percent, 4), 0.98),
-        ]
+        device_claims = []
+        if state.cpu_observed:
+            device_claims.append(PerceptualClaim("device.cpu_percent", round(state.cpu_percent, 4), 0.98))
+        if state.memory_observed:
+            device_claims.append(PerceptualClaim("device.memory_percent", round(state.memory_percent, 4), 0.98))
         if self._collect_ambient or state.battery_observed:
             device_claims.extend((
                 PerceptualClaim("device.battery_percent", round(state.battery_percent, 4), 0.95),
@@ -1044,10 +1063,11 @@ class PerceptualPump:
             ),
             provenance=("perceptual_pump.device", state.source),
         )
-        body_claims = [
-            PerceptualClaim("body.compute_pressure", round(state.cpu_percent / 100.0, 6), 0.95),
-            PerceptualClaim("body.memory_pressure", round(state.memory_percent / 100.0, 6), 0.95),
-        ]
+        body_claims = []
+        if state.cpu_observed:
+            body_claims.append(PerceptualClaim("body.compute_pressure", round(state.cpu_percent / 100.0, 6), 0.95))
+        if state.memory_observed:
+            body_claims.append(PerceptualClaim("body.memory_pressure", round(state.memory_percent / 100.0, 6), 0.95))
         if self._collect_ambient or state.thermal_observed:
             body_claims.append(PerceptualClaim("body.thermal_pressure", round(state.thermal_pressure, 6), 0.80))
         self._ingest_event(
@@ -1359,15 +1379,11 @@ class PerceptualPump:
         max_age_s = self._synchronizer.policy.max_age_s.get(Modality.DEVICE)
         if runtime is None or max_age_s is None:
             return
-        readings = sample.observed_channels()
-        if readings:
-            readings["cpu_percent"] /= 100.0
-            readings["memory_percent"] /= 100.0
         runtime.field.observe_device(
             source=sample.source,
             sampled_ns=sample.monotonic_ns,
             max_age_s=max_age_s,
-            channels=readings,
+            channels=sample.normalized_channels(),
         )
 
     def _observe_device_dynamics(self, sample: SystemState) -> None:
@@ -1375,11 +1391,7 @@ class PerceptualPump:
             model = ServiceContainer.get("unified_world_model", default=None)
             if model is None:
                 return
-            readings = sample.observed_channels()
-            if readings:
-                readings["cpu_percent"] /= 100.0
-                readings["memory_percent"] /= 100.0
-            model.observe_device(sample.monotonic_ns, sample.source, readings)
+            model.observe_device(sample.monotonic_ns, sample.source, sample.normalized_channels())
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("perceptual_pump.device_dynamics", exc, enforce_failure_policy=False)
 
@@ -1440,8 +1452,10 @@ class PerceptualPump:
                     }
 
             if device_current:
-                ws.cpu_percent = frame.system.cpu_percent
-                ws.memory_percent = frame.system.memory_percent
+                if frame.system.cpu_observed:
+                    ws.cpu_percent = frame.system.cpu_percent
+                if frame.system.memory_observed:
+                    ws.memory_percent = frame.system.memory_percent
                 if frame.system.thermal_observed:
                     ws.thermal_pressure = frame.system.thermal_pressure
                 if frame.system.battery_observed:
