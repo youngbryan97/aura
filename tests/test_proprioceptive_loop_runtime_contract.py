@@ -51,12 +51,10 @@ def test_proprioceptive_loop_degradation_audit_is_clean():
 async def test_proprioception_marks_partial_sensor_loss_without_losing_body_schema(monkeypatch):
     import core.phases.proprioceptive_loop as proprioceptive_module
     from core.phases.proprioceptive_loop import ProprioceptiveLoop
+    from core.runtime import generation_timing
     from core.state.aura_state import AuraState
 
-    class BrokenRouter:
-        def get_stats(self):
-            reason = "router metrics timed out"
-            raise TimeoutError(reason)
+    monkeypatch.setattr(generation_timing, "_latest", None)
 
     # The body reads its hardware through the one resource observer now, which
     # is the substitutable surface. Replacing `proprioceptive_module.psutil`
@@ -87,7 +85,6 @@ async def test_proprioception_marks_partial_sensor_loss_without_losing_body_sche
         DictContainer(
             {
                 "feedback_processor": HealthyFeedbackProcessor(),
-                "llm_router": BrokenRouter(),
             }
         )
     )
@@ -101,11 +98,29 @@ async def test_proprioception_marks_partial_sensor_loss_without_losing_body_sche
     assert state.soma.hardware["vram_usage"] == 42.0
     assert state.soma.hardware["temperature_available"] is False
     assert state.soma.latency["token_velocity_available"] is False
+    assert "token_velocity" not in state.soma.latency
     assert state.soma.hardware["proprioceptive_status"] == "degraded"
     assert set(state.soma.hardware["proprioceptive_degraded_channels"]) >= {
         "thermal_sensor",
-        "token_velocity",
     }
+
+
+@pytest.mark.asyncio
+async def test_proprioception_reads_worker_throughput_without_router_calls(monkeypatch):
+    from core.phases.proprioceptive_loop import ProprioceptiveLoop
+    from core.runtime import generation_timing
+    from core.state.aura_state import AuraState
+
+    monkeypatch.setattr(generation_timing, "_latest", None)
+    generation_timing.record_foreground_generation_timing(
+        model="test-model", request_id="test-generation",
+        performance={"generation_tokens": 80, "generation_tps": 18.75},
+    )
+    phase = ProprioceptiveLoop(DictContainer({"feedback_processor": HealthyFeedbackProcessor()}))
+    state = await phase.execute(AuraState.default())
+    assert state.soma.latency["token_velocity_available"] is True
+    assert state.soma.latency["token_velocity"] == 18.75
+    assert state.soma.latency["token_velocity_sampled_at"] == generation_timing.latest_foreground_generation_timing().observed_at
 
 
 @pytest.mark.asyncio

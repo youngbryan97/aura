@@ -42,7 +42,6 @@ _PROPRIOCEPTIVE_CHANNELS = (
     "hardware_probe",
     "thermal_sensor",
     "battery_sensor",
-    "token_velocity",
     "homeostatic_coupling",
     "motor_cortex",
     "limb_health",
@@ -450,40 +449,18 @@ async def _execute_new_state_new_state(self, state):
     if state.cognition.last_thought_at:
         soma.latency["last_thought_ms"] = (now - state.cognition.last_thought_at) * 1000
 
-    # Token velocity from the last LLM call
-    router = self._get_service(
-        "llm_router",
-        soma=soma,
-        channel="token_velocity",
-        action="Disabled token velocity channel because LLM router service lookup failed",
-        severity="debug",
-    )
-    if router:
-        try:
-            stats = router.get_stats()
-            total = stats.get("total_calls", 0)
-            if total > 0:
-                soma.latency["token_velocity"] = total  # Cumulative for now
-            soma.latency["token_velocity_available"] = True
-        except AttributeError as exc:
-            soma.latency["token_velocity_available"] = False
-            self._mark_channel_degraded(
-                soma,
-                "token_velocity",
-                exc,
-                action="Disabled token velocity channel because router does not expose get_stats",
-                severity="debug",
-            )
-        except (OSError, ConnectionError, TimeoutError, RuntimeError, TypeError, ValueError) as _e:
-            soma.latency["token_velocity_available"] = False
-            self._mark_channel_degraded(
-                soma,
-                "token_velocity",
-                _e,
-                action="Disabled token velocity channel for this tick and retained latency defaults",
-                severity="warning",
-            )
-            logger.debug("Proprioception token velocity probe failed: %s", _e)
+    # Historical throughput is acquired from a worker, with its stage clock.
+    from core.runtime.generation_timing import latest_foreground_generation_timing
+
+    timing = latest_foreground_generation_timing()
+    decode = timing.decode_tps if timing is not None else None
+    soma.latency["token_velocity_available"] = decode is not None
+    if timing is not None and decode is not None:
+        soma.latency["token_velocity"] = decode
+        soma.latency["token_velocity_sampled_at"] = timing.observed_at
+    else:
+        soma.latency.pop("token_velocity", None)
+        soma.latency.pop("token_velocity_sampled_at", None)
 
     # ── 3. Expressive State (Self-Image) ────────────────────
     # The word from the branch chain; the rate against her own resting rate.

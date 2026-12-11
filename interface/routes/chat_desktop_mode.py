@@ -897,33 +897,23 @@ def _is_compact_desktop_chat_contract(
 
 
 def _turn_timing() -> dict[str, Any]:
-    """Where a turn's time goes, as this runtime measures it.
-
-    She asked for exactly this and could not reach it: "I don't have per-turn
-    timing in what you're seeing, so I can say 'not a machine overload right
-    now', but not yet prove exactly where the delay is coming from."
-
-    Two measured things, and no arithmetic on top of them. Preparation is what
-    the last turn spent before the model was asked anything. The rates are what
-    this host has been seen reading and writing at, so the cost of a prompt and
-    an answer follows from their sizes rather than from a guess.
-    """
+    """Report previous preparation and worker timings with their provenance."""
 
     timing: dict[str, Any] = {}
     if _LAST_TURN_PREPARATION:
         timing["last_turn_preparation_ms"] = round(
             float(_LAST_TURN_PREPARATION.get("total_ms") or 0.0), 1
         )
-    try:
-        from core.brain.llm.mlx_client import observed_rates
+    from core.runtime.generation_timing import latest_foreground_generation_timing
 
-        rates = observed_rates()
-        timing["prefill_tokens_per_second"] = round(float(rates["prefill"]), 1)
-        timing["decode_tokens_per_second"] = round(float(rates["decode"]), 1)
-    # not a failure: a reading that cannot be taken, or that is not a
-    # number when it is, leaves this at the value below.
-    except (ImportError, KeyError, TypeError, ValueError):
-        pass
+    generation = latest_foreground_generation_timing()
+    if generation is not None:
+        timing["generation_model"] = generation.model
+        timing["generation_observed_at_unix"] = generation.observed_at
+        if generation.prefill_tps is not None:
+            timing["prefill_tokens_per_second"] = round(generation.prefill_tps, 1)
+        if generation.decode_tps is not None:
+            timing["decode_tokens_per_second"] = round(generation.decode_tps, 1)
     return timing
 
 

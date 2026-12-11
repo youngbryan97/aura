@@ -93,6 +93,16 @@ still carry its measured discrepancy into control within its valid interval.
 [Body and forecast inputs](../core/being/aura_now.py),
 [monitor reader](../core/runtime/runtime_pressure.py).
 
+The rate available to proprioception and the chat context is now the
+worker's own timing from a matched foreground generation, with its model
+and observation time. A process with no such evidence offers no measured
+rate. The estimates used to price an unmeasured generation and the number
+of requests made are separate quantities. The timing record identifies
+which process ran and when. A causal explanation of a speed difference
+still requires comparison with the relevant conditions held fixed.
+[Timing record](../core/runtime/generation_timing.py),
+[worker receipt handoff](../core/brain/llm/mlx_client_recording.py).
+
 ## What would count as closing the gap
 
 | Question | Testable result |

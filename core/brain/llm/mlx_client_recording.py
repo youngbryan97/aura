@@ -208,8 +208,15 @@ class _RecordsWhatTheWorkerDid:
             }
             from .model_registry import runtime_model_measurement_key
 
+            model = runtime_model_measurement_key(self.model_path)
+            if (foreground_request and request_id and response.get("id") == request_id
+                    and response.get("action") == "generate" and response.get("status") == "ok"
+                    and isinstance(performance, dict)):
+                from core.runtime.generation_timing import record_foreground_generation_timing
+
+                record_foreground_generation_timing(model=model, request_id=request_id, performance=performance)
             record_generation(
-                model=runtime_model_measurement_key(self.model_path),
+                model=model,
                 prompt_tokens=prompt_tokens,
                 generated_tokens=generated,
                 prefill_seconds=prefill,

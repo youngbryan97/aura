@@ -77,12 +77,44 @@ class TestWhereATurnsTimeGoes:
     away. It measures the rates the rest follows from.
     """
 
-    def test_the_rates_this_host_was_measured_at_are_there(self) -> None:
+    def test_worker_rates_reach_the_next_turn_only_with_matching_foreground_evidence(self, monkeypatch) -> None:
+        import time
+
+        from core.brain.llm import mlx_client
+        from core.runtime import generation_timing
         from interface.routes.chat import _turn_timing
 
+        monkeypatch.setattr(generation_timing, "_latest", None)
+        monkeypatch.setattr(mlx_client, "record_generation", lambda **kwargs: None)
+        monkeypatch.setattr(mlx_client, "_HOST_RATES", {"prefill": 0.0, "decode": 0.0})
+        monkeypatch.setattr(mlx_client, "_HOST_PREFILL_TPS", {})
+        client = object.__new__(mlx_client.MLXLocalClient)
+        client.model_path = "/checkpoints/test-model"
+        client._current_request_id = "active-generation"
+        client._current_request_started_at = time.time() - 10.0
+        data = {
+            "id": "wrong-generation",
+            "action": "generate",
+            "status": "ok",
+            "tokens_used": 50,
+            "generation_performance": {
+                "prompt_tokens": 120, "prompt_tps": 47.25, "prefill_seconds": 120 / 47.25,
+                "generation_tokens": 50, "generation_tps": 16.5, "decode_seconds": 50 / 16.5,
+            },
+        }
+        assert "decode_tokens_per_second" not in _turn_timing()
+        client._record_throughput_sample(data)
+        assert "decode_tokens_per_second" not in _turn_timing()
+        data["id"] = "active-generation"
+        client._record_throughput_sample(data, foreground_request=False)
+        assert "decode_tokens_per_second" not in _turn_timing()
+        client._record_throughput_sample(data)
+
         timing = _turn_timing()
-        assert timing["prefill_tokens_per_second"] > 0
-        assert timing["decode_tokens_per_second"] > 0
+        assert timing["generation_model"] == "test-model"
+        assert timing["generation_observed_at_unix"] >= client._current_request_started_at
+        assert timing["decode_tokens_per_second"] == 16.5
+        assert timing["prefill_tokens_per_second"] == round(47.25, 1)
 
     def test_the_last_turn_preparation_is_kept_for_the_next_one(self) -> None:
         from interface.routes.chat import _LAST_TURN_PREPARATION, _turn_timing
@@ -102,5 +134,5 @@ class TestWhereATurnsTimeGoes:
 
         from interface.routes.chat import _turn_timing
 
-        for value in _turn_timing().values():
-            assert isinstance(value, float)
+        for field, value in _turn_timing().items():
+            assert isinstance(value, str if field == "generation_model" else float)

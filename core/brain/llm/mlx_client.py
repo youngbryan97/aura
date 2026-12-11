@@ -257,7 +257,7 @@ def restore_host_rates_for_test(rates: dict[str, float]) -> None:
 
 
 def observed_rates() -> dict[str, float]:
-    """Prefill and decode rates this host has been measured at, tokens a second."""
+    """Throughput assumptions for budget sizing, in tokens a second."""
     return {
         "prefill": _HOST_RATES["prefill"] or _UNMEASURED_PREFILL_RATE,
         "decode": _HOST_RATES["decode"] or _UNMEASURED_DECODE_RATE,
