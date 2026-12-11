@@ -389,3 +389,55 @@ def test_active_inquiry_uses_exact_readings_already_retrieved_from_the_web(monke
     assert question.answer_evidence is not None
     assert len(question.answer_evidence.readings) == 2
     assert question.answer_evidence.matches(claim)
+
+
+@pytest.mark.asyncio
+async def test_scheduler_visits_questions_in_each_researchable_state(tmp_path, monkeypatch):
+    engine = _blank_engine(tmp_path)
+    questions = [engine.open_question(state, "test") for state in ("open", "forming", "contested", "suspended")]
+    for question in questions:
+        question.status = question.question
+
+    seen = []
+
+    async def reconcile():
+        return None
+
+    async def research(question):
+        seen.append(question.status)
+        question.last_research_at = time.time()
+
+    monkeypatch.setattr(engine, "_reconcile_verified_disputes", reconcile)
+    monkeypatch.setattr(engine, "_research_question", research)
+    for _ in range(3):
+        await engine._research_once()
+
+    assert seen == [question.status for question in questions[:3]]
+
+
+@pytest.mark.asyncio
+async def test_startup_seeding_saves_once_and_off_the_loop(tmp_path, monkeypatch):
+    from threading import get_ident
+    from types import SimpleNamespace
+
+    engine = _blank_engine(tmp_path)
+    gaps = [
+        SimpleNamespace(seed_question="What is known of spruce?", domain="botany", urgency=1.0),
+        SimpleNamespace(seed_question="How flexible are tungsten rods?", domain="materials", urgency=1.0),
+    ]
+    engine._epistemic = SimpleNamespace(get_urgent_gaps=lambda **_: gaps)
+    foreground = get_ident()
+    original_save = engine._save
+    saves = []
+
+    def save():
+        assert get_ident() != foreground
+        saves.append(1)
+        original_save()
+
+    monkeypatch.setattr(engine, "_save", save)
+    await engine._seed_from_epistemic()
+    await engine._seed_from_epistemic()
+
+    assert saves == [1]
+    assert len(json.loads(engine._db_path.read_text())["questions"]) == 2

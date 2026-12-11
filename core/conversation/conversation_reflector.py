@@ -70,11 +70,10 @@ class ConversationReflector:
             ]
             if user_questions:
                 for q in user_questions:
-                    self._inquiry_engine.open_question(
+                    await self._inquiry_engine.open_question_async(
                         question=f"Deep reflection on: {q}",
                         domain="conversational_gap",
                         urgency=0.6,
-                        from_gap=True
                     )
 
         # Update NarrativeThread with the "vibe" of the conversation

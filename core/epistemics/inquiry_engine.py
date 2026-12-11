@@ -419,26 +419,35 @@ class InquiryEngine:
     def open_question(self, question: str, domain: str, urgency: float = 0.5,
                       from_gap: bool = False) -> OpenQuestion:
         """Open one exact question within its domain."""
+        opened, changed = self._open_question(question, domain, urgency)
+        if changed:
+            self._save()
+        return opened
+
+    async def open_question_async(self, question: str, domain: str, urgency: float = 0.5) -> OpenQuestion:
+        """Open on the scheduling lane and persist without holding its loop."""
+        opened, changed = self._open_question(question, domain, urgency)
+        if changed:
+            await off_the_loop(self._save)
+        return opened
+
+    def _open_question(self, question: str, domain: str, urgency: float) -> tuple[OpenQuestion, bool]:
         question = " ".join(question.split())
         if not question:
             raise ValueError("question text is required")
         for existing in self._questions:
             if (existing.question, existing.domain) == (question, domain):
-                return existing
+                return existing, False
 
-        q = OpenQuestion(
-            id=str(uuid.uuid4())[:8],
-            question=question,
-            domain=domain,
-            urgency=urgency,
-            opened_at=time.time(),
-            last_active=time.time(),
+        now = time.time()
+        opened = OpenQuestion(
+            id=str(uuid.uuid4())[:8], question=question, domain=domain, urgency=urgency,
+            opened_at=now, last_active=now,
         )
-        self._questions.append(q)
+        self._questions.append(opened)
         self._trim_to_max()
-        self._save()
         logger.info("New inquiry: [%s] %s", domain, question[:80])
-        return q
+        return opened, True
 
     def hear_a_claim(self, claim: str, by: str) -> OpenQuestion | None:
         """A claim about the world that ``by`` told her, held open as a question whose answer they told: the claim
@@ -550,13 +559,15 @@ class InquiryEngine:
         self._questions.remove(q)
         self._settled = [*self._settled[-49:], q]
 
+    def _researchable(self, q: OpenQuestion) -> bool:
+        return (q.status in {"open", "forming", "contested"}
+                and max(q.research_attempts, q.research_rounds) < self.MAX_RESEARCH_ATTEMPTS)
+
     def get_active_question(self) -> OpenQuestion | None:
-        eligible = (
-            q for q in self._questions
-            if q.status in {"open", "forming", "contested"}
-            and max(q.research_attempts, q.research_rounds) < self.MAX_RESEARCH_ATTEMPTS
+        return max(
+            (q for q in self._questions if self._researchable(q)),
+            key=lambda q: q.urgency * q.freshness(), default=None,
         )
-        return max(eligible, key=lambda q: q.urgency * q.freshness(), default=None)
 
     def get_context_for(self, topic: str, limit: int = 2) -> str:
         """
@@ -615,8 +626,7 @@ class InquiryEngine:
     async def _research_once(self) -> None:
         await self._reconcile_verified_disputes()
         q = min(
-            (q for q in self._questions if q.status == "open"
-             and max(q.research_attempts, q.research_rounds) < self.MAX_RESEARCH_ATTEMPTS),
+            (q for q in self._questions if self._researchable(q)),
             key=lambda item: (item.last_research_at, -item.urgency),
             default=None,
         )
@@ -672,7 +682,7 @@ class InquiryEngine:
             await off_the_loop(self._save)
 
     async def _research_question(self, q: OpenQuestion) -> None:
-        if q.status == "suspended" or max(q.research_attempts, q.research_rounds) >= self.MAX_RESEARCH_ATTEMPTS:
+        if not self._researchable(q):
             return
         question = q.question
         try:
@@ -732,9 +742,10 @@ class InquiryEngine:
         for gap in gaps[:5]:
             if not any(self._text_overlap(gap.seed_question.lower(), q.question.lower()) > 0.5
                        for q in self._questions):
-                self.open_question(gap.seed_question, gap.domain, gap.urgency)
-                seeded += 1
+                _, changed = self._open_question(gap.seed_question, gap.domain, gap.urgency)
+                seeded += changed
         if seeded:
+            await off_the_loop(self._save)
             logger.info("InquiryEngine: seeded %d questions from epistemic gaps.", seeded)
 
     # ─── Helpers ─────────────────────────────────────────────────────────────
@@ -831,9 +842,6 @@ class InquiryEngine:
             question.research_attempts = 0
         question.research_rounds = max(question.research_attempts, int(payload.get("research_rounds", 0) or 0))
         question.suspension_reason = str(payload.get("suspension_reason") or "")[:240]
-        if question.status == "open" and question.research_rounds >= self.MAX_RESEARCH_ATTEMPTS:
-            question.status = "suspended"
-            question.suspension_reason = "The research budget ended before an answer could be checked."
         local_reads = payload.get("local_reads", [])
         if isinstance(local_reads, list):
             question.local_reads = [item for item in local_reads if isinstance(item, dict)]
@@ -861,8 +869,11 @@ class InquiryEngine:
                 question.evidence.append(Evidence(question.provisional_answer, "historical", 0.0, confidence=0.0))
             question.provisional_answer = ""
             question.confidence = 0.0
-            if status in {"forming", "settled", "contested"}:
+            if question.status in {"forming", "settled", "contested"}:
                 question.status = "open"
+        if question.status in {"open", "forming", "contested"} and not self._researchable(question):
+            question.status = "suspended"
+            question.suspension_reason = "The research budget ended before an answer could be checked."
         return question
 
     def _quarantine_corrupt_store(self) -> None:
@@ -967,7 +978,7 @@ class InquiryEngine:
                 logger.debug("Skipped invalid settled inquiry: %s", exc)
 
     def get_status(self) -> dict[str, Any]:
-        active = [q for q in self._questions if q.status in {"open", "forming", "contested"}]
+        active = [q for q in self._questions if self._researchable(q)]
         return {
             "active_questions": len(active),
             "suspended_questions": sum(q.status == "suspended" for q in self._questions),
