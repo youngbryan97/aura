@@ -1002,3 +1002,23 @@ handoffs and 11 typed openings after any supplied continuation. The inspected
 register suite returned 40 exact handoffs and 10 typed openings. The
 inspected archive suite returned 32 exact handoffs and 10 typed openings.
 The first-run receipts for those suites remain the prospective records.
+
+### Quayside owner-ingress assessment, 11 December 2026
+
+The [quayside suite](../tests/fixtures/binder_ingress_quayside_seal_20261211.json)
+was committed and pushed at `6cdde8698a71c72f9c0f81c222aee6fc28b493d9` before
+its first run. It pinned `998e3b79c8febaaa5759bd21ac8458928212f987` and the
+parser assets. The suite SHA-256 is
+`9c5ecfb103c67cf05c8c68fb4cf6bef8a6c6d2e86ec748b83e7d5ad4e8803448`.
+The [first-run receipt](evidence/F25_BINDER_QUAYSIDE_SEALED_2026-12-11.json)
+has SHA-256 `4b3ee690bffa87dab218a8bf4fd737ac7f2755cda2218c28d2a9f776f2b78782`.
+
+Of 40 fully specified requests, 38 bound exactly and two stayed open. The
+runtime preserved nine of ten expected typed gaps. No request went to the
+wrong capability or attempted external I/O. Every exact handoff and typed
+opening had a zero-generation receipt. The required typed-gap check failed.
+
+A file interval with `from` did not bind its source. The requested Python
+package was absent from the local distribution inventory. The demonstration
+that names a specific collection did not bind its missing topic as a typed
+gap because the parser treated the demonstrative as a complement marker.
