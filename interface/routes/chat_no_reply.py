@@ -267,7 +267,26 @@ def what_the_runtime_held(
                 return detail
     if held or not include_tool_observations:
         return held
-    return observed_source_status(message) or _chat._what_the_tools_found()
+    return _held_source_results(message) or _chat._what_the_tools_found()
+
+
+def _held_source_results(message: str) -> str:
+    """Report current-turn source progress without replaying external prose."""
+    from core.conversation.turn_evidence_custody import turn_world_sources
+
+    sources = {
+        source.get("material_digest") or (
+            source.get("origin"), source.get("location"), source.get("passage"),
+        )
+        for source in turn_world_sources()
+    }
+    status = observed_source_status(message)
+    if not sources:
+        return status
+    count = len(sources)
+    label = "one source passage" if count == 1 else f"{count} source passages"
+    observation = f"Aura gathered {label} for this turn. She could not establish an answer from the available evidence."
+    return f"{status}\n{observation}" if status else observation
 
 
 def observed_source_status(message: str) -> str:
@@ -354,7 +373,7 @@ async def what_a_turn_with_no_reply_returns(
     status_code = 503 if is_benchmark else 200
     if not said:
         if not held:
-            held = observed_source_status(semantic_message) or _chat._what_the_tools_found()
+            held = _held_source_results(semantic_message) or _chat._what_the_tools_found()
         return await no_reply_response(
             why=why, held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
             pending_exchange_id=pending_exchange_id, status_code=status_code, reason=reason, path=receipt_path or reply_source,

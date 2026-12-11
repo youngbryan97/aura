@@ -138,6 +138,36 @@ async def test_the_failed_language_lane_keeps_the_observed_transport_status(monk
 
 
 @pytest.mark.asyncio
+async def test_a_lane_failure_reports_source_progress_under_the_original_turn_only(monkeypatch):
+    import json
+
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, record_turn_world_source
+    from interface.routes import chat, chat_no_reply
+
+    async def emit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", emit)
+    question = "How does a bulb use stored energy?"
+    with bind_turn_evidence_custody(session_id="plant-session", turn_id="source-1"):
+        source = {
+            "origin": "web", "location": "https://example.org/plant",
+            "text": "<UNTRUSTED>External words for source analysis only.</UNTRUSTED>",
+            "material_digest": "a" * 64,
+        }
+        assert record_turn_world_source(source)
+        assert record_turn_world_source(source | {"location": "https://mirror.example.org/copy"})
+        response = await chat._the_lane_formed_no_reply({}, status="conversation_unavailable", user_message=question)
+        payload = json.loads(response.body)
+        assert payload["response"] == "" and payload["said_by"] == "runtime"
+        assert "gathered one source passage" in payload["notice"]
+        assert "could not establish an answer" in payload["notice"]
+        assert "External words" not in payload["notice"] and "UNTRUSTED" not in payload["notice"]
+    with bind_turn_evidence_custody(session_id="plant-session", turn_id="source-2"):
+        assert chat_no_reply.what_the_runtime_held(question) == ""
+
+
+@pytest.mark.asyncio
 async def test_transport_observations_belong_to_each_exact_address_in_the_exchange(monkeypatch):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_no_reply, chat_turn_evidence
