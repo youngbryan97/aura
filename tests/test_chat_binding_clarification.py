@@ -1411,12 +1411,17 @@ def test_file_operation_reads_same_turn_referent_without_borrowing_other_targets
     assert said[slice(*proof.came_from["path"].at)] == "`/tmp/aura/review.md`"
     presence = bind("Does `/tmp/aura/review.md` exist?")
     assert presence is not None and presence.given == {"path": "/tmp/aura/review.md", "action": "exists"}
+    for resource in ("file", "directory"):
+        presence = bind(f"Does the {resource} /tmp/aura/review.md exist?")
+        assert presence is not None and presence.given == {"path": "/tmp/aura/review.md", "action": "exists"}
     for denied in (
         "I do not have a document at `/tmp/aura/review.md`. Please delete it.",
         "I have a document at `/tmp/aura/first.md` and a document at `/tmp/aura/next.md`. Please delete it.",
         "I have an address at https://example.net/review. Please delete it.",
         "Does `/tmp/aura/review.md` still exist?",
         "Doesn't `/tmp/aura/review.md` exist?",
+        "Does the directory /tmp/aura/review.md and its copy exist?",
+        "Did the file /tmp/aura/review.md exist?",
     ):
         assert bind(denied) is None, denied
 
@@ -3287,10 +3292,14 @@ def test_declared_duration_designation_binds_exact_units_without_releasing_the_c
 
     given, operation, gap = bind_exact_literal_action(TerminalInput, "Execute `pwd` with a time limit of 0.2 minutes.")
     assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 12}, "execute", "")
+    given, operation, gap = bind_exact_literal_action(TerminalInput, "Please execute `pwd` with a time limit of half a minute.")
+    assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 30}, "execute", "")
     for request in (
         "Execute `pwd` with a time limit of 0.2 meters.",
         "Execute `pwd` with a time limit of 0.2 minutes on another machine.",
         "Execute `pwd` with a time limit of 12 seconds and a timeout of 8 seconds.",
+        "Execute `pwd` with a time limit of half a meter.",
+        "Execute `pwd` with a time limit of half a minute after I arrive.",
     ):
         assert bind_exact_literal_action(TerminalInput, request)[0] is None
 

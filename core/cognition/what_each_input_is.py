@@ -803,20 +803,37 @@ def _adjacent_measure_unit(token: Any) -> tuple[Any | None, Any | None]:
     return unit, None
 
 
+def _measure_in_unit(value: Fraction, unit: Any) -> UnitMagnitude | None:
+    if unit.pos_ not in {"NOUN", "PROPN", "ADJ", "SYM", "X"}:
+        return None
+    for symbol in dict.fromkeys((unit.text, unit.lemma_)):
+        try:
+            return UnitMagnitude(value, symbol)
+        except (KeyError, ValueError, OverflowError):
+            continue
+    return None
+
+
 def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int]:
     """Find a complete adjacent unit on the parsed magnitude's source span."""
     unit, _ = _adjacent_measure_unit(token)
-    if unit is None:
-        return None, 0
-    if unit.pos_ not in {"NOUN", "PROPN", "ADJ", "SYM", "X"}:
-        return None, 0
-    value = Fraction(Decimal(number))
-    for symbol in dict.fromkeys((unit.text, unit.lemma_)):
-        try:
-            return UnitMagnitude(value, symbol), unit.idx + len(unit.text)
-        except (KeyError, ValueError, OverflowError):
-            continue
+    if unit is not None and (measured := _measure_in_unit(Fraction(Decimal(number)), unit)) is not None:
+        return measured, unit.idx + len(unit.text)
     return None, 0
+
+
+def _partitive_measure(token: Any) -> tuple[UnitMagnitude, Any, Any] | None:
+    """Read the exact half of a unit from a closed partitive noun phrase."""
+    unit = token.head
+    if (token.lemma_ != "half" or token.dep_ != "predet" or token.i + 2 != unit.i
+            or tuple(token.children)):
+        return None
+    article = token.doc[token.i + 1]
+    if not (article.head == unit and article.dep_ == "det" and "Ind" in article.morph.get("Definite")
+            and tuple(unit.children) == (token, article)):
+        return None
+    measure = _measure_in_unit(Fraction(1, 2), unit)
+    return (measure, unit, article) if measure is not None else None
 
 
 _REQUEST_OBSERVATIONS: ContextVar[dict[tuple[str, str], tuple[Held, ...]] | None] = ContextVar(
@@ -927,7 +944,12 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
         number = begins.get(token.idx)
         measure = None
         unit_end = 0
-        if number is None:
+        partitive = _partitive_measure(token) if number is None else None
+        if partitive is not None and in_request(token):
+            measure, unit, _ = partitive
+            sort, value, start = "number", token.text, _back(written, token.idx - ahead)
+            unit_end = unit.idx + len(unit.text)
+        elif number is None:
             if token.pos_ != "NUM" or token.dep_ != "nummod" or token.n_lefts or token.n_rights:
                 continue
             unit, _ = _adjacent_measure_unit(token)
@@ -959,14 +981,16 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             parts = parts_of(token, sort, _named_by(token))
         head = token.head
         role_label = ""
-        unit, _ = _adjacent_measure_unit(token) if measure is not None else (None, None)
+        unit = partitive[1] if partitive is not None else (
+            _adjacent_measure_unit(token)[0] if measure is not None else None
+        )
         if unit is not None and head == unit and head.dep_ in ("compound", "amod"):
             head = unit.head
         if (token.dep_ in ("appos", "nummod") and head.pos_ == "NOUN" and head.idx not in stands_in
                 and in_request(token)):
             role_label = _role_label(head, unit_at=unit.i if unit is not None else None)
-        if sort == "number" and token.i + 1 < len(doc):
-            relation = _quantity_genitive(token, doc[token.i + 1])
+        if sort == "number" and unit is not None:
+            relation = _quantity_genitive(token, unit)
             if relation is not None and in_request(relation[0]) and in_request(token):
                 role_label = _role_label(relation[0])
         role_designation = ""
@@ -1709,6 +1733,21 @@ def literal_existence_question(
         if len(quantifiers) != 1:
             return None
         extra = {locator.i, quantifiers[0].i}
+    if subject.dep_ in {"nsubj", "appos"} and observed_kinds:
+        # An exact address after a definite resource noun names the same
+        # observed object. The parser may treat both as subjects.
+        root = copula if subject.dep_ == "nsubj" else copula.head
+        descriptions = [noun for noun in root.children if noun != subject and noun.dep_ == "nsubj"
+                        and noun.lemma_ in observed_kinds and "Sing" in noun.morph.get("Number")
+                        and noun.i < subject.i]
+        if len(descriptions) == 1:
+            noun, = descriptions
+            articles = [word for word in noun.children if word.dep_ == "det" and "Def" in word.morph.get("Definite")
+                        and "Art" in word.morph.get("PronType")]
+            if (len(articles) == 1 and (subject.dep_ == "nsubj" or copula == noun)
+                    and all(word.dep_ == "det" and word.head == subject for word in doc[noun.i + 1:subject.i])):
+                extra.update((noun.i, articles[0].i))
+                copula = root
     if (subject.dep_ == "nsubj" or extra) and copula.lemma_ == "exist" and copula.dep_ == "ROOT":
         auxiliary = [word for word in copula.children if word.dep_ == "aux" and word.lemma_ == "do"
                      and "Pres" in word.morph.get("Tense") and word.i < subject.i]
@@ -4047,7 +4086,8 @@ def _covered_quantity_clause(
                    and _back(written, token.idx - ahead) == source.at[0]), None)
     if number is None or number.text != source.value:
         return None
-    unit, joiner = _adjacent_measure_unit(number)
+    partitive = _partitive_measure(number)
+    unit, joiner = partitive[1:] if partitive is not None else _adjacent_measure_unit(number)
     if unit is None:
         return None
     noun = unit.head if number.head.i == unit.i else number.head
