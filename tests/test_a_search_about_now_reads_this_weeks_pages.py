@@ -102,6 +102,34 @@ async def test_timed_out_web_work_preserves_the_completed_local_read(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [
+    "Check my unread mail and show the latest four.",
+    "What is on our customer schedule?",
+    "Open that report and compare it with last month.",
+    "On the web, search for how seagrass stores carbon.",
+])
+async def test_unbound_actions_and_owned_questions_keep_local_evidence_without_outbound_fallback(monkeypatch, asked):
+    from core.conversation import what_the_world_says as world
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("The unbound or owned request reached an external search")
+
+    async def gather(*args, search, progress, **kwargs):
+        assert search is None
+        progress.sources.append(world.WorldSource("user records", "Schedule", "local:1", "A local reading."))
+        return progress
+
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (True, asked, None))
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", forbidden)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    with bind_turn_evidence_custody(session_id="scope", turn_id="egress-scope"):
+        await route._what_the_world_says_for_the_turn(asked, asked, session_id="scope")
+        assert [source["location"] for source in turn_world_sources()] == ["local:1"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("first_read_ok", [True, False])
 async def test_desktop_evidence_does_not_read_the_same_named_address_twice(monkeypatch, first_read_ok):
     from core.conversation import what_the_world_says as world

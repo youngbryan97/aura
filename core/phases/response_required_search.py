@@ -193,9 +193,9 @@ class _RunsTheRequiredSearch:
         if not getattr(contract, "requires_search", False):
             return False
 
-        query = self._clean_required_search_query(
-            str(getattr(contract, "search_query", "") or objective or "").strip()
-        )
+        from core.conversation.what_the_world_says import inferred_public_query
+
+        query = await asyncio.to_thread(inferred_public_query, visible_objective)
         if not query:
             return False
 

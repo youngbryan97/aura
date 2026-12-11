@@ -868,6 +868,18 @@ def test_closed_inquiry_readings_keep_clauses_catalogs_and_their_results(monkeyp
     assert bind(EnhancedWebSearchSkill, "Find 6 web results on winter pruning of apple trees") == (
         {"query": "winter pruning of apple trees", "num_results": 6}, "",
     )
+    assert bind(EnhancedWebSearchSkill, "On the web, search for how sea ice freezes.") == (
+        {"query": "how sea ice freezes"}, "",
+    )
+    assert bind(EnhancedWebSearchSkill, "Look up ‘when paper folding began’ on the internet.") == (
+        {"query": "when paper folding began"}, "",
+    )
+    assert bind(EnhancedWebSearchSkill, "Find four web results on calibrating a rain gauge.") == (
+        {"query": "calibrating a rain gauge", "num_results": 4}, "",
+    )
+    arguments, gap = bind(EnhancedWebSearchSkill, "Look that up online for me.")
+    assert arguments is None and gap.missing == {"query"}
+    assert bind(EnhancedWebSearchSkill, "On the web, search for how sea ice freezes and send it to Jamie.")[0] is None
     assert bind(LocalReferenceSearchSkill, "In your Acoustics collection, look up harmonic overtones in cylindrical pipes") == (
         {"query": "harmonic overtones in cylindrical pipes", "collection": "Acoustics"}, "",
     )
@@ -2834,7 +2846,8 @@ def test_private_collection_terms_stay_with_the_owner_even_when_the_read_is_open
 
     registration = _registration(EmailAdapterSkill, "external_io")
     _registry(monkeypatch, registration)
-    for request in ("Check my unread emails and show the latest 5", "Check my unread emails. Show the latest five."):
+    for request in ("Check my unread emails and show the latest 5", "Check my unread emails. Show the latest five.",
+                    "Check my unread mail and show the latest five."):
         arguments, operation, pending = bind_registered_located_action(registration, request)
         assert operation == "check" and pending is None
         assert arguments["limit"] == 5 and arguments["mailbox_selection"] == "unread"
@@ -3008,7 +3021,7 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
     for request in ("Ping the weather API for me.", "Ping the water quality monitoring API.",
                     "Ping the gearbox diagnostics endpoint.", "Make an HTTP request without an endpoint yet.",
                     "Could you issue an HTTP request?", "Check the buoys endpoint with an HTTP request.",
-                    "Check that relay with an HTTP request."):
+                    "Check that relay with an HTTP request.", "Check the inventory endpoint with an HTTP request."):
         with _owned_turn(), bind_turn(TurnOutcome()):
             result = await chat_bound_operation.run_bound_operation(request)
             payload = json.loads(result.body)
@@ -3611,6 +3624,11 @@ async def test_owned_inbox_month_waits_for_a_year_then_reads_the_exact_window(mo
     from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
 
     registration = _registration(email_adapter.EmailAdapterSkill, "read_only")
+    args, operation, gap = read_located_action(
+        registration.input_model, "Search my inbox for receiving receipts from December 2025.",
+    )
+    assert operation == "search" and gap is None
+    assert args == {"query": "receiving receipts", "search_field": "TEXT", "received_month": 12, "received_year": 2025}
     for unbound_scope in (
         "Search Alice's inbox for invoices from March 2025",
         "Search my inbox for invoices not from March 2025",

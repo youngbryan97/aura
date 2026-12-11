@@ -338,11 +338,13 @@ class RecentCollection:
     ordered_by_default: bool = False
     order_property: str = "recent"
     delivery: str = ""
+    member_aliases: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold()
                for term in (self.predicate, self.collection, self.preposition, self.member,
-                            self.restriction or self.member, self.order_property, self.delivery or self.predicate)):
+                            self.restriction or self.member, self.order_property, self.delivery or self.predicate,
+                            *self.member_aliases)):
             raise ValueError("a collection read needs canonical grammatical terms")
         if not self.operation.isidentifier() or type(self.maximum) is not int or self.maximum < 1:
             raise ValueError("a collection read needs a named operation and a positive result bound")
@@ -353,6 +355,10 @@ class RecentCollection:
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         return {**handler(schema), "auraRecentCollection": self.operation}
+
+    @property
+    def members(self) -> frozenset[str]:
+        return self.member_aliases | {self.member}
 
 
 @dataclass(frozen=True, slots=True)

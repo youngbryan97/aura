@@ -659,16 +659,20 @@ async def _collect_desktop_required_search_evidence(
     session_id: str,
     recent_days: int = 0,
 ) -> dict[str, Any] | None:
-    should_collect, query, contract = _should_collect_desktop_required_search_evidence(user_message)
+    from core.conversation.what_the_world_says import inferred_public_query
+
+    should_collect, _query, contract = _should_collect_desktop_required_search_evidence(user_message)
     if not should_collect:
         return None
-    tool_query = _required_search_tool_query(query, user_message)
+    tool_query = await asyncio.to_thread(inferred_public_query, user_message)
+    if not tool_query:
+        return None
     try:
         result = await asyncio.wait_for(
             _chat_capability_inventory._execute_governed_live_skill(
                 "web_search",
                 {
-                    "query": tool_query or query or user_message,
+                    "query": tool_query,
                     "num_results": 5,
                     # The resident cortex is the one synthesis authority for
                     # this turn.  Deep search invoked it once here and chat
@@ -707,11 +711,11 @@ async def _collect_desktop_required_search_evidence(
         # long. The turn reported REPLY PATH BLOCKED and served the canned
         # apology. Gathering and summarising fail differently, and what was
         # gathered is still evidence.
-        result = _recovered_search_result(tool_query or query or user_message, exc)
+        result = _recovered_search_result(tool_query, exc)
     if not isinstance(result, dict):
         result = {"ok": bool(result), "result": result}
     result.setdefault("skill", "web_search")
-    result.setdefault("query", tool_query or query or user_message)
+    result.setdefault("query", tool_query)
     # Qwen3 evidence scoring is local model inference. Keep it off the event
     # loop so five source checks do not freeze heartbeats or text streaming.
     result = await asyncio.to_thread(
@@ -720,14 +724,14 @@ async def _collect_desktop_required_search_evidence(
         result,
     )
     evidence_text = _render_desktop_required_search_evidence(
-        query=tool_query or query or user_message,
+        query=tool_query,
         result=result,
         contract=contract,
     )
     memory_saved = await _store_desktop_required_search_memory(
         user_message=user_message,
         session_id=session_id,
-        query=tool_query or query or user_message,
+        query=tool_query,
         result=result,
         evidence_text=evidence_text,
     )
@@ -748,7 +752,7 @@ async def _collect_desktop_required_search_evidence(
         record_tool_receipt(
             "web_search",
             action="web_search",
-            object_ref=tool_query or query or user_message,
+            object_ref=tool_query,
             ok=bool(result.get("ok")),
             effect_observed=bool(result.get("ok")),
             verification="result_received" if result.get("ok") else "failed",
@@ -769,7 +773,7 @@ async def _collect_desktop_required_search_evidence(
     return make_completed_capability_evidence(
         _SEARCH_SKILL_NAMES,
         ok=bool(result.get("ok")),
-        query=tool_query or query or user_message,
+        query=tool_query,
         result=result,
         evidence=evidence_text,
         memory_saved=memory_saved,
@@ -1211,6 +1215,7 @@ async def _what_the_world_says_for_the_turn(
         answer_from_earlier_reading,
         explicit_arithmetic_read,
         gather_world_evidence,
+        inferred_public_query,
         links_in,
         read_as_shown,
         within_the_evidence_budget,
@@ -1272,6 +1277,7 @@ async def _what_the_world_says_for_the_turn(
     receipt, looking_began = current_receipt(), time.monotonic()
     tool_before = receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0
     should_collect, _query, contract = _should_collect_desktop_required_search_evidence(user_message)
+    public_query = await asyncio.to_thread(inferred_public_query, user_message)
     # Her view is not research (core/language/her_view.py): the contract's
     # search stands down unless sources were asked for. Something current
     # still reaches outside below, and so does an instruction to look.
@@ -1302,6 +1308,8 @@ async def _what_the_world_says_for_the_turn(
     ran: dict[str, tuple[dict[str, Any], int]] = {}
 
     async def search(query: str) -> list[dict[str, Any]]:
+        if " ".join(query.strip().rstrip("?").split()) != public_query:
+            return []
         result = await _chat_capability_inventory._execute_governed_live_skill(
             "web_search",
             {"query": query, "num_results": 5, "deep": False, "retain": True, "force_refresh": True},
@@ -1392,7 +1400,8 @@ async def _what_the_world_says_for_the_turn(
         async with asyncio.timeout(room):
             evidence = await gather_world_evidence(
                 user_message, previous_request=previous, fetch=already_read_or_fetch,
-                search=None if contracted or on_her_disk else search, outside_wanted=outside, read_since=turn_began,
+                search=None if contracted or on_her_disk or not public_query else search,
+                outside_wanted=outside, read_since=turn_began,
                 render=_read_a_page_as_shown if current else None, now_wanted=current,
                 previous_reply=previous_reply, deadline_s=room, progress=progress,
             )

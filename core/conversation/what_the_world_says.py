@@ -29,11 +29,9 @@ ways, none of which depends on how the request is phrased:
   conversation's most recent lookup read, since it names nothing of its own;
 * the offline corpus is consulted for every phrase of the request that names
   something. It is local and private, and a lookup takes milliseconds. The
-  web is consulted beyond an explicit request where the existing
-  outside-evidence decision asks for it, and for a factual question about a
-  named thing that the offline copy does not answer, or answers only in part:
-  its best source scores below the median the judge's own matched pairs
-  reach. A remark that asks nothing is never sent to a search engine.
+  web is consulted beyond an explicit request only where the caller admits
+  a public evidence query. Evidence relevance can suggest that more reading
+  would help with an answer. It does not authorize disclosing a query.
 
 What is admitted is decided by the calibrated evidence-alignment judge in
 core/cognition/evidence_relevance.py, not by shared words, and what reaches her
@@ -519,6 +517,40 @@ def _answers_only_in_part(local: Sequence[WorldSource], fact: bool | None) -> bo
         return False
     best = max((source.score for source in local if source.score is not None), default=None)
     return best is None or best < median
+
+
+def inferred_public_query(request: str) -> str:
+    """Keep implicit web evidence within one independently asked question.
+
+    Source-directed requests are handled by the registered inquiry binder.
+    This path accepts an intact, unowned question as its only search payload.
+    It cannot publish parts of the preceding exchange or reinterpret an
+    unresolved action, quoted text, or owned object as a public topic.
+    """
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+
+    if not request or len(request) > 4096 or quotation_spans(request) or links_in(request):
+        return ""
+    document = parse(request)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1:
+        return ""
+    sentence, = sentences
+    root = sentence.root
+    if any(
+        word.pos_ in {"PRON", "DET"} and {"1", "2"} & set(word.morph.get("Person"))
+        for word in sentence
+    ):
+        return ""
+    if not any(word.tag_ in {"WDT", "WP", "WP$", "WRB"} and word.head == root and word.i <= root.i
+               for word in sentence):
+        subject = next((word for word in root.children if word.dep_ == "nsubj"), None)
+        if subject is None or not any(word.i < subject.i and word.dep_ == "aux" for word in root.children):
+            return ""
+    if any(word.dep_ in {"parataxis", "conj"} and word.pos_ in {"VERB", "AUX"} for word in root.children):
+        return ""
+    return " ".join(request.strip().rstrip("?").split())
 
 
 async def gather_world_evidence(

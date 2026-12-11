@@ -202,7 +202,7 @@ def _caller_possessor(noun: Any) -> Any | None:
 def names_caller_collection(form: Any, said: str) -> bool:
     """Keep an owned name out of a public lookup inferred by another reader."""
     kinds = {kind for field in form.model_fields.values() for rule in _argument_metadata(field)
-             if isinstance(rule, RecentCollection) for kind in (rule.collection, rule.member)}
+             if isinstance(rule, RecentCollection) for kind in {rule.collection, *rule.members}}
     kinds.update(rule.collection for field in form.model_fields.values() for rule in _argument_metadata(field)
                  if isinstance(rule, OwnedCollectionQuery))
     if not kinds:
@@ -237,7 +237,8 @@ def _read_owned_collection_query(
         (source, caller), = sources
         topics = [(edge, noun) for owner in (source, root) for edge in owner.children
                   if edge.dep_ == "prep" and edge.lemma_ == spec.relation
-                  for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
+                  for noun in edge.children if (noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"})
+                  or (noun.dep_ == "pcomp" and noun.tag_ == "VBG")]
         if len(topics) > 1:
             continue
         covered = {root, source, caller}
@@ -248,16 +249,26 @@ def _read_owned_collection_query(
             nominal = {topic}
             nominal.update(part for part in topic.children if part.dep_ in {"det", "amod", "compound"}
                            and not tuple(part.children))
+            if topic.dep_ == "pcomp":
+                objects = [part for part in topic.children if part.dep_ in {"dobj", "obj"}
+                           and part.pos_ in {"NOUN", "PROPN"}]
+                if len(objects) != 1:
+                    continue
+                target, = objects
+                nominal.add(target)
+                nominal.update(part for part in target.children if part.dep_ in {"det", "amod", "compound"}
+                               and not tuple(part.children))
             covered.update((edge, *nominal))
             index = positions.get(topic.idx - ahead)
             if index is not None and written[index][0] == "quoted words":
                 arguments[field] = written[index][1]
             elif index is None and all(part.idx - ahead not in positions for part in nominal):
                 first = min(nominal, key=lambda word: word.i)
-                if topic.i - first.i + 1 != len(nominal):
+                last = max(nominal, key=lambda word: word.i)
+                if last.i - first.i + 1 != len(nominal):
                     continue
                 start = _back(written, first.idx - ahead)
-                stop = _back(written, topic.idx + len(topic.text) - ahead)
+                stop = _back(written, last.idx + len(last.text) - ahead)
                 arguments[field] = said[start:stop]
             else:
                 continue
@@ -293,18 +304,18 @@ def _read_owned_collection_query(
 def _collection_result_window(document: Any, root: Any, source: Any, spec: RecentCollection,
                               acts: frozenset[int], caller_owned: bool) -> tuple[Any, Any] | None:
     if acts == {root.i}:
-        if source.lemma_ == spec.member:
+        if source.lemma_ in spec.members:
             return root, source
         windows = [(prep, noun) for owner in (root, source) for prep in owner.children
                    if prep.dep_ == "prep" and prep.lemma_ == spec.preposition
-                   for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ == spec.member]
+                   for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ in spec.members]
     elif caller_owned and spec.delivery and len(acts) == 2:
         delivery, = acts - {root.i}
         verb = document[delivery]
         if verb.lemma_ != spec.delivery or not (verb.dep_ == "ROOT" or verb.dep_ == "conj" and verb.head == root):
             return None
         windows = [(verb, noun) for noun in verb.children if noun.dep_ in {"obj", "dobj"}
-                   and (noun.lemma_ == spec.member or noun.like_num and any(
+                   and (noun.lemma_ in spec.members or noun.like_num and any(
                        child.dep_ == "det" and "Def" in child.morph.get("Definite") for child in noun.children
                    ))]
     else:
@@ -327,12 +338,12 @@ def _read_recent_collection(
         if root.lemma_ != spec.predicate:
             continue
         sources = [word for word in root.children if word.dep_ in {"obj", "dobj"}
-                   and word.lemma_ in {spec.collection, spec.member}]
+                   and word.lemma_ in {spec.collection, *spec.members}]
         if len(sources) != 1:
             continue
         source, = sources
         possessor = _caller_possessor(source)
-        if source.lemma_ == spec.member and possessor is None:
+        if source.lemma_ in spec.members and possessor is None:
             continue
         owned.add(spec.operation)
         window = _collection_result_window(document, root, source, spec, acts, possessor is not None)

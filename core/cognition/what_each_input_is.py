@@ -469,10 +469,13 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
         return None
     directed = {document[index].lemma_.casefold() for index in requested_predicates(document)}
     leading = next((word.text.casefold() for word in document if word.idx >= ahead and not word.is_space), "")
+    instrument = getattr(form, "operation_endpoint_instrument", None)
+    if instrument:
+        predicates.add(instrument[0])
     if not predicates.intersection(directed | {leading}):
         return None
     document, _ = _read_as_asked(said, grammar=LARGE)
-    return _closed_endpoint_request(document, contracts)
+    return _closed_endpoint_request(document, contracts) or _addressless_protocol_request(form, document, contracts)
 
 
 def _addressless_protocol_request(
@@ -538,11 +541,12 @@ def _endpoint_instrument(
     for word in root.children:
         if word.dep_ != "ccomp" or word.text.casefold() not in resources or word.tag_ not in {"VB", "VBP"}:
             continue
-        modifiers = [part for part in word.children if part.dep_ == "nsubj" and part.i + 1 == word.i]
+        modifiers = [part for part in word.children if part.dep_ in {"nsubj", "compound"} and part.i + 1 == word.i]
         if len(modifiers) == 1:
             modifier, = modifiers
             if modifier.pos_ in {"NOUN", "PROPN", "DET"}:
-                objects.append((word, {word, *modifier.subtree}, word))
+                articles = {part for part in word.children if part.dep_ == "det" and "Art" in part.morph.get("PronType")}
+                objects.append((word, {word, *modifier.subtree, *articles}, word))
     readings = []
     for entity, nominal, owner in objects:
         if any(part != entity and part.dep_ not in {"nsubj", "det", "amod", "compound"} for part in nominal):
