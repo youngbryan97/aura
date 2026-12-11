@@ -390,7 +390,7 @@ def _can_deliver_with_missing_bookkeeping(reply: str, contract: dict[str, Any]) 
     )
 
 
-def _fail_closed_on_an_unproven_full_mind_contract(
+async def _fail_closed_on_an_unproven_full_mind_contract(
     *,
     _final_reply: Any,
     _full_mind_unproven: Any,
@@ -401,22 +401,26 @@ def _fail_closed_on_an_unproven_full_mind_contract(
     lane_status: Any,
     semantic_message: str,
     session_id: str,
+    pending_exchange_id: str | None = None,
 ) -> tuple[Any, Any]:
-    """Refuse the turn when the required full-mind contract went unproven.
-
-    Moved out of ``_api_chat_turn`` by tools/extract_seam.py, which checks
-    the body against the original token for token before writing. The
-    block returns early, so it sits in a nested function and _SEAM_FELL_THROUGH
-    means it finished instead. It reads 7 name(s) and hands back
-    1.
-    """
+    """Recover a proved native result or leave an attributed terminal notice."""
     from .chat import (
         _SEAM_FELL_THROUGH,
     )
 
-    def _block() -> Any:
+    async def _block() -> Any:
         nonlocal final_live_turn_contract
         if _full_mind_unproven:
+            if not is_benchmark:
+                recovered = await _chat_no_reply.recover_complete_runtime_answer(
+                    semantic_message,
+                    lane=lane_status,
+                    failed_status="desktop_full_mind_contract_not_proven",
+                    exchange_id=pending_exchange_id,
+                    session_id=session_id,
+                )
+                if recovered is not None:
+                    return recovered
             candidate = final_live_turn_contract
             missing = tuple(map(str, candidate.get("full_mind_missing_proofs") or ()))
             written = str(_final_reply or "").strip()
@@ -482,7 +486,7 @@ def _fail_closed_on_an_unproven_full_mind_contract(
             )
         return _SEAM_FELL_THROUGH
 
-    _seam_early_response = _block()
+    _seam_early_response = await _block()
     return _seam_early_response, final_live_turn_contract
 
 

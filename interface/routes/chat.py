@@ -11308,7 +11308,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 status_code=503 if is_benchmark else 200,
             )
 
-        _seam_early_response, final_live_turn_contract = _fail_closed_on_an_unproven_full_mind_contract(
+        _seam_early_response, final_live_turn_contract = await _fail_closed_on_an_unproven_full_mind_contract(
             _final_reply=_final_reply,
             _full_mind_unproven=_full_mind_unproven,
             _live_turn_contract=_live_turn_contract,
@@ -11318,6 +11318,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             lane_status=lane_status,
             semantic_message=_semantic_user_message,
             session_id=_chat_session_id,
+            pending_exchange_id=pending_exchange_id,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response

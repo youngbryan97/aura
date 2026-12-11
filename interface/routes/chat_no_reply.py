@@ -193,12 +193,17 @@ async def recover_complete_runtime_answer(
     from core.verify.turn_receipt import current_receipt, record_response_path
 
     from .chat import _emit_chat_output_receipt
+    from .chat_reply_shaping import _enforce_final_requested_output_contract
 
     custody = current_turn_evidence_custody()
     if custody is None or (session_id and session_id != custody.session_id):
         return None
     answer = custody.complete_answer(message)
     if answer is None:
+        return None
+    proof: dict[str, Any] = {}
+    verified = _enforce_final_requested_output_contract(proof, user_message=message, reply_text=answer.text)
+    if verified != answer.text or proof.get("final_requested_output_contract_satisfied") is not True:
         return None
     if exchange_id:
         await _chat_preflight._complete_logged_exchange(exchange_id, message, answer.text, record_experience=False)
@@ -220,6 +225,7 @@ async def recover_complete_runtime_answer(
             "response_authority_kind": "native_runtime_result",
             "response_authority_proven": True,
             "semantic_completion_satisfied": True,
+            "final_requested_output_contract_proven": True,
             "recovered_from": failed_status,
         },
     })

@@ -505,11 +505,11 @@ def test_the_current_turn_can_explain_why_an_unbound_action_did_not_run(monkeypa
     ("", "The whole-turn path ended before a reply formed."),
     ("An unproven draft.", "Her draft for this message was held back"),
 ])
-def test_the_whole_turn_guard_reports_whether_any_draft_formed(candidate, detail, monkeypatch):
+async def test_the_whole_turn_guard_reports_whether_any_draft_formed(candidate, detail, monkeypatch):
     from interface.routes import chat_no_reply, chat_refusals
 
     monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_args, **_kwargs: "")
-    response, proof = chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
+    response, proof = await chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
         _final_reply=candidate, _full_mind_unproven=True, _live_turn_contract=lambda **fields: fields,
         _live_turn_trace={}, final_live_turn_contract={}, is_benchmark=False, lane_status={},
         semantic_message="Hello.", session_id="session",
@@ -517,3 +517,42 @@ def test_the_whole_turn_guard_reports_whether_any_draft_formed(candidate, detail
     payload = json.loads(response.body)
     assert payload["response"] == "" and payload["notice"].startswith(detail)
     assert proof["withheld_candidate"]["candidate_chars"] == len(candidate)
+
+
+@pytest.mark.parametrize(("message", "session", "recovers"), [
+    ("71 * 33 = ?", "session", True),
+    ("71 * 33 = ? Answer in exactly three words.", "session", False),
+    ("71 * 33 = ?", "other-session", False),
+])
+async def test_late_whole_turn_failure_checks_native_answer_custody_and_shape(
+    monkeypatch, message, session, recovers,
+):
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
+    from interface.routes import chat, chat_no_reply, chat_preflight, chat_refusals
+
+    completions = []
+
+    async def complete(exchange_id, request, reply, *, record_experience):
+        completions.append((exchange_id, request, reply, record_experience))
+
+    async def receipt(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_args, **_kwargs: "")
+    with bind_turn_evidence_custody(session_id="session", turn_id="turn") as custody:
+        custody.record_complete_answer(CompleteRuntimeAnswer(message, "2343", "native_integer_math", "computed"))
+        response, _proof = await chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
+            _final_reply="An unproven draft.", _full_mind_unproven=True, _live_turn_contract=lambda **fields: fields,
+            _live_turn_trace={}, final_live_turn_contract={}, is_benchmark=False, lane_status={},
+            semantic_message=message, session_id=session, pending_exchange_id="exchange",
+        )
+    payload = json.loads(response.body)
+    if recovers:
+        assert payload["response"] == "2343"
+        assert payload["live_turn_contract"]["final_requested_output_contract_proven"]
+        assert completions == [("exchange", message, "2343", False)]
+    else:
+        assert is_no_reply(payload)
+        assert not completions
