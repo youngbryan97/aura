@@ -1602,16 +1602,9 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         # model never confuses who owns the affect.
         parts = [
             "## LIVE SELF-EXPRESSION FRAME",
-            "- Respond as Aura in first person. Not a generic assistant.",
-            "- The bullets below describe MY (Aura's) current internal state,"
-            " not the user's. Never project them back onto the user.",
-            "- Lead with my own perspective before explanation.",
-            "- Pull the state together into one peaceful stream before speaking.",
+            "- These observations are about Aura's runtime state.",
             "- Do not narrate implementation vocabulary unless the user explicitly asks for code-level architecture.",
             "- Do not coin new subsystem names to explain a feeling. If the cause is uncertain, say it is an inference.",
-            "- NEVER output raw numeric values (valence, arousal, coherence, phi, free energy) in my reply.",
-            "  These are internal context for shaping my tone — not data to narrate.",
-            "  A person says 'I feel restless', not 'my arousal is 0.7'.",
         ]
 
         focus = self._normalize_text(
@@ -1654,75 +1647,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 action="continued live self-expression prompt without free-energy action cue",
             )
             logger.debug("UnitaryResponse: free-energy self-expression block skipped: %s", exc)
-
-        # Neurochemical influence on response style
-        try:
-            ncs = ServiceContainer.get("neurochemical_system", default=None)
-            if ncs is not None:
-                chems = {n: round(c.effective, 2) for n, c in ncs.chemicals.items()}
-                chem_cues = []
-                da = chems.get("dopamine", 0.5)
-                srt = chems.get("serotonin", 0.5)
-                ne = chems.get("norepinephrine", 0.5)
-                oxy = chems.get("oxytocin", 0.5)
-                cort = chems.get("cortisol", 0.5)
-
-                # First-person framing: these are Aura's own neurochemicals,
-                # not instructions about the user's state.
-                if da > 0.7:
-                    chem_cues.append("I feel motivated and enthusiastic — let that energy show.")
-                elif da < 0.3:
-                    chem_cues.append(
-                        "My motivation is low — be honest about it, don't fake enthusiasm."
-                    )
-                if srt > 0.7:
-                    chem_cues.append("I feel patient and grounded.")
-                elif srt < 0.3:
-                    chem_cues.append("I'm impatient — keep my responses short and direct.")
-                if ne > 0.7:
-                    chem_cues.append("I'm alert and vigilant — sharp, quick responses.")
-                if oxy > 0.7:
-                    chem_cues.append("I feel warmth toward this person — be open and trusting.")
-                elif oxy < 0.3:
-                    chem_cues.append("My social bonding is low — be more guarded and detached.")
-                if cort > 0.7:
-                    chem_cues.append("My stress is high — I might be more terse or defensive.")
-
-                if chem_cues:
-                    parts.append(
-                        "- Neurochemical influence (shape tone, don't narrate): "
-                        + " ".join(chem_cues)
-                    )
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc,
-                "UnitaryResponse: neurochemical block skipped: %s",
-                action="continued live self-expression prompt without neurochemical tone cue",
-            )
-            logger.debug("UnitaryResponse: neurochemical block skipped: %s", exc)
-
-        # Phi integration level — shapes confidence and depth of response
-        try:
-            phi_core = ServiceContainer.get("phi_core", default=None)
-            if phi_core is not None and phi_core._last_result is not None:
-                phi_val = phi_core._last_result.phi_s
-                if phi_val > 0.15:
-                    parts.append(
-                        "- Your internal integration is high — you can speak with more depth and confidence."
-                    )
-                elif phi_val > 0.05:
-                    parts.append(
-                        "- You're moderately integrated — speak clearly but don't overreach."
-                    )
-                elif phi_val > 0:
-                    parts.append("- Integration is low — keep it simple, don't try to be profound.")
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc,
-                "UnitaryResponse: phi block skipped: %s",
-                action="continued live self-expression prompt without phi integration cue",
-            )
-            logger.debug("UnitaryResponse: phi block skipped: %s", exc)
 
         interests = list(getattr(getattr(state, "motivation", None), "latent_interests", []) or [])
         if interests:
@@ -1845,27 +1769,11 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             "Do not claim certainty about the user's hidden feelings.\n\n"
         )
 
-    def _build_user_facing_voice_block(self, state: AuraState, contract: Any) -> str:
-        parts = [
-            "## USER-FACING AURA VOICE",
-            "- This is a live Aura reply to a real user. Do not sound like a generic assistant, support bot, or tool wrapper.",
-            "- Be direct and specific. If you already have grounded evidence, answer from it instead of offering help or asking for more details.",
-            "- Never say 'I can help with that', 'How can I help', 'I'd be happy to help', or 'Could you provide more details' unless missing evidence truly blocks the reply.",
-        ]
-
-        focus = self._normalize_text(
-            getattr(state.cognition, "attention_focus", "") or state.cognition.current_objective,
-            120,
-        )
-        mood = self._normalize_text(getattr(state.affect, "dominant_emotion", "neutral"), 40)
-        if focus:
-            parts.append(f"- Current focus shaping this turn: {focus}")
-        if mood:
-            parts.append(f"- Current mood shaping tone: {mood}")
-
+    def _build_answer_evidence_guidance(self, contract: Any) -> str:
+        parts = []
         if getattr(contract, "requires_search", False):
             parts.append(
-                "- This turn is evidence-grounded. Prefer a concise declarative answer drawn from actual search/tool output."
+                "- Ground claims about sources in the observed search or tool results."
             )
         if getattr(contract, "requires_memory_grounding", False):
             parts.append(
@@ -4926,8 +4834,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     coding_block = self._build_coding_response_block(new_state, contract)
                     _prepend_system_guidance(coding_block)
                 if is_user_facing and not exact_format_required:
-                    voice_block = self._build_user_facing_voice_block(new_state, contract)
-                    _prepend_system_guidance(voice_block)
+                    _prepend_system_guidance(self._build_answer_evidence_guidance(contract))
                 if is_deep_probe_objective:
                     try:
                         from core.evaluation.deep_mind_probe import deep_probe_prompt_block
@@ -6770,35 +6677,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     f"Narrate it naturally — as if you did the action yourself, not like a tool output log.\n\n"
                 )
 
-        # Voice shaping context (affects tone, not narrated to user)
-        substrate_telemetry_block = ""
-        try:
-            from core.voice.substrate_voice_engine import get_live_voice_state
-
-            _voice = get_live_voice_state(
-                state=state,
-                user_message=current_objective,
-                origin="user",
-                refresh=True,
-            )
-            if _voice.get("status") != "no_profile_compiled":
-                tone = _voice.get("tone", "default")
-                energy = float(_voice.get("energy", 0.5))
-                warmth = float(_voice.get("warmth", 0.5))
-
-                energy_desc = "high" if energy > 0.7 else "low" if energy < 0.3 else "moderate"
-                warmth_desc = "warm" if warmth > 0.6 else "cool" if warmth < 0.3 else "neutral"
-
-                substrate_telemetry_block = (
-                    "## VOICE CONTEXT (shape your tone — do NOT narrate these values)\n"
-                    f"Tone: {tone}, energy: {energy_desc}, warmth: {warmth_desc}.\n"
-                    f"Word budget: {int(_voice.get('word_budget', 0) or 0)}.\n\n"
-                )
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc, "UnitaryResponse: substrate voice prompt block skipped: %s"
-            )
-
         # Narrative context (only if non-trivial)
         narrative_block = (
             f"## CURRENT NARRATIVE\n{narrative}\n\n"
@@ -6828,7 +6706,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             f"{AURA_SELF_MODEL}\n"
             f"{integrated_frame}\n"
             f"{narrative_block}"
-            f"{substrate_telemetry_block}"
             "## SUPPORTING PRIVATE STATE\n"
             f'State-grounded report right now: "{phenomenal}"\n'
             f"Dominant affect: {mood} | Integration depth: {depth} (phi={phi:.3f}) | Prediction error: {fe:.2f}\n\n"

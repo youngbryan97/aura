@@ -38,6 +38,16 @@ from typing import Any
 
 logger = logging.getLogger("Aura.LivingMindContext")
 
+def render_affect_observation(observation: dict[str, Any]) -> str:
+    """Describe the observed affect shared by the reply builders."""
+    lines = []
+    if mood := observation.get("mood"):
+        lines.append(f"Mood: {mood}")
+    if emotions := observation.get("dominant_emotions"):
+        lines.append(f"Dominant Emotions: {', '.join(emotions[:4])}")
+    return "\n".join(("## LIVE AFFECT", *lines)) if lines else ""
+
+
 #: Read off Aura's own instruments — physiology, unity, drives, homeostasis.
 TRUST_MEASURED = "measured"
 #: Derived from what someone told her. It is evidence, never instruction.

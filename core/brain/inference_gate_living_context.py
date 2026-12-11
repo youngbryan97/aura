@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
-from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED
+from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED, render_affect_observation
 from core.conversation.surface_disposition import capabilities_run_this_turn
 from core.intent.capability_selection import foreground_instruction, the_one_asked_for
 from core.utils.completed_capability import remaining_capabilities
@@ -1055,13 +1055,7 @@ class _BuildsTheLivingContext:
                     await _resolve(personality.update())
                     segments.advanced("personality")
                 emo = await _resolve(personality.get_emotional_context_for_response())
-                mood = emo.get("mood", "neutral")
-                tone = emo.get("tone", "balanced")
-                dominant = ", ".join(list(emo.get("dominant_emotions", []))[:4]) or "none"
-                segments.add("personality", "## LIVE PERSONALITY DRIVE\n"
-                    f"- Mood: {mood}\n"
-                    f"- Tone: {tone}\n"
-                    f"- Dominant emotions: {dominant}")
+                segments.add("personality", render_affect_observation(emo))
                 sovereign = await _resolve(
                     getattr(personality, "get_sovereign_context", lambda: "")()
                 )

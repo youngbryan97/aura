@@ -2,6 +2,7 @@ from core.runtime.errors import record_degradation
 import logging
 from typing import Any, Dict, Optional
 
+from core.brain.living_mind_context import render_affect_observation
 from core.container import get_container
 
 logger = logging.getLogger("Aura.ContextBuilder")
@@ -219,14 +220,8 @@ class DynamicContextBuilder:
             )
 
         if context.get("personality"):
-            p = context["personality"]
-            dominant = ", ".join(p.get("dominant_emotions", []))
-            segments.append(
-                f"### CURRENT EMOTIONAL STATE\n"
-                f"Mood: {p.get('mood')}\n"
-                f"Tone: {p.get('tone')}\n"
-                f"Dominant Emotions: {dominant}"
-            )
+            if affect := render_affect_observation(context["personality"]):
+                segments.append(affect)
 
         if context.get("user_intent"):
             intent = context["user_intent"]

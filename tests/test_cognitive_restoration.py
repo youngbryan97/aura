@@ -115,9 +115,9 @@ async def test_native_chat_routes_personality_into_cognitive_prompt() -> None:
         "tone": "enthusiastic",
         "dominant_emotions": ["joy", "excitement"],
     }
-    assert "### CURRENT EMOTIONAL STATE" in prompt
+    assert "## LIVE AFFECT" in prompt
     assert "Mood: ecstatic" in prompt
-    assert "Tone: enthusiastic" in prompt
+    assert "enthusiastic" not in prompt
     assert "Dominant Emotions: joy, excitement" in prompt
     assert "### USER INTENT" in prompt
     assert "Pragmatic: greeting" in prompt
@@ -139,7 +139,7 @@ def test_dynamic_context_prompt_segment_preserves_personality_state() -> None:
         }
     )
 
-    assert "### CURRENT EMOTIONAL STATE" in prompt_segment
+    assert "## LIVE AFFECT" in prompt_segment
     assert "Mood: grumpy" in prompt_segment
-    assert "Tone: direct_honest" in prompt_segment
+    assert "direct_honest" not in prompt_segment
     assert "Dominant Emotions: frustration" in prompt_segment

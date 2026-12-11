@@ -67,6 +67,7 @@ CRITICAL_FOREGROUND_HEADERS: tuple[str, ...] = (
         "## DERIVED RUNTIME SIGNALS",
         "[LIVE SPEECH GROUNDING]",
         "## LIVE TONE",
+        "## LIVE AFFECT",
         "## UNITY",
         "## FUNCTIONAL STATE SIGNALS",
         "## GOALS",
@@ -102,6 +103,7 @@ FOREGROUND_SECTION_VOLATILITY: tuple[tuple[str, int], ...] = (
     ("## SOMATIC STATE", 2),
     ("## STATE", 2),
     ("## LIVE TONE", 2),
+    ("## LIVE AFFECT", 2),
     ("## UNITY", 2),
 )
 

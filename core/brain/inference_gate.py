@@ -45,6 +45,7 @@ from core.brain.living_mind_context import (
     PRIORITY_GATING,
     LivingMindContext,
     estimate_context_tokens,  # noqa: F401  (read at call time by the lifted module)
+    render_affect_observation,
 )
 from core.brain.llm.chat_format import format_chatml_messages
 from core.brain.llm.model_registry import (
@@ -8055,9 +8056,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     await _resolve(personality.update())
                     segments.advanced("personality")
                 emo = await _resolve(personality.get_emotional_context_for_response())
-                mood = str(emo.get("mood", "neutral") or "neutral")
-                tone = str(emo.get("tone", "balanced") or "balanced")
-                segments.add("personality", f"## LIVE TONE\nMood: {mood}\nTone: {tone}")
+                segments.add("personality", render_affect_observation(emo))
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             segments.omit("personality", exc)
             _record_inference_degradation(

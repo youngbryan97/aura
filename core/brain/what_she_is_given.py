@@ -125,6 +125,7 @@ _A_CONTRACT = "[LIVE DESKTOP FULL-MIND CONTRACT"
 #: when they travel, as evidence for what she says of herself.
 _OF_HERSELF = (
     "## LIVE TONE",
+    "## LIVE AFFECT",
     "## FUNCTIONAL STATE SIGNALS",
     "## SOMATIC STATE",
     "## UNITY",

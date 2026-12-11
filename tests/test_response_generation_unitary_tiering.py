@@ -1652,3 +1652,20 @@ async def test_unitary_response_adds_no_render_to_a_reply_with_a_formula(monkeyp
 
     assert new_state.cognition.last_response == llm_reply
     assert "autonomously rendering" not in new_state.cognition.last_response
+
+
+def test_live_expression_keeps_state_without_scripted_neurochemical_tone(monkeypatch):
+    from core.container import ServiceContainer
+
+    monoamines = SimpleNamespace(chemicals={"serotonin": SimpleNamespace(effective=0.1)})
+    monkeypatch.setattr(
+        ServiceContainer,
+        "get",
+        staticmethod(lambda name, default=None: monoamines if name == "neurochemical_system" else default),
+    )
+    phase = UnitaryResponsePhase.__new__(UnitaryResponsePhase)
+    state = AuraState.default()
+    rendered = phase._build_live_self_expression_block(state, SimpleNamespace())
+
+    assert "state" in rendered
+    assert "keep my responses short and direct" not in rendered
