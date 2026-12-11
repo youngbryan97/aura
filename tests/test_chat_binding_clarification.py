@@ -2163,6 +2163,16 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
         NotifyUserInput, "Put ‘Équipe’ as the title of a notification and ‘The first group is here’ as its message.",
     )[0] == {"title": "Équipe", "message": "The first group is here"}
     assert bind_exact_literal_action(
+        NotifyUserInput, "Put ‘Avis’ in the title of a desktop notification and ‘Salle ouverte’ into its message.",
+    )[0] == {"title": "Avis", "message": "Salle ouverte"}
+    for request in (
+        "Put ‘Avis’ in the title of a notification and ‘Salle ouverte’ in someone else's message.",
+        "Put ‘Avis’ in the title of a notification and ‘Salle ouverte’ in its title.",
+        "Put ‘Avis’ in the title of a notification or ‘Salle ouverte’ in its message.",
+        "Put ‘Avis’ in the title of a notification and ‘Salle ouverte’ in its message after I arrive.",
+    ):
+        assert bind_exact_literal_action(NotifyUserInput, request)[0] is None
+    assert bind_exact_literal_action(
         NotifyUserInput, "Put ‘Avis’ as the title of a desktop notification and ‘Salle ouverte’ as the message.",
     )[0] == {"title": "Avis", "message": "Salle ouverte"}
     assert bind_exact_literal_action(

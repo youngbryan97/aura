@@ -672,7 +672,7 @@ def read_artifact_property_assignment(
     form: type, root: Any, fields: Collection[str], kind: str, ahead: int,
     written: Sequence[tuple[str, str, int, int]], positions: dict[int, int],
 ) -> dict[str, Any] | None:
-    """Resolve quoted properties on one newly introduced artifact."""
+    """Resolve one artifact's assigned contents by each destination role."""
     if not written or any(sort != "quoted words" for sort, *_ in written):
         return None
     covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
@@ -693,7 +693,8 @@ def read_artifact_property_assignment(
             covered.add(conjunctions[0].i)
         owners = (root, operand) if index == 0 else (operand,)
         roles = [(edge, role) for owner in owners for edge in owner.children
-                 if edge.dep_ == "prep" and edge.lemma_ == "as" and operand.i < edge.i
+                 if edge.dep_ == "prep" and operand.i < edge.i
+                 and edge.lemma_ in {"as", "in", "into"}
                  for role in edge.children if role.dep_ == "pobj"]
         if len(roles) != 1:
             return None
