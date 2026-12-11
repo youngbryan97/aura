@@ -2791,14 +2791,19 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", do_not_dispatch)
     monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
     for request in ("Ping the weather API for me.", "Ping the water quality monitoring API.",
-                    "Ping the gearbox diagnostics endpoint."):
+                    "Ping the gearbox diagnostics endpoint.", "Make an HTTP request without an endpoint yet.",
+                    "Could you issue an HTTP request?"):
         with _owned_turn(), bind_turn(TurnOutcome()):
             result = await chat_bound_operation.run_bound_operation(request)
-            assert json.loads(result.body)["binding_capability"] == registration.name
-            assert json.loads(result.body)["status"] == "operation_arguments_open"
+            payload = json.loads(result.body)
+            assert payload["binding_capability"] == registration.name
+            assert payload["status"] == "operation_arguments_open"
+            assert payload["binding_missing"] == ["method", "url"]
     with _owned_turn(), bind_turn(TurnOutcome()):
         assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None
         assert await chat_bound_operation.run_bound_operation("Ping the diagnostics API after deleting the logs.") is None
+        assert await chat_bound_operation.run_bound_operation("Don't make an HTTP request yet.") is None
+        assert await chat_bound_operation.run_bound_operation("Issue an HTTP request after sending the email.") is None
 
 
 @pytest.mark.asyncio

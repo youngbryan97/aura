@@ -436,7 +436,7 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
     if not contracts or _written_in(said):
         return None
     document, ahead = _read_as_asked(said)
-    first = _closed_endpoint_request(document, contracts)
+    first = _closed_endpoint_request(document, contracts) or _addressless_protocol_request(form, document, contracts)
     if first is not None:
         return first
     predicates = {entry.predicate for _, entry in contracts}
@@ -448,6 +448,48 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
         return None
     document, _ = _read_as_asked(said, grammar=LARGE)
     return _closed_endpoint_request(document, contracts)
+
+
+def _addressless_protocol_request(
+    form: Any, document: Any, contracts: Sequence[tuple[str, UnresolvedEndpoint]],
+) -> tuple[str, str] | None:
+    """Recognize a declared protocol request whose operation and address remain open."""
+    protocol = str(getattr(form, "operation_protocol", "")).casefold()
+    if not protocol or document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    if root.lemma_ not in getattr(form, "operation_carriers", ()) or requested_predicates(document) != {root.i}:
+        return None
+    selectors = _operation_selectors(form.model_fields)
+    labels = {role.label for name in selectors for role in _argument_metadata(form.model_fields[name])
+              if isinstance(role, ArgumentRole)}
+    nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ in labels]
+    if len(nouns) != 1:
+        return None
+    noun, = nouns
+    modifiers = [word for word in noun.children if word.dep_ in {"compound", "amod"}
+                 and word.text.casefold() == protocol and not tuple(word.children)]
+    fields = {name for name, _ in contracts}
+    if len(modifiers) != 1 or len(fields) != 1:
+        return None
+    absent = [(edge, word) for owner in (root, noun) for edge in owner.children
+              if edge.dep_ == "prep" and edge.lemma_ == "without"
+              for word in edge.children if word.dep_ == "pobj"
+              and any(rule.resource == word.lemma_ for _, rule in contracts)]
+    if len(absent) > 1:
+        return None
+    covered = {root.i, noun.i, modifiers[0].i}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if absent:
+        (relation, endpoint), = absent
+        covered.update((relation.i, endpoint.i))
+        covered.update(word.i for word in root.children if word.dep_ == "advmod" and word.lemma_ == "yet"
+                       and word.i == endpoint.right_edge.i + 1 and not tuple(word.children))
+    covered.update(word.i for word in document if word.head.i in covered and word.dep_ == "det"
+                   and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document):
+        return None
+    return noun.lemma_, next(iter(fields))
 
 
 def _closed_endpoint_request(
