@@ -849,6 +849,37 @@ def test_the_same_document_only_counts_once_and_stays_with_its_collection():
     assert entries[0].witness == f"Watershed Atlas, document 12, SHA-256 {'a' * 64}"
 
 
+def test_closed_inquiry_readings_keep_clauses_catalogs_and_their_results(monkeypatch, tmp_path):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.skills.local_reference import LocalReferenceSearchSkill
+
+    store = LocalCorpusStore(tmp_path / "acoustics.sqlite3")
+    store.add_documents([("Pipe overtones", "Standing waves in organ pipes.", "Acoustics")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    scope = SharedPastScope("testing-owner-source", "owner", "owner")
+
+    def bind(owner, request):
+        return bind_registered_inquiry_arguments(owner, owner.input_model, request, scope=scope, allow_default_source=False)
+
+    assert bind(EnhancedWebSearchSkill, "Search the web for how sourdough starter develops lactic acid") == (
+        {"query": "how sourdough starter develops lactic acid"}, "",
+    )
+    assert bind(EnhancedWebSearchSkill, "Find 6 web results on winter pruning of apple trees") == (
+        {"query": "winter pruning of apple trees", "num_results": 6}, "",
+    )
+    assert bind(LocalReferenceSearchSkill, "In your Acoustics collection, look up harmonic overtones in cylindrical pipes") == (
+        {"query": "harmonic overtones in cylindrical pipes", "collection": "Acoustics"}, "",
+    )
+    assert bind(LocalReferenceSearchSkill, "Search your local references for spring tides and show 3 results") == (
+        {"query": "spring tides", "limit": 3}, "",
+    )
+    assert bind(LocalReferenceSearchSkill, "Search your local references for spring tides and show 3 results to Alice")[0] is None
+    arguments, gap = bind(LocalReferenceSearchSkill, "Search your Acoustics collection for me")
+    assert arguments is None and gap.observed == {"collection": "Acoustics"} and gap.missing == {"query"}
+    assert bind(LocalReferenceSearchSkill, "Search Maria's Acoustics collection for pipe overtones")[0] is None
+
+
 def test_operation_receipts_preserve_fronted_resources_and_structured_payloads():
     from core.cognition.what_each_input_is import bind_exact_operation_request, unresolved_named_endpoint_request
     from core.skills.http_request import HttpRequestInput

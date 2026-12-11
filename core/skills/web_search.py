@@ -34,7 +34,7 @@ class WebSearchInput(BaseModel):
     )
     num_results: Annotated[int, InquiryResultCount(
         "article", "on", delivery="return", unit_aliases=frozenset({"result"}),
-        topic_aliases=frozenset({"for", "about"}), delivery_to_caller="give",
+        topic_aliases=frozenset({"for", "about"}), delivery_to_caller="give", presentation="show",
     )] = Field(
         5, ge=1, le=20, description="Number of search hits to return.",
     )

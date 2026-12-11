@@ -22,6 +22,7 @@ from core.cognition.what_each_input_is import (
     _read_as_asked,
     _source_qualified_inquiry,
     _written_in,
+    directed_predicates,
     held_in,
     requested_predicates,
     the_verbs_asked_of_her,
@@ -153,7 +154,8 @@ def _source_parameter(mention: str) -> tuple[str, str] | None:
     kind, = arguments
     if kind.i != len(phrase) - 1:
         return None
-    name = " ".join(word.text for word in kind.subtree if word != kind and word.dep_ != "det")
+    name = " ".join(word.text for word in kind.subtree if word != kind and word.dep_ != "det"
+                    and not (word.dep_ == "poss" and {"1", "2"}.intersection(word.morph.get("Person"))))
     return kind.lemma_, name_key(name)
 
 
@@ -169,8 +171,8 @@ def _matching_sources(mention: str, sources: Iterable[InquirySource], *, scope_o
         source for source in candidates
         if any(_source_name_matches(key, owned, source, label, scope_only=scope_only)
                for label in (source.label, *source.aliases))
-        or (parameter is not None and any(field == parameter[0] and name_key(value) == parameter[1]
-                                          for field, value in source.parameters))
+        or (parameter is not None and (owned is None or not owned.speaker_owned or source.principal_owned)
+            and any(field == parameter[0] and name_key(value) == parameter[1] for field, value in source.parameters))
     }
 
 
@@ -190,7 +192,7 @@ def _requested_result_count(
 
     fields = [
         (name, info, rule) for name, info in form.model_fields.items() for rule in info.metadata
-        if isinstance(rule, InquiryResultCount) and (not delivery or root.lemma_ in {rule.delivery, rule.delivery_to_caller})
+        if isinstance(rule, InquiryResultCount) and (not delivery or rule.delivers(root.lemma_))
     ]
     nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "NOUN"]
     if len(fields) != 1 or len(nouns) != 1:
@@ -253,7 +255,7 @@ def _requested_result_conditions(
         return {}, set()
     units = [rule for info in form.model_fields.values() for rule in info.metadata
              if isinstance(rule, InquiryResultCount)
-             and (not delivery or root.lemma_ in {rule.delivery, rule.delivery_to_caller})]
+             and (not delivery or rule.delivers(root.lemma_))]
     def detached(word: Any) -> bool:
         begin = word.left_edge.i
         return begin > root.i and word.doc[begin - 1].text == ","
@@ -483,8 +485,9 @@ def _read_direct_source(
     observations = held_in(request)
     topic_span = span(topic_words[0], topic_words[-1])
     value = text(*topic_span)
+    interrogative = topic.dep_ == "pcomp" and topic.pos_ in {"VERB", "AUX"}
     observation = next((item for item in observations if item.at == topic_span and item.value == value
-                        and not (item.asks or item.outside)), None)
+                        and item.asks == interrogative and not item.outside), None)
     if observation is not None and observation.reference:
         return None, ReferencedInquiry(operation, fixed, frozenset({field}),
                                        "What should Aura look up in that source?", topic_span)
@@ -564,8 +567,6 @@ def _read_open_source_topic(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
 ) -> str | PendingArguments:
     """Keep an identified source when the requested topic has no bound value."""
-    from core.cognition.what_each_input_is import directed_predicates
-
     if _written_in(request):
         return ""
     document, ahead = _read_as_asked(request)
@@ -576,7 +577,7 @@ def _read_open_source_topic(
     root = sentence.root
     if directed_predicates(document) != {root.i} or requested_predicates(document) != {root.i}:
         return ""
-    delivery = any(isinstance(rule, InquiryResultCount) and root.lemma_ in {rule.delivery, rule.delivery_to_caller}
+    delivery = any(isinstance(rule, InquiryResultCount) and rule.delivers(root.lemma_)
                    for info in form.model_fields.values() for rule in info.metadata)
     particles = [word for word in root.children if word.dep_ == "prt" and
                  (root.lemma_, word.lemma_) in contract.topic_particles]
@@ -881,14 +882,12 @@ def _inquiry_delivery_setting(
     (_, anchor_end), (start, end) = spans
     if not 0 < anchor_end <= start < end <= len(request):
         return None
-    clause = request[start:end].strip()
-    parsed, _ = _read_as_asked(clause)
-    sentences = tuple(parsed.sents) if parsed is not None else ()
-    if len(sentences) != 1:
+    clause = tuple(word for word in document if start <= _back(written, word.idx - ahead) < end)
+    requested = requested_predicates(document)
+    predicates = [word for word in clause if word.i in requested]
+    if len(predicates) != 1 or predicates[0].i not in directed_predicates(document):
         return None
-    root = sentences[0].root
-    if requested_predicates(parsed) != {root.i} or the_verbs_asked_of_her(clause) != [root.lemma_.casefold()]:
-        return None
+    root, = predicates
     count = _requested_result_count(form, root, delivery=True)
     conditions, result_terms = _requested_result_conditions(form, root, delivery=True)
     if count is None and not conditions:
@@ -902,7 +901,7 @@ def _inquiry_delivery_setting(
         name, value, count_terms = count
         settings[name] = value
         covered.update(count_terms)
-    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in parsed):
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in clause):
         return None
     return anchor, settings
 
@@ -1069,7 +1068,7 @@ def _read_counted_source_inquiry(
         for governor in (result, root, *(noun for anchor, noun in source_objects if anchor == result))
         for edge in governor.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
         for topic in edge.children if topic.dep_ == "pobj" and (
-            governor == result or (
+            governor in (result, root) and result.i < edge.i or (
                 result.i < edge.i and (literal := positions.get(topic.idx - ahead)) is not None
                 and written[literal][0] == "quoted words"
             )
