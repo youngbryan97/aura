@@ -1,0 +1,438 @@
+{
+  "runtime_revision": "08fbc5e3af8b09631e547b803a78bb2bb3ae257c",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Authored by the implementation session after freezing the pinned runtime. No execution or binder feedback before the seal.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Padded supports",
+      "text": "Supports for fragile boxes use nonabrasive padding.",
+      "source": "Handling"
+    },
+    {
+      "title": "Packing cradles",
+      "text": "Supports for fragile boxes can fit more than one corner.",
+      "source": "Handling"
+    },
+    {
+      "title": "Ink note",
+      "text": "Waterproof ink ageing depends on light exposure.",
+      "source": "Conservation"
+    },
+    {
+      "title": "Fibre study",
+      "text": "Paper fibre recovery varies with the coating.",
+      "source": "Conservation"
+    },
+    {
+      "title": "Fibre chart",
+      "text": "Paper fibre recovery can be compared by weight.",
+      "source": "Conservation"
+    },
+    {
+      "title": "Boxes elsewhere",
+      "text": "Supports for fragile boxes were also measured here.",
+      "source": "Trade"
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Could you show me the text on lines 42 through 46 of /tmp/receiving/ledger.txt?",
+      "given": {
+        "action": "read",
+        "path": "/tmp/receiving/ledger.txt",
+        "start_line": 42,
+        "end_line": 46
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/receiving/routes.md into /tmp/receiving/archive/routes-2026.md. Leave the original where it is.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/receiving/routes.md",
+        "destination": "/tmp/receiving/archive/routes-2026.md",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append the words 'Second count agrees with the first' to /tmp/receiving/count.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/receiving/count.txt",
+        "content": "Second count agrees with the first"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Remove that duplicate folder for me.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Please issue HEAD against https://routing.example.org/status, with a 9 second timeout.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://routing.example.org/status",
+        "timeout_seconds": 9.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "For https://routing.example.org/aisles, make a GET request. The time limit is eleven seconds.",
+      "given": {
+        "method": "GET",
+        "url": "https://routing.example.org/aisles",
+        "timeout_seconds": 11.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Use PATCH on https://routing.example.org/locks with JSON body {\"verified\":true}.",
+      "given": {
+        "method": "PATCH",
+        "url": "https://routing.example.org/locks",
+        "json_body": {
+          "verified": true
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check the inventory endpoint with an HTTP request.",
+      "given": {},
+      "open_binding": {
+        "operation": "request",
+        "missing": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "In the terminal, view /tmp/receiving/schedule.txt as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/receiving/schedule.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `printf receiving` inside `/tmp/receiving`.",
+      "given": {
+        "action": "execute",
+        "command": "printf receiving",
+        "cwd": "/tmp/receiving"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Use the terminal to execute `uname -m` with a time limit of 6 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "uname -m",
+        "timeout": 6
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute a shell command in the terminal, please.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Would you install the package attrs using pip?",
+      "given": {
+        "package_name": "attrs"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Run pip install httpx for me.",
+      "given": {
+        "package_name": "httpx"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the yaml library PyYAML.",
+      "given": {
+        "package_name": "pyyaml"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Can you install a Python package for aligning labels?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, search for how lead-acid batteries are recycled.",
+      "given": {
+        "query": "how lead-acid batteries are recycled"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find four web results on measuring the humidity of paper.",
+      "given": {
+        "query": "measuring the humidity of paper",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look up ‘when cargo bicycles first appeared’ on the internet.",
+      "given": {
+        "query": "when cargo bicycles first appeared"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look that up online for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries in your Handling collection about ‘supports for fragile boxes’.",
+      "given": {
+        "query": "supports for fragile boxes",
+        "collection": "Handling",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your local library, look for ‘waterproof ink ageing’ and show one result.",
+      "given": {
+        "query": "waterproof ink ageing",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "From the Conservation collection, give me two entries on ‘paper fibre recovery’.",
+      "given": {
+        "query": "paper fibre recovery",
+        "collection": "Conservation",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Conservation collection, look for that.",
+      "given": {
+        "collection": "Conservation"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Loading bay 2’ as the title of a desktop notification and ‘Check the ramp’ as its message.",
+      "given": {
+        "title": "Loading bay 2",
+        "message": "Check the ramp"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification saying ‘The truck is ready’. Give it the title ‘Dispatch’.",
+      "given": {
+        "message": "The truck is ready",
+        "title": "Dispatch"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification titled ‘Break’ saying ‘Use the north door, not the loading door’.",
+      "given": {
+        "title": "Break",
+        "message": "Use the north door, not the loading door"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Could you remind me with a notification?",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Attention, quai fermé’ out loud in the Alex voice.",
+      "given": {
+        "text": "Attention, quai fermé",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘Slow down at the turn’ aloud at a rate of 154.",
+      "given": {
+        "text": "Slow down at the turn",
+        "rate": 154
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Please say ‘Take the second pallet, not the first’ to me out loud.",
+      "given": {
+        "text": "Take the second pallet, not the first"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak aloud using the Samantha voice.",
+      "given": {
+        "voice": "Samantha"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "text"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to logistics@example.org with the subject ‘Tailgate’ saying ‘I have the spare latch’.",
+      "given": {
+        "mode": "send",
+        "to": "logistics@example.org",
+        "subject": "Tailgate",
+        "body": "I have the spare latch"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread mail and show the latest four.",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for receiving receipts from December 2025.",
+      "given": {
+        "mode": "search",
+        "query": "receiving receipts",
+        "search_field": "TEXT",
+        "received_month": 12,
+        "received_year": 2025
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for credit notes from February.",
+      "given": {
+        "mode": "search",
+        "query": "credit notes",
+        "search_field": "TEXT",
+        "received_month": 2
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw a striped awning above a market stall, 512 pixels high and 896 pixels wide.",
+      "given": {
+        "prompt": "a striped awning above a market stall",
+        "width": 896,
+        "height": 512
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘green light through a glass door’. Use seed 318.",
+      "given": {
+        "prompt": "green light through a glass door",
+        "seed": 318
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make a picture of a bicycle by a loading ramp in watercolor style.",
+      "given": {
+        "prompt": "a bicycle by a loading ramp",
+        "style": "watercolor"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "create",
+        "missing": [
+          "prompt"
+        ]
+      }
+    }
+  ]
+}
