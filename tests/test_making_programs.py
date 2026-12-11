@@ -358,8 +358,38 @@ def test_a_key_for_what_the_window_does_is_no_control_of_the_program(tmp_path):
     trial = _tried(page_of(design.model_copy(update={"pieces": ["vec"]}), GOOD, tests=""), tmp_path)
     made = maker._Maker("x", ask=None, write=None, work=Work("w", "x"), folder=tmp_path, browser=None)
     made.design = design
-    assert made._dead_controls_go(trial.failing()) == ["start again"]
+    assert asyncio.run(made._dead_controls_go(trial.failing())) == ["start again"]
     assert [c.input for c in design.controls] == ["pointer"]
+
+
+@pytest.mark.asyncio
+async def test_window_control_comparison_leaves_the_event_loop_and_rejects_an_old_design(tmp_path, monkeypatch):
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    loop_thread = threading.get_ident()
+    original = _design(controls=[Control(input="Enter", does="begin"), Control(input="pointer", does="aim")])
+    replacement = _design(controls=[Control(input="Enter", does="new action")])
+    made = maker._Maker("x", ask=None, write=None, work=Work("w", "x"), folder=tmp_path, browser=None)
+    made.design = original
+
+    def compare(actions, rules):
+        assert threading.get_ident() != loop_thread
+        assert actions == ["begin"]
+        entered.set()
+        assert release.wait(5)
+        return [True]
+
+    monkeypatch.setattr(maker, "_the_windows_own", compare)
+    task = asyncio.create_task(made._dead_controls_go([Result("dead input (begin)", False, "pressing it changes nothing")]))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        made.design = replacement
+    finally:
+        release.set()
+    assert await task == []
+    assert [control.does for control in original.controls] == ["begin", "aim"]
+    assert [control.does for control in replacement.controls] == ["new action"]
 
 
 #: A game of two steps: what is carried from one side counts only at the other, and only there.

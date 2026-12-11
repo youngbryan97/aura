@@ -1380,7 +1380,7 @@ class _Maker:
                                         hollow=list(self._tried_already[key].hollow), never_ran=list(self._tried_already[key].never_ran))
         if design.kind in {"app", "game"}:
             trial.generic.append(self._read_as_written(parts.code()))
-        gone = {f"({does})" for does in self._dead_controls_go(trial.failing())}
+        gone = {f"({does})" for does in await self._dead_controls_go(trial.failing())}
         trial.generic = [r for r in trial.generic if not any(r.name.endswith(does) for does in gone)]
         if trial.hollow:
             # A test that holds where nothing happens says nothing of what happens, and one that fails there may.
@@ -2621,17 +2621,26 @@ class _Maker:
         names = {r.name for r in first}
         return next((c.says for c in causes(self.trial.failing()) if c.says and set(c.tests) & names == names), "")
 
-    def _dead_controls_go(self, failing: list[Result]) -> list[str]:
+    async def _dead_controls_go(self, failing: list[Result]) -> list[str]:
         """A key that does nothing while it is played, and is for what the window does (to begin, go on, leave), is not a
         control of the program's own."""
-        assert self.design is not None
-        dead = [c for c in self.design.controls if any(not r.ok and r.why.startswith("pressing it changes nothing")
-                                                       and r.name.endswith(f"({c.does})") for r in failing)]
-        its_own = _the_windows_own([c.does for c in dead], [rule.says for rule in self.design.rules])
+        design = self.design
+        assert design is not None
+        controls, rules = tuple(design.controls), [rule.says for rule in design.rules]
+        dead = [c for c in controls if any(not r.ok and r.why.startswith("pressing it changes nothing")
+                                          and r.name.endswith(f"({c.does})") for r in failing)]
+        if not dead:
+            return []
+        descriptions = [(control.input, control.does) for control in controls]
+        its_own = await asyncio.to_thread(_the_windows_own, [c.does for c in dead], rules)
+        if (self.design is not design or tuple(design.controls) != controls
+                or [(control.input, control.does) for control in controls] != descriptions
+                or [rule.says for rule in design.rules] != rules):
+            return []
         gone = [c for c, own in zip(dead, its_own, strict=True) if own or c.input in {"Enter", "Escape", "p", "m", "r"}]
-        if gone and len(gone) < len(self.design.controls):
+        if gone and len(gone) < len(controls):
             self._known = {name for name in self._known if not any(name.endswith(f"({c.does})") for c in gone)}
-            self.design.controls = [c for c in self.design.controls if c not in gone]
+            design.controls = [c for c in controls if c not in gone]
             self.work.says("The window does this already, so it is no control of the program's: " + "; ".join(c.does for c in gone) + ".")
             return [c.does for c in gone]
         return []
