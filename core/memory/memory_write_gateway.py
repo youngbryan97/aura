@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -104,12 +105,15 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         )
 
     async def write(self, request: MemoryWriteRequest) -> MemoryWriteReceiptDC:
-        family = _safe_component((request.metadata or {}).get("family", "episodic"), "family")
+        # Authorize and persist the same JSON-compatible snapshot. A caller
+        # can change its mapping while governance or another admitted write waits.
+        snapshot = await asyncio.to_thread(_snapshot_write_request, request)
+        family = _safe_component((snapshot.metadata or {}).get("family", "episodic"), "family")
         record_id = _safe_component(
-            (request.metadata or {}).get("record_id") or f"mem-{uuid.uuid4()}",
+            (snapshot.metadata or {}).get("record_id") or f"mem-{uuid.uuid4()}",
             "record_id",
         )
-        approved, gov_receipt_id = await self._authorize(family, request)
+        approved, gov_receipt_id = await self._authorize(family, snapshot)
         if not approved:
             raise PermissionError(
                 f"MemoryWriteGateway: governance denied write to family '{family}'"
@@ -118,10 +122,10 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         receipt_id = f"memwr-{uuid.uuid4()}"
         staged = target.with_name(f"{DEFAULT_TEMP_PREFIX}{receipt_id}.pending")
         payload = {
-            "content": request.content,
-            "metadata": request.metadata or {},
-            "cause": request.cause,
-            "governance_receipt_id": gov_receipt_id or request.receipt_id,
+            "content": snapshot.content,
+            "metadata": snapshot.metadata or {},
+            "cause": snapshot.cause,
+            "governance_receipt_id": gov_receipt_id or snapshot.receipt_id,
             "memory_write_receipt_id": receipt_id,
             "written_at": time.time(),
         }
@@ -140,12 +144,12 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                     receipt_store.emit,
                     MemoryWriteReceipt(
                         receipt_id=receipt_id,
-                        cause=request.cause,
+                        cause=snapshot.cause,
                         family=family,
                         record_id=record_id,
                         bytes_written=bytes_written,
                         schema_version=MEMORY_RECORD_SCHEMA_VERSION,
-                        governance_receipt_id=gov_receipt_id or request.receipt_id,
+                        governance_receipt_id=gov_receipt_id or snapshot.receipt_id,
                         metadata={"path": str(target), "staged_path": str(staged), "record_sha256": digest},
                     ),
                 )
@@ -204,7 +208,7 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         located = await asyncio.to_thread(_find_memory_record, self.root, record_id)
         if located is None:
             return
-        family, candidate = located
+        family, candidate, revision = located
         request = MemoryWriteRequest(
             content="",
             metadata={
@@ -223,8 +227,8 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         target = self._quarantine_dir / f"{family}_{record_id}.json"
 
         async def persist() -> None:
-            if not await asyncio.to_thread(candidate.exists):
-                return
+            if await asyncio.to_thread(_record_stat_identity, candidate) != revision:
+                raise RuntimeError("memory_quarantine_source_changed")
             if await asyncio.to_thread(target.exists):
                 raise FileExistsError(f"quarantine target already exists: {target}")
             try:
@@ -346,6 +350,11 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         return bool(decision), None
 
 
+def _snapshot_write_request(request: MemoryWriteRequest) -> MemoryWriteRequest:
+    content, metadata = json.loads(json.dumps((request.content, request.metadata), default=str))
+    return MemoryWriteRequest(content, metadata, request.receipt_id, request.cause)
+
+
 def _safe_component(value: Any, label: str) -> str:
     text = str(value or "").strip()
     if text in {".", ".."} or not _SAFE_COMPONENT.fullmatch(text):
@@ -387,14 +396,27 @@ def _record_fingerprint(path: Path) -> tuple[int, str]:
         return os.fstat(record.fileno()).st_size, hashlib.file_digest(record, "sha256").hexdigest()
 
 
-def _find_memory_record(root: Path, record_id: str) -> tuple[str, Path] | None:
-    for family_dir in sorted(root.iterdir()):
+def _record_stat_identity(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        observed = path.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return observed.st_dev, observed.st_ino, observed.st_ctime_ns, observed.st_mtime_ns, observed.st_size
+
+
+def _find_memory_record(root: Path, record_id: str) -> tuple[str, Path, tuple[int, int, int, int, int]] | None:
+    match = None
+    for family_dir in root.iterdir():
         if not family_dir.is_dir() or family_dir.name.startswith("_"):
             continue
         candidate = family_dir / f"{record_id}.json"
-        if candidate.exists():
-            return family_dir.name, candidate
-    return None
+        revision = _record_stat_identity(candidate)
+        if revision is None:
+            continue
+        if match is not None:
+            raise ValueError("memory record ID matches more than one family")
+        match = family_dir.name, candidate, revision
+    return match
 
 
 _global: ConcreteMemoryWriteGateway | None = None

@@ -221,3 +221,54 @@ async def test_quarantine_receipt_failure_restores_source_record(
 
     assert (tmp_path / "episodic" / "contested.json").exists()
     assert not (tmp_path / "_quarantine" / "episodic_contested.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_authorized_memory_uses_the_snapshot_seen_by_governance(tmp_path):
+    metadata = {"family": "episodic", "record_id": "one", "nested": {"evidence": ["first"]}}
+    request = MemoryWriteRequest("original body", metadata=metadata, cause="original cause")
+
+    async def approve(**fields):
+        assert fields["cause"] == "original cause"
+        request.content = "later text"
+        request.cause = "later cause"
+        metadata["family"] = "semantic"
+        metadata["nested"]["evidence"].append("later")
+        return True
+
+    gateway = ConcreteMemoryWriteGateway(root=tmp_path, governance_decide=approve)
+    await gateway.write(request)
+    stored = await gateway.read_record(family="episodic", record_id="one")
+    assert stored["content"] == "original body"
+    assert stored["cause"] == "original cause"
+    assert stored["metadata"] == {
+        "family": "episodic", "record_id": "one", "nested": {"evidence": ["first"]},
+    }
+
+
+@pytest.mark.asyncio
+async def test_quarantine_keeps_a_revision_published_while_approval_waits(tmp_path):
+    import asyncio
+
+    awaiting_approval, approve_quarantine = asyncio.Event(), asyncio.Event()
+
+    async def approve(**fields):
+        if fields["cause"] == "memory_write_gateway.quarantine":
+            awaiting_approval.set()
+            await approve_quarantine.wait()
+        return True
+
+    gateway = ConcreteMemoryWriteGateway(root=tmp_path, governance_decide=approve)
+    metadata = {"family": "episodic", "record_id": "one"}
+    await gateway.write(MemoryWriteRequest("first revision", metadata=metadata))
+
+    quarantine = asyncio.create_task(gateway.quarantine("one", "expired"))
+    await asyncio.wait_for(awaiting_approval.wait(), timeout=2)
+    try:
+        await gateway.write(MemoryWriteRequest("new revision", metadata=metadata))
+    finally:
+        approve_quarantine.set()
+    with pytest.raises(RuntimeError, match="memory_quarantine_source_changed"):
+        await quarantine
+    stored = await gateway.read_record(family="episodic", record_id="one")
+    assert stored["content"] == "new revision"
