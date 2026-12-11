@@ -228,6 +228,33 @@ async def what_else_it_could_be(request: Request, *, within_s: float, stop: Call
     return len(tried), sum(1 for _change, trial in tried if all(r.ok for r in trial.generic))
 
 
+async def taken_up(request: Request, course: dict[str, Any]) -> bool | None:
+    """A change she imagined to a program she made for herself, taken up as the program in its experiment workspace (F26,
+    core/making/maker.py ``taken_up``): whether it held and was kept; None where there is no program of hers on a kit."""
+    from contextlib import nullcontext
+
+    from core.making import maker
+    from core.rebuilding.her_build_writes import bounded_build_storage
+    from core.understanding.project_lifecycle import check_build_write, project_root
+    from core.understanding.requests_of_her import get_requests_of_her
+
+    experiment = project_root(request) if request.experiment else None
+    page = Path(str(request.made.get("page") or ""))
+    if not request.made.get("page") or not await asyncio.to_thread(page.is_file):
+        return None
+    folder = page.parent
+    scope = nullcontext()
+    if experiment is not None:
+        if not await asyncio.to_thread(lambda: experiment.resolve() == experiment and folder.resolve().is_relative_to(experiment)):
+            return None
+        ledger = get_requests_of_her()
+        scope = bounded_build_storage(lambda path, size: check_build_write(request, ledger, path, size))
+    async with _a_browser(experiment=experiment) as browser:
+        with scope:
+            trial = await maker.taken_up(folder, course, work=_this(request), browser=browser)
+    return None if trial is None else all(r.ok for r in trial.generic)
+
+
 async def change(request: Request, tell: Tell) -> CameTo:
     """Change a program she made to what was asked, everything that held still held to."""
     if request.experiment:

@@ -3442,6 +3442,50 @@ async def what_else(folder: Path, *, work: Work, browser: Any, most: int | None,
     return tried
 
 
+async def taken_up(folder: Path, course: dict[str, Any], *, work: Work, browser: Any) -> Trial | None:
+    """A change to a program she made, taken up as the program (F26): what it is made of written into it as ``course`` and
+    tried, and kept only where every check of any program on its kit holds; what she made stays as it was where it does not.
+    The trial, or None where the program is not made on a kit. Her model is asked nothing."""
+    from core.making.kits import made_of_function
+
+    async def nothing_asked(*_args: Any, **_how: Any) -> Any:
+        raise RuntimeError("taking up a change asks nothing of her model")
+
+    design, parts, was_asked = await asyncio.to_thread(parts_of, folder)
+    kit = next((k for name in design.pieces if (k := kit_named(name))), None) if design.course else None
+    name = made_of_function(kit, design.course) if kit is not None else None
+    if kit is None or name is None:
+        return None
+    maker = _Maker(was_asked, ask=nothing_asked, write=nothing_asked, work=work, folder=folder, browser=browser)
+    maker.design, maker.parts = with_an_icon(design), parts.copy()
+    maker.has = await asyncio.to_thread(_built_of, folder, design)
+    maker.last_view = await asyncio.to_thread(_her_view_of, folder)
+    maker._diagnosed, maker._tried_for, maker.came_from = await asyncio.to_thread(_mending_of, folder)
+    maker.parts.functions[name] = kit.written(course)[name]
+    trial = await maker.tried(what="Taking up what else it could be")
+    if all(r.ok for r in trial.generic):
+        maker.trial = trial
+        await maker.kept()
+        await asyncio.to_thread(_marked_taken_up, Path(folder), course)
+    return trial
+
+
+def _marked_taken_up(folder: Path, course: dict[str, Any]) -> None:
+    """The change taken up, marked so among what else the program could be, with when."""
+    from core.rebuilding.her_build_writes import governed
+
+    path = folder / WHAT_ELSE
+    try:
+        kept = json.loads(path.read_text("utf-8"))
+    # not a failure: a change taken up that was never kept beside it has nothing to be marked in.
+    except (OSError, ValueError):
+        return
+    for row in kept.get("tried") or []:
+        if row.get("course") == course:
+            row["taken_up"] = time.time()
+    governed("write_text", path, json.dumps(kept, indent=1, ensure_ascii=False))
+
+
 def _made_beside_on_its_kit(folder: Path, design: Design) -> list[dict[str, Any]]:
     """What the other programs kept beside this one, made on the same kit, are made of."""
     kits = {k.name for name in design.pieces if (k := kit_named(name))}

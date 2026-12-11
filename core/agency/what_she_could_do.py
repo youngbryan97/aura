@@ -491,6 +491,34 @@ def _made_on_a_kit(request: Any) -> Path | None:
     return page.parent if design.get("course") and any(kit_named(str(name)) for name in design.get("pieces") or []) else None
 
 
+def _held_and_not_taken_up(folder: Path) -> list[dict[str, Any]]:
+    """The changes to a program she made that held when she imagined them and that she has not taken up."""
+    from core.making.maker import WHAT_ELSE
+
+    try:
+        rows = json.loads((folder / WHAT_ELSE).read_text("utf-8")).get("tried") or []
+    # not a failure: where nothing was kept, she has imagined nothing of it yet.
+    except (OSError, ValueError):
+        return []
+    return [row for row in rows if row.get("held") and not row.get("taken_up") and isinstance(row.get("course"), dict)]
+
+
+async def _taken_up(request: Any, row: dict[str, Any]) -> CameOf:
+    """A change she imagined, taken up as the thing she made: how far it got is whether it held and was kept."""
+    from core.runtime.foreground_guard import foreground_activity_reason
+    from core.runtime.work_somebody_asked_for import under_way
+    from core.understanding.carriers.building import taken_up
+
+    if foreground_activity_reason() or under_way():
+        return CameOf(put_down=True, what="somebody's work comes first")
+    began = time.monotonic()
+    held = await taken_up(request, row["course"])
+    if held is None:
+        return CameOf(declined=True, what=f"{_the_work(request)} could not be changed so")
+    return CameOf(got=1.0 if held else 0.0, seconds=time.monotonic() - began,
+                  what=f"{_the_work(request)}, made as {row.get('said')}: " + ("it held, and is kept so" if held else "it did not hold, and was left as it was"))
+
+
 def _imagined_before(folder: Path) -> tuple[int, int]:
     """How many changes to a program she made were tried when she last imagined what else it could be, and how many held."""
     from core.making.maker import WHAT_ELSE
@@ -536,6 +564,13 @@ def things_to_imagine() -> list[Option]:
         if folder is None:
             continue
         tried, held = _imagined_before(folder)
+        # What held when she imagined it may become what she makes: each is offered as going on making it so.
+        for row in _held_and_not_taken_up(folder)[:OF_A_SORT]:
+            out.append(Option(f"take_up:{request.id}:{hashlib.sha256(json.dumps(row['course'], sort_keys=True).encode()).hexdigest()[:12]}", "make",
+                              f"go on making {_the_work(request)} as {row.get('said')}", "it held when she imagined it",
+                              known={"new": float(row.get("far_from_any") or 0) / (float(row.get("far_from_any") or 0) + 2.0)},
+                              drives={"competence": _asking("competence"), "curiosity": _asking("curiosity")}, cost_s=GOING_ON_S,
+                              does=lambda request=request, row=row: _taken_up(request, row)))
         out.append(Option(f"imagine:{request.id}", "imagine", f"imagine what else {_the_work(request)} could be",
                           "it is made of parts that can each be changed and tried",
                           known={"tried": tried / (tried + 2.0), "held": (held + 1) / (tried + 2.0)},

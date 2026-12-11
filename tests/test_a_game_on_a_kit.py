@@ -515,3 +515,38 @@ def test_what_else_a_kept_game_could_be_is_tried_from_its_folder_and_kept_beside
     counted = {kind: kept.counted(KEPT_AS.format(kind)) for kind in KINDS_OF_CHANGE}
     assert sum(t for t, _k in counted.values()) == 2 and (tmp_path / "what_has_worked.json").is_file()
     assert sum(k for _t, k in counted.values()) == sum(1 for row in rows if row["held"])
+
+
+def test_a_change_taken_up_is_kept_as_the_game_where_it_holds_and_the_game_stays_as_it_was_where_not(tmp_path):
+    """F26: a change she imagined, taken up, becomes what she made only where every check of a program on its kit holds of it."""
+    import json
+
+    course = GameCourse(columns=6, rows=6, kinds=[{"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "empty"},
+                                                                             {"how": "step", "dirs": "forward diagonal", "to": "rival"}]}],
+                        start=[{"kind": "pawn", "side": "both", "rows": 2}],
+                        ends=[{"when": "reach", "then": "wins"}, {"when": "no moves", "then": "loses"}])
+    folder = tmp_path / "builds" / "crossing"
+    folder.mkdir(parents=True)
+    taller = {**KITS[IN_TURNS].taken(course), "rows": 7}
+    # Every square filled as it begins by pawns that only step onto an empty square: no piece can move, and no game is played.
+    stuck = {**KITS[IN_TURNS].taken(course), "start": [{"kind": "pawn", "side": "both", "rows": 3}],
+             "kinds": [{"name": "pawn", "moves": [{"how": "step", "dirs": "forward", "to": "empty"}]}], "ends": [{"when": "reach", "then": "wins"}]}
+
+    async def run(browser):
+        made = maker._Maker("Race your pawns to the far side.", ask=None, write=None, work=Work("w", "Crossing"), folder=folder, browser=browser)
+        made.design = await made._begun_on(_game("Crossing", "Race your pawns to the far side.", IN_TURNS, "pawn"), KITS[IN_TURNS],
+                                           KITS[IN_TURNS].taken(course))
+        await made.coded([r.says for r in made.design.rules])
+        made.trial = await made.tried(quiet=True)
+        await made.kept()
+        (folder / maker.WHAT_ELSE).write_text(json.dumps({"tried": [{"course": taller, "held": True}]}), encoding="utf-8")
+        not_held = await maker.taken_up(folder, stuck, work=Work("w", "Crossing"), browser=browser)
+        after_not = json.loads((folder / "program.json").read_text("utf-8"))["design"]["course"]
+        held = await maker.taken_up(folder, taller, work=Work("w", "Crossing"), browser=browser)
+        return not_held, after_not, held
+
+    not_held, after_not, held = _in_a_browser(run)
+    assert not all(r.ok for r in not_held.generic) and after_not["rows"] == 6, [(r.name, r.ok, r.why[:150]) for r in not_held.generic]
+    assert all(r.ok for r in held.generic), [r.name for r in held.generic if not r.ok]
+    assert json.loads((folder / "program.json").read_text("utf-8"))["design"]["course"]["rows"] == 7
+    assert json.loads((folder / maker.WHAT_ELSE).read_text("utf-8"))["tried"][0]["taken_up"] > 0

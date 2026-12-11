@@ -290,3 +290,34 @@ def test_imagining_waits_for_somebody_s_work(tmp_path, ledger, monkeypatch):
     monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda **_k: "a person is typing")
     came = asyncio.run(option.does())
     assert came.put_down and came.got == 0.0
+
+
+def test_a_change_that_held_when_she_imagined_it_may_become_what_she_makes(tmp_path, ledger, monkeypatch):
+    """F26: some of what her imagination makes becomes what she does. A change that held is offered as going on making the
+    thing so; one taken up, or one that did not hold, is not."""
+    from core.understanding.carriers import building
+
+    on_a_kit = ledger.asked("A race of pawns to practise turns.", effect="program", conversation="herself")
+    on_a_kit.experiment = True
+    folder = _built(tmp_path, on_a_kit, 1, 1)
+    _on_a_kit(folder)
+    course = {"columns": 6, "rows": 7, "kinds": [{"name": "pawn", "moves": [{"how": "step", "dirs": "forward"}]}],
+              "start": [{"kind": "pawn", "side": "both", "rows": 1}], "ends": [{"when": "reach", "then": "wins"}]}
+    rows = [{"said": "a number moved at rows: 6 to 7", "held": True, "course": course, "far_from_any": 1},
+            {"said": "one left out at ends", "held": False, "course": {**course, "ends": []}},
+            {"said": "a choice turned at checkered: False to True", "held": True, "course": {**course, "checkered": True}, "taken_up": 1.0}]
+    (folder / "what_else.json").write_text(json.dumps({"tried": rows}), encoding="utf-8")
+
+    take_up, imagine = what_she_could_do.things_to_imagine()
+    assert take_up.kind == "make" and take_up.what.endswith("as a number moved at rows: 6 to 7") and imagine.kind == "imagine"
+    assert take_up.id == what_she_could_do.things_to_imagine()[0].id, "the same change is offered as the same act"
+
+    async def taken_up(request, given):
+        assert request is on_a_kit and given == course
+        return True
+
+    monkeypatch.setattr(building, "taken_up", taken_up)
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda **_k: "")
+    monkeypatch.setattr("core.runtime.work_somebody_asked_for.under_way", lambda: False)
+    came = asyncio.run(take_up.does())
+    assert came.got == 1.0 and "it held, and is kept so" in came.what
