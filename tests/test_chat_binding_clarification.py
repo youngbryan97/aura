@@ -1148,6 +1148,20 @@ def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
         assert HttpRequestInput.model_validate(proof.given).timeout_seconds == 15.0
         assert said[slice(*proof.came_from["timeout_seconds"].at)] == "15 seconds"
         assert document_read_arguments(said, endpoint) == {"method": "GET", "url": endpoint, "timeout_seconds": 15.0}
+    for amount, seconds in (("eight seconds", 8.0), ("8.5 seconds", 8.5), ("half a minute", 30.0)):
+        request = f"Give the HEAD request to {endpoint} {amount}."
+        proof, detail = bind_exact_operation_request(HttpRequestInput, request, eligible={"head"})
+        assert proof is not None, detail
+        assert proof.given == {"method": "HEAD", "url": endpoint, "timeout_seconds": seconds}
+        assert request[slice(*proof.came_from["timeout_seconds"].at)] == amount
+    for suffix in ("eight meters", "eight seconds if the next turn is ready", "eight seconds and download the page"):
+        assert bind_exact_operation_request(
+            HttpRequestInput, f"Give the HEAD request to {endpoint} {suffix}.", eligible={"head"},
+        )[0] is None
+    assert bind_exact_operation_request(
+        HttpRequestInput, f"Give the HEAD request to {endpoint} eight seconds.", eligible={"get"},
+    )[0] is None
+
     for suffix in ("and stop after 12 minutes", "and stop after 15 seconds if alerted", "and send the data on",
                    "and time out after 15 seconds if alerted", "and time the other request after 15 seconds"):
         assert document_read_arguments(f"Fetch {endpoint} {suffix}", endpoint) is None

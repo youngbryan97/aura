@@ -4726,6 +4726,11 @@ def bind_exact_operation_request(
         structured = bind_written_payload(form, said, selector=selector, operations=operations, eligible=eligible)
         if structured is not None:
             return structured
+    from core.cognition.operation_observations import read_nominal_operation_budget
+
+    budgeted = read_nominal_operation_budget(form, said, selector=selector, operations=operations, eligible=eligible)
+    if budgeted is not None:
+        return budgeted, ""
     denial = _independent_operation_denial(form, said, operations, selector=selector)
     if denial is not None:
         clause, positive, offset = denial

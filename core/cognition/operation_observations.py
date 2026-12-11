@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 
 from core.cognition.what_each_input_is import (
+    _ITSELF,
     Held,
     Inputs,
-    _ITSELF,
     _argument_metadata,
     _back,
     _could_be,
@@ -17,10 +18,107 @@ from core.cognition.what_each_input_is import (
     _role_words,
     _semantic_type,
     _written_in,
+    held_in,
     requested_predicates,
 )
-from core.runtime.argument_types import OperationObservation, operation_argument_contracts
+from core.runtime.argument_types import (
+    ArgumentRole,
+    ClauseContent,
+    OperationBudget,
+    OperationObservation,
+    OptionArguments,
+    PrepositionalOperand,
+    operation_argument_contracts,
+)
 from core.runtime.pending_arguments import PendingArguments
+
+
+def read_nominal_operation_budget(
+    form: type, said: str, *, selector: str, operations: Mapping[str, OptionArguments], eligible: Collection[str],
+) -> Inputs | None:
+    """Bind an exact operation and the measured allowance attached to it."""
+    budgets = [(field, info, rule) for field, info in form.model_fields.items()
+               for rule in _argument_metadata(info) if isinstance(rule, OperationBudget)]
+    if not budgets:
+        return None
+    written = _written_in(said)
+    plain, positions = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1:
+        return None
+    root = sentences[0].root
+    relevant = [(field, info, spec) for field, info, spec in budgets if spec.predicate == root.lemma_]
+    if len(relevant) != 1 or requested_predicates(document) != {root.i}:
+        return None
+    budget_name, budget_info, spec = relevant[0]
+    operand_info = form.model_fields.get(spec.anchor)
+    if operand_info is None or ClauseContent.DIRECT_OPERAND not in _argument_metadata(operand_info):
+        return None
+    roles = {role.label for role in _argument_metadata(form.model_fields[selector]) if isinstance(role, ArgumentRole)}
+    events = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ in roles]
+    if len(events) != 1:
+        return None
+    event, = events
+    operators = [word for word in document if word.text in operations and word.i + 1 == event.i
+                 and ((word.head == event and word.dep_ in {"amod", "compound"})
+                      or (word.head == root and word.dep_ in {"dative", "iobj"}))]
+    if len(operators) != 1:
+        return None
+    operator, = operators
+    allowed = operations[operator.text]
+    if (operator.text.casefold() not in eligible or allowed.required - {spec.anchor, budget_name}
+            or not allowed.accepts_supplied({spec.anchor, budget_name})):
+        return None
+    relations = {rule.preposition for rule in _argument_metadata(operand_info)
+                 if isinstance(rule, PrepositionalOperand) and rule.anchor is None}
+    endpoints = [(edge, noun, positions[noun.idx - ahead])
+                 for owner in (root, event, operator) for edge in owner.children
+                 if edge.dep_ in {"prep", "dative"} and edge.pos_ == "ADP" and edge.lemma_ in relations
+                 for noun in edge.children if noun.dep_ == "pobj" and noun.idx - ahead in positions]
+    if len(endpoints) != 1:
+        return None
+    edge, noun, index = endpoints[0]
+    sort, value, start, stop = written[index]
+    endpoint = Held(value, sort, "operation operand", "what was said", (start, stop))
+    valid, typed = _could_be(endpoint, operand_info, _semantic_type(operand_info))
+    if not valid:
+        return None
+
+    amounts = [word for owner in (root, event, noun) for word in owner.children
+               if (word.dep_ == "npadvmod" or owner == noun and word.dep_ == "appos")
+               and word.left_edge.i > noun.i]
+    if len(amounts) != 1:
+        return None
+    amount, = amounts
+    first, last = amount.left_edge, amount.right_edge
+    start = _back(written, first.idx - ahead)
+    stop = _back(written, last.idx + len(last.text) - ahead)
+    carrier = "Use "
+    readings = [held for held in held_in(carrier + said[start:stop]) if held.measure is not None
+                and held.at == (len(carrier), len(carrier) + stop - start)]
+    if len(readings) != 1:
+        return None
+    limit, = readings
+    valid, seconds = _could_be(limit, budget_info, _semantic_type(budget_info))
+    if not valid:
+        return None
+    covered = {root.i, event.i, operator.i, edge.i, noun.i, *(word.i for word in amount.subtree)}
+    covered.update(word.i for owner in (event, operator, noun) for word in owner.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.idx >= ahead and word.i not in covered and not (word.is_space or word.is_punct) for word in document):
+        return None
+
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    operation_span = (_back(written, operator.idx - ahead),
+                      _back(written, operator.idx + len(operator.text) - ahead))
+    return Inputs({selector: operator.text, spec.anchor: typed, budget_name: seconds}, {
+        selector: Held(operator.text, "operation", "requested operation", "what was said", operation_span,
+                       utterance_digest=digest),
+        spec.anchor: replace(endpoint, value=typed, utterance_digest=digest),
+        budget_name: replace(limit, value=seconds, at=(start, stop), utterance_digest=digest),
+    })
 
 
 def declared_operation_observations(
