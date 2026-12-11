@@ -684,11 +684,11 @@ def _read_open_source_topic(
                    for info in form.model_fields.values() for rule in info.metadata)
     particles = [word for word in root.children if word.dep_ == "prt" and
                  (root.lemma_, word.lemma_) in contract.topic_particles]
-    if len(particles) > 1:
-        return ""
+    beneficiaries = _caller_beneficiary_terms(root)
     direct = [word for word in root.children if word.dep_ in {"dobj", "obj", "iobj", "dative"}]
     topical = [word for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "for"
-               for word in edge.children if word.dep_ == "pobj" and tuple(edge.children) == (word,)]
+               for word in edge.children if word.dep_ == "pobj" and tuple(edge.children) == (word,)
+               and word.i not in beneficiaries]
     objects = direct + topical
     references = [word for word in objects if word.dep_ in {"dobj", "obj", "pobj"}
                   and all(child.dep_ == "prep" for child in word.children)
@@ -699,14 +699,27 @@ def _read_open_source_topic(
     # that unproved attachment a reference to earlier messages.
     open_objects = [word for word in objects if word.dep_ in {"dobj", "obj"} and word.pos_ == "SCONJ"
                     and word.tag_ == "IN" and not tuple(word.children)]
+    indefinites = [
+        word for word in objects if word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")
+        and word.dep_ in {"dobj", "obj", "pobj"}
+    ]
+    particles.extend(
+        particle for operand in indefinites for particle in operand.children
+        if particle.dep_ in {"advmod", "prt"} and particle.i == operand.i + 1
+        and not tuple(particle.children) and (root.lemma_, particle.lemma_) in contract.topic_particles
+    )
+    if len(particles) > 1:
+        return ""
+    # An indefinite can specify the grammatical object without choosing a
+    # topic. Keep its source and modifiers under the same coverage check.
     if delivery:
         if objects:
             return ""
-    elif len(objects) != 1 or objects[0] not in references + open_objects:
+    elif len(objects) != 1 or objects[0] not in references + open_objects + indefinites:
         return ""
 
     locators = [
-        (edge, noun) for governor in (root, *particles, *references) for edge in governor.children if edge.dep_ == "prep"
+        (edge, noun) for governor in (root, *particles, *references, *indefinites) for edge in governor.children if edge.dep_ == "prep"
         and (admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
              or delivery and edge.lemma_ == "from" and edge.right_edge.i < root.i)
         for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
@@ -714,8 +727,9 @@ def _read_open_source_topic(
     if len(locators) != 1:
         return ""
     (locator, noun), = locators
-    covered = {root.i, *(word.i for word in (*references, *open_objects, *particles, *locator.subtree))}
-    covered.update(word.head.i for word in references if word in topical)
+    covered = {root.i, *beneficiaries,
+               *(word.i for word in (*references, *open_objects, *indefinites, *particles, *locator.subtree))}
+    covered.update(word.head.i for word in (*references, *indefinites) if word in topical)
     covered.update(word.i for word in root.children if word.dep_ in {"intj", "aux", "nsubj"})
     if any(word.i not in covered and not (word.is_punct or word.is_space)
            for word in document if word.idx >= ahead):

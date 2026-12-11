@@ -3903,3 +3903,18 @@ def test_scopes_compose_only_through_registered_catalog_containment(monkeypatch)
     ):
         result, reason = bind(words)
         assert result is None and reason
+
+
+
+@pytest.mark.parametrize("words", ["Look something up on the web for me.", "Search for something on the internet."])
+def test_indefinite_inquiry_topic_keeps_its_named_source_and_requests_input(words):
+    from core.cognition.inquiry_sources import ReferencedInquiry, bind_registered_inquiry_arguments
+    from core.runtime.pending_arguments import PendingArguments
+
+    provided, pending = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, EnhancedWebSearchSkill.input_model, words,
+        scope=SharedPastScope("conversation", "owner", "owner"),
+    )
+    assert provided is None and isinstance(pending, PendingArguments)
+    assert not isinstance(pending, ReferencedInquiry)
+    assert pending.operation == "search" and pending.missing == {"query"}
