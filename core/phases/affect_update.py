@@ -609,6 +609,16 @@ class AffectUpdatePhase(Phase):
             "engagement": affect.engagement,
         })
         
+        from core.consciousness.crsm import peek_crsm
+        from core.consciousness.selfhood_tick import read_body_budget
+
+        if (self_model := peek_crsm()) is not None:
+            observed = {"valence": affect.valence, "arousal": affect.arousal, "curiosity": affect.curiosity}
+            energy = read_body_budget(state).get("energy_reserves")
+            if energy is not None:
+                observed["energy"] = energy
+            self_model.observe(observed)
+
         # 8. And what she holds in mind settles on what she now feels. See
         # memory_retrieval.settle_on_what_she_feels.
         from core.phases.memory_retrieval import settle_on_what_she_feels

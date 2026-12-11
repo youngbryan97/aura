@@ -76,8 +76,12 @@ The recurrent self-model scores the prediction it issued before the next
 observation, then learns from the measured error through an exact gradient
 for its output projection. A cold observation has no forecast error yet.
 Opposite draft wordings leave the recurrent state unchanged when the
-runtime processes them. The tests exercise forecast scoring and post-inference
-handling. They leave action selection and live deployment open.
+runtime processes them. Settled observations from the native affect phase
+advance recurrence while language generation is absent. The prediction loss
+uses the axes acquired on that phase, so another axis can be unavailable
+without being scored against a default. Prompt assembly reads the latest
+recurrent state. The tests cover forecast scoring, native state advancement
+and post-inference handling. They leave action selection and live deployment open.
 [Recurrent update](../core/consciousness/crsm.py),
 [forecast test](../tests/test_her_actions_reach_her_selfhood.py),
 [draft intervention test](../tests/test_a_partial_post_inference_update_is_findable.py).

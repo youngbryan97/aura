@@ -787,21 +787,13 @@ class _BuildsTheLivingContext:
             )
 
         try:
-            from core.consciousness.crsm import get_crsm
+            from core.consciousness.crsm import peek_crsm
 
-            _crsm = get_crsm()
-            if advance_state:
-                _crsm.update(
-                    valence=_shared_valence,
-                    arousal=_shared_arousal,
-                    curiosity=_shared_curiosity,
-                    energy=_shared_energy,
-                    surprise=_crsm.surprise_signal,  # self-referential: own recent error
-                )
-                segments.advanced("crsm")
-            _crsm_block = _crsm.get_context_block()
-            if _crsm_block:
-                segments.add("crsm", _crsm_block)
+            model = peek_crsm()
+            if model is not None and model.current_snapshot is not None:
+                segments.add("crsm", model.get_context_block())
+            else:
+                segments.omit("crsm", "awaiting a recurrent state observation")
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             segments.omit("crsm", exc)
             _record_inference_degradation(

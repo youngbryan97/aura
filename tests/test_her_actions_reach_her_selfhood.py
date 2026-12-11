@@ -146,3 +146,50 @@ def test_a_forecast_is_scored_against_the_next_observation(tmp_path, monkeypatch
     assert np.allclose(model._gru.bo, bias - crsm.LR * gradient)
     updated_forecast = np.tanh(model._gru.Wo @ hidden + model._gru.bo)
     assert np.mean((updated_forecast - actual) ** 2) < snapshot.prediction_error
+
+
+def test_the_native_affect_phase_advances_recurrence_with_generation_absent(tmp_path, monkeypatch):
+    import asyncio
+
+    from core.phases.affect_update import AffectUpdatePhase
+    from core.state.aura_state import AuraState
+
+    monkeypatch.setattr(crsm, "PERSIST_PATH", tmp_path / "crsm_state.json")
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    model = crsm.ContinuousRecurrentSelfModel()
+    monkeypatch.setattr(crsm, "_crsm", model)
+    state = AuraState.default()
+    state.motivation.budgets.clear()
+
+    async def two_observations():
+        phase = AffectUpdatePhase(None)
+        assert await phase.execute(state) is state
+        first = model.current_snapshot
+        assert first is not None
+        assert first.observed_axes == ("valence", "arousal", "curiosity")
+        assert first.prediction_error is None
+        state.affect.curiosity = 0.9
+        assert await phase.execute(state) is state
+        return first
+
+    first = asyncio.run(two_observations())
+    current = model.current_snapshot
+    assert current is not None
+    assert current.prediction_error is not None
+    assert current.timestamp >= first.timestamp
+    assert model._tick_count == 2
+    assert not np.array_equal(first.vector, current.vector)
+
+
+def test_a_missing_axis_cannot_train_its_output_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(crsm, "PERSIST_PATH", tmp_path / "crsm_state.json")
+    monkeypatch.setattr(crsm, "_save_at_shutdown", lambda model: None)
+    model = crsm.ContinuousRecurrentSelfModel()
+    model.observe({"valence": 0.1})
+    forecast = model._next_prediction[0]
+    before = model._gru.Wo.copy()
+    snapshot = model.observe({"valence": -0.99})
+    assert snapshot is not None and snapshot.observed_axes == ("valence",)
+    assert np.isclose(snapshot.prediction_error, (forecast + 0.99) ** 2)
+    assert not np.array_equal(model._gru.Wo[0], before[0])
+    assert np.array_equal(model._gru.Wo[1:], before[1:])

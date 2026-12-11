@@ -27,8 +27,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from numbers import Real
 
 import numpy as np
 
@@ -39,7 +42,8 @@ from core.runtime.state_ownership import state_root
 logger = logging.getLogger("Aura.CRSM")
 
 # ── Config ────────────────────────────────────────────────────────────────────
-INPUT_DIM   = 6    # valence, arousal, curiosity, energy, surprise, dominance
+_OBSERVED_AXES = ("valence", "arousal", "curiosity", "energy", "surprise", "dominance")
+INPUT_DIM   = len(_OBSERVED_AXES)
 HIDDEN_DIM  = 32   # size of the self-state vector
 LR          = 0.005
 CLIP_GRAD   = 1.0
@@ -82,9 +86,15 @@ class _NumpyGRU:
         pred   = np.tanh(self.Wo @ h_new + self.bo)
         return h_new, pred
 
-    def learn_prediction(self, hidden: np.ndarray, predicted: np.ndarray, actual: np.ndarray) -> None:
-        # Exact gradient of mean squared error through the tanh readout.
-        gradient = (2.0 / actual.size) * (predicted - actual) * (1.0 - predicted ** 2)
+    def learn_prediction(
+        self, hidden: np.ndarray, predicted: np.ndarray, actual: np.ndarray, measured: np.ndarray,
+    ) -> None:
+        # Missing axes carry no loss or gradient for this observation.
+        gradient = np.zeros_like(predicted)
+        gradient[measured] = (
+            (2.0 / np.count_nonzero(measured)) * (predicted[measured] - actual[measured])
+            * (1.0 - predicted[measured] ** 2)
+        )
         self.Wo -= LR * np.clip(np.outer(gradient, hidden), -CLIP_GRAD, CLIP_GRAD)
         self.bo -= LR * np.clip(gradient, -CLIP_GRAD, CLIP_GRAD)
 
@@ -110,6 +120,7 @@ class SelfStateSnapshot:
     dominant_dim: str                    # which dimension is most active
     continuity_score: float | None       # rescaled cosine of adjacent hidden states
     timestamp: float = field(default_factory=lambda: time.time())
+    observed_axes: tuple[str, ...] = ()
 
     def to_context_block(self) -> str:
         active = self.dominant_dim
@@ -155,15 +166,25 @@ class ContinuousRecurrentSelfModel:
 
     def update(self, valence: float = 0.0, arousal: float = 0.0,
                curiosity: float = 0.5, energy: float = 0.7,
-               surprise: float = 0.0, dominance: float = 0.5) -> SelfStateSnapshot:
+               surprise: float = 0.0, dominance: float = 0.5) -> SelfStateSnapshot | None:
         """Feed current affective state into the GRU. Returns updated snapshot."""
-        x = np.array([valence, arousal, curiosity, energy, surprise, dominance],
-                     dtype=np.float32)
-        x = np.clip(x, -1.0, 1.0)
+        return self.observe(dict(zip(
+            _OBSERVED_AXES, (valence, arousal, curiosity, energy, surprise, dominance), strict=True,
+        )))
+
+    def observe(self, values: Mapping[str, float]) -> SelfStateSnapshot | None:
+        """Advance from measured coordinates and score only those coordinates."""
+        readings = {name: float(value) for name, value in values.items()
+                    if name in _OBSERVED_AXES and isinstance(value, Real) and not isinstance(value, bool)
+                    and math.isfinite(value)}
+        if not readings:
+            return None
+        measured = np.array([name in readings for name in _OBSERVED_AXES], dtype=bool)
+        x = np.clip(np.array([readings.get(name, 0.0) for name in _OBSERVED_AXES], dtype=np.float32), -1.0, 1.0)
 
         # The forecast was issued from the previous tick, before x arrived.
         if (pred := self._next_prediction) is not None:
-            err = float(np.mean((pred - x) ** 2))
+            err = float(np.mean((pred[measured] - x[measured]) ** 2))
             self._prediction_error = err
             self._error_ema = 0.9 * self._error_ema + 0.1 * err
             # The recurrent model's own miss is the most direct reading of
@@ -176,7 +197,7 @@ class ContinuousRecurrentSelfModel:
                     min(1.0, err),
                     confidence=_CANONICAL_CRSM_CONFIDENCE,
                     producer="crsm",
-                    note="recurrent one-step error",
+                    note=f"recurrent one-step error across {len(readings)} observed axes",
                 )
             except (ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug(
@@ -187,7 +208,7 @@ class ContinuousRecurrentSelfModel:
 
             # Online learning when prediction error is meaningful
             if err > PRED_ERR_THRESHOLD:
-                self._gru.learn_prediction(self._h, pred, x)
+                self._gru.learn_prediction(self._h, pred, x, measured)
 
         # Advance the GRU
         h_new, self._next_prediction = self._gru.step(x, self._h)
@@ -202,20 +223,21 @@ class ContinuousRecurrentSelfModel:
         self._h = h_new
 
         # Dominant dimension
-        labels = ["valence", "arousal", "curiosity", "energy", "surprise", "dominance"]
-        dominant = labels[int(np.argmax(np.abs(x)))]
+        observed = tuple(name for name in _OBSERVED_AXES if name in readings)
+        dominant = observed[int(np.argmax(np.abs(x[measured])))]
 
         self._snapshot = SelfStateSnapshot(
             vector=self._h.copy(),
             prediction_error=self._prediction_error,
             dominant_dim=dominant,
             continuity_score=continuity,
+            observed_axes=observed,
         )
         self._tick_count += 1
 
         # Rolling history for consolidator and bridge
         self._history.append({
-            "timestamp": time.time(),
+            "timestamp": self._snapshot.timestamp,
             "hidden": self._h.tolist(),
             "hidden_norm": float(np.linalg.norm(self._h)),
             "prediction_error": self._prediction_error,
