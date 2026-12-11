@@ -151,7 +151,8 @@ def test_she_makes_nothing_of_her_own_where_nothing_would_make_it(tmp_path):
 
 @pytest.mark.asyncio
 async def test_optional_work_records_observed_progress_before_affect(ledger, monkeypatch):
-    from core.runtime.matched_progress import CheckRun, MatchedProgress
+    from core.cognition import a_decision_asked_of_her_mind
+    from core.runtime.matched_progress import CHECK_PROGRESS_SCHEMA, CHECK_PROGRESS_SOURCE, CheckRun, MatchedProgress
     from core.understanding import carrying_out
     from core.understanding.requests_of_her import Part, RequestsOfHer
 
@@ -162,6 +163,12 @@ async def test_optional_work_records_observed_progress_before_affect(ledger, mon
         CheckRun("bench", "after", (("check", True),)),
     )
     emitted = []
+    bids = []
+
+    def offer(source, payload, reason):
+        restored = RequestsOfHer(ledger._where()).get(project.id)
+        assert restored.made["sandbox_progress_receipt"] == progress.receipt
+        bids.append((source, payload))
 
     async def appraise(project_id, comparison):
         restored = RequestsOfHer(ledger._where()).get(project_id)
@@ -174,9 +181,11 @@ async def test_optional_work_records_observed_progress_before_affect(ledger, mon
         )
 
     monkeypatch.setattr(carrying_out, "_appraise_sandbox_progress", appraise)
+    monkeypatch.setattr(a_decision_asked_of_her_mind, "_publish", offer)
     await carrying_out.carry_out(project, observed, tell=lambda _: None, ledger=ledger)
     await carrying_out.carry_out(project, observed, tell=lambda _: None, ledger=ledger)
     assert emitted == [progress]
+    assert bids == [(CHECK_PROGRESS_SOURCE, {"schema": CHECK_PROGRESS_SCHEMA, "gained": 1, "passed": 1, "checked": 1})]
 
 
 @pytest.mark.asyncio

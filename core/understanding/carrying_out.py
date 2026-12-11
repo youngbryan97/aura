@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
 from core.runtime.foreground_guard import foreground_activity_reason
-from core.runtime.matched_progress import MatchedProgress, matched_completion_fraction
+from core.runtime.matched_progress import CHECK_PROGRESS_SOURCE, MatchedProgress, matched_completion_fraction
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.wall_clock import monotonic_time
 from core.understanding.her_model_between_turns import nobody_waiting
@@ -224,6 +224,9 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         else:
             progress = await ledger.keep_sandbox_result(request, came.sandbox_progress, stands=stands)
             if progress is not None:
+                from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
+
+                offer_activity(CHECK_PROGRESS_SOURCE, progress.workspace_payload(), "Observed progress under the same checks")
                 await _appraise_sandbox_progress(request.id, progress)
         if terminal:
             return request

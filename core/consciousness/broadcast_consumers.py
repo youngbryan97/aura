@@ -32,6 +32,7 @@ from enum import StrEnum
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.matched_progress import CHECK_PROGRESS_SCHEMA, CHECK_PROGRESS_SOURCE
 
 __all__ = [
     "consumer_activity",
@@ -79,10 +80,17 @@ class FileDisposition(StrEnum):
         return {"schema": _FILE_OBSERVATION_SCHEMA, "disposition": self.value}
 
 
-def _recurrent_stimulus_content(winner: Any) -> str:
+def _recurrent_stimulus_content(winner: Any) -> str | None:
     """Project verified specialist dispositions and observed coverage into recurrent input."""
     metadata = getattr(winner, "metadata", None)
     payload = metadata.get("payload") if isinstance(metadata, dict) else None
+    if getattr(winner, "source", None) == CHECK_PROGRESS_SOURCE:
+        if not isinstance(payload, dict) or payload.get("schema") != CHECK_PROGRESS_SCHEMA:
+            return None
+        gained, passed, checked = (payload.get(key) for key in ("gained", "passed", "checked"))
+        if any(type(count) is not int for count in (gained, passed, checked)) or not 0 < gained <= passed <= checked:
+            return None
+        return f"Measured progress: {gained} more checks pass. {passed} of {checked} now pass."
     if isinstance(payload, dict):
         if winner.source == FILE_OBSERVATION_SOURCE and payload.get("schema") == _FILE_OBSERVATION_SCHEMA:
             try:
@@ -302,7 +310,10 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
         if winner is None or substrate is None:
             return
         try:
-            stimulus = substrate.encode_text_to_stimulus(_recurrent_stimulus_content(winner))
+            content = _recurrent_stimulus_content(winner)
+            if content is None:
+                return
+            stimulus = substrate.encode_text_to_stimulus(content)
             # `encode_text_to_stimulus` and `inject_stimulus` were written for
             # each other and nothing connected them. The weight is the winner's
             # own effective priority, so a broadcast that barely won barely

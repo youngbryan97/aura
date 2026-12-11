@@ -7,6 +7,9 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+CHECK_PROGRESS_SOURCE = "sandbox_check_progress"
+CHECK_PROGRESS_SCHEMA = "aura.sandbox_check_progress.v1"
+
 
 @dataclass(frozen=True, slots=True)
 class CheckRun:
@@ -55,6 +58,15 @@ class MatchedProgress:
     @property
     def gain(self) -> float:
         return (len(self.gained) - len(self.lost)) / len(self.after.outcomes)
+
+    def workspace_payload(self) -> dict[str, str | int]:
+        """Expose the comparison without check names, source code, or user text."""
+        return {
+            "schema": CHECK_PROGRESS_SCHEMA,
+            "gained": len(self.gained),
+            "passed": sum(passed for _, passed in self.after.outcomes),
+            "checked": len(self.after.outcomes),
+        }
 
 
 def matched_completion_fraction(

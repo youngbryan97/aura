@@ -227,6 +227,34 @@ async def test_confirmed_presence_and_absence_change_recurrence_only_through_bro
     assert (not np.array_equal(*states)) == broadcast
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broadcast", [False, True])
+async def test_measured_check_progress_changes_recurrence_through_broadcast(tmp_path, broadcast):
+    from core.consciousness.liquid_substrate import LiquidSubstrate, SubstrateConfig
+    from core.runtime.matched_progress import CHECK_PROGRESS_SOURCE, CheckRun, MatchedProgress
+
+    before = CheckRun("same page", "before", (("renders", False), ("responds", False)))
+    outcomes = ((("renders", True), ("responds", False)), (("renders", True), ("responds", True)))
+    states = []
+    for index, checks in enumerate(outcomes):
+        substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / f"{index}.npz"))
+        initial = substrate.x.copy()
+        workspace = _Workspace()
+        register_broadcast_consumers(workspace, substrate=substrate)
+        after = CheckRun(before.environment, f"after-{index}", checks)
+        payload = MatchedProgress(before, after).workspace_payload()
+        if broadcast:
+            malformed = {**payload, "gained": True}
+            await workspace.broadcast(SimpleNamespace(source=CHECK_PROGRESS_SOURCE, content="raw input",
+                                                      effective_priority=0.5, metadata={"payload": malformed}))
+            assert np.array_equal(initial, substrate.x)
+            await workspace.broadcast(SimpleNamespace(source=CHECK_PROGRESS_SOURCE, content="same neutral label",
+                                                      effective_priority=0.5, metadata={"payload": payload}))
+        assert (not np.array_equal(initial, substrate.x)) == broadcast
+        states.append(substrate.x.copy())
+    assert (not np.array_equal(*states)) == broadcast
+
+
 def test_the_winner_lands_where_memory_actually_looks():
     """Not in a trace on the workspace, which nothing read.
 
