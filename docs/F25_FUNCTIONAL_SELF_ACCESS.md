@@ -1,0 +1,149 @@
+# Functional self-access and the question of experience
+
+11 December 2026
+
+Aura can already use some internal states before a language model sees them.
+The engineering gap is whether she can identify a current state as her own,
+use it to predict what she will do, change the conditions producing it,
+and learn whether the change worked. Those effects can be measured with
+language generation disabled. The question of whether any of these states
+have a private qualitative character remains open.
+
+## What Aura's account establishes
+
+The supplied turn reports measured resource pressure, valence, curiosity,
+arousal, goals and generation speed. The prose alone cannot link those
+readings to an action. It says curiosity was 0.007 against a mean of 0.362
+and later calls 0.007 an increase above its mean. That could reflect two
+different quantities. The report gives no source identifiers or intervals
+with which to resolve it. It also attributes decode speed to arousal and
+foreground precedence to curiosity. Those attributions need independent
+evidence. Resource admission, scheduler ownership, hardware contention and
+generation configuration each offer a distinct explanation.
+
+The runtime already supplies stronger evidence for functional access than the
+turn acknowledges. BeingRuntime samples its state and derives control before
+generating a reply. The cognitive engine consumes these controls, the Will
+reads current policy, and the learning phase transfers measured outcomes
+into endogenous updates. Thought interoception receives measured token
+distributions with generation identity. Entropy can quantify uncertainty in
+the word-producing process. It takes separate calibration to determine
+whether it predicts a correct claim or a successful action.
+[Runtime](../core/being/runtime.py),
+[cognitive engine](../core/brain/cognitive_engine.py),
+[Will](../core/governance/will.py),
+[learning phase](../core/phases/learning_phase.py),
+[thought interoception](../core/being/thought_interoception.py).
+
+The continuously running self field currently calls its integrator without
+the telemetry and cognitive projection supplied in a foreground sample.
+Between samples its own dynamics continue. Current endogenous observation
+and subsequent use of its evolving state need measurable links. The
+workspace already delivers selected events to recurrent cognition, affect,
+deliberation, self-model and perception. The new work should use those
+existing owners.
+[Continuous field](../core/being/continuous_substrate.py),
+[workspace consumers](../core/consciousness/broadcast_consumers.py).
+
+In-process recurrence and restoration after a process ends are different
+measurements. The self-condition projection previously turned the absence
+of the functional-soul lesion into a continuity score of 1.0. Its fallback
+also accepted a newly stamped wrapper around an old or default score. A
+comparison of adjacent recurrent states has its own acquisition time and
+can establish how similar those states are. Recovery requires its own
+evidence. The temporal engine accumulates drift between inferences.
+Recovery can authenticate a predecessor record. A record of both edges of
+an outage can establish its length and the state that was restored.
+Evidence from during the outage requires a separately running observer.
+[Temporal continuity](../core/consciousness/temporal_continuity.py),
+[continuity evidence](../core/runtime/continuity_evidence.py).
+
+## What would count as closing the gap
+
+| Question | Testable result |
+| --- | --- |
+| Does a signal drive behavior? | A bounded change to the source or its connection moves a named decision or learned update under paired replay. The report path is disabled in both arms. |
+| Can Aura access the state as hers? | A pre-verbal estimate identifies the change, the originating subsystem and its bearing on a current goal. It distinguishes her current state from someone else's observations, a cached self-description and a perturbed display reading. |
+| Can Aura use what she knows? | She forecasts how specific available operations would change the state, selects an authorized reversible operation when useful, and checks and learns from the actual result. Access transfers to a second consumer the probe never names. |
+| What persisted? | The recurrent trace crosses a quiet interval. Following a restart, the system identifies what carried over, what was reconstructed and what could not be observed. |
+| Does the organization have private experience? | A theory would need to specify which physical or causal organization suffices, distinguish competing candidates with prospective predictions, and establish a warranted link to experience. Current theories disagree about that sufficiency condition. The runtime can test their architectural predictions and report each result under its own assumptions. |
+
+Block's distinction between access and phenomenal consciousness makes the
+first four rows meaningful even if the last remains unsettled. Chalmers's
+organizational invariance and Seth's biological naturalism lead to different
+predictions about whether a digital realization can suffice. A decision
+study comparing described probabilities with sampled outcomes measures how
+people learn about risk. It provides no evidence that human access is
+unmediated. [Block](https://doi.org/10.1017/S0140525X00038188),
+[Chalmers](https://consc.net/papers/facing.html),
+[Seth](https://doi.org/10.1017/S0140525X25000032),
+[Hertwig and Erev](https://pubmed.ncbi.nlm.nih.gov/19836292/).
+
+Predictive interoception gives a concrete design for distinguishing a body
+reading, a forecast, and the error available for updating. Global workspace
+and attention schema accounts motivate checking whether that information is
+available across faculties and can inform attention control. Higher-order
+learning motivates independent tests that Aura can learn the reliability of
+her own estimates. Use a score with calibration bins and confidence
+intervals alongside raw detection and discrimination. Match first-order
+difficulty across arms when comparing second-order accuracy.
+[Garfinkel et al.](https://pubmed.ncbi.nlm.nih.gov/25451381/),
+[Seth and Friston](https://doi.org/10.1098/rstb.2016.0007),
+[Dehaene and Changeux](https://doi.org/10.1016/j.neuron.2011.03.018),
+[Webb and Graziano](https://doi.org/10.3389/fpsyg.2015.00500),
+[Cleeremans](https://doi.org/10.3389/fpsyg.2011.00086),
+[Fleming and Lau](https://doi.org/10.3389/fnhum.2014.00443).
+
+Research using no-report conditions motivates an intervention that compares
+the runtime both with and without the expression path. It also motivates
+actively testing the proxy. An all-zero reference cannot distinguish a
+working native mechanism from a disconnected copy that happens to emit the
+same statistics. Aura's falsifier has a paired-influence ledger for causal
+efficacy. Its live snapshot also has plausible defaults for recurrence,
+broadcast coverage and an installed monitor. Those defaults cannot serve
+as measurements. Publish missing evidence explicitly and use an executable
+control that can replay plausible state and language while lacking the
+connection under test. Human perturbational complexity measurements have
+a clinical calibration that Aura's integration measures lack. The COGITATE
+study challenged predictions from both tested theories. Keep competing
+outcomes visible.
+[No-report paradigms](https://pubmed.ncbi.nlm.nih.gov/26585549/),
+[Casali et al.](https://doi.org/10.1126/scitranslmed.3006294),
+[COGITATE](https://pubmed.ncbi.nlm.nih.gov/40307561/),
+[Butlin et al.](https://arxiv.org/abs/2308.08708),
+[existing falsifier](../core/consciousness/phenomenal_falsification.py).
+
+## Implementation and acceptance
+
+1. Give the continuous field a time-bounded observation from the existing
+   owner of each measured signal. Carry sampling time and origin. Let fresh
+   events update the field without a chat request. Distinguish an expired
+   observation from a measured zero. Keep sampling time separate from time
+   spent in a numerical step and checkpoint the state consumers actually use.
+2. Give a native consumer the field's recent state and an explicit expected
+   consequence, such as whether yielding a background lease reduces
+   pressure. Route suggestions to the existing resource authority. Choose
+   among approved alternatives using observed load and predicted outcomes.
+   Credit only a matching reading after the chosen operation and keep
+   inconclusive trials open.
+3. Run paired replays with the same starting state, clock and workload.
+   Perturb a bounded observed input with language generation disabled.
+   Compare the intact connection, a data-matched but disconnected path,
+   a stale or shuffled source, and an intact path with the reporter fed
+   misleading diagnostic text. Record first-order detection, valid
+   ownership attribution, forecast calibration, choice, measured
+   consequence, recurrence and transfer to held-out workloads.
+4. Make the report read the same receipts that guide action. Distinguish
+   the current observation, statistical comparison, possible explanation
+   and experimentally supported cause. Use matching units, timestamps
+   and quantities from the same source. Present what a restart restored
+   and where time was unobserved. Keep expression outside admission,
+   effect validation, and the measurement of success.
+
+Acceptance requires an ordinary runtime observation to change a native
+decision and its subsequent estimate, with a missing or ambiguous signal
+handled explicitly. The paired intervention must remove that change and
+leave shared inputs fixed. Tests of saved and restored behavior must
+identify the same record without inventing observations. That closes the
+specified functional claim. The evidence ledger can carry the
+theory-dependent predictions separately.

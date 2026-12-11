@@ -1250,3 +1250,11 @@ remain in the receipt. The original 52-case unified regression completed on
 the binder repair. The earlier Receiving fixture still grades an observed
 copy endpoint and the canonical image operation against different expected
 values. Those grades are retained.
+
+### Functional self-access
+
+The [research and acceptance criteria](F25_FUNCTIONAL_SELF_ACCESS.md) cover
+pre-verbal access to current self-state, its verified effect on native
+decisions and learning, and evidence of recurrence and restoration. They
+also describe the separate, theory-dependent evidence needed to address
+subjective experience.
