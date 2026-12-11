@@ -1227,3 +1227,26 @@ subject. A result can be saved under the original acknowledgement after
 the chat moves on or after a restart. The transcript checks the owner,
 session, exchange, and Work identity before appending it. The same saved
 attempt restores the same notice once, with no effect on subsequent dialogue.
+
+### Loom owner-ingress assessment, 11 December 2026
+
+The [fixture](../tests/fixtures/binder_ingress_loom_seal_20261211.json) was
+sealed and pushed at `393ad4cf016a6cecab0d5f24e435b05e040ee998` before replay.
+Its SHA-256 is `1b5d0d25091688f2bf944074bd1397c598f558466e5029537d956dbb2f5852e5`.
+It pins runtime `9717323c1492c4a4cce235a4f8e5e9f8457e2996` and the parser
+assets. The implementation session authored the requests.
+
+The [first-run receipt](evidence/F25_BINDER_LOOM_SEALED_2026-12-11.json) has
+SHA-256 `1ae50bbe4807ce31ced39f761ebb8164b94de252422d9c8c7d3d13d19bfcccce`.
+The gate failed. Of 33 specified stages, 25 bound exactly, seven stayed
+short, and one linked answer could not be reached. Nine of ten incomplete
+requests opened as expected. There were no wrong handoffs, attempted network
+calls, or missing zero-generation receipts on credited turns.
+
+Linked HTTP and local collection answers resumed the recorded operation
+through owner chat. The file operation asked for its missing path, but the
+reply had no linked action. The file, package, inquiry and delivery misses
+remain in the receipt. The original 52-case unified regression completed on
+the binder repair. The earlier Receiving fixture still grades an observed
+copy endpoint and the canonical image operation against different expected
+values. Those grades are retained.
