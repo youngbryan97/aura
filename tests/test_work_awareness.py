@@ -301,6 +301,19 @@ async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkey
             assert await chat_carrying_out.read_named_work_record(unrelated, session_id=SESSION) == ""
 
 
+@pytest.mark.parametrize(("rows", "columns"), [(0, 4), (1, 4), (2, 3), (2, 5)])
+def test_named_work_cannot_claim_an_incomplete_measurement_as_a_complete_reply(monkeypatch, rows, columns):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from core.understanding.work_awareness import asks_for_the_work_record
+
+    checked = SimpleNamespace(measured=True, relevant=True, score=1.0)
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", lambda *_: [[checked] * columns for _ in range(rows)])
+    request = "What was Little Virtual Computer built to do, and how many of its saved checks pass?"
+    assert not asks_for_the_work_record(request, observed_name="Little Virtual Computer")
+
+
 @pytest.mark.asyncio
 async def test_owner_ingress_reads_the_named_project_before_opening_a_model_lane(catalogue, monkeypatch, tmp_path):
     import json

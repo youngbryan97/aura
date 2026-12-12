@@ -163,8 +163,8 @@ def asks_for_the_work_record(message: str, *, observed_name: str = "") -> bool:
         return False
     scoped = [name_by_role(question, name=observed_name, role="project") for question in questions]
     measurements = assess_evidence_cohort(scoped, _RECORDED_WORK_QUESTIONS)
-    return all(
-        any(asked == recorded and verdict.measured and verdict.relevant
+    return len(measurements) == len(operators) and all(
+        len(row) == len(record_operators) and any(asked == recorded and verdict.measured and verdict.relevant
             and verdict.score is not None and verdict.score >= EVIDENCE_MATCHED_FLOOR
             for recorded, verdict in zip(record_operators, row, strict=True))
         for asked, row in zip(operators, measurements, strict=True)
