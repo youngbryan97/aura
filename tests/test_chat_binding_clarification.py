@@ -99,6 +99,112 @@ def _owned_turn(turn_id="original", *, custody_session="session", surface="owner
         yield
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("result", "record", "expected_status"), (
+    ({"ok": True, "results": [{"title": "Tidal channels", "url": "https://example.org/channels",
+                              "snippet": "Tidal channels convey water as the tide changes."}]},
+     "memory-record", "bound_inquiry_observed"),
+    ({"ok": True, "results": [{"title": "Tidal channels", "url": "https://example.org/channels"}]},
+     None, "bound_inquiry_retention_unverified"),
+    ({"ok": True, "results": []}, None, "bound_inquiry_retention_unverified"),
+))
+async def test_registered_inquiry_remembers_only_observed_entries(monkeypatch, result, record, expected_status):
+    from core.container import ServiceContainer
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+
+    _registry(monkeypatch, _registration(EnhancedWebSearchSkill))
+    memory = SimpleNamespace(commit_interaction=AsyncMock(return_value=record))
+    get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs: (
+        memory if name == "memory_facade" else get(name, *args, **kwargs)
+    ))
+    dispatch = AsyncMock(return_value=result)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    said = "Search the web for tidal channels and remember the result."
+    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
+        response = await chat_registered_binding.run_registered_binding(said)
+        payload = json.loads(response.body)
+        assert payload["status"] == expected_status, payload
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is bool(record)
+        assert payload["live_turn_contract"]["model_generation_used"] is False
+        assert dispatch.await_args.args[1]["query"] == "tidal channels"
+        assert dispatch.await_count == 1
+        if result["results"]:
+            memory.commit_interaction.assert_awaited_once()
+            write = memory.commit_interaction.await_args.kwargs
+            assert json.loads(write["outcome"])[0]["url"] == "https://example.org/channels"
+            assert write["metadata"]["confidence_tier"] == "provisional"
+        else:
+            memory.commit_interaction.assert_not_awaited()
+        assert any(item["kind"] == "inquiry_observations_retained" for item in outcome.receipts()) is bool(record)
+
+
+def test_inquiry_retention_requires_a_directed_consumer_and_named_source(monkeypatch):
+    from interface.routes.chat_registered_binding import _read_inquiry_with_retention
+
+    _registry(monkeypatch, _registration(EnhancedWebSearchSkill))
+    with _owned_turn():
+        for said in (
+            "Search for tidal channels and remember the result.",
+            "Search the web for tidal channels and do not remember the result.",
+            'Search the web for "tidal channels and remember the result".',
+            "Search the web for tidal channels and remember my password.",
+        ):
+            assert not _read_inquiry_with_retention(said), said
+
+
+@pytest.mark.asyncio
+async def test_owner_ingress_reads_and_retains_local_results_once(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    from core.container import ServiceContainer
+    from core.ethics.conscience import Verdict
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    store = LocalCorpusStore(tmp_path / "tidal-references.sqlite3")
+    store.add_documents([("Spring tides", "Spring tides have larger tidal ranges.", "Field Notes")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    skill = LocalReferenceSearchSkill()
+    _registry(monkeypatch, _registration(type(skill)), _registration(EnhancedWebSearchSkill))
+    memory = SimpleNamespace(commit_interaction=AsyncMock(return_value="local-research-record"))
+    get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs: (
+        memory if name == "memory_facade" else get(name, *args, **kwargs)
+    ))
+    calls = []
+
+    async def execute(name, arguments, **context):
+        assert name == skill.name and context["extra_context"]["required_inquiry_source"] == "local_corpus"
+        calls.append(arguments)
+        return await skill.execute(arguments, {})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    key = f"inquiry-retention-{uuid4().hex}"
+    body = chat.ChatRequest(message="Search your local references for spring tides and remember the result.",
+                            session_id=key)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": key}, client=SimpleNamespace(host="test"))
+    first = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert first["status"] == "bound_inquiry_observed", first
+    assert "Spring tides" in first["response"] and "Saved the observed entries" in first["response"]
+    assert first["live_turn_contract"]["model_generation_used"] is False
+    replayed = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert replayed["turn_id"] == first["turn_id"]
+    assert calls == [{"query": "spring tides"}]
+    assert memory.commit_interaction.await_count == 1
+    entry, = json.loads(memory.commit_interaction.await_args.kwargs["outcome"])
+    assert entry["source"] == "Field Notes" and entry["document_id"] > 0 and len(entry["digest"]) == 64
+
+
 @pytest.mark.parametrize(("said", "queries", "count", "uncached"), (
     ("Return 2 articles on basalt column formation from the web.",
      ("basalt column formation", "basalt column formation from the web"), 2, False),

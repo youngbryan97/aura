@@ -2181,3 +2181,14 @@ local references for cobalt frit flashing and show 3 results"`), `#31`
 blown glass flasks cooling across a steel marver"`), and `#09`–`#11`
 (`aiofiles`, `backoff`, `dacite`). The independent outside-author blind
 `--audit` gate is **PASSED (`42/42`, `exit 0`)**.
+
+### Retaining the observed result of a registered inquiry
+
+Owner chat can join a source-bound inquiry to an explicit request to remember
+its result. It checks the source and arguments before dispatch, then hands only
+attributable entries to the canonical memory writer as provisional evidence.
+The reply claims a save only after the writer returns a committed record ID.
+If the write cannot be confirmed, the source results remain in the reply.
+The isolated `/api/chat` test uses a real local corpus and a memory writer
+stand-in. Replaying the same delivery key performs one lookup and one write
+attempt. Separate public-source tests exercise missing entries and failed writes.

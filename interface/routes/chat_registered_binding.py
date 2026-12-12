@@ -188,6 +188,21 @@ _MAX_GROUP_MEMBERS = 8
 _MAX_GROUP_SECONDS = 35.0
 
 
+def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
+    from core.cognition.operation_requests import operation_clauses, result_consumer
+
+    clauses = operation_clauses(said)
+    if clauses is None or clauses.denied or len(clauses.parts) != 2:
+        return []
+    producer, consumer = clauses.parts
+    if result_consumer(consumer, predicate="remember") is None:
+        return []
+    readings = _bound_inquiries(producer, include_default_source=False)
+    if len(readings) != 1 or readings[0][3] is None or readings[0][4]:
+        return []
+    return readings
+
+
 def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationReading], ...]] | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses
@@ -416,6 +431,16 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
         item for item in inquiries if item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
     ]
     identified_count = len(identified_operations) + int(identified_file) + len(identified_inquiries) + len(clarifications)
+    if not (identified_operations or identified_file or clarifications) and not any(
+        item[3] is not None for item in identified_inquiries
+    ):
+        with share_registered_argument_schemas(), share_inquiry_sources():
+            retention = await asyncio.to_thread(_read_inquiry_with_retention, said)
+        if retention:
+            prior = _single_argument_reading(([], None, identified_inquiries, []))
+            recovered = _single_argument_reading(([], None, retention, []))
+            if not identified_inquiries or (prior is not None and _completes_arguments(prior, recovered)):
+                return await run_bound_inquiry(said, bound=retention, remember=True)
     if identified_count != 1 and (group := await _serve_operation_group(said)) is not None:
         return group
     if identified_count == 0:

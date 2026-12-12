@@ -573,18 +573,19 @@ async def _store_desktop_required_search_memory(
     result: dict[str, Any],
     evidence_text: str,
 ) -> bool:
-    if not _user_requested_research_memory_save(user_message):
+    if (result.get("ok") is not True or not _search_result_entries(result)
+            or not _user_requested_research_memory_save(user_message)):
         return False
     memory = ServiceContainer.get("memory_facade", default=None)
     if memory is None or not hasattr(memory, "commit_interaction"):
         return False
     try:
-        await memory.commit_interaction(
+        record = await memory.commit_interaction(
             context=f"Desktop user requested provisional web research: {query}",
             action="execute_tool(web_search)",
             outcome=evidence_text[:1800],
-            success=bool(result.get("ok")),
-            emotional_valence=0.1 if result.get("ok") else -0.1,
+            success=True,
+            emotional_valence=0.1,
             importance=0.72,
             metadata={
                 "session_id": session_id,
@@ -599,7 +600,7 @@ async def _store_desktop_required_search_memory(
                 "query": query,
             },
         )
-        return True
+        return isinstance(record, str) and bool(record)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.required_search_memory", exc)
         logger.debug("Required-search provisional memory write failed: %s", exc)

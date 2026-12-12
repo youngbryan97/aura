@@ -27,7 +27,7 @@ from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
-from core.search.inquiry_evidence import observed_inquiry_entries
+from core.search.inquiry_evidence import InquiryEntry, observed_inquiry_entries
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 from interface.routes.chat_http_shapes import OperationOutput
 
@@ -380,7 +380,9 @@ def _resolve_inquiry_topic(
     return (name, registration, source, arguments, "") if arguments is not None else None
 
 
-async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = None) -> JSONResponse | None:
+async def run_bound_inquiry(
+    said: str, *, bound: list[InquiryReading] | None = None, remember: bool = False,
+) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
@@ -462,9 +464,9 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
 
     output = await execute_bound_inquiry(
         said, name, identity, arguments, registration=registration,
-        reference_exchange=reference_exchange, reference_span=reference_span,
+        reference_exchange=reference_exchange, reference_span=reference_span, remember=remember,
     )
-    if output.status not in {"bound_inquiry_observed", "bound_inquiry_partial"}:
+    if output.status not in {"bound_inquiry_observed", "bound_inquiry_partial", "bound_inquiry_retention_unverified"}:
         return await notice(output.text, output.status)
     record_response_path(output.status, model_generation=False)
     await chat_preflight._log_exchange(
@@ -474,9 +476,45 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     return observed_capability_response(said, output.text, status=output.status, complete=output.complete)
 
 
+async def _retain_inquiry_observations(source: str, entries: list[InquiryEntry]) -> str | None:
+    """Retain attributable observations at their original confidence."""
+    from core.container import ServiceContainer
+    from core.runtime.errors import record_degradation
+    from core.runtime.the_turn_clock import time_for_supporting_read
+    from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
+
+    memory = ServiceContainer.get("memory_facade", default=None)
+    room = time_for_supporting_read(4.0)
+    if not entries or memory is None or room <= 0:
+        return None
+    material = json.dumps([asdict(entry) for entry in entries], ensure_ascii=False)
+    try:
+        async with asyncio.timeout(room):
+            record = await memory.commit_interaction(
+                context="The owner asked to remember observations from a registered source.",
+                action="remember_inquiry_observations",
+                outcome=material,
+                success=True,
+                metadata={
+                    "source": source,
+                    "provenance_source": source,
+                    "confidence_tier": "provisional",
+                    "requires_reconciliation": True,
+                    "research_evidence": True,
+                    "tool_result_evidence": True,
+                    "runtime_evidence": True,
+                },
+            )
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.inquiry_retention", exc, enforce_failure_policy=False)
+        return None
+    return record if isinstance(record, str) and record else None
+
+
 async def execute_bound_inquiry(
     said: str, name: str, identity: str, arguments: dict[str, Any], *, registration: Any,
     reference_exchange: str = "", reference_span: tuple[int, int] | None = None, body_limit: int = 12_000,
+    remember: bool = False,
 ) -> OperationOutput:
     """Run one admitted inquiry without settling its enclosing turn."""
     from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
@@ -557,4 +595,16 @@ async def execute_bound_inquiry(
     if observation.observed_count:
         offer_activity(INQUIRY_OBSERVATION_SOURCE, observation.workspace_payload(),
                        "Observed entries from the requested source")
+    if remember:
+        retention = f"inquiry:{binding_digest}:retention"
+        turn.declare_effect(retention, "Remember attributable observations from the requested source")
+        record = await _retain_inquiry_observations(identity, entries)
+        if record is None:
+            text += "\n\nAura could not confirm that these observations were saved."
+            return OperationOutput(text, status="bound_inquiry_retention_unverified")
+        turn.record_receipt("inquiry_observations_retained", {
+            "binding_digest": binding_digest, "record_id": record, "observed_count": len(entries),
+        }, once=True)
+        turn.observe_effect(retention, f"Memory record {record} committed", verification=VerificationGrade.OBSERVED)
+        text += "\n\nSaved the observed entries as provisional research."
     return OperationOutput(text, complete, status=status)
