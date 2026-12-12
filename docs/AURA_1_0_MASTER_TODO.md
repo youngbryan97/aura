@@ -10179,6 +10179,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     (`search_field='TEXT'` on an otherwise correct `email_adapter` search — zero real misroutes),
     and 8 of 10 typed open gaps preserved, with zero model generation or network attempts.
     Outside-author blind transfer remains open.
+  - The [inspected confirmation replay](F25_SYMBOLIC_REASONING_PLAN.md#inspected-confirmation-replay)
+    reached exact arguments on all 32 specified stages through unified owner ingress.
+    Two stages used explicit user choices, all ten typed gaps stayed open as expected,
+    and the replay recorded zero wrong handoffs or model generation. A fresh independent
+    first run remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,
