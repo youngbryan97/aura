@@ -64,8 +64,6 @@ STANDING = (Lifecycle.APPROVED, Lifecycle.ACTIVE, Lifecycle.BLOCKED)
 #: How long what she writes of one may run, and something of hers in a shape, in tokens: a page of prose, as her advice on
 #: making is given (core/making/consulting.py), and a dozen parts.
 WRITES, SHAPES = 700, 900
-#: How many of what a step's passes came to are kept on it, the latest last.
-KEPT_CAME = 8
 @dataclass(frozen=True, slots=True)
 class ObjectiveStep:
     """The objective and milestone that own an admitted pass."""
@@ -146,28 +144,31 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
     milestone = next((m for m in project.milestones if m.id == milestone_id), None) if project is not None else None
     if project is None or project.lifecycle not in STANDING or milestone is None or milestone not in _ready(project):
         return CameOf(got=0.0, what="there was no such step left to take")
-    if milestone.key:
-        standing, artifact = await asyncio.to_thread(doers.stands, milestone.kind, milestone.key)
+    scope = project.milestone_scope(milestone)
+    kind = milestone.kind
+    step = ObjectiveStep(project_id, milestone_id, project.thesis, milestone.description,
+                         milestone.key, tuple(_waits_on(project, milestone)))
+    if step.key:
+        standing, artifact = await asyncio.to_thread(doers.stands, kind, step.key)
         if standing == DONE:
-            await asyncio.to_thread(ledger.complete_milestone, project_id, milestone_id, artifacts=[artifact] if artifact else None)
+            settled = await asyncio.to_thread(
+                ledger.settle_milestone_pass, project_id, milestone_id, scope=scope, key=step.key,
+                attempted=False, advanced=False, completed_artifact=artifact,
+            )
+            if not settled:
+                return CameOf(put_down=True, what="the objective changed while its step was being checked")
             return CameOf(got=1.0, what="the step was already checked and complete")
         if standing == WAITS:
             return CameOf(put_down=True, what="the carrier is waiting before this step can continue")
-    step = ObjectiveStep(project_id, milestone_id, project.thesis, milestone.description,
-                         milestone.key, tuple(_waits_on(project, milestone)))
-    key, came = await doers.does[milestone.kind](step)
-    stands, shown = await asyncio.to_thread(doers.stands, milestone.kind, key)
-    # A pass something else stopped is not one that came to nothing.
-    counted = not came.put_down
-    fruitless = 0 if came.got > 0.0 or came.advanced or stands == DONE or not counted else milestone.fruitless + 1
-
-    def keep() -> None:
-        ledger.milestone_changed(project_id, milestone_id, key=key, tries=milestone.tries + int(counted), fruitless=fruitless,
-                                 came=[*milestone.came, came.what][-KEPT_CAME:])
-        if stands == DONE:
-            ledger.complete_milestone(project_id, milestone_id, artifacts=[shown or came.what])
-
-    await asyncio.to_thread(keep)
+    key, came = await doers.does[kind](step)
+    stands, shown = await asyncio.to_thread(doers.stands, kind, key or step.key)
+    settled = await asyncio.to_thread(
+        ledger.settle_milestone_pass, project_id, milestone_id, scope=scope, key=key,
+        attempted=not came.put_down, advanced=came.got > 0.0 or came.advanced, report=came.what,
+        completed_artifact=(shown or came.what) if stands == DONE else None,
+    )
+    if not settled:
+        return CameOf(put_down=True, what="the objective changed before this pass could be recorded")
     if stands == DONE:
         return CameOf(got=1.0, worth=came.worth, what=f"{came.what}; the step is done", seconds=came.seconds)
     return came

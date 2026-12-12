@@ -127,6 +127,43 @@ def test_where_that_leaves_nothing_and_none_of_it_was_done_it_is_ended_with_why(
     assert objectives.standing(ledger) is None
 
 
+def test_interrupted_pass_does_not_erase_the_record_of_stalled_work(ledger):
+    project = _set_out(ledger)
+    failed = ("inquiry", CameOf(what="no progress measured"))
+    interrupted = ("", CameOf(put_down=True, what="the host reclaimed compute"))
+    doers, _ = _doers({"find_out": [failed, interrupted, failed]}, {})
+    for _ in range(3):
+        asyncio.run(objectives.take_a_step(project.project_id, "MS-0", doers, ledger=ledger))
+
+    reopened = ProjectLedger(ledger.path)
+    step = reopened.get(project.project_id).milestones[0]
+    assert (step.tries, step.fruitless, step.key) == (2, 2, "inquiry")
+    assert _offered(reopened, doers) == [f"objective:{project.project_id}:over"]
+
+
+@pytest.mark.parametrize("revise_while_running", [False, True])
+def test_completion_and_its_pass_are_kept_together_for_the_current_milestone(ledger, revise_while_running):
+    project = _set_out(ledger)
+    project_id = project.project_id
+
+    async def find(_step):
+        if revise_while_running:
+            await asyncio.to_thread(ledger.revise, project_id, reason="the intended result changed", diff={
+                "milestones": [Milestone(id="MS-0", description="Check working backups.", kind="find_out")],
+            })
+        return "inquiry", CameOf(got=1.0, what="checked the original inquiry")
+
+    doers = Doers(does={"find_out": find}, stands=lambda *_args: (objectives.DONE, "verified result"))
+    came = asyncio.run(objectives.take_a_step(project_id, "MS-0", doers, ledger=ledger))
+    reloaded = ProjectLedger(ledger.path).get(project_id)
+    step = reloaded.milestones[0]
+    if revise_while_running:
+        assert came.put_down and step.tries == 0 and step.completed_at is None and not reloaded.artifacts
+    else:
+        assert came.got == 1.0 and step.tries == 1 and step.completed_at is not None
+        assert step.came == ["checked the original inquiry"] and reloaded.artifacts == ["verified result"]
+
+
 def test_where_some_of_it_was_done_what_it_came_to_is_seen(ledger):
     project = _set_out(ledger)
     done, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="answered"))]}, {"inq": (objectives.DONE, "a page")})

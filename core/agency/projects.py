@@ -36,7 +36,7 @@ import logging
 import os
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -144,6 +144,12 @@ class Project:
     def acceptance_scope(self) -> str:
         """Bind a check to the project state the checking component actually observed."""
         snapshot = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(snapshot.encode()).hexdigest()
+
+    def milestone_scope(self, milestone: Milestone) -> str:
+        """Bind a pass to its milestone and the completed inputs it was given."""
+        prerequisites = [asdict(step) for step in self.milestones if step.id in milestone.after]
+        snapshot = json.dumps([self.thesis, asdict(milestone), prerequisites], sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(snapshot.encode()).hexdigest()
 
     def is_completable(self) -> bool:
@@ -267,6 +273,38 @@ class ProjectLedger:
             proj.last_touched_at = time.time()
             self._record_event(proj, "milestone", {"milestone": milestone_id, "changed": sorted(changes)})
             return milestone
+
+    def settle_milestone_pass(
+        self, project_id: str, milestone_id: str, *, scope: str, key: str,
+        attempted: bool, advanced: bool, report: str = "", completed_artifact: str | None = None,
+    ) -> bool:
+        """Commit progress and owner-verified completion in one ledger event."""
+        with self._writes:
+            project = self._cache[project_id]
+            step = next((step for step in project.milestones if step.id == milestone_id), None)
+            if (project.lifecycle not in (Lifecycle.ACTIVE, Lifecycle.APPROVED, Lifecycle.BLOCKED)
+                    or step is None or step.completed_at is not None or step.set_aside
+                    or project.milestone_scope(step) != scope):
+                return False
+            at = time.time()
+            completed = completed_artifact is not None
+            artifacts = [completed_artifact] if completed_artifact else []
+            updated = replace(step, key=key or step.key, tries=step.tries + int(attempted))
+            if advanced or completed:
+                updated.fruitless = 0
+            elif attempted:
+                updated.fruitless += 1
+            if report:
+                updated.came = [*step.came, report][-8:]
+            if completed:
+                updated.completed_at = at
+                updated.artifacts = [*step.artifacts, *artifacts]
+            staged = replace(
+                project, milestones=[updated if item.id == milestone_id else item for item in project.milestones],
+                artifacts=[*project.artifacts, *artifacts], last_touched_at=at,
+            )
+            self._record_event(staged, "milestone_pass", {"milestone": milestone_id, "completed": completed})
+            return True
 
     def record_permission(self, project_id: str, *, action: str, domain: str, decision: str, receipt_id: Optional[str], rationale: str) -> None:
         with self._writes:
