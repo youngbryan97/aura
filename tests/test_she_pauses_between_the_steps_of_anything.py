@@ -195,6 +195,16 @@ def test_what_she_works_out_between_steps_is_there_for_the_next_and_for_her_answ
     assert "42" not in caplog.text.split("between two steps", 1)[-1].splitlines()[0]
 
 
+def test_an_open_computation_in_a_pause_cannot_count_as_a_completed_call(monkeypatch, paused):
+    paused.turns_to = [("checking whether it follows", Worked(
+        "logic", "whether the rule holds", "The proof remains open.", "The search returned no certificate.",
+        {"schema": "aura.logic_analysis.v1", "status": "unresolved", "reason": "missing_certificate"},
+    ))]
+    out, given, receipts = _loop(monkeypatch, context=_soon())
+    assert [call["tool"] for call in out["tool_calls"]] == receipts == ["find", "change", "check"]
+    assert all("checking_whether_it_follows" not in str(messages) for messages in given)
+
+
 def test_her_models_advice_is_read_and_is_never_evidence_for_what_it_then_writes(monkeypatch, paused):
     paused.turns_to = [("deliberating on it", Advised("look again at the first"))]
     out, given, receipts = _loop(monkeypatch, context=_soon())

@@ -46,6 +46,13 @@ class Worked:
     how: str
     evidence: dict[str, Any] | None = None
 
+    @property
+    def established(self) -> bool:
+        """Whether a consumer can use this result as a settled computation."""
+        return bool(self.answer.strip()) and (
+            self.evidence is None or self.evidence.get("status") in ("proved", "refuted")
+        )
+
     def __str__(self) -> str:
         return f"{self.asked}: {self.answer} ({self.how})"
 
@@ -174,16 +181,30 @@ def _case_said(formulas: list[Any], case: Mapping[str, bool], stands: Mapping[st
     return ", ".join(f"\"{stands[letter]}\" {'true' if case.get(letter, False) else 'false'}" for letter in letters)
 
 
-def _proved(formulas: list[Any], goal: Any, proof: Any) -> str:
-    """How a proof is known: checked apart from the search that found it, or found and not checked."""
+_DEDUCTION_SCHEMA = "aura.logic_analysis.v1"
+
+
+def _report_deduction(
+    asked: str, answer: str, premises: list[Any], goal: Any, certificate: Any, *, show_conflict: bool = False,
+) -> tuple[str, str, str, dict[str, Any]]:
+    """Let a kernel verdict settle the claim and identify the grounds it used."""
     from core.reasoning.proof_kernel import check_proof
 
-    if proof.certificate is not None and check_proof(formulas, goal, proof.certificate).verified:
-        return "proved, and the proof checked apart from the search that found it"
-    return "proved, by a search whose proof was too long to check apart"
+    checked = check_proof(premises, goal, certificate) if certificate is not None else None
+    if checked is None or not checked.verified:
+        reason = "missing_certificate" if checked is None else "rejected_certificate"
+        detail = "The search returned no certificate." if checked is None else "The proof kernel rejected the certificate."
+        return asked, "The proof remains open.", detail, {
+            "schema": _DEDUCTION_SCHEMA, "status": "unresolved", "reason": reason,
+        }
+    if show_conflict:
+        answer = f"{answer}. The proof used {', '.join(checked.used_premises)}."
+    return asked, answer, "proved, and the proof checked apart from the search that found it", {
+        "schema": _DEDUCTION_SCHEMA, "status": "proved", "kernel": checked.to_dict(),
+    }
 
 
-def _logic(given: Mapping[str, Any]) -> tuple[str, str, str]:
+def _logic(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.reasoning.natural_deduction import prove
 
     premises, meanings, stands = _read_logic(given, "premises")
@@ -191,24 +212,24 @@ def _logic(given: Mapping[str, Any]) -> tuple[str, str, str]:
     asked = f"with {meanings}: whether {goal} follows from {'; '.join(map(str, premises)) or 'nothing'}"
     proof = prove(premises, goal)
     if proof.provable:
-        return asked, "it follows", _proved(premises, goal, proof)
+        return _report_deduction(asked, "it follows", premises, goal, proof.certificate)
     case = proof.countermodel or {}
     if not all(_is_so(premise, case) for premise in premises) or _is_so(goal, case):
         raise ValueError("the case against it does not stand")
     return asked, "it does not follow", f"with {_case_said([*premises, goal], case, stands)}, all that is given holds and it does not"
 
 
-def _together(given: Mapping[str, Any]) -> tuple[str, str, str]:
-    from core.reasoning.natural_deduction import Bot, find_contradiction, prove
+def _together(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.reasoning.natural_deduction import Bot, prove
 
     claims, meanings, stands = _read_logic(given, "claims")
     if len(claims) < 2:
         raise ValueError("there are not two claims")
     asked = f"with {meanings}: whether these can all be so: {'; '.join(map(str, claims))}"
-    proof = prove(claims, Bot())
+    contradiction = Bot()
+    proof = prove(claims, contradiction)
     if proof.provable:
-        against = find_contradiction(claims) or claims
-        return asked, f"they cannot all be so: {'; '.join(map(str, against))}", _proved(claims, Bot(), proof)
+        return _report_deduction(asked, "they cannot all be so", claims, contradiction, proof.certificate, show_conflict=True)
     case = proof.countermodel or {}
     if not all(_is_so(claim, case) for claim in claims):
         raise ValueError("the case in which they all hold does not stand")

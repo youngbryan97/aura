@@ -92,8 +92,10 @@ async def what_came_between(course: InSteps, step: str, done: bool, brought_back
 
     way, found = came
     advised = isinstance(found, Advised)
-    computed = isinstance(found, Worked) and bool(found.answer.strip())
-    if not advised and not computed and not came_back_done(found):
+    if isinstance(found, Worked):
+        if not found.established:
+            return None
+    elif not advised and not came_back_done(found):
         return None
     name = re.sub(r"\W+", "_", way).strip("_") or "a_part_of_herself"
     if isinstance(found, Mapping):

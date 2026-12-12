@@ -69,7 +69,7 @@ def _came_back(found: Any) -> tuple[bool, str]:
 
     says = _what_a_tool_returned(found)
     if isinstance(found, Worked):
-        return bool(found.answer.strip()), says
+        return found.established, says
     return came_back_done(found) and bool(says), says
 
 

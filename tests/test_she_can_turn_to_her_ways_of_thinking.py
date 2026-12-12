@@ -78,9 +78,41 @@ def test_a_search_that_ran_out_of_room_is_never_told_as_an_answer():
 
 
 def test_claims_that_cannot_all_be_so_are_found_and_those_that_can_come_with_a_case():
-    assert _works("together", {"letters": RAIN, "claims": ["r -> w", "r", "~w"]})["answer"].startswith("they cannot all be so")
+    letters = [*RAIN, {"letter": "t", "says": "it is Tuesday"}]
+    cannot = _works("together", {"letters": letters, "claims": ["r -> w", "r", "~w", "t"]})
+    assert cannot["answer"].startswith("they cannot all be so")
+    kernel = cannot["evidence"]["kernel"]
+    assert kernel["verified"] and set(kernel["used_premises"]) == {"(r → w)", "r", "¬w"}
     can = _works("together", {"letters": RAIN, "claims": ["r -> w", "~r"]})
     assert can["answer"] == "they can all be so" and '"it rained" false' in can["how"]
+
+
+@pytest.mark.parametrize(("engine", "given"), [
+    ("logic", {"letters": RAIN, "premises": ["r"], "goal": "r"}),
+    ("together", {"letters": RAIN, "claims": ["r", "~r"]}),
+])
+@pytest.mark.parametrize("certificate_present", (False, True))
+def test_a_proof_search_cannot_settle_work_without_a_matching_certificate(monkeypatch, engine, given, certificate_present):
+    from dataclasses import replace
+
+    from core.reasoning import natural_deduction
+    from core.understanding.carriers.turning_to_herself import _came_back
+
+    prove = natural_deduction.prove
+    unrelated = natural_deduction.prove_text(["w"], "w").certificate
+    assert unrelated is not None
+    certificate = unrelated if certificate_present else None
+
+    def unchecked(premises, goal):
+        return replace(prove(premises, goal), certificate=certificate)
+
+    monkeypatch.setattr(natural_deduction, "prove", unchecked)
+    found = apart.Worked(engine, *apart.ENGINES[engine](given))
+
+    assert found.evidence["status"] == "unresolved"
+    assert found.evidence["reason"] == ("rejected_certificate" if certificate_present else "missing_certificate")
+    assert not found.established
+    assert _came_back(found) == (False, str(found))
 
 
 def _pile(size, *, moves=None, **changed):
