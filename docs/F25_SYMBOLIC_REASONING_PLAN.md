@@ -1711,3 +1711,30 @@ out of 42 stages (40/42 = 95.2% semantically right):
    and tagged `glow` as `NOUN (pcomp of on)`.
 
 Outside-author 100% strict `--audit` pass remains open.
+
+### Signed desktop check after the v5 repairs, 11 December 2026
+
+The native Aura app loaded verified source revision
+`4dff13bceb2a0b9542095a474802c6f44d19bd2e`. It returned two web entries for the
+counted plankton question through `bound_inquiry_observed` in 10.261 seconds,
+including 0.21 seconds for binding and 9.66 seconds for source acquisition.
+The delivered turn receipt `cba186edbce146219a08425cd0385e78` recorded zero
+model generation. Both entries came from one publisher. This verifies the
+bound count and result delivery for an ordinary search.
+
+On the previous signed build, a typed library-only request with a web
+exclusion completed through `bound_inquiry_observed` in 0.574 seconds.
+An earlier attempt entered Work. The exact arithmetic probe returned 4074
+in 2.730 seconds. The delivered receipts
+`18e8e97162fd4cb897be98790e9fd2e5` and `00dd538ea959416b99590378b78c7dfe`
+recorded zero model generation.
+
+The first boot recorded an AtomSpace lock hold from belief replay, which
+tainted the runtime. On the repaired signed boot, the belief system came
+online, chat reached ready, and the integrity check stayed healthy through
+the search. No startup AtomSpace lock violation recurred during that
+observation window. Separately, a source index removed the full graph scan
+from first-time observation revision. With 20,000 unrelated attributed
+atoms and 600 replacements, the matched local check took 0.291 seconds
+before and 0.004 seconds after, with identical retracted and replacement
+truth values. That index was tested offline.
