@@ -612,13 +612,15 @@ def sentences_her_record_refutes(reply: str, asked: str = "") -> list[Any]:
     snapshot = custody.claim_evidence()
     if snapshot is None:
         return how
-    key = (str(reply), str(asked), snapshot.revision)
+    requires_effect = bool(snapshot.receipts or snapshot.offered) and _met_only_in_the_world(asked)
+    key = (str(reply), str(asked), snapshot.revision, requires_effect)
     with _READ_LOCK:
         held = _READ_THIS_TURN.get(custody, {}).get(key)
     if held is not None:
         return [*how, *held]
     refuted = sentences_these_calls_refute(
-        reply, snapshot.receipts, asked, snapshot.offered, observations=snapshot.sensory,
+        reply, snapshot.receipts, asked, snapshot.offered, met_only_in_the_world=requires_effect,
+        observations=snapshot.sensory,
     )
     with _READ_LOCK:
         _READ_THIS_TURN.setdefault(custody, {})[key] = tuple(refuted)

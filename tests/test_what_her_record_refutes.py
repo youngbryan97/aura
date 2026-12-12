@@ -42,7 +42,7 @@ def test_claim_verdict_tracks_replaced_turn_evidence(monkeypatch):
     reads = []
     self_observations = []
 
-    def read(_reply, receipts, _asked, _offered, *, observations):
+    def read(_reply, receipts, _asked, _offered, *, observations, met_only_in_the_world):
         reads.append((receipts, observations))
         if not receipts[0]["ok"] or observations[0]["reason"] == "unavailable":
             return ["refuted"]
@@ -365,6 +365,22 @@ def test_a_reply_is_read_once_in_a_turn_while_its_record_stands(monkeypatch):
         refutes.sentences_her_record_refutes(SENT, NOTIFY)
         assert len(read.asked) > asked_first
     assert [claim.sentence for claim in first] == [SENT]
+
+
+def test_later_request_reading_updates_a_reply_verdict(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, record_turn_tools_offered
+    from core.runtime.what_this_turn_asks import Asked, hold, in_request_reading
+
+    read = _Reader({_asked(NOTIFY, SENT): "entailment"})
+    monkeypatch.setattr(refutes, "_reader", lambda: read)
+    monkeypatch.setattr(refutes, "_sentences_of", lambda reply: [reply])
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-read-changed"), in_request_reading():
+        record_turn_tools_offered(["notify_user"])
+        assert refutes.sentences_her_record_refutes(SENT, NOTIFY) == []
+        hold(Asked(said=NOTIFY, effect="on_machine", decision="act"))
+        assert [claim.sentence for claim in refutes.sentences_her_record_refutes(SENT, NOTIFY)] == [SENT]
+        hold(Asked(said=NOTIFY, effect="on_machine", decision="ask_first"))
+        assert refutes.sentences_her_record_refutes(SENT, NOTIFY) == []
 
 
 def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
