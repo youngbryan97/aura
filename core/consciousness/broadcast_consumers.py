@@ -368,15 +368,7 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
                                action="the self model did not record the broadcast")
 
     async def to_affect(event: Any) -> None:
-        """Ignition is arousal, left where the affect phase will find it.
-
-        The first version wrote the blended arousal onto the affect engine,
-        which nothing reads back into `AuraState.affect` — a channel of exactly
-        the kind this file was written to fix. The reading is left on the
-        workspace instead and `AffectUpdatePhase` picks it up after its own
-        emotion channels have settled, which is a cycle later and is where
-        affect can actually keep it.
-        """
+        """Compose the arousal updates pending the next affect phase."""
         winner = _winner(event)
         if winner is None:
             return
@@ -386,12 +378,20 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
             priority = float(winner.effective_priority)
             if (not isinstance(kind, ContentType) or kind in (ContentType.UNKNOWN, ContentType.AFFECTIVE)
                     or not math.isfinite(level) or not math.isfinite(priority) or level <= 0):
-                workspace.last_broadcast_arousal = None
                 return
+            level = min(1.0, level)
+            priority = max(0.0, min(1.0, priority))
+            pending = getattr(workspace, "last_broadcast_arousal", None)
+            if pending is not None:
+                # Each ignition applies x -> (1 - level) * x + level * priority.
+                # Their composition has the same form and needs constant space.
+                previous_weight = (1.0 - level) * pending["ignition"]
+                combined = level + previous_weight
+                priority = (level * priority + previous_weight * pending["priority"]) / combined
+                level = combined
             workspace.last_broadcast_arousal = {
-                "ignition": min(1.0, level),
-                "priority": max(0.0, min(1.0, priority)),
-                "source": str(winner.source)[:64],
+                "ignition": level,
+                "priority": priority,
             }
             _wrote()
         except (AttributeError, TypeError, ValueError) as exc:

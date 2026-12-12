@@ -905,7 +905,7 @@ class AffectUpdatePhase(Phase):
             )
 
     def _blend_broadcast_into_affect(self, state: AuraState, affect: AffectVector) -> None:
-        """Apply a new workspace ignition once, then carry its effect through ordinary affect state."""
+        """Apply the pending workspace updates once, then carry their effect through affect state."""
         state.response_modifiers.pop("broadcast_ignition", None)
         try:
             from core.runtime.service_registry import get_runtime_service

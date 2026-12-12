@@ -402,6 +402,35 @@ def test_the_broadcast_arousal_is_left_where_affect_reads_it():
     assert 0.0 < carried.affect.arousal < called.affect.arousal
 
 
+@pytest.mark.asyncio
+async def test_affect_applies_every_pending_ignition_in_broadcast_order(monkeypatch):
+    from core.phases.affect_update import AffectUpdatePhase
+    from core.runtime import service_registry
+    from core.state.aura_state import AuraState
+
+    workspace = _Workspace()
+    register_broadcast_consumers(workspace)
+    monkeypatch.setattr(service_registry, "get_runtime_service", lambda _name, default=None: workspace)
+    state = AuraState.default()
+    phase = AffectUpdatePhase(None)
+    state.affect.arousal = expected = 0.4
+    windows = [(0.5, 0.9), (0.3, 0.2), (0.8, 0.6)]
+    for ignition, priority in windows:
+        workspace.ignition_level = ignition
+        await workspace.broadcast(_winner(priority=priority))
+        expected = (1.0 - ignition) * expected + ignition * priority
+        affect_winner = _winner(priority=0.99)
+        affect_winner.content_type = ContentType.AFFECTIVE
+        await workspace.broadcast(affect_winner)
+
+    phase._blend_broadcast_into_affect(state, state.affect)
+    assert state.affect.arousal == pytest.approx(expected)
+    assert state.response_modifiers["broadcast_ignition"] == pytest.approx(0.93)
+    phase._blend_broadcast_into_affect(state, state.affect)
+    assert state.affect.arousal == pytest.approx(expected)
+    assert "broadcast_ignition" not in state.response_modifiers
+
+
 def test_the_winning_drive_is_credited_where_the_motivation_phase_reads_it():
     """The first version called `note_pressure` on the goal engine, which has
     no such method — a guarded no-op, in the file written to fix exactly that."""
