@@ -315,3 +315,30 @@ def test_registered_canary_carries_its_result_instead_of_only_a_claim():
         def capabilities(self):
             return set()
     assert test.run(Model()).score.outcome == Outcome.PASS
+
+
+def test_legacy_adoption_after_restore_does_not_scan_unrelated_atoms():
+    class RecordsWithoutScan(dict):
+        def items(self):
+            pytest.fail("versioning one observation scanned the graph")
+
+    original = AtomSpace()
+    retained, withdrawn, forgotten, touched, replacement = map(
+        concept, ("retained", "withdrawn", "forgotten", "unrelated", "replacement"),
+    )
+    reading = TruthValue(.8, 4)
+    original.add(retained, reading, source="local sensor")
+    original.add(withdrawn, reading, source="local sensor")
+    original.add(forgotten, reading, source="local sensor")
+    original.add(touched, reading, source="other sensor")
+    original.retract_source(withdrawn, "local sensor")
+    with original._lock:
+        original._evict_locked(forgotten)
+    space = AtomSpace()
+    restore(space, snapshot(original))
+    assert space._legacy_source_atoms == {"local sensor": {retained}, "other sensor": {touched}}
+    space._records = RecordsWithoutScan(space._records)
+    assert space.revise_observation("local sensor", 0, {replacement: reading})
+    assert not space.evidence_sources(retained)
+    assert space.get_tv(replacement) == reading
+    assert space.get_tv(touched) == reading

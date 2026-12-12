@@ -339,6 +339,7 @@ class AtomSpace(_RunsTheAttentionEconomy):
         self._truth_reads: set[Atom] | None = None
         self._invalidated_derivations = 0
         self._observations: dict[str, tuple[int, dict[Atom, TruthValue]]] = {}
+        self._legacy_source_atoms: dict[str, set[Atom]] = {}
         # ECAN economy parameters
         self._sti_fund = float(sti_fund)
         self._sti_fund_capacity = float(sti_fund)
@@ -405,8 +406,8 @@ class AtomSpace(_RunsTheAttentionEconomy):
             if previous is None:
                 # Adoption replaces all still-attributed legacy claims once.
                 old_revision = -1
-                old_claims = {a: rec.sources[source] for a, rec in self._records.items()
-                              if source in rec.sources}
+                old_claims = {atom: self._records[atom].sources[source]
+                              for atom in self._legacy_source_atoms.pop(source, ())}
             else:
                 old_revision, old_claims = previous
             if revision < old_revision:
@@ -427,6 +428,13 @@ class AtomSpace(_RunsTheAttentionEconomy):
                 self._add_locked(atom, tv, source=source)
             return True
 
+    def _forget_legacy_source_locked(self, source: str, atom: Atom) -> None:
+        atoms = self._legacy_source_atoms.get(source)
+        if atoms is not None:
+            atoms.discard(atom)
+            if not atoms:
+                del self._legacy_source_atoms[source]
+
     def _add_locked(
         self, atom: Atom, tv: TruthValue | None, *, source: str | None = None
     ) -> TruthValue:
@@ -436,6 +444,8 @@ class AtomSpace(_RunsTheAttentionEconomy):
                     self._add_locked(child, None)
                 self._incoming.setdefault(child, set()).add(atom)
         rec = self._records.get(atom)
+        if tv is not None and source is not None and source not in self._observations:
+            self._legacy_source_atoms.setdefault(source, set()).add(atom)
         if rec is None:
             rec = _Record(atom=atom, tv=tv if tv is not None else TruthValue())
             if tv is not None:
@@ -467,6 +477,7 @@ class AtomSpace(_RunsTheAttentionEconomy):
                 oldest = next((s for s in rec.sources if s not in self._observations), None)
                 if oldest is not None:
                     folded = rec.sources.pop(oldest)
+                    self._forget_legacy_source_locked(oldest, atom)
                     rec.unattributed = (
                         folded if rec.unattributed is None else rec.unattributed.revise(folded)
                     )
@@ -489,6 +500,7 @@ class AtomSpace(_RunsTheAttentionEconomy):
             if rec is None or source not in rec.sources:
                 return False
             del rec.sources[source]
+            self._forget_legacy_source_locked(source, atom)
             rec.tv = _fold(rec)
             rec.revision += 1
             self._invalidate_dependents_locked(atom)

@@ -159,6 +159,8 @@ class _RunsTheAttentionEconomy:
         rec = self._records.pop(atom, None)
         if rec is None:
             return
+        for source in rec.sources:
+            self._forget_legacy_source_locked(source, atom)
         atype = atom.atype if isinstance(atom, (Node, Link)) else "Unknown"
         self._by_type.get(atype, set()).discard(atom)
         self._incoming.pop(atom, None)

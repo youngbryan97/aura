@@ -262,7 +262,11 @@ def restore(space: "AtomSpace", payload: Mapping[str, Any]) -> int:
     unattributed_count = int(payload.get("unattributed_assertions", 0))
     by_type: dict[str, set[Atom]] = {}
     incoming: dict[Atom, set[Atom]] = {}
-    for atom in rebuilt:
+    legacy_source_atoms: dict[str, set[Atom]] = {}
+    for atom, record in rebuilt.items():
+        for source in record.sources:
+            if source not in observations:
+                legacy_source_atoms.setdefault(source, set()).add(atom)
         if isinstance(atom, (Node, Link)):
             by_type.setdefault(atom.atype, set()).add(atom)
         if isinstance(atom, Link):
@@ -274,6 +278,7 @@ def restore(space: "AtomSpace", payload: Mapping[str, Any]) -> int:
         space._incoming = incoming
         space._dependents = dependents
         space._observations = observations
+        space._legacy_source_atoms = legacy_source_atoms
         space._invalidated_derivations = invalidated
         space._sti_fund = sti_fund
         space._forgotten_total = forgotten
