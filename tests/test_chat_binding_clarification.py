@@ -955,6 +955,29 @@ def test_closed_inquiry_readings_keep_clauses_catalogs_and_their_results(monkeyp
     assert bind(LocalReferenceSearchSkill, "Search Maria's Acoustics collection for pipe overtones")[0] is None
 
 
+def test_nominal_topic_recovery_keeps_the_source_and_result_count(tmp_path, monkeypatch):
+    from core.cognition.invoking_herself import bind_observed_read_arguments
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.language.english_grammar import UNIVERSAL, parse
+    from core.skills.local_reference import LocalReferenceSearchSkill
+
+    topic = "slip trailing"
+    anchor = f"Look in your local references for {topic}"
+    if parse(anchor, UNIVERSAL) is None:
+        pytest.skip("Optional local Universal Dependencies parser is unavailable")
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("Ceramics", "Traditional pottery methods", "Crafts")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    local = _registration(LocalReferenceSearchSkill)
+    with _owned_turn():
+        for count in (2, 4):
+            assert bind_observed_read_arguments(local, f"{anchor} and show {count} results") == (
+                {"query": topic, "limit": count}, "",
+            )
+        for suffix in (" and show 2 results if I ask", " and send it to Jamie"):
+            assert bind_observed_read_arguments(local, anchor + suffix)[0] is None
+
+
 def test_operation_receipts_preserve_fronted_resources_and_structured_payloads():
     from core.cognition.what_each_input_is import bind_exact_operation_request, unresolved_named_endpoint_request
     from core.skills.http_request import HttpRequestInput
@@ -2746,6 +2769,10 @@ async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monke
     ("Make me an image of an old tram at dawn.", {"prompt": "an old tram at dawn"}),
     ("Generate an oil painting style image of a hillside vineyard at sunrise.",
      {"prompt": "a hillside vineyard at sunrise", "style": "oil_painting"}),
+    ("Create a 3d render style image of glazed teacups resting on dark slate",
+     {"prompt": "glazed teacups resting on dark slate", "style": "3d_render"}),
+    ("Create a 3d render style image of brass instruments resting on folded linen",
+     {"prompt": "brass instruments resting on folded linen", "style": "3d_render"}),
     ("Make me an image.", None),
     ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
     ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),
@@ -2794,6 +2821,8 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
         "Draw a shoreline at dawn, 512 inches high and 768 pixels wide.",
         "Draw a marina using seed 94 and seed 95.",
         "Draw a marina using seed 94 if the tide rises.",
+        "Create a 3d render style image of glazed teacups if they are resting on dark slate",
+        "Create a 3d render style image of glazed teacups and send it to Jamie",
     ):
         assert bind_exact_literal_action(ImageGenInput, said)[0] is None
 

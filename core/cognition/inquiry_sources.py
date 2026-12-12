@@ -36,7 +36,7 @@ from core.cognition.what_each_input_is import (
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
-from core.language.english_grammar import LARGE, PARSER, fronted_preposition, parse, prepositional_complements
+from core.language.english_grammar import LARGE, PARSER, UNIVERSAL, fronted_preposition, parse, prepositional_complements
 from core.runtime.argument_types import (
     ArgumentType,
     InquiryContent,
@@ -414,7 +414,7 @@ def _read_direct_source(
     document, ahead = _read_as_asked(plain, grammar=grammar)
     if document is None:
         return None, ""
-    acts = the_verbs_asked_of_her(document.text)
+    acts = [document[index].lemma_.casefold() for index in sorted(directed_predicates(document))]
     requested = requested_predicates(document)
     sentences = tuple(document.sents)
     fronted = fronted_preposition(sentences[0].root) if len(sentences) == 1 else None
@@ -681,9 +681,10 @@ def _read_direct_source(
     interrogative = topic.dep_ == "pcomp" and topic.pos_ in {"VERB", "AUX"}
     observation = next((item for item in observations if item.at == topic_span and item.value == value
                         and item.asks == interrogative and not item.outside), None)
-    if observation is None and topic.dep_ == "pobj" and topic.tag_ == "VBG" and all(
+    nominal_gerund = topic.tag_ == "VBG" and all(
         word == topic or word.dep_ in {"compound", "amod", "det", "poss"} for word in topic_words
-    ):
+    )
+    if observation is None and topic.dep_ == "pobj" and nominal_gerund:
         # A gerund can head the exact opaque operand of an already bound
         # source relation. No verbal claim is inferred from that span.
         observation = Held(value, "words", "requested topic", "what was said", topic_span)
@@ -691,11 +692,13 @@ def _read_direct_source(
         return None, ReferencedInquiry(operation, fixed, frozenset({field}),
                                        "What should Aura look up in that source?", topic_span)
     if observation is None:
-        if grammar == PARSER and len(sentences) == 1 and not interrogative:
-            alternative, _ = _read_direct_source(owner, form, field, contract, request, scope, grammar=LARGE)
-            if (alternative is not None and alternative.get(field) == value
-                    and {key: setting for key, setting in alternative.items() if key != field} == fixed):
-                return alternative, ""
+        if grammar == PARSER and len(sentences) == 1 and (not interrogative or nominal_gerund):
+            for parser in (LARGE, UNIVERSAL):
+                alternative, _ = _read_direct_source(
+                    owner, form, field, contract, request, scope, grammar=parser, expected_source=source,
+                )
+                if alternative == fixed | {field: value}:
+                    return alternative, ""
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What exact topic should Aura look up in that source?")
     valid, query = _could_be(observation, form.model_fields[field])

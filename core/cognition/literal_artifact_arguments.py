@@ -10,14 +10,18 @@ from core.cognition.what_each_input_is import (
     _back,
     _caller_beneficiary_terms,
     _could_be,
+    _in_plain_words,
+    _read_as_asked,
     _role_label,
     _role_words,
     _semantic_type,
     held_in,
+    share_held_observations,
     what_each_input_is,
 )
 from core.language.concepts import object_class_of
-from core.language.english_grammar import prepositional_complements
+from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser, prepositional_complements
+from core.language.what_she_is_asked_to_do import directed_predicates
 from core.runtime.argument_types import (
     ArgumentRole,
     ArtifactSubject,
@@ -321,11 +325,60 @@ def caller_artifact_complement(root: Any) -> tuple[Any, Any] | None:
     return alternatives[0] if len(alternatives) == 1 else None
 
 
+def _reattach_depiction(
+    form: Any, said: str, root: Any, artifact: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
+    content: str, action: LiteralAction, description: ArtifactSubject, adjuncts: tuple[Any, ...],
+) -> tuple[dict[str, Any], str, str] | None:
+    """Retry a displaced modifier only within the same stated depiction."""
+    if not action.object_kind:
+        return None
+    edges = [word for word in artifact.children if word.dep_ == "prep" and word.lemma_ == description.relation]
+    if len(edges) != 1:
+        return None
+    subjects = prepositional_complements(edges[0])
+    if len(subjects) != 1 or any(
+        word.tag_ not in {"VBG", "VBN"} or word.i <= subjects[0].right_edge.i
+        or any(child.dep_ in {"mark", "nsubj", "nsubjpass", "csubj", "aux", "auxpass", "neg"}
+               for child in word.children)
+        for word in adjuncts
+    ):
+        return None
+    plain, _ = _in_plain_words(said, written)
+    root_at, artifact_at, relation_at, subject_at = (
+        word.idx - ahead for word in (root, artifact, edges[0], subjects[0])
+    )
+    displaced = {word.idx - ahead for word in adjuncts}
+    for grammar in (LARGE, UNIVERSAL):
+        alternate, offset = _read_as_asked(plain, grammar=grammar)
+        if alternate is None or len(tuple(alternate.sents)) != 1:
+            continue
+        act = next(alternate.sents).root
+        if act.idx - offset != root_at or act.lemma_ != root.lemma_ or directed_predicates(alternate) != {act.i}:
+            continue
+        depictions = [subject for nominal in act.children if nominal.idx - offset == artifact_at
+                      and nominal.dep_ in {"obj", "dobj"} and nominal.lemma_ == artifact.lemma_
+                      for edge in nominal.children if edge.idx - offset == relation_at and edge.dep_ == "prep"
+                      and edge.lemma_ == description.relation
+                      for subject in prepositional_complements(edge) if subject.idx - offset == subject_at]
+        if len(depictions) != 1 or not displaced <= {
+            word.idx - offset for word in depictions[0].subtree if word.dep_ == "acl"
+        }:
+            continue
+        with binding_parser(grammar), share_held_observations():
+            arguments, operation, gap = read_artifact_description(
+                form, said, alternate, offset, written, act, content, action, description, recover_attachment=False,
+            )
+        if arguments is not None:
+            return arguments, operation, gap
+    return None
+
+
 def read_artifact_description(
     form: Any, said: str, document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
     root: Any, content: str, action: LiteralAction, description: ArtifactSubject, *,
     on_pending: Callable[[PendingArguments], None] | None = None,
     on_artifact_medium: Callable[[str, str, dict[str, Any]], None] | None = None,
+    recover_attachment: bool = True,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Own the content span separately from quantities, style and exclusions."""
     from core.cognition.artifact_property_clauses import (
@@ -382,7 +435,12 @@ def read_artifact_description(
         instruments.update(properties)
         instrument_terms.update(terms)
         instrument_spans.extend(spans)
-    if any(word.dep_ == "advcl" and word.i not in instrument_terms for word in root.children):
+    adjuncts = tuple(word for word in root.children if word.dep_ == "advcl" and word.i not in instrument_terms)
+    if adjuncts:
+        if recover_attachment and (recovered := _reattach_depiction(
+            form, said, root, artifact, ahead, written, content, action, description, adjuncts,
+        )):
+            return recovered
         return None, "", ""
     observations = [held for held in held_in(said) if held.at is None or not any(
         begin <= held.at[0] <= held.at[1] <= end for begin, end in instrument_spans
