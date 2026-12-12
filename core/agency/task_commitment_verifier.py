@@ -817,19 +817,30 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             await asyncio.wait_for(
                 asyncio.shield(execution_task), timeout=self.PLANNING_GRACE_S
             )
-        # not a failure: the comment beside it says it: still running, which is what
-        # STARTED means.
-        except (asyncio.TimeoutError, asyncio.CancelledError):
+        except asyncio.TimeoutError:
             pass  # Still running, which is what STARTED means.
-        # not a failure: the comment beside it says it: a real failure is the finalizer's
-        # to record.
-        except (AttributeError, RuntimeError, TypeError, ValueError):
-            pass  # A real failure is the finalizer's to record.
-        else:
-            if execution_task.done() and not execution_task.cancelled():
-                early = execution_task.exception() is None and execution_task.result()
-                deferral = self._deferral_reason(early) if early else ""
+        except asyncio.CancelledError:
+            if not execution_task.cancelled():
+                raise
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            pass  # The same exception is recorded by the task finalizer.
+
+        if execution_task.done():
+            early = None
+            if execution_task.cancelled():
+                outcome, summary = DispatchOutcome.FAILED, "The background task was cancelled."
+            elif (error := execution_task.exception()) is not None:
+                outcome, summary = DispatchOutcome.FAILED, f"The background task failed ({type(error).__name__})."
+            else:
+                early = execution_task.result()
+                succeeded = self._result_counts_as_success(early)
+                deferral = "" if succeeded else self._deferral_reason(early)
+                outcome = DispatchOutcome.COMPLETED if succeeded else DispatchOutcome.FAILED
+                summary = str(getattr(early, "summary", "") or deferral or (
+                    "The background task completed." if succeeded else "The background task did not complete."
+                ))
                 if deferral:
+                    outcome = DispatchOutcome.DEFERRED
                     logger.info(
                         "TaskCommitmentVerifier: task %s never started (%s); "
                         "answering inline instead of promising background work.",
@@ -840,15 +851,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                         # The turn answers it now. Asked again as well, it was done twice, and then over and over.
                         self._not_asked_again[task_id] = _ANSWERED_IN_THE_TURN
                         await self._let_go_of(task_id, commitment_id, _ANSWERED_IN_THE_TURN, deferral)
-                    return TaskAcceptance(
-                        outcome=DispatchOutcome.DEFERRED,
-                        task_id=task_id,
-                        commitment_id=commitment_id,
-                        objective=objective,
-                        requested_objective=requested_objective,
-                        summary=str(getattr(early, "summary", "") or deferral),
-                        elapsed_ms=(time.monotonic() - t0) * 1000,
-                    )
+            return TaskAcceptance(
+                outcome=outcome, task_id=task_id, commitment_id=commitment_id,
+                objective=objective, requested_objective=requested_objective,
+                summary=summary, result_data=early, elapsed_ms=(time.monotonic() - t0) * 1000,
+            )
 
         elapsed = (time.monotonic() - t0) * 1000
         return TaskAcceptance(
@@ -1020,7 +1027,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                     objective, state, force_async=True, tries=attempts, commitment_id=commitment_id,
                     resume_plan_id=str(entry.get("resume_plan_id", "") or ""),
                 )
-                if again.outcome in (DispatchOutcome.STARTED, DispatchOutcome.DEFERRED):
+                if again.task_id and self.get_task_status(again.task_id) is not None:
                     # The next one has the commitment, and this one's goal is over wherever the next has its own.
                     await self._let_go_of(task_id, None, "Asked again, as another task.", reason)
                 else:
@@ -1275,7 +1282,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                     record_degradation('task_commitment_verifier', exc)
                     logger.debug("TaskCommitmentVerifier: cancelled commitment settlement failed: %s", exc)
             logger.warning("TaskCommitmentVerifier: async task %s was cancelled", task_id)
-        except (ImportError, AttributeError, RuntimeError) as e:
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('task_commitment_verifier', e)
             await self._update_task_entry_async(
                 task_id,

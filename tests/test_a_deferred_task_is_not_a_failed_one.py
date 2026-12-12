@@ -120,7 +120,7 @@ def test_the_async_path_learns_before_it_promises() -> None:
     body = source[source.index("async def _dispatch_async") :]
     body = body[: body.index("\n    def _get_cap_engine")]
     assert "PLANNING_GRACE_S" in body
-    assert "outcome=DispatchOutcome.DEFERRED" in body
+    assert "outcome = DispatchOutcome.DEFERRED" in body
     assert body.index("PLANNING_GRACE_S") < body.index("outcome=DispatchOutcome.STARTED")
 
 

@@ -327,9 +327,10 @@ async def test_task_commitment_verifier_passes_user_origin_into_task_context(mon
 
 
 @pytest.mark.asyncio
-async def test_task_commitment_verifier_async_acceptance_is_evidence_bounded(monkeypatch, tmp_path):
+@pytest.mark.parametrize("finished", [False, True])
+async def test_task_commitment_verifier_async_acceptance_is_evidence_bounded(monkeypatch, tmp_path, finished):
     tracker = _GoalTracker()
-    task_engine = _FastTaskEngine()
+    task_engine = _FastTaskEngine() if finished else _SlowTaskEngine()
 
     def _fake_get(name, default=None):
         if name == "task_engine":
@@ -350,12 +351,19 @@ async def test_task_commitment_verifier_async_acceptance_is_evidence_bounded(mon
     monkeypatch.setattr(TaskCommitmentVerifier, "_register_commitment", lambda self, objective: "commit-123")
 
     verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")
+    verifier.PLANNING_GRACE_S = 1.0 if finished else 0.01
 
     acceptance = await verifier.verify_and_dispatch("Prepare a visible desktop workflow", state=None, force_async=True)
     await asyncio.sleep(0)
 
-    assert acceptance.outcome == DispatchOutcome.STARTED
     assert acceptance.commitment_id == "commit-123"
+    assert tracker.dispatches
+    if finished:
+        assert acceptance.outcome is DispatchOutcome.COMPLETED
+        assert acceptance.result_data.succeeded
+        assert acceptance.summary == "completed Prepare a visible desktop workflow"
+        return
+    assert acceptance.outcome is DispatchOutcome.STARTED
     # Honest in a person's words: it has started, nothing is finished, and
     # the internal ids ride in the payload rather than the sentence.
     said = acceptance.summary.lower()
@@ -365,7 +373,6 @@ async def test_task_commitment_verifier_async_acceptance_is_evidence_bounded(mon
     assert acceptance.task_id not in acceptance.summary
     assert "i'll" not in acceptance.summary.lower()
     assert "follow up" not in acceptance.summary.lower()
-    assert tracker.dispatches
 
 
 @pytest.mark.asyncio
@@ -795,11 +802,14 @@ def test_status_reply_compares_exact_named_operands_and_preserves_ambiguity(tmp_
 
 
 @pytest.mark.asyncio
-async def test_async_failure_breaks_commitment_instead_of_leaving_it_active(monkeypatch, tmp_path):
+@pytest.mark.parametrize("raised", [False, True])
+async def test_async_failure_breaks_commitment_instead_of_leaving_it_active(monkeypatch, tmp_path, raised):
     verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")
 
     class _BrokenTaskEngine:
         async def execute(self, goal, context=None):
+            if raised:
+                raise OSError("worker failed before it produced a result")
             return SimpleNamespace(succeeded=False, summary=f"failed {goal}")
 
     def _fake_get(name, default=None):
@@ -823,10 +833,12 @@ async def test_async_failure_breaks_commitment_instead_of_leaving_it_active(monk
     monkeypatch.setattr(commitment_module, "_engine", None)
 
     acceptance = await verifier.verify_and_dispatch("Investigate the broken runtime lane", state=None, force_async=True)
-    assert acceptance.outcome == DispatchOutcome.STARTED
+    assert acceptance.outcome is DispatchOutcome.FAILED
+    assert acceptance.summary == ("The background task failed (OSError)." if raised
+                                  else "failed Investigate the broken runtime lane")
 
     await asyncio.sleep(0.05)
 
     commitment = commitment_module.get_commitment_engine()._commitments[acceptance.commitment_id]
     assert commitment.status == CommitmentStatus.BROKEN
-    assert any("Task failed" in note for note in commitment.notes)
+    assert any(("Task execution raised" if raised else "Task failed") in note for note in commitment.notes)
