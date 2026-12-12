@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""Reconstruct, attribute, and attest an architecture baseline migration."""
+"""Reconstruct, attribute, and attest an architecture baseline migration.
+
+A migration starts from one of two baselines:
+
+* The schema-1 baseline of July 2026. It was migrated once, in August, and the receipt
+  reproduces the claim made about it then.
+* A signed baseline (schema 2 or later), with ``--from-signed-baseline``. The receipt
+  shows that the signature verifies, that the baseline is the target of the migration
+  that made it, and that the scorer of its own commit gives the same score and metrics
+  on that commit's source.
+
+Each receipt keeps both source phases complete and attributed, legacy to observation and
+observation to target. The new baseline starts a strict ratchet at the target. The
+receipt does not mark old debt as resolved.
+"""
 
 from __future__ import annotations
 
@@ -49,6 +63,11 @@ def main() -> int:
         default=str(ROOT / "config" / "trust" / "architecture_quality_ed25519_public.pem"),
     )
     parser.add_argument("--verify", help="Verify an existing migration receipt")
+    parser.add_argument(
+        "--from-signed-baseline",
+        action="store_true",
+        help="Migrate from the signed baseline at --legacy-baseline, made at --legacy-commit",
+    )
     args = parser.parse_args()
 
     trust_root = Path(args.trust_root).read_bytes()
@@ -61,11 +80,17 @@ def main() -> int:
         parser.error("--output is required unless --verify is used")
 
     root = Path(args.root).resolve(strict=True)
-    legacy_data = _load_legacy_baseline(
-        root,
-        legacy_commit=args.legacy_commit,
-        baseline_path=Path(args.legacy_baseline),
-    )
+    if args.from_signed_baseline:
+        legacy_data = _load_signed_baseline(
+            Path(args.legacy_baseline),
+            trusted_public_key_pem=trust_root,
+        )
+    else:
+        legacy_data = _load_legacy_baseline(
+            root,
+            legacy_commit=args.legacy_commit,
+            baseline_path=Path(args.legacy_baseline),
+        )
     receipt = build_migration_receipt(
         root,
         legacy_data=legacy_data,
@@ -73,6 +98,8 @@ def main() -> int:
         observation_commit=args.observation_commit,
         target_commit=args.target_commit,
         signing_key_path=Path(args.signing_key).expanduser(),
+        from_signed_baseline=args.from_signed_baseline,
+        trusted_public_key_pem=trust_root,
     )
     verify_migration_receipt(receipt, trusted_public_key_pem=trust_root)
     _atomic_write_json(Path(args.output), receipt)
@@ -98,6 +125,8 @@ def build_migration_receipt(
     observation_commit: str,
     target_commit: str,
     signing_key_path: Path,
+    from_signed_baseline: bool = False,
+    trusted_public_key_pem: bytes = b"",
 ) -> dict[str, Any]:
     legacy_commit = _commit_identity(root, legacy_commit)
     observation_commit = _commit_identity(root, observation_commit)
@@ -116,7 +145,13 @@ def build_migration_receipt(
         legacy_report = score_codebase(legacy_root, include_roots=include_roots)
         observation_report = score_codebase(observation_root, include_roots=include_roots)
         target_report = score_codebase(target_root, include_roots=include_roots)
-        observed_legacy_report = _run_snapshot_scorer(observation_root, include_roots)
+        if from_signed_baseline:
+            # The scorer that made the baseline is the one at its own commit.
+            observed_legacy_report = _run_snapshot_scorer(legacy_root, include_roots)
+            # A receipt is committed after the commit it targets, so it is looked for in the target's tree.
+            made_by = _receipt_that_made(target_root, legacy_data, trusted_public_key_pem)
+        else:
+            observed_legacy_report = _run_snapshot_scorer(observation_root, include_roots)
 
     path_changes_to_observation = _path_last_changes(
         root,
@@ -142,7 +177,15 @@ def build_migration_receipt(
             path_changes_to_target,
         ),
     ]
-    claim = _historical_claim_reproduction(legacy_data, observed_legacy_report)
+    if from_signed_baseline:
+        claim = _signed_baseline_reproduction(
+            legacy_data,
+            observed_legacy_report,
+            made_by,
+            legacy_commit=legacy_commit,
+        )
+    else:
+        claim = _historical_claim_reproduction(legacy_data, observed_legacy_report)
     if not claim["all_checks_passed"]:
         raise ValueError(f"historical architecture claim did not reproduce: {claim['checks']}")
     failed_integrity = {
@@ -159,6 +202,7 @@ def build_migration_receipt(
 
     payload = {
         "schema": MIGRATION_SCHEMA,
+        "legacy_baseline_kind": "signed" if from_signed_baseline else "schema_1",
         "legacy_baseline_sha256": hashlib.sha256(
             json.dumps(legacy_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest(),
@@ -336,6 +380,77 @@ def _historical_claim_reproduction(
     }
 
 
+def _signed_baseline_reproduction(
+    baseline: dict[str, Any],
+    observation: dict[str, Any],
+    made_by: dict[str, Any] | None,
+    *,
+    legacy_commit: str,
+) -> dict[str, Any]:
+    """Whether a signed baseline is what its own commit gives, by that commit's scorer.
+
+    A replaced baseline that does not reproduce cannot be the base for the phases
+    measured from its commit.
+    """
+    target = (made_by or {}).get("snapshots", {}).get("target", {})
+    checks = {
+        "signature_verifies": True,
+        "made_by_a_verified_migration_receipt": made_by is not None,
+        "receipt_target_is_its_commit": target.get("commit") == legacy_commit,
+        "receipt_target_report_is_its_source": (
+            target.get("report_attestation_sha256")
+            == baseline.get("source_report_attestation_sha256")
+        ),
+        "score_reproduces": round(float(observation["score"]), 6)
+        == round(float(baseline["score"]), 6),
+        "metrics_reproduce": observation["metrics"] == baseline["metrics"],
+    }
+    return {
+        "observed_legacy_scorer": observation,
+        "checks": checks,
+        "all_checks_passed": all(checks.values()),
+    }
+
+
+def _load_signed_baseline(
+    baseline_path: Path,
+    *,
+    trusted_public_key_pem: bytes,
+) -> dict[str, Any]:
+    data = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if int(data.get("schema_version", 1)) < 2:
+        raise ValueError("a signed architecture baseline has schema 2 or later")
+    verify_attested_payload(
+        data,
+        digest_field="baseline_sha256",
+        trusted_public_key_pem=trusted_public_key_pem,
+    )
+    return data
+
+
+def _receipt_that_made(
+    tree: Path,
+    baseline: dict[str, Any],
+    trusted_public_key_pem: bytes,
+) -> dict[str, Any] | None:
+    """The receipt in ``tree`` whose digest the baseline names, where its signature verifies."""
+    wanted = baseline.get("migration_receipt_sha256")
+    if not wanted:
+        return None
+    for path in sorted((tree / "artifacts" / "closeout").glob("*migration*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("migration_sha256") == wanted:
+            try:
+                verify_migration_receipt(data, trusted_public_key_pem=trusted_public_key_pem)
+            except ValueError:
+                return None
+            return data
+    return None
+
+
 def _snapshot(root: Path, commit: str, report: ArchitectureQualityReport) -> dict[str, Any]:
     metadata = subprocess.run(
         ["git", "-c", "core.fsmonitor=false", "show", "-s", "--format=%aI%x00%s", commit],
@@ -419,6 +534,9 @@ def _path_last_changes(
         [
             "git", "-c", "core.fsmonitor=false",
             "log",
+            # A merge is read against its first parent, so a file it removed is changed by it: without this,
+            # git lists a merge's files under none of its commits.
+            "--diff-merges=first-parent",
             "--format=@@%H",
             "--name-only",
             end,
@@ -439,6 +557,7 @@ def _path_last_changes(
         elif line and current:
             changes.setdefault(line, current)
     return changes
+
 
 
 def _commit_identity(root: Path, revision: str) -> str:

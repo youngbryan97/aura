@@ -13,6 +13,9 @@ from core.architecture_quality.gate import ArchitectureQualityGate, Architecture
 from core.architecture_quality.scorer import _strongly_connected_components, score_codebase
 from tools.closeout.migrate_architecture_quality_baseline import (
     _load_legacy_baseline,
+    _load_signed_baseline,
+    _receipt_that_made,
+    _signed_baseline_reproduction,
     verify_migration_receipt,
 )
 
@@ -333,6 +336,124 @@ def test_migration_receipt_is_pinned_and_tamper_evident(tmp_path: Path):
     receipt["phases"][0]["integrity"]["all_checks_passed"] = False
     with pytest.raises(ValueError, match="attestation mismatch"):
         verify_migration_receipt(receipt, trusted_public_key_pem=public_pem)
+
+
+def _signing_pair(tmp_path: Path) -> tuple[Path, bytes]:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    private_key = Ed25519PrivateKey.generate()
+    private_path = tmp_path / "private.pem"
+    private_path.write_bytes(
+        private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return private_path, private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+
+
+def _a_receipt_targeting(commit: str, report_sha: str, private_path: Path) -> dict:
+    return attest_payload(
+        {
+            "schema": "aura.architecture_quality_baseline_migration.v1",
+            "snapshots": {"target": {"commit": commit, "report_attestation_sha256": report_sha}},
+            "historical_claim_reproduction": {"all_checks_passed": True},
+            "phases": [
+                {"name": "legacy_to_observation", "integrity": {"all_checks_passed": True}},
+                {"name": "observation_to_target", "integrity": {"all_checks_passed": True}},
+            ],
+            "migration_decision": {"legacy_debt_preserved": True, "future_regressions_waived": False},
+        },
+        digest_field="migration_sha256",
+        signing_key_path=private_path,
+    )
+
+
+def test_a_signed_baseline_is_migrated_from_only_where_it_reproduces_at_its_own_commit(tmp_path: Path):
+    """A migration from a signed baseline starts from what the baseline's own commit gives. Its signature must verify,
+    the receipt that made it must target that commit and that report, and the commit's own scorer must give the
+    baseline's score and metrics again."""
+    private_path, public_pem = _signing_pair(tmp_path)
+    receipt = _a_receipt_targeting("c0ffee", "report-sha", private_path)
+    _write(tmp_path / "tree" / "artifacts" / "closeout" / "migration_v2.json", json.dumps(receipt))
+    baseline = attest_payload(
+        {
+            "schema_version": 2,
+            "score": 14.952064,
+            "metrics": {"dependency_edges": 7528},
+            "source_report_attestation_sha256": "report-sha",
+            "migration_receipt_sha256": receipt["migration_sha256"],
+        },
+        digest_field="baseline_sha256",
+        signing_key_path=private_path,
+    )
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps(baseline), encoding="utf-8")
+
+    loaded = _load_signed_baseline(path, trusted_public_key_pem=public_pem)
+    made_by = _receipt_that_made(tmp_path / "tree", loaded, public_pem)
+    assert made_by is not None and made_by["migration_sha256"] == receipt["migration_sha256"]
+
+    observed = {"score": 14.952064, "metrics": {"dependency_edges": 7528}}
+    assert _signed_baseline_reproduction(loaded, observed, made_by, legacy_commit="c0ffee")["all_checks_passed"]
+
+    drifted = {"score": 14.952064, "metrics": {"dependency_edges": 7529}}
+    claim = _signed_baseline_reproduction(loaded, drifted, made_by, legacy_commit="c0ffee")
+    assert not claim["all_checks_passed"] and not claim["checks"]["metrics_reproduce"]
+    elsewhere = _signed_baseline_reproduction(loaded, observed, made_by, legacy_commit="decade")
+    assert not elsewhere["checks"]["receipt_target_is_its_commit"]
+
+    tampered = dict(baseline, score=99.0)
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(ValueError, match="attestation mismatch"):
+        _load_signed_baseline(path, trusted_public_key_pem=public_pem)
+
+    path.write_text(json.dumps({"score": 46.38, "metrics": {}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="schema 2 or later"):
+        _load_signed_baseline(path, trusted_public_key_pem=public_pem)
+
+
+def test_a_receipt_that_does_not_verify_did_not_make_the_baseline(tmp_path: Path):
+    private_path, public_pem = _signing_pair(tmp_path)
+    receipt = _a_receipt_targeting("c0ffee", "report-sha", private_path)
+    receipt["snapshots"]["target"]["commit"] = "decade"
+    _write(tmp_path / "tree" / "artifacts" / "closeout" / "migration_v2.json", json.dumps(receipt))
+
+    assert _receipt_that_made(tmp_path / "tree", {"migration_receipt_sha256": receipt["migration_sha256"]},
+                              public_pem) is None
+
+
+def test_a_file_removed_in_a_merge_is_attributed_to_the_merge(tmp_path: Path):
+    """A log of the whole tree lists a merge's files under none of its commits unless merges are read against their
+    first parent: a file removed in a merge was attributed to the commit that added it, or to none."""
+    from tools.closeout.migrate_architecture_quality_baseline import _path_last_changes
+
+    repo = tmp_path / "repo"
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    _write(repo / "core" / "gone.py", "VALUE = 1\n")
+    _write(repo / "core" / "kept.py", "VALUE = 1\n")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    subprocess.run([*git, "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "both"], cwd=repo, check=True)
+    subprocess.run([*git, "checkout", "-qb", "side"], cwd=repo, check=True)
+    _write(repo / "core" / "kept.py", "VALUE = 2\n")
+    subprocess.run([*git, "commit", "-qam", "side"], cwd=repo, check=True)
+    subprocess.run([*git, "checkout", "-q", "main"], cwd=repo, check=True)
+    subprocess.run([*git, "merge", "-q", "--no-commit", "--no-ff", "side"], cwd=repo, check=True)
+    subprocess.run([*git, "rm", "-q", "core/gone.py"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "merge, and gone.py removed in it"], cwd=repo, check=True)
+    merge = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True,
+                           text=True).stdout.strip()
+
+    changes = _path_last_changes(repo, "HEAD", ("core",))
+
+    assert changes.get("core/gone.py", "unattributed") == merge
+    assert changes.get("core/never.py", "unattributed") == "unattributed"
 
 
 def test_migration_reloads_legacy_baseline_from_its_commit(tmp_path: Path):
