@@ -11,7 +11,7 @@ torch>=2.3           # CPU build; GPU: follow PyTorch install guide
 # pip will upgrade torch underneath the whole runtime to satisfy it.
 torchvision>=0.18
 transformers>=4.41
-sentence-transformers>=3.0   # dense semantic retrieval (hybrid RAG, EmbeddingEngine)
+sentence-transformers>=5.6   # dense semantic retrieval (hybrid RAG, EmbeddingEngine); 5.6 takes padding per encode
 # The steps read from what she is told, by a parse learned from Universal Dependencies
 # (core/language/universal_dependencies.py, which says how its models are put on a host).
 stanza>=1.15

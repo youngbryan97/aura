@@ -27,6 +27,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.runtime.task_ownership import drain_owned_awaitable
+from core.utils.handed_back_by_the_mac import let_go_when_done
 
 
 class _ReadsTheScreen:
@@ -322,6 +323,7 @@ class _ReadsTheScreen:
         return receipt
 
     @staticmethod
+    @let_go_when_done
     def _ocr_image_reading(image_path: str) -> tuple[str, list[dict[str, Any]]]:
         """Read text and its layout from one OCR request.
 

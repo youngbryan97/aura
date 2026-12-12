@@ -48,6 +48,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.utils.lengths_on_metal import padding_for
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
@@ -181,17 +182,22 @@ def _effect_in_words(action: str) -> str:
     return str(getattr(spec, "claim_description", "") or "")
 
 
+def _one_pair(tokenizer: Any, device: str, premise: str, hypothesis: str) -> Any:
+    """One premise and hypothesis as the reader takes them, padded where it keeps memory for every length it meets
+    (core/utils/lengths_on_metal.py)."""
+    padding = padding_for(device)
+    return tokenizer(premise, hypothesis, return_tensors="pt", truncation="only_first",
+                     **({"padding": True, **padding} if padding else {})).to(device)
+
+
 def _paired_logits(model: Any, tokenizer: Any, device: str, premise: str, hypotheses: list[str]) -> Any:
     """Keep a Metal pair's reading independent of other pairs' padding."""
     import torch
 
     with torch.inference_mode():
         if device == "mps":
-            return torch.cat([
-                model(**tokenizer(premise, hypothesis, return_tensors="pt",
-                                  truncation="only_first").to(device)).logits.float().cpu()
-                for hypothesis in hypotheses
-            ])
+            return torch.cat([model(**_one_pair(tokenizer, device, premise, hypothesis)).logits.float().cpu()
+                              for hypothesis in hypotheses])
         pairs = tokenizer([premise] * len(hypotheses), hypotheses, return_tensors="pt",
                           padding=True, truncation="only_first").to(device)
         return model(**pairs).logits.float().cpu()
@@ -221,7 +227,7 @@ def _reader() -> Callable[[str, str], str] | None:
             labels = {index: str(name).lower() for index, name in model.config.id2label.items()}
             if {"entailment", "contradiction"} <= set(labels.values()):
                 def read(premise: str, hypothesis: str) -> str:
-                    pair = tokenizer(premise, hypothesis, return_tensors="pt", truncation="only_first").to(device)
+                    pair = _one_pair(tokenizer, device, premise, hypothesis)
                     with torch.no_grad():
                         return labels[int(model(**pair).logits[0].argmax())]
 

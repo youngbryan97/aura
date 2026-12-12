@@ -195,6 +195,45 @@ def test_cpu_encoder_retains_true_batching() -> None:
     assert calls == [("first sentence", "a much longer second sentence")]
 
 
+@pytest.mark.parametrize(("device", "padding"), [
+    ("mps:0", {"processing_kwargs": {"text": {"pad_to_multiple_of": 64}}}), ("cpu", {})])
+def test_a_text_is_padded_to_one_of_few_lengths_only_where_each_length_costs_memory(device, padding) -> None:
+    """On the graphics chip each length met kept 11.5 MB for good, and her main process came to 12 GB."""
+    told: list[dict] = []
+
+    class _Model:
+        def __init__(self) -> None:
+            self.device = device
+
+        def encode(self, texts, **how):
+            told.append({name: value for name, value in how.items() if name == "processing_kwargs"})
+            return np.ones((len(texts), embedding_model.VECTOR_DIM), dtype=np.float32)
+
+    EmbeddingEngine._encode_model_payload(_Model(), ["one sentence"], query_task=None)
+    EmbeddingEngine._encode_model_payload(_Model(), ["one sentence"], query_task="memory_recall")
+    embedding_model.encode_documents(_Model(), ["one sentence"])
+    assert told == [padding] * 3
+
+
+@pytest.mark.parametrize(("device", "padding"), [
+    ("mps", {"padding": True, "pad_to_multiple_of": 64}), ("cpu", {})])
+def test_the_reader_of_entailment_pads_a_pair_read_alone_the_same_way(device, padding) -> None:
+    from core.epistemics.what_her_record_refutes import _one_pair
+
+    told: list[dict] = []
+
+    class _Pair(dict):
+        def to(self, _device):
+            return self
+
+    def tokenizer(_premise, _hypothesis, **how):
+        told.append({name: value for name, value in how.items() if name.startswith("pad")})
+        return _Pair()
+
+    _one_pair(tokenizer, device, "she wrote the file", "a file was written")
+    assert told == [padding]
+
+
 @pytest.fixture(autouse=True)
 def _shutdown_state() -> None:
     clear_shutdown_request()

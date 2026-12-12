@@ -15,6 +15,8 @@ import logging
 import time
 from typing import Any
 
+from core.utils.handed_back_by_the_mac import let_go_when_done
+
 logger = logging.getLogger("Aura.WordsOnScreen")
 
 __all__ = ["words_in", "how_long_reading_takes"]
@@ -28,6 +30,7 @@ def how_long_reading_takes() -> float:
     return took[len(took) // 2] if took else 0.0
 
 
+@let_go_when_done
 def words_in(picture: bytes, *, least_confidence: float = 0.4) -> list[str]:
     """The lines of words in ``picture`` (PNG or JPEG bytes), top to bottom; [] where there are none or no reader."""
     began = time.monotonic()

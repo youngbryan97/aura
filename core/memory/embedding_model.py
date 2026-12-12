@@ -57,6 +57,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from core.utils.lengths_on_metal import padding_for
+
 logger = logging.getLogger(__name__)
 
 #: HF repo id. The short name (``all-MiniLM-L6-v2``) was resolvable only
@@ -423,6 +425,13 @@ def assert_window_matches_model(model: Any) -> None:
         )
 
 
+def padded_for(model: Any) -> dict[str, Any]:
+    """What an encode by ``model`` is told besides its texts, so that it meets few lengths of text where it keeps
+    memory for each (core/utils/lengths_on_metal.py); nothing anywhere else."""
+    padding = padding_for(getattr(model, "device", ""))
+    return {"processing_kwargs": {"text": padding}} if padding else {}
+
+
 def encode_query(model: Any, texts: list[str], task: str | None = None) -> Any:
     """Encode the query side, conditioned on the retrieval task.
 
@@ -430,7 +439,7 @@ def encode_query(model: Any, texts: list[str], task: str | None = None) -> Any:
     """
     prompt = query_prompt(task)
     try:
-        return model.encode(texts, prompt=prompt, show_progress_bar=False)
+        return model.encode(texts, prompt=prompt, show_progress_bar=False, **padded_for(model))
     except (TypeError, ValueError, KeyError) as exc:
         logger.debug(
             "%s unavailable (%s: %s); the prompt-aware encode was refused and the plain one below runs",
@@ -482,4 +491,4 @@ def chunk_for_embedding(text: str, *, overlap_ratio: float = 0.1) -> list[str]:
 
 def encode_documents(model: Any, texts: list[str]) -> Any:
     """Encode the document side (no prompt prefix)."""
-    return model.encode(texts, show_progress_bar=False)
+    return model.encode(texts, show_progress_bar=False, **padded_for(model))

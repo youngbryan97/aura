@@ -23,6 +23,7 @@ from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.utils.handed_back_by_the_mac import let_go_when_done
 
 logger = logging.getLogger("Aura.ScreenPerception")
 
@@ -168,6 +169,7 @@ class ScreenPerception:
         return ""
 
     @staticmethod
+    @let_go_when_done
     def _ocr_screenshot_with_macos_vision(screenshot_path: str) -> str:
         import threading
 

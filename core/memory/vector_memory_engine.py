@@ -749,6 +749,10 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         pooling, normalization and Matryoshka truncation; this changes only
         how many independent sentences share one MPS forward.  CPU and future
         non-MPS backends retain true batching.
+
+        A sentence encoded alone is still padded there, to one of a few
+        lengths (core/utils/lengths_on_metal.py): that keeps its meaning, and
+        an unpadded one costs memory that is never given back.
         """
 
         device = str(getattr(model, "device", "")).casefold()
@@ -763,6 +767,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
                     normalize_embeddings=True,
                     batch_size=len(group),
                     show_progress_bar=False,
+                    **embedding_model.padded_for(model),
                 )
             else:
                 encoded = embedding_model.encode_query(

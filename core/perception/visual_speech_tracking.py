@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from core.perception.visual_speech import VisualSpeechEvidence, VisualSpeechPolicy
+from core.utils.handed_back_by_the_mac import let_go_when_done
 
 BoundingBox = tuple[float, float, float, float]
 
@@ -147,6 +148,7 @@ class MacOSVisionMouthDetector:
         except ImportError as exc:
             raise RuntimeError("macOS Vision face landmarks are unavailable") from exc
 
+    @let_go_when_done
     def detect(
         self,
         frame_rgb: NDArray[np.uint8],
