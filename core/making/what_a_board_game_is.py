@@ -248,21 +248,28 @@ class _Rules:
             self._words = WordIndex(self.windows)
         return self._words
 
-    def likely(self, hypotheses: Sequence[str], *, about: str = "") -> list[float] | None:
+    def likely(self, hypotheses: Sequence[str], *, about: str = "", kept: Sequence[str] = ()) -> list[float] | None:
         """For each hypothesis, the most likely it follows from any of the rules nearest it; None without her reader. Where
-        the hypotheses are of a thing, ``about``, only what speaks of it as a thing can bear them out."""
+        the hypotheses are of a thing, ``about``, only what speaks of it as a thing can bear them out. ``kept`` are the words
+        the hypotheses took from the page, and ``about`` is one."""
         best = [0.0] * len(hypotheses)
+        kept = [*kept, about] if about else list(kept)
         for premise in self._near(hypotheses, about=about):
             if not premise.strip():
                 continue
-            got = self.given(premise, hypotheses)
+            got = self.given(premise, hypotheses, kept=kept)
             if got is None:
                 return None
             best = [max(b, p) for b, p in zip(best, got, strict=True)]
         return best
 
-    def given(self, premise: str, hypotheses: Sequence[str]) -> list[float] | None:
+    def given(self, premise: str, hypotheses: Sequence[str], *, kept: Sequence[str] = ()) -> list[float] | None:
         """How likely each hypothesis follows from what ``premise`` says holds; None without her reader.
+
+        Each is asked as it is and in the words of ``premise`` (core/language/asked_in_its_words.py), and is as likely as the
+        likelier: what the hypotheses share named as the premise names it, and their verbs in its mood. LIVE 11 December
+        2026 "a piece may move one space diagonally forward" bore out "a piece moves one square diagonally forward" at 0.03.
+        ``kept`` are the words the hypotheses took from the page, and are never renamed.
 
         A sentence that puts one clause as the condition of another says neither holds alone: "if one restricts the game with
         the rule that taking is compulsory, the result is another game" does not say taking is compulsory here. Where a
@@ -271,7 +278,11 @@ class _Rules:
 
         A condition bears a hypothesis out by itself where it alone makes it more likely than not, the bar every reading here
         is taken at."""
-        todo = [h for h in hypotheses if (premise, h) not in self._cache]
+        from core.language.asked_in_its_words import asked_in_its_words
+
+        forms = [[h] if said == h else [h, said] for h, said in zip(hypotheses, asked_in_its_words(hypotheses, premise, kept),
+                                                                     strict=True)]
+        todo = list(dict.fromkeys(f for each in forms for f in each if (premise, f) not in self._cache))
         if todo:
             got = self._follows(premise, todo)
             if got is None:
@@ -290,7 +301,7 @@ class _Rules:
                     for i, p in zip(borne, apart, strict=True):
                         got[i] = min(got[i], p)
             self._cache.update({(premise, h): p for h, p in zip(todo, got, strict=True)})
-        return [self._cache[(premise, h)] for h in hypotheses]
+        return [max(self._cache[(premise, f)] for f in each) for each in forms]
 
     def _follows(self, premise: str, hypotheses: Sequence[str]) -> list[float] | None:
         from core.epistemics.what_her_record_refutes import how_likely_each_follows
@@ -350,7 +361,7 @@ def _sentences(text: str) -> list[str]:
 
 def _followed(rules: _Rules, said: dict[Any, str], fill: str | None = None) -> dict[Any, float] | None:
     texts = [s.format(fill) if fill is not None else s for s in said.values()]
-    got = rules.likely(texts)
+    got = rules.likely(texts, kept=[fill] if fill else [])
     return None if got is None else dict(zip(said, got, strict=True))
 
 
@@ -485,7 +496,7 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
     for kind in kinds[1 if adds else 0:]:
         others = {k["name"]: BECOMES_SAID.format(kind["name"], k["name"]) for k in kinds if k is not kind and k["name"] != "piece"}
         if others:
-            became = rules.likely(list(others.values())) or []
+            became = rules.likely(list(others.values()), kept=[kind["name"]]) or []
             best = max(range(len(became)), key=became.__getitem__) if became else None
             if best is not None and became[best] > 0.5:
                 kind["becomes"] = list(others)[best]
@@ -568,7 +579,7 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
     for clause in _clauses(rules, name):
         taking = rules.given(clause, [TAKING_SAID.format(name)])
         said = TAKES_SAID if taking and taking[0] > 0.5 else MOVES_SAID
-        chances = rules.given(clause, [s.format(name) for s in said.values()]) or []
+        chances = rules.given(clause, [s.format(name) for s in said.values()], kept=[name]) or []
         if not chances:
             continue
         best = max(range(len(chances)), key=chances.__getitem__)
@@ -589,7 +600,7 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
               for i, said in enumerate(DARK_START_SAID if dark else ROWS_START_SAID)}
     asked = {("again",): AGAIN_SAID.format(name), ("first",): FIRST_SAID.format(name), ("royal",): ROYAL_SAID.format(name),
              **{("start", *k): s for k, s in starts.items()}}
-    got = rules.likely(list(asked.values())) or [0.0] * len(asked)
+    got = rules.likely(list(asked.values()), kept=[name]) or [0.0] * len(asked)
     p: dict[tuple[Any, ...], float] = {}
     for k, chance in zip(asked, got, strict=True):
         k = k[:3] if k[0] == "start" else k
