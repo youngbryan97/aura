@@ -8,10 +8,85 @@ about those possibilities, not a classifier for any one of them.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
-from core.language.contextual_usage import UsageEvent, UsageRelation
+from core.language.contextual_usage import ScopedProposition, UsageEvent, UsageRelation
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedUsageEvidence:
+    """What retained, attributable evidence established about one proposition."""
+
+    proposition: ScopedProposition
+    observations: tuple[tuple[str, bool, float, str], ...]
+    claims: tuple[tuple[str, bool, float], ...]
+    withholding: tuple[tuple[str, float], ...]
+
+    @property
+    def status(self) -> Literal["observed_true", "observed_false", "disputed", "reported_only", "withheld", "unknown"]:
+        outcomes = {value for _, value, _, _ in self.observations}
+        if len(outcomes) > 1:
+            return "disputed"
+        if True in outcomes:
+            return "observed_true"
+        if False in outcomes:
+            return "observed_false"
+        if self.claims:
+            return "reported_only"
+        return "withheld" if self.withholding else "unknown"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "proposition": self.proposition.to_dict(),
+            "status": self.status,
+            "observations": self.observations,
+            "claims": self.claims,
+            "withholding": self.withholding,
+        }
+
+
+def scope_usage_evidence(
+    propositions: Sequence[ScopedProposition],
+    focal: UsageEvent,
+    context: Sequence[UsageEvent],
+    *,
+    as_of: float,
+) -> tuple[ScopedUsageEvidence, ...]:
+    """Use already retained evidence from the focal context and observation cutoff."""
+    if not math.isfinite(as_of) or as_of < focal.observed_at:
+        raise ValueError("pragmatic context cannot precede the focal event")
+    wanted = dict.fromkeys(propositions)
+    exclusive = defaultdict(set)
+    for relation in focal.relations:
+        if relation.exclusive and relation.observed_at <= as_of and relation.proposition in wanted:
+            exclusive[relation.subject, relation.predicate, relation.scope].add(relation.proposition)
+    observations = {proposition: set() for proposition in wanted}
+    claims = {proposition: set() for proposition in wanted}
+    withholding = {proposition: set() for proposition in wanted}
+    for event in (focal, *context):
+        if event.context_id != focal.context_id or event.observed_at > as_of:
+            continue
+        for relation in event.relations:
+            if relation.observed_at > as_of:
+                continue
+            proposition = relation.proposition
+            if relation.kind == "observation" and relation.exclusive and relation.polarity:
+                for target in exclusive[relation.subject, relation.predicate, relation.scope] - {proposition}:
+                    observations[target].add((relation.source_id, False, relation.observed_at, relation.value))
+            if proposition not in wanted:
+                continue
+            if relation.kind == "observation":
+                observations[proposition].add((relation.source_id, relation.polarity, relation.observed_at, relation.value))
+            elif relation.kind == "claim":
+                claims[proposition].add((relation.source_id, relation.polarity, relation.observed_at))
+            else:
+                withholding[proposition].add((relation.source_id, relation.observed_at))
+    return tuple(ScopedUsageEvidence(proposition, tuple(sorted(observations[proposition])),
+                                    tuple(sorted(claims[proposition])), tuple(sorted(withholding[proposition])))
+                 for proposition in wanted)
 
 
 def _relation_fit(left: UsageRelation, right: UsageRelation) -> str | None:
@@ -152,4 +227,4 @@ def compare_echoed_claims(
     return tuple(contrasts)
 
 
-__all__ = ["compare_echoed_claims", "compare_pragmatic_context"]
+__all__ = ["ScopedUsageEvidence", "compare_echoed_claims", "compare_pragmatic_context", "scope_usage_evidence"]

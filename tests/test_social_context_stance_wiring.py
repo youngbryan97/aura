@@ -71,6 +71,11 @@ async def test_scoped_disagreement_reaches_the_voice_without_a_stance_label(turn
     modifiers = await _read(MESSAGE)
     evidence = modifiers["pragmatic_evidence"]
     assert evidence["incongruent"] == 1 and evidence["serving_authority"] is False
+    (binding,) = evidence["scoped_evidence"]
+    assert binding["proposition"] == {"subject": "vent", "predicate": "state", "value": "open", "scope": "inspection-1"}
+    assert binding["status"] == "observed_false"
+    assert binding["observations"] == (("sensor", False, 11, "closed"),)
+    assert binding["claims"] == ((turn.source, True, 10),)
     assert "flagged_false_claim" not in modifiers
     rendered = _render(modifiers)
     assert rendered.startswith(HEADING)
@@ -88,6 +93,21 @@ async def test_unrelated_observations_do_not_affect_the_chat_turn(turn):
                                      exclusive=True),),
         ))
     assert await _read(MESSAGE) == {}
+
+
+@pytest.mark.asyncio
+async def test_conflicting_independent_observations_stay_disputed(turn):
+    turn.store.observe_usage(_usage(turn))
+    for source, polarity in (("sensor", True), ("inspection", False)):
+        turn.store.observe_usage(UsageEvent.from_text(
+            source, turn.context, "Vent observation", observed_at=11,
+            relations=(UsageRelation("vent", "state", "open", "inspection-1", "observation", source, 11,
+                                     polarity=polarity),),
+        ))
+    evidence = (await _read(MESSAGE))["pragmatic_evidence"]
+    (binding,) = evidence["scoped_evidence"]
+    assert binding["status"] == "disputed"
+    assert evidence["serving_authority"] is False
 
 
 @pytest.mark.asyncio

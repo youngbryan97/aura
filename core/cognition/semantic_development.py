@@ -45,6 +45,7 @@ from core.evidence.packet import EvidenceKind, EvidencePacket
 from core.language.contextual_usage import MeaningFeedback, UsageEvent
 from core.language.pragmatic_evidence import (
     compare_pragmatic_context,
+    scope_usage_evidence,
 )
 from core.runtime.lockdep import checked_lock, checked_thread_semaphore
 from core.runtime.state_ownership import state_root
@@ -464,14 +465,22 @@ class SemanticDevelopment(_ReadsSensesInContext):
             (item.term, item.sense, item.mode) for item in feedback if item.stance == "refutes"
         }
         comparison = compare_pragmatic_context(focal, peers, as_of=as_of)
+        scoped = scope_usage_evidence(
+            tuple(relation.proposition for relation in focal.relations if relation.observed_at <= as_of),
+            focal, peers, as_of=as_of,
+        ) if focal.relations else ()
         # Retention does not establish what the audience actually received.
         # Echo claims require a separate audience-exposure record.
-        if not comparison["incongruent"] and not meanings:
+        if not (comparison["incongruent"] or meanings
+                or any(row.observations or row.withholding for row in scoped)):
             return None
         return {
             "source_id": source_id,
+            "context_id": context_id,
+            "observed_through": as_of,
             "attributed_modes": tuple(sorted({mode for _term, _sense, mode in meanings})),
             "incongruent": comparison["incongruent"],
+            "scoped_evidence": tuple(row.to_dict() for row in scoped),
             "serving_authority": False,
         }
 

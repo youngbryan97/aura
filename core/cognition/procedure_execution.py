@@ -261,6 +261,7 @@ Owned-input execution exposes only declared state and caller-owned context.
                     raise PlanFailed(f"{procedure.procedure_id}: preconditions do not match")
                 if require_owned_inputs and allowed and not _known_non_model_roots(ancestry.snapshot()):
                     raise PlanFailed(f"{procedure.procedure_id}: preconditions lack owned evidence")
+                observed_state.begin_backend_reads()
                 result = handlers[procedure.backend](procedure, observed_state, observed_context)
             roots = ancestry.snapshot() or frozenset({UNKNOWN_ROOT})
             if require_owned_inputs and (MODEL_ROOT in roots or (

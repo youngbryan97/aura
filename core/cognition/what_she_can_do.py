@@ -22,13 +22,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from core.cognition.cognitive_event import EventGraph
     from core.cognition.procedure import Signature
     from core.runtime.argument_types import OperationObservation
 
 logger = logging.getLogger("Aura.Cognition.WhatSheCanDo")
 
 __all__ = ["FACULTY", "METHOD", "SKILL", "VIEW", "WAY", "Can", "Done", "Measured", "CapabilityConnection",
-           "CapabilityCatalogue", "connections", "feeds", "read_capability_catalogue", "what_she_can_do"]
+           "CapabilityCatalogue", "ObservedCapabilityConnection", "connections", "feeds", "observed_connections",
+           "read_capability_catalogue", "what_she_can_do"]
 
 SKILL, WAY, FACULTY, VIEW, METHOD = "skill", "way of thinking", "faculty", "view on decisions", "learned method"
 
@@ -426,3 +428,34 @@ def feeds(can: Mapping[str, Can]) -> dict[str, tuple[str, ...]]:
     for link in connections(can):
         fed.setdefault(link.producer, set()).add(link.consumer)
     return {giver: tuple(sorted(keys)) for giver, keys in sorted(fed.items())}
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedCapabilityConnection:
+    """A currently declared connection also seen in scoped procedure traces."""
+
+    connection: CapabilityConnection
+    guard_reads: int
+    backend_reads: int
+
+
+def observed_connections(
+    can: Mapping[str, Can], *, declared: Sequence[CapabilityConnection] | None = None,
+    event_graph: EventGraph | None = None,
+) -> tuple[ObservedCapabilityConnection, ...] | None:
+    """Read observed method-to-method transfers through the capability catalogue."""
+    from core.cognition.procedure_trace import retained_procedure_reads
+
+    candidates = {
+        (link.producer.removeprefix(f"{METHOD}:"), link.consumer.removeprefix(f"{METHOD}:"), link.field): link
+        for link in (connections(can) if declared is None else declared)
+        if can[link.producer].sort == METHOD and can[link.consumer].sort == METHOD
+    }
+    observed = retained_procedure_reads(candidates.keys(), graph=event_graph)
+    if observed is None:
+        return None
+    return tuple(
+        ObservedCapabilityConnection(candidates[item.producer, item.consumer, item.field],
+                                     item.guard_reads, item.backend_reads)
+        for item in observed
+    )

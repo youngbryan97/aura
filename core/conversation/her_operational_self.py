@@ -585,7 +585,7 @@ def _retention_evidence() -> list[str]:
 
 
 def _capability_record(cards: Mapping[str, Can]) -> list[str]:
-    from core.cognition.what_she_can_do import SKILL, feeds
+    from core.cognition.what_she_can_do import METHOD, SKILL, connections, observed_connections
 
     catalogue = tuple(cards.values())
     if not catalogue:
@@ -607,11 +607,27 @@ def _capability_record(cards: Mapping[str, Can]) -> list[str]:
     if attempts:
         output.append(f"Owned invocation history includes {sum(check.good for check in checks)} measured successes "
                       f"in {attempts} assessed uses of listed capabilities.")
-    connections = feeds(cards)
-    if connections:
-        output.append(f"The declarations contain {sum(map(len, connections.values()))} typed connections "
+    declared = connections(cards)
+    if declared:
+        output.append(f"The declarations contain {len(declared)} candidate field connections "
                       "between the output of one ability and a required input of another. "
                       "The planner still checks the actual input and type before use.")
+    methods = tuple(
+        link for link in declared if cards[link.producer].sort == METHOD and cards[link.consumer].sort == METHOD
+    )
+    if methods:
+        observed = observed_connections(cards, declared=methods)
+        if observed is None:
+            output.append("Observation history for these procedure connections is unavailable in this context.")
+        elif not observed:
+            output.append("The retained traces for this conversation supply no observed reads for these connections.")
+        else:
+            guards = sum(item.guard_reads > 0 for item in observed)
+            backends = sum(item.backend_reads > 0 for item in observed)
+            output.append(f"This conversation's retained procedure traces show {len(observed)} of the declared "
+                          f"method connections in use, with {guards} read by input checks and {backends} read by "
+                          "executing backends. These observations cover retained executions. Outcome verification "
+                          "and the effect of removing an input require separate evidence.")
     return output
 
 
@@ -697,7 +713,7 @@ def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> 
 def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> list[str]:
     """Find operational records about the request using the same purpose space as invocation."""
     from core.cognition.what_fits import FITS, how_parts_fit
-    from core.cognition.what_she_can_do import SKILL, connections
+    from core.cognition.what_she_can_do import SKILL, connections, observed_connections
     from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
     from core.runtime.named_referents import named_referents
     from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -750,12 +766,21 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
         if operation is None:
             owners.add(owner)
     if owners:
-        grounded = [link for link in connections(cards) if link.producer in owners or link.consumer in owners]
-        for link in grounded[:4]:
+        declared = [link for link in connections(cards) if link.producer in owners or link.consumer in owners]
+        displayed = declared[:4]
+        observed = {
+            item.connection: item for item in observed_connections(cards, declared=displayed) or ()
+        }
+        for link in displayed:
             producer, consumer = cards[link.producer], cards[link.consumer]
             need = f"absence of {link.field}" if link.absent else f"{link.field} ({link.kind})"
-            result.append(f"{producer.name} declares a result that could supply {need} for {consumer.name}. "
-                          "The planner still checks the actual value and authority on invocation.")
+            claim = (f"{producer.name} declares a result that could supply {need} for {consumer.name}. "
+                     "The planner still checks the actual value and authority on invocation.")
+            if reading := observed.get(link):
+                claim += (f" In this conversation's retained traces, {consumer.name} read that result "
+                          f"in {reading.guard_reads} input checks and {reading.backend_reads} backend executions. "
+                          "These counts describe reads.")
+            result.append(claim)
     return result
 
 

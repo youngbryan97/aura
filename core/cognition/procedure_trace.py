@@ -7,9 +7,13 @@ Raw values and backend evidence payloads are not retained in this graph.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from hashlib import sha256
+from hmac import digest
 import logging
+from secrets import token_bytes
 from typing import Any
 
 from core.cognition.cognitive_event import (
@@ -35,6 +39,19 @@ _TRACE_RECOVERABLE = (
 
 logger = logging.getLogger(__name__)
 
+_SCOPE_KEY = token_bytes(32)
+_STATE_PREFIX = "procedure:state:"
+
+
+def _procedure_scope() -> str:
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is None or not all((scope.session_id, scope.principal_id, scope.principal_surface)):
+        return ""
+    identity = (scope.session_id, scope.principal_id, scope.principal_surface)
+    return digest(_SCOPE_KEY, repr(identity).encode(), sha256).hex()
+
 
 class ObservedProcedureInputs(Mapping[str, Any]):
     """Read-only top-level view that records actual key lookups and enumeration."""
@@ -51,7 +68,13 @@ class ObservedProcedureInputs(Mapping[str, Any]):
         self._allowed_keys = allowed_keys
         self.dependencies: dict[str, ReadDependency] = {}
         self.keys_read: set[str] = set()
+        self.guard_keys_read: set[str] = set()
+        self.backend_keys_read: set[str] = set()
         self.errors: set[str] = set()
+
+    def begin_backend_reads(self) -> None:
+        self.guard_keys_read = self.backend_keys_read
+        self.backend_keys_read = set()
 
     def _dependency(self, key: str, value: Any) -> ReadDependency:
         try:
@@ -73,6 +96,7 @@ class ObservedProcedureInputs(Mapping[str, Any]):
 
     def __getitem__(self, key: str) -> Any:
         self.keys_read.add(key)
+        self.backend_keys_read.add(key)
         if self._allowed_keys is not None and key not in self._allowed_keys:
             self._record(key, None, present=False)
             raise PermissionError(f"{self._owner}: an input is outside the delegated contract")
@@ -116,6 +140,7 @@ class ProcedureTrace:
         self.graph = graph
         self.parents = tuple(parents)
         self.writers: dict[str, int] = {}
+        self._scope = _procedure_scope()
 
     def record(
         self,
@@ -137,13 +162,21 @@ class ProcedureTrace:
         errors = {*state.errors, *context.errors}
         if missing:
             errors.add("upstream_event_unavailable")
+        # Only explicit lookups of a present, readable value can establish a
+        # transfer. Enumerating the map remains a conservative trace parent.
+        value_reads = {
+            key: writer
+            for key in state.guard_keys_read | state.backend_keys_read
+            if (writer := self.writers.get(key)) and
+            state.dependencies[_STATE_PREFIX + key].status is Epistemic.OBSERVED
+        }
         event_id = 0
         try:
             event = self.graph.record(
                 Phase.APPLY, "procedure_execution", procedure_id, loop="procedure",
                 parents=parents,
                 reads=(*state.dependencies.values(), *context.dependencies.values()),
-                produced=tuple("procedure:state:" + key for key in outputs),
+                produced=tuple(_STATE_PREFIX + key for key in outputs),
                 duration_s=duration_s, outcome="failed" if error else "executed",
                 detail={
                     "backend": backend, "procedure_id": procedure_id,
@@ -151,6 +184,11 @@ class ProcedureTrace:
                     "error_type": error.partition(":")[0] if error else "",
                     "trace_errors": sorted(errors), "unrecorded_input_writers": missing,
                     "evidence_roots": sorted(evidence_roots),
+                    "scope": self._scope,
+                    "value_reads": tuple(
+                        (key, writer, key in state.guard_keys_read, key in state.backend_keys_read)
+                        for key, writer in sorted(value_reads.items())
+                    ),
                 },
             )
             event_id = event.seq
@@ -173,6 +211,51 @@ class ProcedureTrace:
                 errors.add("degradation_record:" + type(exc).__name__)
                 logger.warning("Procedure trace reporting failed: %s", type(exc).__name__)
         return ProcedureTraceResult(event_id, tuple(sorted(errors)))
+
+
+@dataclass(frozen=True, slots=True)
+class ProcedureReadEvidence:
+    producer: str
+    consumer: str
+    field: str
+    guard_reads: int
+    backend_reads: int
+
+
+def retained_procedure_reads(
+    allowed: Collection[tuple[str, str, str]], *, graph: EventGraph | None = None,
+) -> tuple[ProcedureReadEvidence, ...] | None:
+    """Project scoped execution reads onto caller-supplied public contracts.
+
+    A link needs both ends in the same retained snapshot. No values, digests,
+    execution identifiers, or historical contracts are returned. No authorized
+    conversation scope gives None. Empty evidence gives an empty tuple.
+    """
+    from core.cognition.cognitive_event import get_event_graph
+
+    if not (scope := _procedure_scope()):
+        return None
+    if not allowed:
+        return ()
+    events = {
+        event.seq: event for event in (get_event_graph() if graph is None else graph)
+        if event.organ == "procedure_execution" and event.outcome == "executed" and event.detail.get("scope") == scope
+    }
+    guard_reads: Counter[tuple[str, str, str]] = Counter()
+    backend_reads: Counter[tuple[str, str, str]] = Counter()
+    for consumer in events.values():
+        for key, writer, guard, backend in consumer.detail.get("value_reads", ()):
+            producer = events.get(writer)
+            if producer is None or writer not in consumer.parents or _STATE_PREFIX + key not in producer.produced:
+                continue
+            link = (producer.label, consumer.label, key)
+            if link in allowed:
+                guard_reads[link] += guard
+                backend_reads[link] += backend
+    return tuple(
+        ProcedureReadEvidence(*link, guard_reads[link], backend_reads[link])
+        for link in sorted(guard_reads)
+    )
 
 
 @invariant(

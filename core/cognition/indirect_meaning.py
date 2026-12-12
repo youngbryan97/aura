@@ -32,7 +32,11 @@ from core.language.contextual_usage import (
     lexical_terms,
     source_text_digest,
 )
-from core.language.pragmatic_evidence import compare_echoed_claims, compare_pragmatic_context
+from core.language.pragmatic_evidence import (
+    compare_echoed_claims,
+    compare_pragmatic_context,
+    scope_usage_evidence,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,6 +505,12 @@ def assess_indirect_meaning(
     inquiries = generalizer.plan_discrimination(
         tuple(row.interpretation for row in readings), observations=stable_observed,
     ) if len(readings) > 1 else ()
+    scoped_inquiries = tuple(item for item in inquiries if isinstance(item.proposition, ScopedProposition))
+    retained = scope_usage_evidence(
+        tuple(item.proposition for item in scoped_inquiries),
+        episode.utterance, episode.context, as_of=as_of,
+    ) if scoped_inquiries else ()
+    reading_ids = {row.interpretation.hypothesis: row.identity for row in readings}
     audience_echo_contrasts = []
     for audience in episode.audiences:
         heard_at, receipts_at_hearing, _ = hearings[audience.identity]
@@ -532,6 +542,11 @@ def assess_indirect_meaning(
         "readings": tuple(results),
         "discriminating_inquiries": tuple((_render_proposition(item.proposition), item.decisive)
                                          for item in inquiries),
+        "retained_inquiry_evidence": tuple({
+            **found.to_dict(),
+            "decisive": item.decisive,
+            "predictions": tuple((reading_ids[hypothesis], value) for hypothesis, value in item.predictions),
+        } for item, found in zip(scoped_inquiries, retained, strict=True)),
         "speaker_intent": "unmeasured",
         "literal_content_retained": True,
         "serving_authority": False,

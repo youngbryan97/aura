@@ -10232,6 +10232,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     (`PUT`/URL tagged `VERB` in `#05`, gerund `bobbing` as `VERB` `pobj` in `#33`, `render`
     tagged `VERB` in `#34`, and `for me` attached to `log` in `#04`). Outside-author 100%
     strict audit remains open.
+  - The [shared semantic faculty](F25_SEMANTIC_FACULTY.md) traces the current connections and defines
+    scope, transfer, and intervention checks for indirect requests through more than one capability.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

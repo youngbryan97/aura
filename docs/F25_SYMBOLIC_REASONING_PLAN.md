@@ -2,6 +2,9 @@
 
 The main F25 goal stays whole-mind action and communication. This work extends the machinery that can actually decide a typed question. The same machinery should serve games, argument binding, procedural learning, planning, and metacognition. Chess is one test domain.
 
+The [shared semantic faculty](F25_SEMANTIC_FACULTY.md) tracks what happens when
+meaning has to carry from one capability to another and how Aura can measure it.
+
 ## The working set
 
 1. **Represent the possibilities as sets.** Use finite sets, integer intervals or progressions, disjoint products, then relational constraints when choices depend on one another. An interval can stand for a million values without allocating any of them. Membership establishes that a value is admissible. A separate universal claim establishes that a property holds for every member. For a million even values, a progression can represent exactly the admissible members. A consumer may omit a second validation only if its producer contract already guarantees the same set membership.

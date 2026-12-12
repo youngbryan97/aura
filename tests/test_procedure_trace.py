@@ -199,3 +199,71 @@ def test_false_binding_invariant():
     from core.cognition.procedure_trace import _false_binding_is_observed
 
     assert _false_binding_is_observed() == ()
+
+
+def test_capability_introspection_distinguishes_checked_and_consumed_inputs(monkeypatch):
+    from core.cognition import cognitive_event, procedure
+    from core.cognition.what_she_can_do import _methods, observed_connections
+    from core.conversation.her_operational_self import _capability_record
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    registry, graph = ProcedureRegistry(), EventGraph(capacity=3)
+    monkeypatch.setattr(procedure, "get_procedure_registry", lambda: registry)
+    monkeypatch.setattr(cognitive_event, "get_event_graph", lambda: graph)
+    discover = _step(registry, "discover", writes=(Effect("mass", "integer"), Effect("admitted", "boolean")))
+    act = _step(registry, "act", reads=(Precondition("mass", "integer"), Precondition("admitted", "boolean")))
+    chain = compose(registry, (discover, act))
+    cards = {card.key: card for card in _methods()}
+
+    def backend(p, state, context):
+        if p is discover:
+            return BackendResult({"mass": 3179, "admitted": True})
+        return BackendResult({"answer": state["mass"] * 2})
+
+    options = {"backends": {Backend.TOOL: backend}, "event_graph": graph}
+    with bind_shared_past_scope(SharedPastScope("first-conversation", "owner-1", "owner")):
+        original = execute_procedure(registry, chain.procedure_id, {}, **options)
+        assert original.completed and original.resulting_state["answer"] == 6358
+        # Keep the gate observation and remove the input that reaches the backend.
+        removed = execute_procedure(registry, act.procedure_id, {"admitted": True}, **options)
+        assert not removed.completed and "answer" not in removed.resulting_state
+        observed = observed_connections(cards)
+        assert observed is not None
+        assert {
+            item.connection.field: (item.guard_reads, item.backend_reads) for item in observed
+        } == {"admitted": (1, 0), "mass": (1, 1)}
+        assert "3179" not in repr(observed) and "first-conversation" not in repr(observed)
+        description = " ".join(_capability_record(cards))
+        assert "2 read by input checks and 1 read by executing backends" in description
+        assert "Outcome verification" in description
+
+        # Once the producer is evicted, the kept consumer cannot close the link.
+        graph.record(Phase.RETRIEVE, "knowledge", "next event")
+        assert graph.get(original.steps[-1].event_id) is not None
+        assert observed_connections(cards) == ()
+    assert observed_connections(cards) is None
+
+
+def test_capability_introspection_only_observes_the_admitted_conversation_and_principal(monkeypatch):
+    from core.cognition import procedure
+    from core.cognition.what_she_can_do import _methods, observed_connections
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    registry, graph = ProcedureRegistry(), EventGraph()
+    monkeypatch.setattr(procedure, "get_procedure_registry", lambda: registry)
+    first = _step(registry, "first", writes=(Effect("x", "integer"),))
+    last = _step(registry, "last", reads=(Precondition("x", "integer"),))
+    chain = compose(registry, (first, last))
+    cards = {card.key: card for card in _methods()}
+
+    def backend(p, state, context):
+        return BackendResult({"x": 3} if p is first else {"answer": state["x"]})
+
+    with bind_shared_past_scope(SharedPastScope("a", "owner-1", "owner")):
+        assert execute_procedure(registry, chain.procedure_id, {}, event_graph=graph,
+                                 backends={Backend.TOOL: backend}).completed
+        assert observed_connections(cards, event_graph=graph)
+    for scope in (SharedPastScope("b", "owner-1", "owner"), SharedPastScope("a", "owner-2", "owner"),
+                  SharedPastScope("a", "owner-1", "web")):
+        with bind_shared_past_scope(scope):
+            assert observed_connections(cards, event_graph=graph) == ()
