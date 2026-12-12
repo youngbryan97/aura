@@ -5172,6 +5172,7 @@ def _unspoken_operation_arguments(
 
 def bind_exact_literal_action(
     form: Any, said: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
+    on_artifact_medium: Callable[[str, str, dict[str, Any]], None] | None = None,
     _read_fronted: bool = True, _instrument: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Resolve literal content and attached options by their declared grammatical address."""
@@ -5313,7 +5314,8 @@ def bind_exact_literal_action(
         from core.cognition.literal_artifact_arguments import read_artifact_description
 
         return read_artifact_description(
-            form, said, doc, ahead, written, root, content, action, description_fields[content], on_pending=on_pending,
+            form, said, doc, ahead, written, root, content, action, description_fields[content],
+            on_pending=on_pending, on_artifact_medium=on_artifact_medium,
         )
     if action.object_kind:
         from core.cognition.literal_artifact_arguments import read_literal_artifact

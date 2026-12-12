@@ -245,8 +245,38 @@ def binding_clarifications(said: str, *, catalog: Mapping[str, Any]) -> list[Bin
     if not _active_owner(said):
         return []
     return [one for read in (build_inquiry_clarification, _registered_source_clarification, _display_clarification,
-                            _replica_name_clarification)
+                            _replica_name_clarification, _artifact_medium_clarification)
             if (one := read(said, catalog)) is not None]
+
+
+def _artifact_medium_clarification(said: str, catalog: Mapping[str, Any]) -> BindingClarification | None:
+    """Offer an explicit medium where a declared artifact subject is otherwise complete."""
+    from core.cognition.invoking_herself import bind_registered_literal_action, registered_argument_schema
+
+    choices = []
+    for name, registration in catalog.items():
+        if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
+            continue
+        properties = (registered_argument_schema(registration) or {}).get("properties", {})
+        if not isinstance(properties, Mapping) or not any(
+            isinstance(field, Mapping) and field.get("auraArtifactSubject") for field in properties.values()
+        ):
+            continue
+        proposals: list[tuple[str, str, dict[str, Any]]] = []
+
+        def collect(medium: str, message: str, expected: dict[str, Any]) -> None:
+            proposals.append((medium, message, expected))
+
+        bind_registered_literal_action(registration, said, on_artifact_medium=collect)
+        for medium, message, expected in proposals:
+            bound, _, gap = bind_registered_literal_action(registration, message)
+            if bound is None or gap or any(bound.get(field) != value for field, value in expected.items()):
+                continue
+            choices.append(BindingClarification(
+                "artifact_medium", f"Should Aura make {medium}?",
+                (BindingChoice("medium", f"Make {medium}", message),), name,
+            ))
+    return choices[0] if len(choices) == 1 else None
 
 
 async def serve_binding_clarification(clarification: BindingClarification, *, said: str) -> Any:

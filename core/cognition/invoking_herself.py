@@ -626,6 +626,7 @@ def bind_registered_located_action(
 
 def bind_registered_literal_action(
     meta: Any, request: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
+    on_artifact_medium: Callable[[str, str, dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Read a capability's literal delivery contract without running it."""
     from core.cognition.what_each_input_is import bind_exact_literal_action, has_argument_literal
@@ -651,7 +652,9 @@ def bind_registered_literal_action(
     )
     if not accepts_unquoted and not has_argument_literal(request, ArgumentType.QUOTED_TEXT):
         return None, "", ""
-    arguments, operation, gap = bind_exact_literal_action(form, request, on_pending=on_pending)
+    arguments, operation, gap = bind_exact_literal_action(
+        form, request, on_pending=on_pending, on_artifact_medium=on_artifact_medium,
+    )
     if arguments is None:
         return None, operation, gap
     result, detail = _validated_skill_arguments(meta, given=arguments, inquiry="")

@@ -317,6 +317,7 @@ def read_artifact_description(
     form: Any, said: str, document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
     root: Any, content: str, action: LiteralAction, description: ArtifactSubject, *,
     on_pending: Callable[[PendingArguments], None] | None = None,
+    on_artifact_medium: Callable[[str, str, dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Own the content span separately from quantities, style and exclusions."""
     from core.cognition.artifact_property_clauses import (
@@ -479,7 +480,8 @@ def read_artifact_description(
             option_terms.update((noun.i, noun.head.i, *tokens))
             option_terms.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
 
-    if action.option_fields and not any(name in arguments for name in action.option_fields):
+    needs_medium = action.option_fields and not any(name in arguments for name in action.option_fields)
+    if needs_medium and on_artifact_medium is None:
         return None, "", ""
     if action.object_kind:
         locators = [
@@ -526,4 +528,18 @@ def read_artifact_description(
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request has an unaccounted qualifier."
+    if needs_medium:
+        # A complete subject can support a choice of medium. Prove the
+        # explicit spelling through the registered binder before offering it.
+        kinds = {entry.object_kind for entry in _argument_metadata(form.model_fields[content])
+                 if isinstance(entry, LiteralAction) and entry.predicate == action.predicate
+                 and entry.object_kind and not entry.property_assignment and entry.fixed_input == action.fixed_input}
+        quote = next((mark for mark in ("`", '"', "'") if mark not in value), "")
+        if len(kinds) == 1 and not arguments and quote and not any(c in value for c in "\r\n"):
+            kind, = kinds
+            article = "an" if kind[0] in "aeiou" else "a"
+            message = f"{action.predicate.capitalize()} {article} {kind} {description.relation} {quote}{value}{quote}"
+            assert on_artifact_medium is not None
+            on_artifact_medium(f"{article} {kind}", message, {content: value})
+        return None, "", ""
     return arguments | {content: value}, operation, ""

@@ -313,6 +313,27 @@ def test_display_clarification_only_offers_a_registered_file_read(monkeypatch):
         assert clarification.build_binding_clarification(said) is None
 
 
+def test_artifact_medium_clarification_preserves_the_whole_subject(monkeypatch):
+    from core.cognition.invoking_herself import bind_registered_literal_action
+    from core.skills.image_gen import ImageGenSkill
+
+    image = _registration(ImageGenSkill, "state_mutation")
+    _registry(monkeypatch, image)
+    subject = "an old stone footbridge over a mossy creek"
+    said = f"Draw {subject}"
+    with _owned_turn():
+        assert bind_registered_literal_action(image, said)[0] is None
+        choice = clarification.build_binding_clarification(said)
+        assert choice is not None and choice.kind == "artifact_medium" and choice.capability == image.name
+        one, = choice.choices
+        assert one.role == "medium"
+        args, operation, gap = bind_registered_literal_action(image, one.message)
+        assert not gap and operation == "draw" and args["prompt"] == subject
+        for text in (f"Do not draw {subject}", f"Draw {subject} and email it to me",
+                     f"Draw {subject} if the bridge is still open"):
+            assert clarification.build_binding_clarification(text) is None
+
+
 def test_unknown_owned_source_offers_only_actual_local_collections(monkeypatch, tmp_path):
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.skills.local_reference import LocalReferenceSearchSkill
