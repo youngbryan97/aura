@@ -1866,3 +1866,44 @@ tagged `permits` as `VERB (ROOT)` and `Search` as `csubj(permits)`, whereas
 both `en_core_web_lg` (`LARGE`, already loaded in `english_grammar.py`) and
 local `stanza` parsed `Search` as `VERB (ROOT)` and `permits` as `NOUN (pobj)`.
 Outside-author 100% strict `--audit` pass remains open by 1 stage.
+
+### Ninth outside-author Gemini strict audit (v9), 11 December 2026
+
+The [ninth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v9_20261211.json)
+was committed and pushed at `5c53a091e73db3751c7863cfe34c9c52a0451047` before
+its first execution, pinning `973f87a94c9b8b1cac3bbca2edce10bd0a8e5b8b`
+(runtime `5c017ed04` / `973f87a94`) and the installed parser assets. The suite
+SHA-256 is
+`95372e0b1dd1b60dbd33a749ceba3d8f0ca4d3ebb3c366d43ca55a61a174f458`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `5c017ed04`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V9_2026-12-11.json)
+has SHA-256 `cab011ce79767039cd36f13b71b85d2e32fb5e680b7749d01e57f41f7650227f`
+(exit status `1`). The strict 100% `--audit` gate reached **31 of 32 specified
+stages exact (`96.875%`) for the second consecutive unseen audit**, 9 of 10
+typed open gaps, 2 of 2 linked continuations (`100%`), **0 wrong dispatches**,
+0 blocked network/process attempts, 0 timeouts, and 0 missing zero-generation
+receipts (40/42 stages = `95.2%`). Eight capability families (`file`, `search`,
+`library`, `notify`, `speak`, `email`, `image`, `terminal`) swept 100%,
+including fresh verb-homograph inbox search (`#31`: `"Search my inbox for
+freight claims"`), non-MIME open delete (`#04`: `"sheet"`), `"not PUT"`
+(`#05`), `"tiktoken"` (`#11`), gerund topics (`#18`, `#19`), and all image
+depictions (`#33`–`#35`).
+
+The 2 misses occurred because `5c017ed04` added recovery only inside
+`located_arguments.py` rather than lifting parser fallback to the top of
+`chat_registered_binding.py`:
+1. `#09` (`package`): `"Install the Python package anyio"` — `en_core_web_md`
+   made `anyio` `VERB (ROOT)` and `Install` `csubj(anyio)` (exact same root
+   flip as v8 `#31`), whereas `en_core_web_lg` (`LARGE`) parsed `Install` as
+   `VERB (ROOT)` and `anyio` as `NOUN (dobj)`.
+2. `#08` (`http` open): `"Send a HEAD request to inspect the switching tower
+   gateway"` — both `en_core_web_md` and `en_core_web_lg` tagged compound
+   modifier `switching` as `VERB (compound of tower)`, whereas local `stanza`
+   tagged `switching` as `NOUN (compound of gateway)`.
+
+Outside-author 100% strict `--audit` pass remains open.
