@@ -35,6 +35,9 @@ _PREDICATE = "oprd"
 _NAMED = frozenset({"nsubjpass", "dobj"})
 #: The relation her parser gives a verb's clause said of a noun ("rows, called ranks").
 _SAID_OF = "acl"
+#: What says a noun of only some of its kind: a noun before it ("console applications"), a clause that says which ("a
+#: variation that involves a sacrifice", "a sequence leading to checkmate").
+_NARROWING = frozenset({"compound", "relcl", "acl"})
 
 
 def names_given(texts: Iterable[str]) -> dict[str, str]:
@@ -65,12 +68,19 @@ def _named_by(name: Any) -> tuple[str, str] | None:
     verb = name.head
     if verb.pos_ != "VERB" or not gives_a_name(verb.lemma_.lower()):
         return None
-    named = verb.head if verb.dep_ == _SAID_OF else next((c for c in verb.children if c.dep_ in _NAMED and c is not name), None)
-    if named is None or named.pos_ != "NOUN" or not _a_kind_as_the_other(named, name):
+    named = verb.head if verb.dep_ == _SAID_OF else next((c for c in verb.children if c.dep_ in _NAMED and c.i != name.i), None)
+    if named is None or named.pos_ != "NOUN" or _narrowed(named, verb) or not _a_kind_as_the_other(named, name):
         return None
     words = [*(c.text.lower() for c in name.children if c.dep_ == "compound" and c.i < name.i), name.lemma_.lower()]
     word, said = named.lemma_.lower(), " ".join(words)
     return (word, said) if said != word else None
+
+
+def _narrowed(named: Any, verb: Any) -> bool:
+    """Whether ``named`` is said of only some of its kind, by something other than the verb that names it. A name given
+    those is no name of the kind: Wikipedia's Chess says "a forced variation that involves a sacrifice and usually
+    results in a tangible gain is called a combination", and no other variation is."""
+    return any(c.dep_ in _NARROWING and c.i != verb.i for c in named.children)
 
 
 def _a_kind_as_the_other(named: Any, name: Any) -> bool:

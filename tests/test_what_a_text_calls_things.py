@@ -47,6 +47,17 @@ def test_a_name_given_to_one_thing_names_no_kind():
 
 
 @needs_wordnet
+def test_a_name_given_to_some_of_a_kind_names_no_kind():
+    """Wikipedia's articles, read 12 December 2026: what a clause or a noun before it narrows is not the kind, and its
+    name is not the kind's."""
+    assert names_given(["A forced variation that involves a sacrifice and usually results in a tangible gain is called "
+                        "a combination."]) == {}
+    assert names_given(["A sequence leading to checkmate is called a yose (mating attack)."]) == {}
+    assert names_given(["They are usually console applications (called engines) which communicate their moves in "
+                        "text form."]) == {}
+
+
+@needs_wordnet
 def test_a_word_given_two_names_is_read_as_given_neither():
     assert names_given(["Rows are called ranks.", "Rows are called lines."]) == {}
 
