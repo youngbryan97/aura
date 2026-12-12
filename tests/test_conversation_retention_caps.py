@@ -58,6 +58,27 @@ def test_unified_transcript_regeneration_is_exchange_scoped_cas() -> None:
     assert entries[0].metadata["revision"] == 2
 
 
+def test_unified_transcript_rejects_a_stale_revision_even_when_the_old_text_returns() -> None:
+    import hashlib
+
+    transcript = UnifiedTranscript()
+    transcript.add_text_output("Original", conversation_id="session", metadata={"exchange_id": "exchange"})
+    scope = {"exchange_id": "exchange", "conversation_id": "session"}
+    original = hashlib.sha256(b"Original").hexdigest()
+    replacement = hashlib.sha256(b"Replacement").hexdigest()
+    assert transcript.replace_aura_reply(
+        **scope, expected_content="", expected_content_sha256=original, replacement_content="Replacement", revision=2,
+    )
+    assert transcript.replace_aura_reply(
+        **scope, expected_content="", expected_content_sha256=replacement, replacement_content="Original", revision=3,
+    )
+    assert not transcript.replace_aura_reply(
+        **scope, expected_content="", expected_content_sha256=original, replacement_content="Replacement", revision=2,
+    )
+    entry, = transcript.entries_for_conversation("session")
+    assert entry.content == "Original" and entry.metadata["revision"] == 3
+
+
 def test_conversation_context_retains_more_than_old_rolling_window() -> None:
     context = ConversationContext("retention-test")
 

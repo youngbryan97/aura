@@ -1672,7 +1672,7 @@ async def _finalize_regenerated_reply_write(
             expected_content="",
             replacement_content=replacement_text,
             revision=receipt.revision,
-            fallback_expected_content_sha256=expected_reply_sha256,
+            expected_content_sha256=expected_reply_sha256,
         )
     return applied
 
@@ -1737,7 +1737,7 @@ def _replace_unified_transcript_aura_reply(
     expected_content: str,
     replacement_content: str,
     revision: int,
-    fallback_expected_content_sha256: str = "",
+    expected_content_sha256: str = "",
 ) -> None:
     """Keep live referential context coherent with the durable CAS winner."""
 
@@ -1745,24 +1745,13 @@ def _replace_unified_transcript_aura_reply(
         from core.conversation.unified_transcript import UnifiedTranscript
 
         transcript = UnifiedTranscript.get_instance()
-        if not expected_content and fallback_expected_content_sha256:
-            candidates = transcript.entries_for_conversation(session_id or None)
-            matches = [
-                entry
-                for entry in candidates
-                if entry.role == "aura"
-                and str(entry.metadata.get("exchange_id") or "") == exchange_id
-                and hashlib.sha256(entry.content.encode("utf-8")).hexdigest()
-                == fallback_expected_content_sha256
-            ]
-            if len(matches) == 1:
-                expected_content = matches[0].content
         replaced = transcript.replace_aura_reply(
             exchange_id=exchange_id,
             expected_content=expected_content,
             replacement_content=replacement_content,
             revision=revision,
             conversation_id=session_id or None,
+            expected_content_sha256=expected_content_sha256,
         )
         if not replaced:
             logger.debug(

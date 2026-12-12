@@ -24,6 +24,7 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import threading
@@ -288,6 +289,7 @@ class UnifiedTranscript:
         replacement_content: str,
         revision: int,
         conversation_id: str | None = None,
+        expected_content_sha256: str = "",
     ) -> bool:
         """CAS-replace one delivered Aura reply in the bounded live transcript."""
 
@@ -303,9 +305,16 @@ class UnifiedTranscript:
                 and entry.role == "aura"
                 and str(entry.metadata.get("exchange_id") or "") == safe_exchange_id
             ]
-            if len(matches) != 1 or matches[0].content != expected_content:
+            if len(matches) != 1:
                 return False
             entry = matches[0]
+            if int(entry.metadata.get("revision") or 1) >= int(revision):
+                return False
+            if expected_content_sha256:
+                if hashlib.sha256(entry.content.encode("utf-8")).hexdigest() != expected_content_sha256:
+                    return False
+            elif entry.content != expected_content:
+                return False
             entry.content = str(replacement_content)
             entry.metadata = {
                 **entry.metadata,
