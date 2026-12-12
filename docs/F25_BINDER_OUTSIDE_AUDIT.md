@@ -1,8 +1,8 @@
 # Outside audit of Aura’s semantic binder
 
-The audit-ready runtime is `01490a8d3d7e3779c0c325057b632c3dd437920c`.
-This commit includes the strict runner. Start the new outside suite from
-this revision.
+The runtime for the next outside audit is
+`43265f0e027ad21db9d004f219302a9550b2a506`.
+Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
 handoff. The audit sends every request to the owner `/api/chat` route in an
@@ -82,3 +82,16 @@ It records the file-only scope explicitly. The notification variants ask
 for the same local display and now report that pending operation. The
 original outside author's seal and first-run results remain archived. The
 next independent audit needs newly authored requests.
+
+
+### Post-repair Gemini v4 regression
+
+The [original first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V4_2026-12-11.json)
+preserves the failed outside audit. The [reviewed suite](../tests/fixtures/binder_ingress_gemini_v4_reviewed_20261211.json)
+keeps all cases, expectations, collections and linked replies. It was resealed
+at `69e5c4272f3ed8b03e251900bab08756aad77a00` against the repaired runtime.
+The [strict regression receipt](evidence/F25_BINDER_GEMINI_V4_REVIEWED_2026-12-11.json)
+records 32 exact specified stages, 10 correct typed gaps, and both linked stages
+reached. No wrong dispatch, network attempt, process attempt, or missing
+zero-generation receipt was recorded. This run used inspected cases. A new
+outside suite is needed to measure generalization independently.

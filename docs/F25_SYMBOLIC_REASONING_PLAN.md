@@ -1635,3 +1635,20 @@ The 4 misses exposed 3 distinct structural gaps:
    option.
 
 Outside-author 100% strict `--audit` pass remains open.
+
+
+### Post-repair Gemini v4 regression, 11 December 2026
+
+A confirmed artifact setting cannot be absorbed into unquoted content when
+its delimiter attaches to the scene noun. Incomplete or incompatible
+coordinate clauses block dispatch. The counted-inquiry reader proves the
+entire embedded question and its declared result count. A detached denial
+can be removed from the affirmative parse only after its alternative has
+been resolved against the declared operation domain or a disjoint registered
+source. The remaining clause must independently bind the same operation or
+source. Argument evidence retains its original offsets.
+
+The [strict post-repair receipt](evidence/F25_BINDER_GEMINI_V4_REVIEWED_2026-12-11.json)
+records a complete pass on the unchanged reviewed v4 requests and expectations.
+The [audit handoff](F25_BINDER_OUTSIDE_AUDIT.md) pins the repair and the new seal.
+The original sealed outside receipt remains the independent first run.
