@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from core.making.experiment_browser import OFFLINE_CSP
 from core.runtime.lockdep import checked_async_lock
+from core.runtime.task_ownership import drain_owned_awaitable
 from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
@@ -291,7 +292,13 @@ async def told(work_id: str, what: str, _: None = Depends(_require_internal)) ->
     if what not in {"hold", "go_on", "stop"}:
         raise HTTPException(status_code=404, detail="nothing a work can be told")
     async with _WORK_CONTROL:
-        return await _control_work(work_id, what)
+        completed = await drain_owned_awaitable(
+            _control_work(work_id, what), name="WorkControl", owner="interface.work",
+        )
+        response = completed.task.result()
+        if completed.cancellation is not None:
+            raise completed.cancellation
+        return response
 
 
 async def _control_work(work_id: str, what: str) -> JSONResponse:
@@ -305,9 +312,15 @@ async def _control_work(work_id: str, what: str) -> JSONResponse:
         raise HTTPException(status_code=409, detail="The work has already ended.")
     try:
         if what == "hold":
+            was_going = work.state == "going"
             work.hold()
             if request is not None:
-                await ledger.keep_work_hold(request, held=True)
+                try:
+                    await ledger.keep_work_hold(request, held=True)
+                except (OSError, RuntimeError, ValueError):
+                    if was_going and work.state == "held" and not request.user_held and not work.stopped:
+                        work.go_on()
+                    raise
         elif what == "stop":
             if request is not None:
                 await ledger.keep_work_hold(request, held=False, stopped=True)

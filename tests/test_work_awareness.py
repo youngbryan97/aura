@@ -56,6 +56,55 @@ async def test_workbench_hold_survives_restart_and_only_go_on_releases_it(monkey
     assert RequestsOfHer(path).get(request.id).user_held is False
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("save_fails", [False, True])
+async def test_work_control_matches_the_durable_hold_after_delivery_breaks(monkeypatch, tmp_path, save_fails):
+    import asyncio
+    import json
+
+    from fastapi import HTTPException
+
+    from core.understanding.requests_of_her import WORKING
+    from interface.routes import work as routes
+
+    path = tmp_path / "requests.json"
+    ledger = RequestsOfHer(path)
+    request = ledger.asked("Read the archive.", effect="found", conversation="owner")
+    request.stands = WORKING
+    bench = Workbench()
+    work = bench.begin(request.id, request.said, request.effect)
+    writing, release = asyncio.Event(), asyncio.Event()
+
+    async def save(snapshot):
+        writing.set()
+        await release.wait()
+        if save_fails:
+            raise OSError("test disk unavailable")
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    monkeypatch.setattr(ledger, "_write_snapshot", save)
+    monkeypatch.setattr(routes, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(routes, "get_workbench", lambda: bench)
+    control = asyncio.create_task(routes.told(request.id, "hold"))
+    try:
+        await asyncio.wait_for(writing.wait(), 3)
+        assert work.state == "held"
+        if not save_fails:
+            control.cancel()
+    finally:
+        release.set()
+    if save_fails:
+        with pytest.raises(HTTPException) as failure:
+            await control
+        assert failure.value.status_code == 503
+        assert work.state == "going" and not request.user_held
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await control
+        assert work.state == "held" and request.user_held
+        assert RequestsOfHer(path).get(request.id).user_held is True
+
+
 @pytest.fixture
 def catalogue(tmp_path, monkeypatch):
     ledger = RequestsOfHer(tmp_path / "requests.json")
