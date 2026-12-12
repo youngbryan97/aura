@@ -320,7 +320,8 @@ def read_artifact_description(
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Own the content span separately from quantities, style and exclusions."""
     from core.cognition.artifact_property_clauses import (
-        attached_instruments, declared_product, product_governed_by_artifact, trailing_named_sequence,
+        attached_instruments, declared_product, prenominal_options, product_governed_by_artifact,
+        trailing_named_sequence,
     )
 
     operation = description.operation or action.predicate
@@ -364,6 +365,14 @@ def read_artifact_description(
     if attached is None:
         return None, operation, "An artifact option could not be resolved."
     instruments, instrument_terms, instrument_spans = attached
+    if action.object_kind:
+        nominal = prenominal_options(form, said, artifact, bounds)
+        if nominal is None or nominal[0].keys() & instruments.keys():
+            return None, operation, "More than one expression supplies the same option."
+        properties, terms, spans = nominal
+        instruments.update(properties)
+        instrument_terms.update(terms)
+        instrument_spans.extend(spans)
     if any(word.dep_ == "advcl" and word.i not in instrument_terms for word in root.children):
         return None, "", ""
     observations = [held for held in held_in(said) if held.at is None or not any(

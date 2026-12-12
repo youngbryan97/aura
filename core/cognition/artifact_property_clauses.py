@@ -159,11 +159,11 @@ def trailing_named_sequence(
         matches = [(group, names) for group, names in groups.items() if labels <= names.keys()
                    and len({names[label] for label in labels}) == len(labels) == len(set(names.values()))]
         if (len(words) != stride * len(components) - 1 or len(labels) != len(components) or len(matches) != 1
-                or any(word.dep_ != "cc" or word.lemma_ != "and" for word in words[stride - 1::stride])
+                or any(word.lemma_ != "and" or word.pos_ != "CCONJ" for word in words[stride - 1::stride])
                 or any(word.head.i not in terms and word.head not in (root, artifact) for word in words)):
             return {}, terms
         (group, names), = matches
-        if measured and any(unit.lemma_ != units.get(group) or amount.head != unit or amount.dep_ != "nummod"
+        if measured and any(unit.lemma_ != units.get(group) or unit.pos_ != "NOUN" or amount.pos_ != "NUM"
                             for (amount, _), unit in zip(components, words[1::stride], strict=True)):
             return {}, terms
         result = {}
@@ -561,6 +561,36 @@ def attached_instruments(
         supplied.update({name: held.value for name, held in reading.items()})
         covered.update((marker.i, *(word.i for word in operand)))
         spans.append((offset(marker)[0], end))
+    return supplied, covered, spans
+
+
+def prenominal_options(
+    form: type, said: str, artifact: Any, offset: Callable[[Any], tuple[int, int]],
+) -> tuple[dict[str, Any], set[int], list[tuple[int, int]]] | None:
+    """Bind a catalog setting that names its role before the artifact's head."""
+    inventory = getattr(form, "literal_option_inventory", {})
+    roles = {
+        role.label for name in inventory for role in _argument_metadata(form.model_fields[name])
+        if isinstance(role, ArgumentRole)
+    }
+    supplied: dict[str, Any] = {}
+    covered: set[int] = set()
+    spans: list[tuple[int, int]] = []
+    for noun in artifact.lefts:
+        if noun.dep_ not in {"compound", "amod"} or noun.lemma_ not in roles:
+            continue
+        terms = tuple(noun.subtree)
+        if terms[-1] != noun or len(terms) != noun.i - terms[0].i + 1:
+            continue
+        first, last = offset(terms[0])[0], offset(noun)[1]
+        reading = read_property_clause(form, "Use " + said[first:last], allowed_fields=inventory.keys())
+        if not reading or any(part.value not in inventory[name] for name, part in reading.items()):
+            continue
+        if supplied.keys() & reading.keys():
+            return None
+        supplied.update({name: part.value for name, part in reading.items()})
+        covered.update(word.i for word in terms)
+        spans.append((first, last))
     return supplied, covered, spans
 
 

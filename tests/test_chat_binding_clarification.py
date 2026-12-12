@@ -3663,6 +3663,10 @@ def test_file_operand_can_stay_open_with_a_caller_beneficiary():
     assert reading is not None and reading.arguments is None and reading.pending is not None
     assert reading.pending.observed == {"action": "delete"}
     assert reading.pending.missing == {"path"}
+    reading = read_file_operation("Delete that stale log file", registration)
+    assert reading is not None and reading.arguments is None and reading.pending is not None
+    assert reading.pending.observed == {"action": "delete"}
+    assert reading.pending.missing == {"path"}
     for said in ("Delete that file for Jordan", "Delete that file only if I approve"):
         reading = read_file_operation(said, registration)
         assert reading is None or (reading.arguments is None and reading.pending is None)
@@ -3976,6 +3980,12 @@ def test_declared_duration_designation_binds_exact_units_without_releasing_the_c
     assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 12}, "execute", "")
     given, operation, gap = bind_exact_literal_action(TerminalInput, "Please execute `pwd` with a time limit of half a minute.")
     assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 30}, "execute", "")
+    given, operation, gap = bind_exact_literal_action(
+        TerminalInput, "Execute `ls -lh` in /tmp/reading/logs with a timeout of 20 seconds",
+    )
+    assert (given, operation, gap) == (
+        {"command": "ls -lh", "action": "execute", "cwd": "/tmp/reading/logs", "timeout": 20}, "execute", "",
+    )
     given, operation, gap = bind_exact_literal_action(TerminalInput, "Execute `pwd` with a timeout of half a minute.")
     assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 30}, "execute", "")
     for request in (

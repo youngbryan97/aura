@@ -1004,11 +1004,13 @@ def _is_quotative_complement(
             and sum(word.dep_ in ("obj", "dobj") for word in action.children) == 1)
 
 
-def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]] | None = None) -> list[Held]:
+def _held_in(
+    said: str, source: str, *, written: list[tuple[str, str, int, int]] | None = None, grammar: str = PARSER,
+) -> list[Held]:
     if written is None:
         written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
-    doc, ahead = _read_as_asked(plain)
+    doc, ahead = _read_as_asked(plain, grammar=grammar)
     if doc is None:
         return [Held(value, sort, sort, source, (start, end)) for sort, value, start, end in written]
     begins = {at + ahead: number for at, number in begins.items()}
@@ -3080,20 +3082,25 @@ def _wrapped_command(said: str, command: CommandOperand, role: ArgumentRole) -> 
 
 def _prenominal_resource_name(
     said: str, noun: Any, written: Sequence[tuple[str, str, int, int]], ahead: int, kind: ArgumentType | None,
+    *, qualified: Collection[int] = (),
 ) -> tuple[Held, set[int]] | None:
     """Read a complete literal name in the identifying constituent of a typed resource."""
-    modifiers = [word for word in noun.children if word.dep_ in {"compound", "amod"} and word.i < noun.i]
+    modifiers = [word for word in noun.children
+                 if word.dep_ in {"compound", "amod"} and word.i < noun.i and word.i not in qualified]
     if not modifiers or kind is None:
         return None
     first = min(word.left_edge.i for word in modifiers)
-    phrase = tuple(noun.doc[first:noun.i])
+    last = max(word.right_edge.i for word in modifiers)
+    phrase = tuple(noun.doc[first:last + 1])
     owned = {word.i for modifier in modifiers for word in modifier.subtree}
     if {word.i for word in phrase} != owned or any(
         word.pos_ not in {"NOUN", "PROPN", "ADJ", "NUM", "PUNCT"} for word in phrase
     ):
         return None
     begin = _back(written, phrase[0].idx - ahead)
-    end = _back(written, noun.idx - ahead)
+    if any(word.i not in qualified for word in noun.doc[last + 1:noun.i]):
+        return None
+    end = _back(written, phrase[-1].idx + len(phrase[-1].text) - ahead)
     value = said[begin:end].rstrip()
     observation = Held(value, "words", "declared resource name", "what was said", (begin, begin + len(value)),
                        utterance_digest=hashlib.sha256(said.encode()).hexdigest())
@@ -3206,7 +3213,9 @@ def _declared_resource_operand(
         covered.update((word.i, *(part.i for part in word.children if part.dep_ == "det")))
         observation = Held(value, "words", "declared resource name", "what was said", (begin, end),
                            utterance_digest=hashlib.sha256(said.encode()).hexdigest())
-    elif not names and (reading := _prenominal_resource_name(said, noun, written, ahead, _semantic_type(info))) and not covered & reading[1]:
+    elif not names and (reading := _prenominal_resource_name(
+        said, noun, written, ahead, kind, qualified=covered,
+    )) and not covered & reading[1]:
         observation, name_terms = reading
         covered.update(name_terms)
     elif not names:
@@ -4453,7 +4462,9 @@ def _quantity_genitive(number: Any, unit: Any) -> tuple[Any, Any] | None:
         return None
     if ((operator.dep_ == "prep" and operator.head == noun and unit.head == operator and unit.dep_ == "pobj")
             or (operator.dep_ == "quantmod" and operator.head == number and noun.dep_ == "pobj"
-                and noun.head.dep_ == "prep" and unit.head in (noun.head.head, noun))):
+                and noun.head.dep_ == "prep" and unit.head in (noun.head.head, noun))
+            or (operator.dep_ == noun.dep_ == "quantmod" and operator.head == noun.head == number
+                and unit.dep_ == "pobj" and unit.head.dep_ == "prep")):
         return noun, operator
     return None
 
@@ -4481,8 +4492,9 @@ def _covered_quantity_clause(
     genitive = _quantity_genitive(number, unit)
     if genitive is not None:
         noun, of = genitive
-    prep = noun.head
-    if noun.dep_ != "pobj" or prep.dep_ != "prep":
+    addressed = unit if genitive is not None and noun.head == number else noun
+    prep = addressed.head
+    if addressed.dep_ != "pobj" or prep.dep_ != "prep":
         return None
     relations = [rule for rule in metadata
                  if isinstance(rule, PrepositionalOperand) and rule.preposition == prep.lemma_]
@@ -4507,7 +4519,8 @@ def _covered_quantity_clause(
         return None
     tokens = set(prep.subtree)
     allowed = {prep.i, number.i, unit.i, *(part.i for part in role),
-               *(child.i for child in noun.children if child.dep_ == "det" and "Art" in child.morph.get("PronType"))}
+               *(child.i for child in addressed.children
+                 if child.dep_ == "det" and "Art" in child.morph.get("PronType"))}
     if joiner is not None:
         allowed.add(joiner.i)
     if genitive is not None:
@@ -4880,7 +4893,7 @@ def bind_exact_operation_request(
             return None, pending.question
     if (len(options) != 1
             or requested_predicates(parsed) != frozenset({root.i})
-            or the_verbs_asked_of_her(plain) != [requested]):
+            or directed_predicates(parsed) != {root.i}):
         return None, "The request has unresolved operation clauses" if explicit_default else ""
 
     observations = held_in(said)
@@ -5817,6 +5830,22 @@ def unresolved_named_endpoint_request(
     if relations:
         prep, entity = relations[0]
         covered.update((prep.i, *(word.i for word in entity.subtree)))
+    endpoint_instrument = getattr(form, "operation_endpoint_instrument", None)
+    if not relations and endpoint_instrument is not None:
+        # The named operation remains open when its stated purpose describes
+        # what to check but gives no address to use.
+        endpoint_predicate, _ = endpoint_instrument
+        purposes = [
+            (act, marker, target) for head in (root, noun) for act in head.children
+            if act.dep_ in {"acl", "advcl"} and act.lemma_ == endpoint_predicate
+            for marker in act.children if marker.tag_ == "TO" and marker.i + 1 == act.i
+            for target in act.children if target.dep_ in {"dobj", "obj"} and target.pos_ in {"NOUN", "PROPN"}
+            and all(word == target or (word.dep_ in {"det", "amod", "compound"}
+                    and word.pos_ not in {"VERB", "AUX"}) for word in target.subtree)
+        ]
+        if len(purposes) == 1:
+            act, marker, target = purposes[0]
+            covered.update((act.i, marker.i, *(word.i for word in target.subtree)))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None

@@ -12,6 +12,7 @@ from typing import Any
 
 from core.cognition.what_each_input_is import (
     _A_QUESTION,
+    _ASKS_WITH,
     Held,
     InquiryScopeGap,
     ReferenceFrame,
@@ -19,10 +20,13 @@ from core.cognition.what_each_input_is import (
     _back,
     _caller_beneficiary_terms,
     _could_be,
+    _held_in,
     _in_plain_words,
     _read_as_asked,
     _source_qualified_inquiry,
     _written_in,
+    denied_predicates,
+    directed_predicates,
     directed_predicates,
     held_in,
     requested_predicates,
@@ -31,7 +35,7 @@ from core.cognition.what_each_input_is import (
 )
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-from core.language.english_grammar import parse
+from core.language.english_grammar import LARGE, PARSER, parse
 from core.runtime.argument_types import (
     ArgumentType,
     InquiryContent,
@@ -393,15 +397,18 @@ def _source_selection_act(owner: Any, contract: InquiryContent, predicate: Any) 
 
 def _read_direct_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
-    scope: SharedPastScope | None,
+    scope: SharedPastScope | None, *, grammar: str = PARSER, question: Held | None = None,
 ) -> tuple[dict[str, Any] | None, str | PendingArguments]:
     """Bind a direct source object or a source location with a separate topic."""
     operation = getattr(owner, "inquiry_object_operation", None)
     if operation is None:
         return None, ""
     written = _written_in(request)
+    if question is not None and question.at is not None:
+        written.append(("inquiry question", question.value, *question.at))
+        written.sort(key=lambda literal: literal[2])
     plain, positions = _in_plain_words(request, written)
-    document, ahead = _read_as_asked(plain)
+    document, ahead = _read_as_asked(plain, grammar=grammar)
     if document is None:
         return None, ""
     acts = the_verbs_asked_of_her(document.text)
@@ -414,8 +421,8 @@ def _read_direct_source(
         if fronted is not None:
             suffix = document[root.i:sentences[0].end].text
             suffix = suffix[:1].upper() + suffix[1:]
-            directed, _ = _read_as_asked(suffix)
-            acts = the_verbs_asked_of_her(directed.text) if directed is not None else []
+            directed, _ = _read_as_asked(suffix, grammar=grammar)
+            acts = [directed[i].lemma_.casefold() for i in sorted(directed_predicates(directed))] if directed is not None else []
             if acts == [root.lemma_.casefold()]:
                 requested = {root.i}
     carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
@@ -464,10 +471,10 @@ def _read_direct_source(
             nouns.extend((noun, edge) for edge in (*children, *topic.children)
                          if edge.dep_ == "prep" and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
                          for noun in edge.children if noun.dep_ == "pobj")
-        if any(edge.dep_ == "prep" and edge.lemma_ == "for" for edge in children):
-            nouns.extend((noun, edge) for edge in children if edge.dep_ == "prep"
-                         and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
-                         for noun in edge.children if noun.dep_ == "pobj")
+        nouns.extend((noun, edge) for edge in children if edge.dep_ == "prep"
+                     and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
+                     for noun in edge.children if noun.dep_ == "pobj"
+                     and any(child.dep_ == "prep" and child.lemma_ == "for" for child in (*children, *noun.children)))
         for noun, source_locator in dict.fromkeys(nouns):
             if noun.pos_ not in {"NOUN", "PROPN"}:
                 continue
@@ -611,6 +618,11 @@ def _read_direct_source(
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What should Aura look up in that source?")
     location, topic = topics[0]
+    if question is not None:
+        if question.at != span(topic.left_edge, topic.right_edge):
+            return None, ""
+        valid, query = _could_be(question, form.model_fields[field])
+        return (fixed | {field: query}, "") if valid else (None, "")
     if location is None:
         sort, value, first, last = written[positions[topic.idx - ahead]]
         observed = next((item for item in held_in(request) if item.sort == sort and item.at == (first, last)
@@ -634,7 +646,7 @@ def _read_direct_source(
     topic_words = tuple(word for word in topic.subtree if word not in exclusions and not word.is_punct)
     if not topic_words:
         return None, "The topic could not be separated from its source."
-    observations = held_in(request)
+    observations = held_in(request) if grammar == PARSER else _held_in(request, "what was said", grammar=grammar)
     topic_span = span(topic_words[0], topic_words[-1])
     value = text(*topic_span)
     interrogative = topic.dep_ == "pcomp" and topic.pos_ in {"VERB", "AUX"}
@@ -644,12 +656,59 @@ def _read_direct_source(
         return None, ReferencedInquiry(operation, fixed, frozenset({field}),
                                        "What should Aura look up in that source?", topic_span)
     if observation is None:
+        if grammar == PARSER and len(sentences) == 1 and not interrogative:
+            alternative, _ = _read_direct_source(owner, form, field, contract, request, scope, grammar=LARGE)
+            if (alternative is not None and alternative.get(field) == value
+                    and {key: setting for key, setting in alternative.items() if key != field} == fixed):
+                return alternative, ""
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What exact topic should Aura look up in that source?")
     valid, query = _could_be(observation, form.model_fields[field])
     if not valid:
         return None, "The named source could not accept that topic."
     return fixed | {field: query}, ""
+
+
+def _read_embedded_source_inquiry(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Isolate a complete question whose predicate displaced the source instruction."""
+    written = _written_in(request)
+    plain, _ = _in_plain_words(request, written)
+    document = parse(plain)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1 or denied_predicates(document):
+        return None, ""
+    sentence, = sentences
+    directed = directed_predicates(document)
+    if len(directed) > 1:
+        return None, ""
+    end = len(request.rstrip(" \t.?!"))
+    frame = "I wonder "
+    readings = []
+    for marker in sentence:
+        if (marker.tag_ not in _ASKS_WITH or marker.i <= sentence.start
+                or document[marker.i - 1].tag_ != "IN" or any(index >= marker.i for index in directed)):
+            continue
+        start = _back(written, marker.idx)
+        if any(start < hi and lo < end for _, _, lo, hi in written):
+            continue
+        topic = request[start:end]
+        projection = parse(frame + topic)
+        if projection is None or len(tuple(projection.sents)) != 1:
+            continue
+        embedded = [word for word in projection if word.dep_ == "ccomp" and word.head.idx < len(frame)
+                    and word.left_edge.idx == len(frame) and word.right_edge.idx + len(word.right_edge.text) == len(frame + topic)]
+        # A clause-level adjunct can qualify the lookup. Leave its attachment
+        # open when the question cannot be separated without interpreting it.
+        if (len(embedded) != 1 or directed_predicates(projection) or denied_predicates(projection)
+                or any(term.dep_ in {"prep", "advcl", "parataxis"} for term in embedded[0].children)):
+            continue
+        observed = Held(topic, "words", _A_QUESTION, "what was said", (start, end), asks=True)
+        args, _ = _read_direct_source(owner, form, field, contract, request, scope, question=observed)
+        if args is not None and args not in readings:
+            readings.append(args)
+    return (readings[0], "") if len(readings) == 1 else (None, "")
 
 
 def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
@@ -1350,29 +1409,89 @@ def _read_counted_source_inquiry(
     if not ambiguous_attachment:
         return settings | {field: query}, ""
 
+    return None, _inquiry_scope_gap(request, written, ahead, root, topic, locator, first, last, settings)
+
+
+def _inquiry_scope_gap(
+    request: str, written: list[tuple[str, str, int, int]], ahead: int, root: Any,
+    topic: Any, locator: Any, first: int, last: int, settings: dict[str, Any],
+) -> InquiryScopeGap | str:
     qualifier_start = _back(written, locator.left_edge.idx - ahead)
     qualifier_end = _back(written, locator.right_edge.idx + len(locator.right_edge.text) - ahead)
     full_end = _back(written, topic.right_edge.idx + len(topic.right_edge.text) - ahead)
     message = "Does the named source specify where to look, or is it part of the topic?"
     if not first < last <= qualifier_start < qualifier_end == full_end or request[last:qualifier_start].strip():
-        return None, message
+        return message
     qualifier = request[qualifier_start:qualifier_end]
     full_topic = request[first:full_end]
     quote = next((mark for mark in ("`", '"', "'") if mark not in full_topic), "")
     if not quote or "\n" in full_topic or "\r" in full_topic:
-        return None, message
+        return message
     directive = request[:first]
     if _back(written, root.idx - ahead) == 0:
         directive = directive[:1].lower() + directive[1:]
     prefix = f"{qualifier[:1].upper() + qualifier[1:]}, {directive}"
     suffix = request[full_end:]
-    restatements = (f"{prefix}{quote}{value}{quote}{suffix}",
+    restatements = (f"{prefix}{quote}{request[first:last]}{quote}{suffix}",
                     f"{prefix}{quote}{full_topic}{quote}{suffix}")
-    return None, InquiryScopeGap(
+    return InquiryScopeGap(
         hashlib.sha256(request.encode()).hexdigest(), (qualifier_start, qualifier_end), (first, full_end), (first, last),
         f"Does ‘{qualifier}’ name the source to search, or is it part of the topic?",
         restatements, tuple(settings.items()),
     )
+
+
+def _unresolved_topic_locator(
+    owner: Any, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
+) -> InquiryScopeGap | str:
+    """Keep a trailing catalog locator open when it is inside an ordinary topic."""
+    written = _written_in(request)
+    plain, _ = _in_plain_words(request, written)
+    document, ahead = _read_as_asked(plain)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1:
+        return ""
+    root = sentences[0].root
+    if requested_predicates(document) != {root.i} or directed_predicates(document) != {root.i}:
+        return ""
+    topics = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
+    particles = [word for word in root.children if word.dep_ == "prt"]
+    if len(topics) != 1 or any((root.lemma_, word.lemma_) not in contract.topic_particles for word in particles):
+        return ""
+    topic, = topics
+    covered = {root, *topic.subtree, *particles}
+    covered.update(word for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word not in covered and not (word.is_punct or word.is_space)
+           for word in sentences[0] if word.idx >= ahead):
+        return ""
+    catalog = tuple(source for source in registered_inquiry_sources(owner)
+                    if source.identity == (contract.source_identity or contract.qualified_source_identity))
+    solutions = []
+    for locator in topic.subtree:
+        if (locator.dep_ != "prep" or locator.right_edge != topic.right_edge
+                or not admits_inquiry_relation(owner, ("", root.lemma_, locator.lemma_))):
+            continue
+        nouns = [word for word in locator.children if word.dep_ == "pobj" and word.pos_ in {"NOUN", "PROPN"}]
+        if len(nouns) != 1:
+            continue
+        noun, = nouns
+        mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
+        solutions.extend((locator, source) for source in _matching_sources(mention, catalog))
+    if len(solutions) != 1:
+        return ""
+    (locator, source), = solutions
+    scope = scope or _active_scope()
+    if not source.available or scope is None or not scope.principal_id or not scope.session_id:
+        return "The selected source is unavailable for this turn."
+    settings = dict(source.parameters)
+    if field in settings:
+        return ""
+    terms = tuple(word for word in topic.subtree if word.i < locator.left_edge.i and not word.is_punct)
+    if not terms:
+        return ""
+    first = _back(written, terms[0].idx - ahead)
+    last = _back(written, terms[-1].idx + len(terms[-1].text) - ahead)
+    return _inquiry_scope_gap(request, written, ahead, root, topic, locator, first, last, settings)
 
 
 def bind_registered_inquiry_arguments(
@@ -1424,10 +1543,12 @@ def bind_registered_inquiry_arguments(
             )
         if gap:
             return None, gap
-    for reader in (_read_direct_source, _read_adverbial_inquiry, _read_counted_source_inquiry):
+    for reader in (_read_embedded_source_inquiry, _read_direct_source, _read_adverbial_inquiry, _read_counted_source_inquiry):
         direct, problem = reader(owner, form, field, contract, request, scope)
         if direct is not None or problem:
             return direct, problem
+    if gap := _unresolved_topic_locator(owner, field, contract, request, scope):
+        return None, gap
     observations = held_in(request)
     reading = _source_qualified_inquiry(
         request, observations, hashlib.sha256(request.encode()).hexdigest(),

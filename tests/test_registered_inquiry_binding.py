@@ -38,6 +38,38 @@ def test_inquiry_mode_belongs_to_the_action_and_composes_with_a_result_count():
     assert not problem and bound == {"query": "deep ocean currents"}
 
 
+def test_embedded_question_keeps_its_scope_when_it_displaces_the_instruction():
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    query = "how stained glass windows are leaded"
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, f"Search the web for {query}.", scope=scope,
+    )
+    assert not problem and bound == {"query": query}
+    for text in (f"Do not search the web for {query}.",
+                 f"Search the web for {query} but send a report.",
+                 f"Search the web for {query} through a proxy."):
+        assert bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, text, scope=scope)[0] is None
+
+
+def test_nested_locator_preserves_both_topic_readings_until_the_user_chooses():
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.cognition.what_each_input_is import InquiryScopeGap
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    subject = "the average lifespan of bristlecone pines"
+    bound, gap = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, f"Look up {subject} on the internet", scope=scope,
+    )
+    assert bound is None and isinstance(gap, InquiryScopeGap) and gap.restatements is not None
+    for restatement, expected in zip(gap.restatements, (subject, f"{subject} on the internet"), strict=True):
+        bound, problem = bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, restatement, scope=scope)
+        assert not problem and bound == {"query": expected}
+
+
 def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path, monkeypatch):
     from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
     from core.cognition.what_each_input_is import InquiryScopeGap
