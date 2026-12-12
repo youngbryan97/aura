@@ -1,0 +1,461 @@
+{
+  "runtime_revision": "0132895dd6658a6100089cd1e1deb8fc87323af1",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14",
+      "stanza": "1.15.1",
+      "torch": "2.11.0"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    },
+    "universal_dependencies": {
+      "english": "e84720949692cbe417e5ce62ab74eeb4b7931c90b3821607723e68e904da0f54",
+      "resources": "f8eebdb790561144f7bf34b1d61eb1ff33019b7e3dcdd2cf236c6c0a40c574c7"
+    }
+  },
+  "authoring": "Fifteenth independent outside-author blind audit written by Gemini (Antigravity) on 12 December 2026 under the frozen strict --audit contract (docs/F25_BINDER_OUTSIDE_AUDIT.md, runtime 0132895dd including 5274697f6). Forty brand-new unseen glassblowing/hotshop requests across all ten capability families (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations = 32 specified stages, 10 open stages), covering excluded source + unseen -ing compound ('blowpipe marvering'), fronted source + phrasal verb + unquoted -ing nominal topic ('Murano filigree cane twisting in Venice'), fronted collection + -ing topic ('lehr soak cooling'), local references + 3-word -ing topic + coordinated limit ('cobalt frit flashing and show 3 results'), verb-homograph inbox search ('pipe racks'), HTTP exclusion ('not PATCH'), unfamiliar packages ('aiofiles', 'backoff', 'dacite'), participial sketch-style image scenes ('blown glass flasks cooling across a steel marver'), detached comma dimensions, and non-MIME open delete ('chart') + 'for me'. Authored without reading binder diff 5274697f6 and sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Gathering molten glass",
+      "source": "Glassblowing",
+      "text": "Steady blowpipe marvering centers the molten gather before the initial bubble expands."
+    },
+    {
+      "title": "Kiln ramps",
+      "source": "Annealing",
+      "text": "Slow lehr soak cooling relieves internal thermal stress across thick soda-lime vessel walls."
+    },
+    {
+      "title": "Cane pulling",
+      "source": "Glassblowing",
+      "text": "Twisted filigree cane drawing stretches layered colored rods evenly along the marver table."
+    },
+    {
+      "title": "Lens blanks",
+      "source": "Optics",
+      "text": "Borosilicate crown glass resists thermal shock and minimizes chromatic dispersion in condenser lenses."
+    },
+    {
+      "title": "Color overlays",
+      "source": "Glassblowing",
+      "text": "Matched expansion coefficients keep cobalt frit flashing bonded cleanly to clear base glass."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/glassworks/kiln_ramp.csv, read lines 8 to 24",
+      "given": {
+        "action": "read",
+        "path": "/tmp/glassworks/kiln_ramp.csv",
+        "start_line": 8,
+        "end_line": 24
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/glassworks/archive, copy /tmp/glassworks/batch_formula.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/glassworks/batch_formula.md",
+        "destination": "/tmp/glassworks/archive",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/glassworks/molds",
+      "given": {
+        "action": "list",
+        "path": "/tmp/glassworks/molds",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that old goblet profile chart for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/glassworks/old_goblet_profile_chart.txt",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/glassworks/old_goblet_profile_chart.txt"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not PATCH, to https://kiln.glassworks.example/schedules with a 15 second timeout",
+      "given": {
+        "url": "https://kiln.glassworks.example/schedules",
+        "method": "GET",
+        "timeout_seconds": 15.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://kiln.glassworks.example/burners using a HEAD request and a 9 second timeout",
+      "given": {
+        "url": "https://kiln.glassworks.example/burners",
+        "method": "HEAD",
+        "timeout_seconds": 9.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://kiln.glassworks.example/runs/52",
+      "given": {
+        "url": "https://kiln.glassworks.example/runs/52",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the glory hole damper",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package aiofiles",
+      "given": {
+        "package_name": "aiofiles"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install backoff?",
+      "given": {
+        "package_name": "backoff"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the dacite Python package",
+      "given": {
+        "package_name": "dacite"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for logging thermocouple curves",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how soda ash lowers silica melting temperatures",
+      "given": {
+        "query": "how soda ash lowers silica melting temperatures"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 4 web results on why borosilicate glass resists thermal shock",
+      "given": {
+        "query": "why borosilicate glass resists thermal shock",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the earliest Murano filigree cane twisting in Venice",
+      "given": {
+        "query": [
+          "the earliest Murano filigree cane twisting in Venice",
+          "earliest Murano filigree cane twisting in Venice"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for blowpipe marvering",
+      "given": {
+        "query": "blowpipe marvering"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Annealing collection, search for lehr soak cooling",
+      "given": {
+        "collection": "Annealing",
+        "query": "lehr soak cooling"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for cobalt frit flashing and show 3 results",
+      "given": {
+        "query": "cobalt frit flashing",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Optics collection for me",
+      "given": {
+        "collection": "Optics"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "borosilicate crown glass",
+          "given": {
+            "collection": "Optics",
+            "query": "borosilicate crown glass"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Furnace crucible steady at 1140 degrees'",
+      "given": {
+        "message": "Furnace crucible steady at 1140 degrees"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Hotshop' and the message 'Annealer ramp entered holding stage'",
+      "given": {
+        "title": "Hotshop",
+        "message": "Annealer ramp entered holding stage"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Lehr' that says 'Glass vessels cooled safely'",
+      "given": {
+        "title": "Lehr",
+        "message": "Glass vessels cooled safely"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Punty rod preheated' out loud",
+      "given": {
+        "text": "Punty rod preheated"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Color pickup plate warmed evenly' aloud in the Karen voice",
+      "given": {
+        "text": "Color pickup plate warmed evenly",
+        "voice": "Karen"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Annealer door stays closed for eight hours' out loud at a rate of 150",
+      "given": {
+        "text": "Annealer door stays closed for eight hours",
+        "rate": 150
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Bench shears cooled and oiled' out loud to everyone",
+      "given": {
+        "text": "Bench shears cooled and oiled"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email nora@glassworks.example with the subject 'Cobalt cullet' saying 'Drums unloaded in studio'",
+      "given": {
+        "mode": "send",
+        "to": "nora@glassworks.example",
+        "subject": "Cobalt cullet",
+        "body": "Drums unloaded in studio"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 5",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 5
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for pipe racks",
+      "given": {
+        "mode": "search",
+        "query": "pipe racks",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email lucas@glassworks.example saying 'Decanter photos attached'",
+      "given": {
+        "mode": "send",
+        "to": "lucas@glassworks.example",
+        "body": "Decanter photos attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a glowing amber vase resting beside steel jacks",
+      "given": {
+        "prompt": [
+          "a glowing amber vase resting beside steel jacks",
+          "glowing amber vase resting beside steel jacks"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a sketch style image of blown glass flasks cooling across a steel marver",
+      "given": {
+        "prompt": [
+          "blown glass flasks cooling across a steel marver"
+        ],
+        "style": "sketch"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of cobalt glass paperweights arranged in morning sunlight, 1024 pixels wide and 768 pixels high",
+      "given": {
+        "prompt": [
+          "cobalt glass paperweights arranged in morning sunlight"
+        ],
+        "width": 1024,
+        "height": 768
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `date` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "date"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -1` in /tmp/glassworks/logs with a timeout of 16 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -1",
+        "cwd": "/tmp/glassworks/logs",
+        "timeout": 16
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/glassworks/notes.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/glassworks/notes.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
