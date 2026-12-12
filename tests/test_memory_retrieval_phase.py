@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -84,6 +85,36 @@ async def test_memory_retrieval_includes_memory_facade_results():
         "Bryan said this song reminds him of Aura." in item
         for item in new_state.cognition.long_term_memory
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", ["search", "recent"])
+async def test_memory_facade_reads_independently_and_keeps_the_completed_result(fails):
+    searching = asyncio.Event()
+    reading_recent = asyncio.Event()
+
+    async def search(query, limit):
+        searching.set()
+        await asyncio.wait_for(reading_recent.wait(), 1.0)
+        if fails == "search":
+            raise TimeoutError("search index unavailable")
+        return [{"content": "An attributed receipt for the bridge inspection."}]
+
+    async def recent(limit):
+        reading_recent.set()
+        await asyncio.wait_for(searching.wait(), 1.0)
+        if fails == "recent":
+            raise TimeoutError("recent store unavailable")
+        return {"recent_episodes": ["A recent note about the bridge inspection."]}
+
+    facade = SimpleNamespace(search=search, get_hot_memory=recent)
+    container = SimpleNamespace(get=lambda name, default=None: facade if name == "memory_facade" else default)
+    state = AuraState.default()
+    state.cognition.working_memory.append({"role": "user", "content": "Recall the bridge inspection."})
+    result = await MemoryRetrievalPhase(container).execute(state)
+    remembered = "\n".join(result.cognition.long_term_memory)
+    expected = "A recent note" if fails == "search" else "An attributed receipt"
+    assert expected in remembered
 
 
 @pytest.mark.asyncio
@@ -315,7 +346,7 @@ async def test_memory_retrieval_uses_remaining_sources_when_facade_fails():
     assert failing_search.calls == 1
     assert any("Knowledge graph memory" in item for item in new_state.cognition.long_term_memory)
     assert any(
-        "without memory-facade context" in record.action
+        "kept the observations from other memory reads" in record.action
         for record in tracker.recent(subsystem="memory_retrieval")
     )
     tracker.reset()

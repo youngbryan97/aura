@@ -1053,24 +1053,35 @@ class MemoryRetrievalPhase(BasePhase):
             return None
 
         async def _get_facade():
+            async def read(method, stage, *args, **kwargs):
+                if not callable(method):
+                    return None
+                try:
+                    async with asyncio.timeout(15.0):
+                        if inspect.iscoroutinefunction(method):
+                            return await method(*args, **kwargs)
+                        return await _maybe_await(await asyncio.to_thread(method, *args, **kwargs))
+                except TimeoutError:
+                    logger.debug("MemoryRetrieval: optional %s recall timed out", stage)
+                    return None
+                except _MEMORY_RECOVERABLE_ERRORS as exc:
+                    _record_memory_degradation(
+                        exc, action="kept the observations from other memory reads", stage=stage,
+                    )
+                    return None
+
             try:
                 memory = self.container.get("memory_facade", default=None)
                 if not memory:
                     return None
 
-                recalled = []
-                if hasattr(memory, "search"):
-                    async with asyncio.timeout(15.0):
-                        recalled.extend(
-                            list(
-                                await _maybe_await(memory.search(query, limit=_candidate_pool(retrieval_limit)))
-                                or []
-                            )
-                        )
-
-                if hasattr(memory, "get_hot_memory"):
-                    async with asyncio.timeout(15.0):
-                        hot = await _maybe_await(memory.get_hot_memory(limit=hot_limit))
+                searched, hot = await asyncio.gather(
+                    read(getattr(memory, "search", None), "memory_facade_search", query,
+                         limit=_candidate_pool(retrieval_limit)),
+                    read(getattr(memory, "get_hot_memory", None), "memory_facade_recent", limit=hot_limit),
+                )
+                recalled = list(searched or [])
+                if hot is not None:
                     if isinstance(hot, dict):
                         for episode in hot.get("recent_episodes", []) or []:
                             content_str = ""
