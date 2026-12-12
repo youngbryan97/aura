@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from typing import Any
 
-__all__ = ["asked_in_its_words"]
+__all__ = ["asked_in_its_words", "restated_in_its_words"]
 
 #: The classes of word that say what a question asks: a sentence restates the question only where it has each of them.
 _SAYING = frozenset({"NOUN", "PROPN", "ADJ", "ADV", "NUM", "VERB"})
@@ -45,24 +45,40 @@ def asked_in_its_words(questions: Sequence[str], text: str, kept: Collection[str
     place, and its verbs in ``text``'s mood. A question is returned as it is where nothing in it is named otherwise, and
     all of them are where there is no parser or fewer than two questions."""
     questions = [str(q) for q in questions]
-    if len(questions) < 2 or not str(text or "").strip():
+    if len(questions) < 2:
         return questions
+    return [q if said is None else said for q, said in zip(questions, _in_its_words(questions, text, kept), strict=True)]
+
+
+def restated_in_its_words(questions: Sequence[str], text: str, kept: Collection[str] = ()) -> list[str | None]:
+    """Each of ``questions`` restated in the words of ``text`` as ``asked_in_its_words`` restates it, or None where no
+    sentence of ``text`` says all of it; a question alone is weighed too, its nouns kept as they are. A reader asks a
+    question in names it has from elsewhere this way, so that it is asked of a sentence only where the sentence says what
+    it says: asked of every sentence, a page-wide rename gives her reader of what follows one more chance to be wrong on
+    each."""
+    return _in_its_words([str(q) for q in questions], text, kept, said_only=True)
+
+
+def _in_its_words(questions: list[str], text: str, kept: Collection[str], said_only: bool = False) -> list[str | None]:
+    if not questions or not str(text or "").strip():
+        return [None if said_only else q for q in questions]
     from core.language.english_grammar import LARGE, parse
 
     asked = [parse(q, LARGE) for q in questions]
     page = parse(str(text), LARGE)
     if page is None or any(doc is None for doc in asked):
-        return questions
+        return [None if said_only else q for q in questions]
     keep = {w.lower() for k in kept for w in str(k).split()}
     lemmas = [{_lemma(t) for t in doc if _a_word(t) and not _kept(t, keep)} for doc in asked]
     # A word's class is read where the parser reads it as a noun in any of the questions: "one square forward" is parsed
     # with "square" as an adjective, and "one square in any direction" with it as a noun.
-    named = {_lemma(t) for doc in asked for t in doc if t.pos_ == "NOUN"} & set.intersection(*lemmas)
+    named = {_lemma(t) for doc in asked for t in doc if t.pos_ == "NOUN"} & set.intersection(*lemmas) if len(asked) > 1 else set()
     sentences = [s for s in page.sents if any(_a_word(t) for t in s)]
     has = [{_lemma(t) for t in s if _a_word(t)} for s in sentences]
     names: dict[str, tuple[int, Any]] = {}
     moods: dict[str, tuple[int, str]] = {}
-    for doc in asked:
+    restated: set[int] = set()
+    for at, doc in enumerate(asked):
         # Only a sentence with every lemma the question must have can restate it.
         must = {_lemma(t) for t in doc if t.pos_ in _SAYING and t.pos_ != "VERB" and _lemma(t) not in named}
         best: tuple[int, dict[int, int], dict[int, Any], Any] | None = None
@@ -76,6 +92,7 @@ def asked_in_its_words(questions: Sequence[str], text: str, kept: Collection[str
                 best = (len(to) + len(renamed), to, renamed, sentence)
         if best is None:
             continue
+        restated.add(at)
         strength, to, renamed, sentence = best
         for i, u in renamed.items():
             if _lemma(doc[i]) not in names or strength > names[_lemma(doc[i])][0]:
@@ -91,7 +108,8 @@ def asked_in_its_words(questions: Sequence[str], text: str, kept: Collection[str
                 moods[_lemma(t)] = (strength, " ".join([*said, v.text]))
     bound = {lemma: u for lemma, (_s, u) in names.items()}
     mooded = {lemma: said for lemma, (_s, said) in moods.items()}
-    return [_restated(q, doc, bound, mooded, keep) for q, doc in zip(questions, asked, strict=True)]
+    return [_restated(q, doc, bound, mooded, keep) if at in restated or not said_only else None
+            for at, (q, doc) in enumerate(zip(questions, asked, strict=True))]
 
 
 def _a_word(token: Any) -> bool:

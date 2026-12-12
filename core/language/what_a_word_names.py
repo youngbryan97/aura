@@ -15,6 +15,12 @@ WordNet's own files are read as they were made to be read: the noun index, one l
 noun data, one line a sense at the byte offset the index gives. Both are kept as bytes, and nothing else is built from
 them: reading them held 42 MB in her process. nltk's own WordNet reader, with nltk itself, held 214 MB, so the files are
 found where nltk's downloader puts them and read without it.
+
+Verbs are read from WordNet's verb files the same way, for one question: whether a verb can give a thing a name.
+Naming's own sense is the one "name" is most often met in ("assign a specified proper name to", which "call" shares),
+and a verb names where a sense of it leads up to that one: "term", "dub", "title" and "call" do; "know", "label" and
+"consider" do not. A reader of the names a page gives its things asks this of the verb that gives one
+(core/language/what_a_text_calls_things.py).
 """
 from __future__ import annotations
 
@@ -27,7 +33,7 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "senses_with_a_body"]
+__all__ = ["can_name_a_thing", "gives_a_name", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -38,11 +44,12 @@ _IS_A = (b"@", b"@i")
 
 
 class _Nouns:
-    """WordNet's noun index and noun data, as bytes."""
+    """WordNet's index and data of one part of speech (nouns, unless ``pos`` says verbs), as bytes."""
 
-    def __init__(self, index: bytes, data: bytes) -> None:
+    def __init__(self, index: bytes, data: bytes, pos: bytes = b"n") -> None:
         self.index = index
         self.data = data
+        self.pos = pos
         # The index's own header lines begin with two spaces and come before every word.
         self.first = 0
         while self.index.startswith(b"  ", self.first):
@@ -82,7 +89,7 @@ class _Nouns:
         above = []
         for k in range(pointers):
             symbol, target, pos = fields[at + 1 + 4 * k], fields[at + 2 + 4 * k], fields[at + 3 + 4 * k]
-            if symbol in _IS_A and pos == b"n":
+            if symbol in _IS_A and pos == self.pos:
                 above.append(int(target))
         return above
 
@@ -123,6 +130,61 @@ def _nouns() -> _Nouns | None:
             logger.info("what_a_word_names: WordNet is not here; no noun is read as naming a thing or not")
             return None
         return _Nouns(*read)
+
+
+@functools.cache
+def _verbs() -> _Nouns | None:
+    """WordNet's verbs, read once, as its nouns are. None where its data is not on this machine."""
+    with _LOADING:
+        try:
+            read = _read(("index.verb", "data.verb"))
+        except (OSError, zipfile.BadZipFile) as exc:
+            logger.info("what_a_word_names: WordNet's verbs could not be read (%s); no verb is read as naming or not", exc)
+            return None
+        if read is None:
+            logger.info("what_a_word_names: WordNet's verbs are not here; no verb is read as naming or not")
+            return None
+        return _Nouns(*read, pos=b"v")
+
+
+@functools.cache
+def _naming() -> frozenset[int]:
+    """Naming's own sense: the one the verb "name" is most often met in."""
+    verbs = _verbs()
+    return frozenset(verbs.senses("name")[:1]) if verbs is not None else frozenset()
+
+
+@functools.lru_cache(maxsize=4096)
+def _leads_to_naming(offset: int) -> bool:
+    verbs = _verbs()
+    if verbs is None:
+        return False
+    seen: set[int] = set()
+    todo = [offset]
+    root = _naming()
+    while todo:
+        sense = todo.pop()
+        if sense in root:
+            return True
+        if sense in seen:
+            continue
+        seen.add(sense)
+        todo.extend(verbs.kinds_above(sense))
+    return False
+
+
+@functools.lru_cache(maxsize=4096)
+def gives_a_name(verb: str) -> bool | None:
+    """Whether ``verb`` (its lemma, "call") has a sense that is a kind of naming; None where WordNet does not have it or
+    is not here."""
+    verbs = _verbs()
+    words = verb.lower().split()
+    if verbs is None or not words:
+        return None
+    senses = verbs.senses("_".join(words))
+    if not senses:
+        return None
+    return any(_leads_to_naming(s) for s in senses)
 
 
 @functools.cache

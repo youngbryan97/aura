@@ -42,6 +42,9 @@ include_rules = [
     # Stanza's parse of English (universal_dependencies.py), labelled as the grammar above labels it: a game asked for
     # is read from the parse that reads a doing said after where it happens as a doing (what_a_game_is_made_of.py).
     "+core.language.universal_dependencies",
+    # What a page says it calls things (what_a_text_calls_things.py): a rule is also asked in the names the page gives,
+    # "ranks" for rows, where a sentence of it says all the rule says (what_a_board_game_is.py).
+    "+core.language.what_a_text_calls_things",
     # Her dictionary (what_a_word_names.py): whether a noun names a thing at all, read from WordNet where it is
     # ambiguous, so a kind of piece is never a word that names none (what_a_board_game_is.py).
     "+core.language.what_a_word_names",

@@ -18,8 +18,8 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.EnglishGrammar")
 
-__all__ = ["LARGE", "PARSER", "held", "parse", "plural", "prepositional_complements", "prepositions_left_without_object",
-           "prewarm_english_grammar", "whole"]
+__all__ = ["LARGE", "PARSER", "held", "indefinite_article", "parse", "plural", "prepositional_complements",
+           "prepositions_left_without_object", "prewarm_english_grammar", "whole"]
 
 #: The parse that reads it. The small English model read "Beat Stockfish at chess for me" as a name ("Beat
 #: Stockfish"); the medium one reads it as an imperative, and got all 39 sentences of the asked-or-talk test set right.
@@ -207,6 +207,14 @@ def plural(noun: str) -> str:
     "attorneys general"."""
     *before, head = str(noun).split() or [""]
     return " ".join([*before, str(_inflector().plural_noun(head))]) if head else str(noun)
+
+
+@lru_cache(maxsize=4096)
+def indefinite_article(noun: str) -> str:
+    """The indefinite article English puts before ``noun``, by how its first word is said: "an intersection", "a
+    unit", "an hour"."""
+    said = str(noun).strip()
+    return str(_inflector().a(said)).split(" ", 1)[0] if said else "a"
 
 
 def prepositions_left_without_object(text: str, gaps: tuple[int, ...]) -> list[tuple[int, int]]:

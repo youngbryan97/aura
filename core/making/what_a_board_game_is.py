@@ -193,6 +193,11 @@ class _Rules:
         self._vectors: Any = None
         self._words: Any = None
         self._cache: dict[tuple[str, str], float] = {}
+        # What the rules say they call things ("eight rows (called ranks)"), read once (core/language/what_a_text_calls_things.py).
+        from core.language.what_a_text_calls_things import names_given
+
+        self.called = names_given([self.asked, *pages])
+        self._in_its_names: dict[tuple[str, tuple[str, ...]], str] = {}
 
     def _near(self, hypotheses: Sequence[str], most: int = NEAREST, about: str = "") -> list[str]:
         """What was asked, and the ``most`` of the page's sentences nearest any of ``hypotheses`` in meaning and in words;
@@ -271,6 +276,12 @@ class _Rules:
         2026 "a piece may move one space diagonally forward" bore out "a piece moves one square diagonally forward" at 0.03.
         ``kept`` are the words the hypotheses took from the page, and are never renamed.
 
+        What the rules say they call a thing, a hypothesis is also asked by that name, of a premise with a sentence that says
+        all it says: LIVE 12 December 2026 "a rook moves any number of squares along a row or a column" followed 0.027 from
+        Chess's "a rook can move any number of squares along a rank or file", where the page had said its rows are called
+        ranks. Asked of every premise, "players drop their pieces into the files of the board" followed 0.66 from a sentence
+        of Chess that says nothing of dropping.
+
         A sentence that puts one clause as the condition of another says neither holds alone: "if one restricts the game with
         the rule that taking is compulsory, the result is another game" does not say taking is compulsory here. Where a
         hypothesis follows from such a condition by itself, the condition is what bore it out, and it is weighed by what the sentence says apart from the condition. A rule with a condition ("a
@@ -278,10 +289,14 @@ class _Rules:
 
         A condition bears a hypothesis out by itself where it alone makes it more likely than not, the bar every reading here
         is taken at."""
-        from core.language.asked_in_its_words import asked_in_its_words
+        from core.language.asked_in_its_words import asked_in_its_words, restated_in_its_words
 
-        forms = [[h] if said == h else [h, said] for h, said in zip(hypotheses, asked_in_its_words(hypotheses, premise, kept),
-                                                                     strict=True)]
+        plain = asked_in_its_words(hypotheses, premise, kept)
+        named = [self._in_names_called(h, kept) for h in hypotheses]
+        # A hypothesis said in the names the rules give is asked only of a sentence that says all it says.
+        in_names = restated_in_its_words(named, premise, kept) if named != list(hypotheses) else []
+        forms = [list(dict.fromkeys(f for f in (h, said, in_names[i] if in_names and named[i] != h else None) if f))
+                 for i, (h, said) in enumerate(zip(hypotheses, plain, strict=True))]
         todo = list(dict.fromkeys(f for each in forms for f in each if (premise, f) not in self._cache))
         if todo:
             got = self._follows(premise, todo)
@@ -302,6 +317,16 @@ class _Rules:
                         got[i] = min(got[i], p)
             self._cache.update({(premise, h): p for h, p in zip(todo, got, strict=True)})
         return [max(self._cache[(premise, f)] for f in each) for each in forms]
+
+    def _in_names_called(self, hypothesis: str, kept: Sequence[str]) -> str:
+        if not self.called:
+            return hypothesis
+        key = (hypothesis, tuple(kept))
+        if key not in self._in_its_names:
+            from core.language.what_a_text_calls_things import in_the_names_given
+
+            self._in_its_names[key] = in_the_names_given(hypothesis, self.called, kept)
+        return self._in_its_names[key]
 
     def _follows(self, premise: str, hypotheses: Sequence[str]) -> list[float] | None:
         from core.epistemics.what_her_record_refutes import how_likely_each_follows
