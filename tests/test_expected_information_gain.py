@@ -13,6 +13,8 @@ interesting it looks.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from core.perception.expected_information_gain import (
@@ -44,6 +46,21 @@ def test_sparse_counts_match_likelihood_ranking_and_require_complete_support():
     assert sparse.prior_bits == pytest.approx(dense.prior_bits)
     assert sparse.expected_bits == pytest.approx(dense.expected_bits)
     assert missing.recommendation is Recommendation.UNMODELED
+
+
+def test_one_changed_count_survives_near_independence():
+    size = 10**32
+    half = size // 2
+    observations = [
+        CountedObservation("dependent", {"left": {"a": half + 1, "b": half - 1},
+                                         "right": {"a": half - 1, "b": half + 1}}),
+        CountedObservation("independent", {"left": {"a": half, "b": half},
+                                           "right": {"a": half, "b": half}}),
+    ]
+    dependent, independent = choose_counted({"a": size, "b": size}, observations)
+    assert dependent.expected_bits == pytest.approx(2 / (size ** 2 * math.log(2)), rel=1e-13, abs=0)
+    assert dependent.recommendation is Recommendation.TAKE
+    assert independent.expected_bits == 0 and independent.recommendation is Recommendation.UNINFORMATIVE
 
 
 THREE_WAY = {"mug": 1 / 3, "phone": 1 / 3, "nothing": 1 / 3}

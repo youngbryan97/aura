@@ -479,7 +479,7 @@ def _observations(
         "hypothesis_counts": written_hypotheses,
         "readings": admitted,
         "best_measurement": next((score.observation for score in scores if score.take), None),
-        "measurements": [score.to_dict() for score in scores],
+        "measurements": [score.to_dict(preserve_precision=True) for score in scores],
         "joint_counts": counts_by_probe,
     }
 

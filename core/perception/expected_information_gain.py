@@ -70,6 +70,8 @@ class Recommendation(StrEnum):
     UNINFORMATIVE = "uninformative"
     #: There is no probability distribution for at least one live hypothesis.
     UNMODELED = "unmodeled"
+    #: The counts prove dependence, but its value is below numerical resolution.
+    UNRESOLVED = "unresolved"
     #: There is nothing left to be unsure about.
     SETTLED = "settled"
 
@@ -121,13 +123,16 @@ class Score:
     def take(self) -> bool:
         return self.recommendation is Recommendation.TAKE
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, preserve_precision: bool = False) -> dict[str, Any]:
+        def written(value: float) -> float:
+            return value if preserve_precision else round(value, 5)
+
         return {
             "observation": self.observation,
-            "expected_bits": round(self.expected_bits, 5),
-            "prior_bits": round(self.prior_bits, 5),
-            "cost": round(self.cost, 5),
-            "value": round(self.value, 5),
+            "expected_bits": written(self.expected_bits),
+            "prior_bits": written(self.prior_bits),
+            "cost": written(self.cost),
+            "value": written(self.value),
             "recommendation": str(self.recommendation),
             "take": self.take,
             "because": self.because,
@@ -150,21 +155,42 @@ def _log_ratio(numerator: int, denominator: int) -> float:
     return math.log2(numerator) - math.log2(denominator)
 
 
-def _counted_gain(prior: Mapping[str, int], population: int, observation: CountedObservation) -> float | None:
+def _counted_gain(
+    prior: Mapping[str, int], population: int, observation: CountedObservation,
+) -> tuple[float | None, bool]:
     accounted: Counter[str] = Counter()
     contributions = []
+    square = population * population
+    omitted = 0
     for row in observation.counts.values():
         if not row or any(key not in prior or type(count) is not int or count <= 0 for key, count in row.items()):
-            return None
+            return None, False
         outcome = sum(row.values())
+        omitted += (population - sum(prior[hypothesis] for hypothesis in row)) * outcome
         for hypothesis, count in row.items():
             accounted[hypothesis] += count
-            # I(H; O) sums the observed mass times its log ratio to
-            # independent mass. Unrepresented pairs contribute zero.
-            contributions.append((count / population) * _log_ratio(count * population, prior[hypothesis] * outcome))
+            observed, independent = count * population, prior[hypothesis] * outcome
+            difference = observed - independent
+            if not difference:
+                continue
+            # Each cell contributes P log(P/Q) - (P-Q). The subtracted
+            # terms sum to zero, and each remaining cell is nonnegative.
+            if 8 * abs(difference) <= independent:
+                ratio = difference / independent
+                # (1+r) log(1+r) - r. Sum the convergent series directly
+                # so the term of order r² survives cancellation.
+                series = 0.0
+                for degree in range(20, 1, -1):
+                    series = 1 / (degree * (degree - 1)) - ratio * series
+                part = (independent / square) * (ratio * ratio * series) / math.log(2)
+            else:
+                part = (count / population) * _log_ratio(observed, independent) - (difference / square) / math.log(2)
+            contributions.append(part)
     if accounted != prior:
-        return None
-    return max(0.0, math.fsum(contributions))
+        return None, False
+    distinguishes = bool(contributions or omitted)
+    contributions.append((omitted / square) / math.log(2))
+    return math.fsum(contributions), distinguishes
 
 
 def _masses(weights: Mapping[str, float]) -> dict[str, float]:
@@ -272,18 +298,20 @@ def score(
 ) -> Score:
     """What this observation is worth, and whether to make it."""
     prior = _normalise(beliefs)
-    return _score_gain(observation.name, observation.cost, _entropy(prior), _modeled_gain(prior, observation),
-                       has_prior=bool(prior), value_per_bit=value_per_bit)
+    prior_bits = _entropy(prior)
+    settled = f"Uncertainty is below {SETTLED_BELOW_BITS} bits." if prior and prior_bits <= SETTLED_BELOW_BITS else ""
+    return _score_gain(observation.name, observation.cost, prior_bits, _modeled_gain(prior, observation),
+                       settled=settled, value_per_bit=value_per_bit)
 
 
 def _score_gain(
     name: str, cost: float, prior_bits: float, modeled: float | None, *,
-    has_prior: bool, value_per_bit: float,
+    settled: str, value_per_bit: float, minimum_gain: float = MIN_INFORMATIVE_BITS,
 ) -> Score:
     gain = 0.0 if modeled is None else modeled
     value = gain * float(value_per_bit) - float(cost)
 
-    if has_prior and prior_bits <= SETTLED_BELOW_BITS:
+    if settled:
         return Score(
             observation=name,
             expected_bits=gain,
@@ -291,10 +319,7 @@ def _score_gain(
             cost=cost,
             value=value,
             recommendation=Recommendation.SETTLED,
-            because=(
-                f"{prior_bits:.4f} bits of uncertainty is under the "
-                f"{SETTLED_BELOW_BITS} that would make looking worthwhile"
-            ),
+            because=settled,
         )
     if modeled is None:
         return Score(
@@ -306,7 +331,7 @@ def _score_gain(
             recommendation=Recommendation.UNMODELED,
             because="The observation has no complete likelihood for the live hypotheses.",
         )
-    if gain <= MIN_INFORMATIVE_BITS:
+    if gain <= minimum_gain:
         return Score(
             observation=name,
             expected_bits=gain,
@@ -314,7 +339,7 @@ def _score_gain(
             cost=cost,
             value=value,
             recommendation=Recommendation.UNINFORMATIVE,
-            because=f"the expected change is at most {MIN_INFORMATIVE_BITS} bits",
+            because=f"the computed information gain is at most {minimum_gain:g} bits",
         )
     if value <= 0.0:
         return Score(
@@ -337,7 +362,7 @@ def _score_gain(
         value=value,
         recommendation=Recommendation.TAKE,
         because=(
-            f"it would cut {gain:.3f} of {prior_bits:.3f} bits, which repays "
+            f"it would cut {gain:.3g} of {prior_bits:.3g} bits, which repays "
             f"{cost:.3f}"
         ),
     )
@@ -366,15 +391,25 @@ def choose_counted(
         raise ValueError("each retained hypothesis needs a positive integer count")
     population = sum(hypotheses.values())
     prior_bits = math.fsum((count / population) * _log_ratio(population, count) for count in hypotheses.values())
-    return _rank_scores([
-        _score_gain(observation.name, observation.cost, prior_bits, _counted_gain(hypotheses, population, observation),
-                    has_prior=True, value_per_bit=value_per_bit)
-        for observation in observations
-    ])
+    settled = "One hypothesis remains." if len(hypotheses) == 1 else ""
+    scores = []
+    for observation in observations:
+        gain, distinguishes = _counted_gain(hypotheses, population, observation)
+        if distinguishes and gain == 0:
+            take = observation.cost == 0 and value_per_bit > 0
+            scores.append(Score(
+                observation.name, 0.0, prior_bits, observation.cost, -observation.cost,
+                Recommendation.TAKE if take else Recommendation.UNRESOLVED,
+                "The readings distinguish the hypotheses. The expected gain is below numerical resolution.",
+            ))
+        else:
+            scores.append(_score_gain(observation.name, observation.cost, prior_bits, gain, settled=settled,
+                                      value_per_bit=value_per_bit, minimum_gain=0.0))
+    return _rank_scores(scores)
 
 
 def _rank_scores(scored: list[Score]) -> tuple[Score, ...]:
-    return tuple(sorted(scored, key=lambda item: (-item.value, -item.expected_bits, item.observation)))
+    return tuple(sorted(scored, key=lambda item: (-item.value, -item.expected_bits, not item.take, item.observation)))
 
 
 def best(

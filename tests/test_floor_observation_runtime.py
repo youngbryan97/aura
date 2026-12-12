@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
 from core.verify.turn_receipt import recording_turn
 from interface.routes.chat_preflight import _read_native_chat_answer
@@ -100,6 +102,31 @@ def test_rare_possible_worlds_do_not_erase_an_informative_measurement():
     assert receipt["joint_counts"]["categorical"]["2"] == {"2": "1"}
     assert receipt["best_measurement"] == "categorical"
     assert receipt["measurements"][0]["expected_bits"] == 1.0
+
+
+@pytest.mark.parametrize("extent", [10**32, 10**400])
+def test_floor_keeps_a_single_distinguishable_world_among_a_huge_support(extent):
+    rare = _operation("same as", _given(0), _number(0))
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "observation", "state_space": {"world": {"start": 0, "stop": extent}},
+            "hypothesis": rare,
+            "probes": {
+                "rare": {"measure": rare, "cost_in_bits": 0.0},
+                "constant": {"measure": _number(0), "cost_in_bits": 0.0},
+            },
+        },
+    }
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved" and receipt["best_measurement"] == "rare"
+    assert receipt["hypothesis_counts"] == {"0": str(extent - 1), "1": "1"}
+    assert receipt["measurements"][0]["recommendation"] == "take"
+    assert receipt["measurements"][1]["recommendation"] == "uninformative"
+    if extent == 10**32:
+        assert 0 < receipt["measurements"][0]["expected_bits"] < 1e-25
+    else:
+        assert "below numerical resolution" in receipt["measurements"][0]["because"]
 
 
 def test_identical_instrument_programs_share_their_joint_support(monkeypatch):
