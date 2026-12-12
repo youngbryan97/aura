@@ -357,9 +357,9 @@ def test_the_same_source_reference_is_parsed_once_for_the_entire_catalog(monkeyp
     parsed = []
     parse = inquiry_sources.parse
 
-    def observe(text):
+    def observe(text, *how):
         parsed.append(text)
-        return parse(text)
+        return parse(text, *how)
 
     monkeypatch.setattr(inquiry_sources, "parse", observe)
     catalog = [InquirySource("local_corpus", f"Shelf {index}", "local_corpus:collection_metadata",
@@ -370,7 +370,11 @@ def test_the_same_source_reference_is_parsed_once_for_the_entire_catalog(monkeyp
     catalog.extend((wanted, competing))
 
     assert inquiry_sources._matching_sources("Watershed Atlas collection", catalog) == {wanted, competing}
-    assert len(parsed) == 2
+    # Each text is parsed once, however many sources the catalog holds: as many parses as for the two that match.
+    assert parsed and len(parsed) == len(set(parsed))
+    with_the_catalog, parsed[:] = list(parsed), []
+    assert inquiry_sources._matching_sources("Watershed Atlas collection", [wanted, competing]) == {wanted, competing}
+    assert len(with_the_catalog) == len(parsed)
 
 
 @pytest.mark.asyncio
