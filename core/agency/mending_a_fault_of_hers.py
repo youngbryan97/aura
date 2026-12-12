@@ -455,7 +455,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         return await _stop(
             record,
             "the draft's workspace could not be reconciled with the running source",
-            {"workspace_base": record.base, "source_head": source_head, "draft": record.offer.get("commit")},
+            {"workspace_base": record.base, "source_head": source_head, "draft": record.offer.get("commit"),
+             "replay_conflict": record.replay_conflict},
         )
     await goals.save(record)
     again = await _her_draft_asked_again(record, workspace, fault)
@@ -1010,7 +1011,8 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
         return await _stop(
             record,
             "the draft's workspace could not be reconciled with the running source",
-            {"workspace_base": record.base, "source_head": head, "draft": record.offer.get("commit")},
+            {"workspace_base": record.base, "source_head": head, "draft": record.offer.get("commit"),
+             "replay_conflict": record.replay_conflict},
         )
     record.offer = {**record.offer, "commit": replayed}
     await goals.save(record)

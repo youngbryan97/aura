@@ -142,6 +142,8 @@ class GoalRecord:
     came_of_it: dict[str, Any] = field(default_factory=dict)
     #: How far her code has been followed for it, and what that went by (core/agency/working_a_goal_by_evidence.py).
     case: dict[str, Any] = field(default_factory=dict)
+    #: A Git-observed conflict on an exact source and draft revision.
+    replay_conflict: dict[str, Any] = field(default_factory=dict)
 
     @property
     def workspace(self) -> Path:
@@ -342,12 +344,29 @@ def _bring_it_up_to_the_source(record: GoalRecord) -> None:
         raise WorkspaceEvidenceUnavailable("the workspace revision count could not be read")
     if ahead:
         _put_back_her_fault_tests(record.workspace)
+        tip = _git("rev-parse", "HEAD", cwd=record.workspace)
+        if tip.returncode != 0 or not tip.stdout.strip():
+            raise WorkspaceEvidenceUnavailable("the workspace draft revision could not be read")
+        replay = {"base": record.base, "source": head, "draft": tip.stdout.strip()}
+        conflict = record.replay_conflict
+        if conflict.get("files") and all(conflict.get(name) == revision for name, revision in replay.items()):
+            status = _git("status", "--porcelain=v1", "-z", cwd=record.workspace)
+            if status.returncode != 0:
+                raise WorkspaceEvidenceUnavailable("the workspace state could not be read before reconciling its draft")
+            if not status.stdout:
+                return
+        record.replay_conflict = {}
         # Commits of hers on the branch (a draft Bryan declined): replayed onto the new source, never dropped. A
         # rebase needs a clean tree, and an autostash would use the stash this checkout shares, so a branch that is
         # both ahead and dirty stays where it is.
         moved = _git("rebase", head, cwd=record.workspace, effect="workspace")
         if moved.returncode != 0:
-            _git("rebase", "--abort", cwd=record.workspace, effect="workspace")
+            unmerged = _git("diff", "--name-only", "--diff-filter=U", "-z", cwd=record.workspace)
+            aborted = _git("rebase", "--abort", cwd=record.workspace, effect="workspace")
+            if unmerged.returncode == 0 and unmerged.stdout:
+                if aborted.returncode != 0:
+                    raise WorkspaceEvidenceUnavailable("the conflicted rebase could not be safely unwound")
+                record.replay_conflict = {**replay, "files": unmerged.stdout.rstrip("\0").split("\0")}
     else:
         moved = _git("checkout", "-B", branch_of(record.slug), head, cwd=record.workspace, effect="workspace")
     if moved.returncode != 0:
@@ -358,6 +377,7 @@ def _bring_it_up_to_the_source(record: GoalRecord) -> None:
         return
     logger.info("her workspace for '%s' brought up from %s to %s", record.goal[:60], record.base[:9], head[:9])
     record.base, record.last_check = head, {}
+    record.replay_conflict = {}
 
 
 #: Where a call written out as text begins: what follows did not run, so it is not something she did.

@@ -44,9 +44,16 @@ def workspace(tmp_path, monkeypatch):
     return record, work, source
 
 
-def test_a_fault_test_her_loop_wrote_again_does_not_keep_her_workspace_back(workspace):
+def test_a_fault_test_her_loop_wrote_again_does_not_keep_her_workspace_back(workspace, monkeypatch):
+    from core.self_modification import faults_she_can_reproduce as producer
+
     record, work, source = workspace
-    (work / "tests" / "her_faults" / "test_fault_f.py").write_text('"""Heard 4 time(s)."""\n')
+    generated = '"""Heard 4 time(s)."""\n'
+    fault = object()
+    monkeypatch.setattr(producer, "faults_heard", lambda: (fault,))
+    monkeypatch.setattr(producer, "name_of", lambda observed: "test_fault_f.py" if observed is fault else "")
+    monkeypatch.setattr(producer, "test_source", lambda observed: generated if observed is fault else "")
+    (work / "tests" / "her_faults" / "test_fault_f.py").write_text(generated)
     goals._bring_it_up_to_the_source(record)
     assert record.base == _git(source, "rev-parse", "HEAD"), record.said
     assert (work / "app.py").read_text().endswith("return 2\n"), "her draft is carried onto the new source"
@@ -61,3 +68,27 @@ def test_an_edit_of_hers_beside_it_keeps_the_workspace_where_it_is_and_she_is_to
     goals._bring_it_up_to_the_source(record)
     assert record.base == old and "could not be brought up" in record.said[-1]["words"]
     assert (work / "app.py").read_text().endswith("return 3\n"), "an edit of hers is never put back"
+
+
+def test_a_proved_replay_conflict_waits_for_new_source_without_losing_the_draft(workspace):
+    record, work, source = workspace
+    base, draft = record.base, _git(work, "rev-parse", "HEAD")
+    (source / "app.py").write_text("def f():\n    return 3\n")
+    _git(source, "commit", "-qam", "conflicting source change")
+    head = _git(source, "rev-parse", "HEAD")
+    goals._bring_it_up_to_the_source(record)
+    assert record.replay_conflict == {"base": base, "source": head, "draft": draft, "files": ["app.py"]}
+    assert _git(work, "rev-parse", "HEAD") == draft
+    assert _git(work, "status", "--porcelain") == ""
+
+    restored = goals.GoalRecord.from_dict(record.to_dict())
+    goals._bring_it_up_to_the_source(restored)
+    assert restored.said == record.said
+    assert _git(work, "rev-parse", "HEAD") == draft
+
+    _git(source, "restore", "--source", base, "app.py")
+    _git(source, "commit", "-qam", "resolve the conflicting source change")
+    goals._bring_it_up_to_the_source(restored)
+    assert restored.base == _git(source, "rev-parse", "HEAD")
+    assert not restored.replay_conflict
+    assert (work / "app.py").read_text().endswith("return 2\n")
