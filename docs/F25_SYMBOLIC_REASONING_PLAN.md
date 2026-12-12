@@ -1468,3 +1468,19 @@ and both linked replies completed. There were zero blocked network calls
 and zero missing zero-generation receipts. Meridian still passed its exact
 gate on this revision. A fresh independent seal and signed-desktop adoption
 remain open.
+
+### Inspected confirmation replay
+
+The derived [fixture](../tests/fixtures/binder_ingress_gemini_v2_followups_20261211.json)
+records the two user choices and the inbox's declared whole-text search field.
+SHA-256 `b44ef8f5d355b770800e756aca94c901778aad045aed4bf2abd1b2654e3c929f`.
+The final replay was pinned to `d8a3b71150bcb7dfbf43d36094b625765a52d9f6`
+and sealed at `1857db80dcad80f761381c54be0c78876cac1999`.
+All 32 specified stages reached exact arguments, including two reading
+choices that the fixture supplied after clarification. All ten typed gaps
+stayed open as specified. The
+[receipt](evidence/F25_BINDER_GEMINI_V2_CONFIRMED_REGRESSION_2026-12-11.json)
+records zero wrong handoffs, network attempts and missing zero-generation
+receipts. SHA-256 `8ae733a87a4df8bc7ced19034d5d3c18de9c1ca89438415d14a940469389bcea`.
+This fixture was inspected during implementation. The independent
+first-run result retains its original verdict.
