@@ -1,5 +1,9 @@
 # Outside audit of Aura’s semantic binder
 
+The audit-ready runtime is `01490a8d3d7e3779c0c325057b632c3dd437920c`.
+This commit includes the strict runner. Start the new outside suite from
+this revision.
+
 Run the audit in a separate checkout. Use the runtime commit named in the
 handoff. The audit sends every request to the owner `/api/chat` route in an
 isolated process. It observes the capability and its arguments at the
@@ -60,3 +64,21 @@ start a process fails the audit. Missing zero-generation receipts also
 fail the audit. The receipt gives the pinned revision, seal commit, suite
 hash and all verdicts. Share the receipt with its exit status, including
 when it fails.
+
+## Verified rehearsal
+
+The [reviewed Gemini v3 suite](../tests/fixtures/binder_ingress_gemini_v3_reviewed_20261211.json)
+was sealed at `6455c47f1e6ffc106b8901b65ee79428938cf792`. Its
+[strict receipt](evidence/F25_BINDER_GEMINI_V3_REVIEWED_2026-12-11.json)
+records all 32 specified stages exact and all 11 open stages correct,
+including both linked continuations and the source/topic choice. The
+original 52-case corpus also passed through the same owner ingress with
+41 exact handoffs and 11 correct open outcomes.
+[Original regression receipt](evidence/F25_BINDER_ORIGINAL_AUDIT_REGRESSION_2026-12-11.json)
+
+The reviewed suite retains the original ambiguity as a choice test and
+adds a separately phrased request with an explicit source and topic.
+It records the file-only scope explicitly. The notification variants ask
+for the same local display and now report that pending operation. The
+original outside author's seal and first-run results remain archived. The
+next independent audit needs newly authored requests.
