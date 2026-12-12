@@ -40,7 +40,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
-from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.file_write_gateway import append_text_behind
+from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.state_ownership import state_root
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -80,6 +81,7 @@ class AckSample:
 
 class PerformanceGuard:
     def __init__(self) -> None:
+        self._samples_lock = checked_lock("runtime.performance_guard.samples", rank=LockRank.LEAF)
         self.budgets = Budgets()
         self._frames: Deque[FrameSample] = deque(maxlen=512)
         self._acks: Deque[AckSample] = deque(maxlen=512)
@@ -111,44 +113,40 @@ class PerformanceGuard:
 
     # ── samples ───────────────────────────────────────────────────────
 
-    def record_frame(self, duration_ms: float, *, source: str = "ui") -> None:
-        s = FrameSample(when=time.time(), duration_ms=duration_ms, source=source)
-        self._frames.append(s)
-        self._maybe_throttle_motion()
-        self._persist({"kind": "frame", **asdict(s)})
+    def record_frame(self, duration_ms: float, *, source: str = "ui") -> bool:
+        sample = FrameSample(when=time.time(), duration_ms=duration_ms, source=source)
+        with self._samples_lock:
+            self._frames.append(sample)
+            self._streak = self._streak + 1 if duration_ms > self.budgets.frame_budget_ms else 0
+            streak = self._streak
+            target = streak >= self.budgets.soft_breach_streak
+            changed = target != self._motion_throttled
+            self._motion_throttled = target
+            callbacks = tuple(self._on_motion_change) if changed else ()
+        for callback in callbacks:
+            try:
+                callback(target)
+            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                logger.warning(
+                    "motion-throttle callback %r raised (%s: %s); the rest still ran",
+                    getattr(callback, "__qualname__", callback),
+                    type(exc).__name__,
+                    exc,
+                )
+        if changed:
+            logger.info("motion throttle %s (streak=%d)", "ON" if target else "OFF", streak)
+        self._persist({"kind": "frame", **asdict(sample)})
+        return target
 
     def record_ack(self, request_id: str, latency_ms: float) -> None:
-        s = AckSample(when=time.time(), request_id=request_id, latency_ms=latency_ms)
-        self._acks.append(s)
-        self._persist({"kind": "ack", **asdict(s)})
-
-    # ── motion throttling ─────────────────────────────────────────────
-
-    def _maybe_throttle_motion(self) -> None:
-        if not self._frames:
-            return
-        last = self._frames[-1]
-        if last.duration_ms > self.budgets.frame_budget_ms:
-            self._streak += 1
-        else:
-            self._streak = 0
-        target = self._streak >= self.budgets.soft_breach_streak
-        if target != self._motion_throttled:
-            self._motion_throttled = target
-            for cb in list(self._on_motion_change):
-                try:
-                    cb(target)
-                except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                    logger.warning(
-                        "motion-throttle callback %r raised (%s: %s); the rest still ran",
-                        getattr(cb, "__qualname__", cb),
-                        type(exc).__name__,
-                        exc,
-                    )
-            logger.info("motion throttle %s (streak=%d)", "ON" if target else "OFF", self._streak)
+        sample = AckSample(when=time.time(), request_id=request_id, latency_ms=latency_ms)
+        with self._samples_lock:
+            self._acks.append(sample)
+        self._persist({"kind": "ack", **asdict(sample)})
 
     def on_motion_change(self, cb) -> None:
-        self._on_motion_change.append(cb)
+        with self._samples_lock:
+            self._on_motion_change.append(cb)
 
     # ── routing decisions ─────────────────────────────────────────────
 
@@ -161,14 +159,17 @@ class PerformanceGuard:
     # ── reports ───────────────────────────────────────────────────────
 
     def report(self) -> Dict[str, Any]:
-        frame_durations = [f.duration_ms for f in self._frames]
-        ack_latencies = [a.latency_ms for a in self._acks]
+        with self._samples_lock:
+            frames = tuple(self._frames)
+            acks = tuple(self._acks)
+            throttled = self._motion_throttled
+            streak = self._streak
         return {
             "budgets": asdict(self.budgets),
-            "frames": _pct(frame_durations),
-            "acks": _pct(ack_latencies),
-            "motion_throttled": self._motion_throttled,
-            "streak": self._streak,
+            "frames": _pct([frame.duration_ms for frame in frames]),
+            "acks": _pct([ack.latency_ms for ack in acks]),
+            "motion_throttled": throttled,
+            "streak": streak,
         }
 
     # ── persistence ───────────────────────────────────────────────────
@@ -178,7 +179,7 @@ class PerformanceGuard:
         try:
             from core.governance_context import local_internal_governed_scope
             with local_internal_governed_scope("runtime.performance_guard.samples", domain="file_write"):
-                get_file_write_gateway().append_text(
+                append_text_behind(
                     _SAMPLES_PATH,
                     json.dumps(row, default=str) + "\n",
                     source="runtime.performance_guard.samples",

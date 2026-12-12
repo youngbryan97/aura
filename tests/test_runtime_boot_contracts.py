@@ -417,6 +417,41 @@ async def test_performance_guard_persists_reports_off_event_loop():
     assert to_thread_calls == 1
 
 
+def test_performance_guard_snapshots_concurrent_inputs_and_releases_before_publishing(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.runtime.performance_guard import PerformanceGuard
+
+    guard = PerformanceGuard()
+    monkeypatch.setattr(guard, "_persist", lambda _: guard.report())
+    changes = []
+    guard.on_motion_change(lambda enabled: changes.append((enabled, guard.report()["streak"])))
+
+    def record_frames():
+        for _ in range(600):
+            guard.record_frame(20.0)
+
+    def record_acks():
+        for i in range(600):
+            guard.record_ack(str(i), float(i))
+
+    def read_reports():
+        for _ in range(600):
+            report = guard.report()
+            assert report["motion_throttled"] == (report["streak"] >= guard.budgets.soft_breach_streak)
+            assert report["frames"]["count"] <= 512
+            assert report["acks"]["count"] <= 512
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        tasks = [pool.submit(run) for run in (record_frames, record_acks, read_reports)]
+        for task in tasks:
+            task.result(timeout=10)
+
+    assert guard.report()["frames"]["count"] == guard.report()["acks"]["count"] == 512
+    assert not guard.record_frame(4.0)
+    assert changes == [(True, guard.budgets.soft_breach_streak), (False, 0)]
+
+
 def test_consciousness_augmentor_exposes_status():
     from core.consciousness.integration import ConsciousnessAugmentor
 

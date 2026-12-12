@@ -56,9 +56,7 @@ async def frame(
         guard = get_guard()
         duration_ms = float(payload.get("duration_ms", 0.0))
         source = str(payload.get("source", "ui"))
-        guard.record_frame(duration_ms, source=source)
-        report = guard.report()
-        return JSONResponse({"ok": True, "throttled": report.get("motion_throttled", False)})
+        return JSONResponse({"ok": True, "throttled": guard.record_frame(duration_ms, source=source)})
     except _PERFORMANCE_ROUTE_ERRORS as exc:
         record_degradation('performance', exc)
         return JSONResponse({"ok": False, "error": str(exc)})
