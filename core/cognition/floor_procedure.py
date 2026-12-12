@@ -99,8 +99,12 @@ def analyze_observed_floor_problem(
     )
     if worked.execution is None:
         unprovided = ", ".join(item.key for item in plan.shared_provider_gaps() or ())
-        raise ValueError(f"No active registered procedure supplies {unprovided} for this proof" if unprovided
-                         else f"Floor analysis could not be planned ({plan.reason})")
+        if unprovided:
+            raise ValueError(f"No active registered procedure supplies {unprovided} for this proof")
+        detail = plan.reason
+        if plan.inventory_status not in {None, "current"}:
+            detail += f", procedure inventory {plan.inventory_status}"
+        raise ValueError(f"Floor analysis could not be planned ({detail})")
     if not worked.requirements_met or not worked.execution.completed:
         raise ValueError(worked.execution.execution.failed or "Floor analysis did not produce a receipt")
     return worked.execution.resulting_state[FLOOR_RESULT]

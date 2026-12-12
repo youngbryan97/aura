@@ -55,7 +55,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from core.cognition.integer_possibilities import IntegerChoices, choices_size
 from core.evidence.packet import EvidencePacket
@@ -597,6 +597,9 @@ class ProcedureIndex:
         return self._comparisons
 
 
+ProcedureInventoryStatus = Literal["current", "stale", "refreshing", "partial", "changed"]
+
+
 class ProcedureRegistry:
     #: Seconds between pulls of the other learners' stores. A ranking wants
     #: the current stores; scanning them on every match would cost more than
@@ -616,12 +619,15 @@ class ProcedureRegistry:
         self._max = int(max_procedures)
         self._clock = clock
         self._retired = 0
+        self._inventory_revision = 0
 
     # ── registration ──────────────────────────────────────────────────
         #: What pulls the other learners' stores in, and when it last ran.
         self._refresh: Callable[[], Any] | None = None
-        self._refreshed_at: float = 0.0
+        self._refreshed_at: float | None = None
         self._refresh_failed: str = ""
+        self._refreshing = False
+        self._refresh_source = object()
 
     def register(
         self,
@@ -660,6 +666,7 @@ class ProcedureRegistry:
             self._procedures[procedure.procedure_id] = procedure
             self._index.add(procedure)
             self._evict_locked()
+            self._inventory_revision += 1
             return procedure
 
     def intern(
@@ -778,29 +785,64 @@ class ProcedureRegistry:
         refresher here keeps the direction right and gives the economy one
         place where it is kept current, instead of none.
         """
-        self._refresh = refresh
+        with self._lock:
+            self._refresh = refresh
+            self._refresh_source = object()
+            self._refreshed_at = None
+            self._refresh_failed = ""
+            self._inventory_revision += 1
 
     def _refresh_if_stale(self) -> None:
         """Pull the learners in, at most every ``_REFRESH_SECONDS``.
 
-        Outside the lock: the refresher calls back into ``register``, and the
-        lock is not reentrant.
+        The refresher runs outside the lock and may register procedures.
         """
-        if self._refresh is None:
-            return
-        now = self._clock()
-        if now - self._refreshed_at < self._REFRESH_SECONDS:
-            return
-        self._refreshed_at = now
+        with self._lock:
+            refresh = self._refresh
+            now = self._clock()
+            if refresh is None or self._refreshing or (
+                self._refreshed_at is not None and now - self._refreshed_at < self._REFRESH_SECONDS
+            ):
+                return
+            source = self._refresh_source
+            self._refreshing = True
+            self._refreshed_at = now
+            self._inventory_revision += 1
+        failure = "Learner import was interrupted."
         try:
-            self._refresh()
+            report = refresh()
+            missing = report.get("missing") if isinstance(report, Mapping) else None
+            failure = f"Could not refresh {', '.join(map(str, missing))}." if missing else ""
         except Exception as exc:  # noqa: BLE001 - a stale ranking beats no ranking
-            # Held rather than logged. A refresh that keeps failing means the
-            # ranking silently covers one backend, and that belongs in the
-            # report somebody reads, not in a debug line nobody does.
-            self._refresh_failed = f"{type(exc).__name__}: {exc}"
-        else:
-            self._refresh_failed = ""
+            failure = f"{type(exc).__name__}: {exc}"
+        finally:
+            with self._lock:
+                if self._refresh_source is source:
+                    self._refresh_failed = failure
+                self._refreshing = False
+                self._inventory_revision += 1
+
+    def inventory_revision(self, *, refresh: bool = False) -> int:
+        """Identify the registry inventory about to be inspected."""
+        if refresh:
+            self._refresh_if_stale()
+        with self._lock:
+            return self._inventory_revision
+
+    def inventory_status(self, revision: int) -> ProcedureInventoryStatus:
+        """Report whether this inventory can support a claim of absence."""
+        with self._lock:
+            if self._refreshing:
+                return "refreshing"
+            if revision != self._inventory_revision:
+                return "changed"
+            if self._refresh is None:
+                return "current"
+            if self._refresh_failed:
+                return "partial"
+            if self._refreshed_at is None or self._clock() - self._refreshed_at >= self._REFRESH_SECONDS:
+                return "stale"
+            return "current"
 
     def match(self, state: Mapping[str, Any], *, limit: int = 10) -> list[Procedure]:
         """The procedures that apply here, best net value first.
@@ -868,6 +910,8 @@ class ProcedureRegistry:
                 self._drop_interned_locked(pid)
                 self._retired += 1
                 retired.append(gone)
+            if retired:
+                self._inventory_revision += 1
             return retired
 
     def specialise(
@@ -996,6 +1040,7 @@ class ProcedureRegistry:
             )
             self._index.remove(absorb)
             self._drop_interned_locked(absorb_id)
+            self._inventory_revision += 1
             return merged
 
     def _evict_locked(self) -> None:

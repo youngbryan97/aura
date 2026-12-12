@@ -119,6 +119,10 @@ unobserved input and the search is exhaustive. The intersection includes all
 visited terminal paths even when the detailed report has reached its size
 limit. An incomplete search or an invalidated registration leaves the
 conclusion unknown. The Floor exposes the distinction in planning failures.
+Claims of absence also require a current procedure inventory. A partial or
+pending learner-store refresh, an expired inventory, or a registration change
+during search leaves absence unknown. Known procedures can still yield a
+positive plan while coverage is incomplete.
 
 Use existing memory and evidence to search for a candidate. Use G09 for
 procedures, the Universal Floor for supported proofs and counterexamples, and

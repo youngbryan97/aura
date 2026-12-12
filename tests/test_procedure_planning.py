@@ -430,6 +430,72 @@ def test_identity_bound_runtime_does_not_refresh_unrelated_learners():
     assert _plan(registry, {}, (Precondition("answer", "integer"),), eligible=(p.procedure_id,)).found
 
 
+@pytest.mark.parametrize("failure", ["partial", "exception"])
+def test_unavailable_learner_does_not_establish_a_missing_provider(failure):
+    now = 0.0
+    registry = ProcedureRegistry(clock=lambda: now)
+    answer = Precondition("answer", "integer")
+    reading = Precondition("reading", "integer")
+    local = _register(registry, "local", writes=(Effect("reading", "integer"),))
+
+    def refresh():
+        if now == 0.0 and failure == "exception":
+            raise OSError("learner unavailable")
+        return {"missing": ("learner",) if now == 0.0 else ()}
+
+    registry.keep_current_with(refresh)
+    stale = _plan(registry, {}, (answer,), eligible=(local.procedure_id,))
+    assert stale.inventory_status == "stale" and stale.shared_provider_gaps() is None
+    partial = _plan(registry, {}, (answer,))
+    assert partial.inventory_status == "partial" and partial.shared_provider_gaps() is None
+    assert _plan(registry, {}, (reading,)).found
+    now = 31.0
+    ready = _plan(registry, {}, (answer,))
+    assert ready.inventory_status == "current" and ready.shared_provider_gaps() == (answer,)
+
+
+def test_refresh_in_progress_cannot_establish_a_missing_provider():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    registry = ProcedureRegistry()
+    begun, release = Event(), Event()
+    answer = Precondition("answer", "integer")
+
+    def refresh():
+        begun.set()
+        if release.wait(5):
+            _register(registry, "imported", writes=(Effect("answer", "integer"),))
+
+    registry.keep_current_with(refresh)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(_plan, registry, {}, (answer,))
+        try:
+            assert begun.wait(5)
+            partial = _plan(registry, {}, (answer,))
+            assert partial.inventory_status == "refreshing" and partial.shared_provider_gaps() is None
+        finally:
+            release.set()
+        assert pending.result(timeout=5).found
+
+
+def test_inventory_change_during_planning_invalidates_missing_provider_evidence(monkeypatch):
+    registry = ProcedureRegistry()
+    answer = Precondition("answer", "integer")
+    procedures = registry.procedures
+
+    def concurrent_registration():
+        current = procedures()
+        _register(registry, "just learned", writes=(Effect("answer", "integer"),))
+        return current
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "procedures", concurrent_registration)
+        unsettled = _plan(registry, {}, (answer,))
+        assert unsettled.inventory_status == "changed" and unsettled.shared_provider_gaps() is None
+    assert _plan(registry, {}, (answer,)).found
+
+
 def test_goal_execution_does_not_turn_completion_into_correctness_or_repeat_registration():
     registry = ProcedureRegistry()
     first = _register(registry, "source", writes=(Effect("x", "integer"),))

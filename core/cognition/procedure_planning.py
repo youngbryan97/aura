@@ -18,6 +18,7 @@ from core.cognition.procedure import (
     Effect,
     Precondition,
     Procedure,
+    ProcedureInventoryStatus,
     ProcedureRegistry,
     _effect_may_meet,
     compose,
@@ -50,6 +51,7 @@ class ProcedurePlan:
     frontier_truncated: bool = False
     require_owned_inputs: bool = False
     common_missing_providers: tuple[Precondition, ...] | None = None
+    inventory_status: ProcedureInventoryStatus | None = None
 
     def requirements_without_provider(self) -> tuple[Precondition, ...]:
         """Read unsupported observables from the retained planning frontier."""
@@ -97,6 +99,7 @@ class ProcedurePlanSearch:
     frontier: tuple[ProcedureFrontier, ...] = ()
     frontier_truncated: bool = False
     common_missing_providers: tuple[Precondition, ...] | None = None
+    inventory_status: ProcedureInventoryStatus | None = None
 
     def missing_observations(self) -> tuple[Precondition, ...]:
         """Expose inputs that still need an observation from an admitted source."""
@@ -238,7 +241,7 @@ def plan_procedure(
     return search.plans[0] if search.plans else ProcedurePlan(
         search.requirements, (), False, search.expanded, search.reason, frontier=search.frontier,
         frontier_truncated=search.frontier_truncated, require_owned_inputs=require_owned_inputs,
-        common_missing_providers=search.common_missing_providers,
+        common_missing_providers=search.common_missing_providers, inventory_status=search.inventory_status,
     )
 
 
@@ -298,8 +301,9 @@ def _search_procedure_plans(
                                   require_owned_inputs=require_owned_inputs)
         return ProcedurePlanSearch(requested, (satisfied,), 0, True, "already_satisfied")
     allowed = frozenset(eligible) if eligible is not None else None
+    inventory_revision = registry.inventory_revision(refresh=allowed is None)
     available = (
-        registry.procedures(refresh=True) if allowed is None
+        registry.procedures() if allowed is None
         else [p for identity in allowed if (p := registry.get(identity)) is not None]
     )
     candidates = sorted(
@@ -377,10 +381,11 @@ def _search_procedure_plans(
             common_gaps = gaps if common_gaps is None else {key: gaps[key] for key in common_gaps if key in gaps}
 
     def result(complete: bool, reason: str) -> ProcedurePlanSearch:
+        inventory = registry.inventory_status(inventory_revision)
         gap_summary = tuple(common_gaps[key] for key in sorted(common_gaps)) if common_gaps else ()
         return ProcedurePlanSearch(
             requested, tuple(plans), expanded, complete, reason, tuple(blocked), truncated,
-            gap_summary if complete and not stale_evidence else None,
+            gap_summary if complete and not stale_evidence and inventory == "current" else None, inventory,
         )
 
     while frontier:
