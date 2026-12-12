@@ -151,6 +151,14 @@ class DiscriminatingInquiry:
     predictions: tuple[tuple[str, bool | None], ...]
     decisive: bool
 
+    @property
+    def remaining_if(self) -> tuple[int, int]:
+        """Count the surviving readings after a false or true observation."""
+        return (
+            sum(prediction is not True for _, prediction in self.predictions),
+            sum(prediction is not False for _, prediction in self.predictions),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TemporalFactEvidence:
@@ -364,26 +372,35 @@ class RelationalGeneralizer:
 
         A one-sided prediction can refute its owner but cannot establish the
         other reading. Only explicit opposing predictions are decisive.
-        Tool retrieval and the truth of the observation remain separate.
+        Rank probes by how many live readings could remain in the worst case.
         """
         if len(interpretations) < 2:
             raise ValueError("discrimination needs at least two interpretations")
-        self.scrutinize(interpretations, observations=observations)
+        audits = self.scrutinize(interpretations, observations=observations)
         if len({item.hypothesis for item in interpretations}) != len(interpretations):
             raise ValueError("interpretation identities must be distinct")
-        claims = {item.hypothesis: dict(item.believed_facts) for item in interpretations}
+        claims = {
+            interpretation.hypothesis: dict(interpretation.believed_facts)
+            for interpretation, audit in zip(interpretations, audits, strict=True)
+            if not audit.contradicted
+        }
         propositions = set().union(*(set(row) for row in claims.values()))
         inquiries = []
         for proposition in sorted(propositions - set(observations), key=_proposition_key):
             predictions = tuple((hypothesis, row.get(proposition))
                                 for hypothesis, row in claims.items())
             observed_values = {value for _hypothesis, value in predictions if value is not None}
-            if len(observed_values) > 1 or len(observed_values) == 1 and any(
-                    value is None for _hypothesis, value in predictions):
+            if (len(observed_values) > 1 or len(observed_values) == 1 and (
+                len(claims) == 1 or any(value is None for _, value in predictions)
+            )):
                 inquiries.append(DiscriminatingInquiry(
                     proposition, predictions, len(observed_values) > 1))
-        return tuple(sorted(inquiries, key=lambda inquiry:
-                            (not inquiry.decisive, _proposition_key(inquiry.proposition))))
+
+        def rank(inquiry: DiscriminatingInquiry) -> tuple:
+            after_false, after_true = inquiry.remaining_if
+            return max(after_false, after_true), min(after_false, after_true), _proposition_key(inquiry.proposition)
+
+        return tuple(sorted(inquiries, key=rank))
 
     @staticmethod
     def assess_revision(

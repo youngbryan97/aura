@@ -207,6 +207,26 @@ def test_discrimination_distinguishes_decisive_from_one_sided_questions():
                                            "prior_savings")
 
 
+def test_discrimination_replans_for_surviving_readings_under_both_outcomes():
+    candidates = (
+        Interpretation("refuted", believed_facts=(("measured", True), ("orphaned_probe", True))),
+        Interpretation("A", believed_facts=(("z_balanced", True), ("a_skewed", True))),
+        Interpretation("B", believed_facts=(("z_balanced", True), ("a_skewed", False))),
+        Interpretation("C", believed_facts=(("z_balanced", False), ("a_skewed", False))),
+        Interpretation("D", believed_facts=(("z_balanced", False), ("a_skewed", False))),
+    )
+    engine = RelationalGeneralizer()
+    observations = {"measured": (False, "observed-invariant")}
+    balanced, skewed = engine.plan_discrimination(candidates, observations=observations)
+    assert balanced.proposition == "z_balanced" and balanced.remaining_if == (2, 2)
+    assert skewed.proposition == "a_skewed" and skewed.remaining_if == (3, 1)
+    assert {name for name, _ in balanced.predictions} == {"A", "B", "C", "D"}
+
+    observed = observations | {"z_balanced": (True, "observed-split")}
+    [next_probe] = engine.plan_discrimination(candidates, observations=observed)
+    assert next_probe.predictions == (("A", True), ("B", False))
+
+
 def test_analogy_exposes_extra_target_constraints_without_claiming_transfer():
     boxing = RelationalCase("boxing", (("athlete", "competitor"), ("opponent", "competitor")),
                             (("strikes", "athlete", "opponent"),), goal="win")

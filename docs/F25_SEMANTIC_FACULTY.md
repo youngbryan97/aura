@@ -69,6 +69,20 @@ proposed effect. If a linguistic resource is consulted, its output can
 supply candidate meanings for this process. Selection, source access,
 authority, execution, and acceptance require Aura's own evidence.
 
+The interpretation comparison keeps refuted readings in its report and
+removes their predictions from the evidence request. A reading with an
+unavailable source anchor cannot supply a probe. For each proposition,
+the planner counts which readings would survive each measured value and
+prefers the probe with the fewest possible survivors in the worse
+outcome. A reading without a prediction survives either outcome. The
+counts describe how a measurement can narrow the proposed readings.
+
+The inquiry scheduler checkpoints a library observation before asking
+the publication checker to judge the claim. Restart resumes that check
+and verifies the saved document ID and note digest against the library.
+A later source outage leaves the earlier witness available. An updated
+note cannot supply the earlier publication observation.
+
 Test the three motivating requests in that order:
 
 1. On a cluttered desktop request, identify the requested workspace with
