@@ -104,10 +104,7 @@ class LocalReferenceSearchSkill(BaseSkill):
         from core.knowledge.local_corpus import get_local_corpus_store
 
         store = get_local_corpus_store()
-        # The emptiness guard wants has_documents(), not a count of 7.19M rows.
-        # document_count() is a full table scan and measured ~6s on this host —
-        # paid on every lookup, before the search itself took 29-77ms.
-        if not store.has_documents():
+        if not store.db_path.exists():
             return {
                 "success": False,
                 "results": [],
@@ -118,8 +115,19 @@ class LocalReferenceSearchSkill(BaseSkill):
                 "provenance": "local_corpus",
             }
 
-        hits = store.search(params.query, limit=params.limit, source=params.collection,
-                            witness_documents=True, prefer_phrase=True)
+        try:
+            hits = store.search(params.query, limit=params.limit, source=params.collection,
+                                witness_documents=True, prefer_phrase=True, require_complete=True)
+        except (LookupError, TimeoutError) as exc:
+            timed_out = isinstance(exc, TimeoutError)
+            return {
+                "success": False,
+                "results": [],
+                "message": ("The local library search did not finish in time." if timed_out
+                            else "The local library index could not be read."),
+                "status": "inquiry_source_timeout" if timed_out else "inquiry_source_unavailable",
+                "provenance": "local_corpus",
+            }
         if not hits:
             return {
                 "success": True,

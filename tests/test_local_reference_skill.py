@@ -14,6 +14,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from core.knowledge.local_corpus import LocalCorpusStore
 
 
@@ -61,6 +63,28 @@ class TestLocalReferenceSkill:
         assert out["success"] is False
         assert out["results"] == []
         assert "ingest_wikipedia" in out["message"]
+
+    @pytest.mark.parametrize(("problem", "status"), [
+        (TimeoutError, "inquiry_source_timeout"),
+        (LookupError, "inquiry_source_unavailable"),
+    ])
+    def test_incomplete_read_is_a_source_failure(self, tmp_path, monkeypatch, problem, status):
+        from core.skills.local_reference import LocalReferenceSearchSkill
+
+        store = _seeded_store(tmp_path)
+        monkeypatch.setattr("core.knowledge.local_corpus._store", store)
+        skill = LocalReferenceSearchSkill()
+        missing = asyncio.run(skill.execute({"query": "nonexistent corpus subject"}, {}))
+        assert missing["success"] is True and missing["results"] == []
+
+        def fail(*args, require_complete=False, **kwargs):
+            assert require_complete
+            raise problem
+
+        monkeypatch.setattr(store, "search", fail)
+        unsuccessful = asyncio.run(skill.execute({"query": "clock calibration"}, {}))
+        assert unsuccessful["success"] is False
+        assert unsuccessful["status"] == status and unsuccessful["results"] == []
 
 
 class TestPlannerToolMenuHonesty:

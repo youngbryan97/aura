@@ -1983,3 +1983,29 @@ already loaded and pinned — but was skipped at two narrow gates:
    `LARGE` rather than `(LARGE, UNIVERSAL)`.
 
 Outside-author 100% strict `--audit` pass remains open.
+
+### Verified repairs and retained source evidence, 12 December 2026
+
+The [reviewed v11 replay and signed-app receipts](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v11-regression)
+record the repaired runtime and original expectations. The strict replay
+passed all 42 stages with zero wrong dispatches. The signed runtime also
+delivered the library results and a generated image via their bound chat
+routes. The fresh audit pins `716ff6bbfbd2b2e3465ca624f618596df4b9bfeb`.
+
+On the same signed runtime, the question about what her code does before
+answering produced an operational identity reply in 0.14 seconds. Turn
+`e441e37e82524917ba0bac551436d3e0` completed delivery with zero model
+generations. The answer describes the input schema, authorization,
+clarification, and execution records.
+
+The newer shared parser recovery in `feeed80f0` keeps alternate readings
+anchored to the observed request predicate. Resolving a typed gap requires
+the same capability, operation, and source and preserves all known inputs.
+Reviewed v8 through v11 each passed through unified ingress on that code
+with zero wrong dispatches. These are replays of reviewed cases.
+
+Published observations retained in the library can corroborate a
+consultation after matching the note's digest to its original observation.
+The evidence check still collapses copies and publisher aliases. Explicit
+library lookups prefer records that contain the requested phrase in order.
+The same corpus returned `Slipware` first after the ranking change.
