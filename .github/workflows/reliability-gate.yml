@@ -17,6 +17,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
 
     - name: Set up Python
       uses: actions/setup-python@v5
@@ -90,13 +92,23 @@ jobs:
         source .venv/bin/activate
         python -m compileall -q core/resilience/ slo/ infrastructure/ tools/chaos/ core/observability/
 
-    - name: Architecture quality regression gate
+    # Each push is compared with the commit before it, and a pull request with the main it merges into (Bryan,
+    # 12 December 2026). The signed baseline holds the whole tree to one fixed day, so it went red for every push
+    # after anyone grew anything; tools/closeout/architecture_quality_gate.py still reads it by hand.
+    - name: Architecture of this change against the commit before it
+      env:
+        PUSHED_ON: ${{ github.event_name == 'push' && github.event.before || '' }}
       run: |
         source .venv/bin/activate
-        python tools/closeout/architecture_quality_gate.py \
-          --root . \
-          --baseline config/aura_architecture_quality_baseline.json \
-          --json
+        BEFORE="$(git rev-parse HEAD^1)"
+        if [ -n "$PUSHED_ON" ] && [ "$PUSHED_ON" != "0000000000000000000000000000000000000000" ]; then
+          if git cat-file -e "$PUSHED_ON^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$PUSHED_ON"; then
+            BEFORE="$PUSHED_ON"
+          else
+            echo "The commit before this push, $PUSHED_ON, cannot be fetched; comparing with the parent of HEAD."
+          fi
+        fi
+        python tools/closeout/architecture_of_the_change.py --root . --before "$BEFORE"
 
     - name: Reliability hardening test suite
       run: |

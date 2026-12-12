@@ -1985,6 +1985,7 @@ tests/test_architecture_hardening.py
 tests/test_architecture_index_foreground.py
 tests/test_architecture_meta_controller.py
 tests/test_architecture_observations.py
+tests/test_architecture_of_the_change.py
 tests/test_architecture_quality_adjacent_repairs.py
 tests/test_architecture_quality_gate.py
 tests/test_archive_memory_sentinel_ring.py
@@ -4032,6 +4033,7 @@ tools/check_threat_model.py
 tools/check_typed_surface.py
 tools/clean_env_install_proof.py
 tools/client_stream.py
+tools/closeout/architecture_of_the_change.py
 tools/closeout/architecture_quality_gate.py
 tools/closeout/audit_checkpoint_hygiene.py
 tools/closeout/audit_cognitive_candidate_gates.py
