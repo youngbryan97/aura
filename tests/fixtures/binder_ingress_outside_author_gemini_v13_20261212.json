@@ -1,0 +1,461 @@
+{
+  "runtime_revision": "0cd43901b852ef00cf4a70cde727bf0d9d5d090c",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14",
+      "stanza": "1.15.1",
+      "torch": "2.11.0"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    },
+    "universal_dependencies": {
+      "english": "e84720949692cbe417e5ce62ab74eeb4b7931c90b3821607723e68e904da0f54",
+      "resources": "f8eebdb790561144f7bf34b1d61eb1ff33019b7e3dcdd2cf236c6c0a40c574c7"
+    }
+  },
+  "authoring": "Thirteenth independent outside-author blind audit written by Gemini (Antigravity) on 12 December 2026 under the frozen strict --audit contract (docs/F25_BINDER_OUTSIDE_AUDIT.md, runtime 0cd43901b including 363e53b26). Forty brand-new unseen horology/watchmaking requests across all ten capability families (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations = 32 specified stages, 10 open stages), covering fronted source + phrasal verb + unquoted -ing nominal topic ('marine chronometer testing'), excluded source + -ing nominal topic ('hairspring breathing'), fronted collection + -ing topic ('gear tooth milling'), local references + -ing topic + coordinated limit ('steel pivot burnishing and show 4 results'), verb-homograph inbox search ('case springs'), verb-homograph HTTP exclusion ('not PUT'), gerund compound in open HTTP purpose ('timing machine bridge'), unfamiliar packages ('colorama', 'bcrypt', 'defusedxml'), participial styled image scenes ('brass balance wheels spinning'), detached comma dimensions, and non-MIME open delete ('blueprint') + 'for me'. Authored without reading binder diff 363e53b26 and sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Pivot polishing",
+      "source": "Horology",
+      "text": "Fine steel pivot burnishing reduces friction inside synthetic ruby jewel holes across decades of continuous running."
+    },
+    {
+      "title": "Balance springing",
+      "source": "Chronometry",
+      "text": "Breguet overcoil hairspring breathing keeps isochronism steady across vertical and horizontal dial positions."
+    },
+    {
+      "title": "Pallet stones",
+      "source": "Escapements",
+      "text": "Shellac holds angled synthetic ruby pallet jewels cleanly in the brass fork arms."
+    },
+    {
+      "title": "Wheel cutting",
+      "source": "Horology",
+      "text": "Cycloidal gear tooth milling keeps torque transfer smooth from the mainspring barrel to the escape pinion."
+    },
+    {
+      "title": "Thermal drift",
+      "source": "Chronometry",
+      "text": "Bimetallic split balance rims compensate for elasticity shifts in carbon steel hairsprings as workshop temperatures rise."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/horology/beat_log.csv, read lines 20 to 45",
+      "given": {
+        "action": "read",
+        "path": "/tmp/horology/beat_log.csv",
+        "start_line": 20,
+        "end_line": 45
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/horology/vault, copy /tmp/horology/caliber_notes.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/horology/caliber_notes.md",
+        "destination": "/tmp/horology/vault",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/horology/drawings",
+      "given": {
+        "action": "list",
+        "path": "/tmp/horology/drawings",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that old escapement blueprint for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/horology/old_escapement_blueprint.txt",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/horology/old_escapement_blueprint.txt"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not PUT, to https://bench.horology.example/calibers with an 11 second timeout",
+      "given": {
+        "url": "https://bench.horology.example/calibers",
+        "method": "GET",
+        "timeout_seconds": 11.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://bench.horology.example/timers using a HEAD request and a 7 second timeout",
+      "given": {
+        "url": "https://bench.horology.example/timers",
+        "method": "HEAD",
+        "timeout_seconds": 7.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://bench.horology.example/batches/24",
+      "given": {
+        "url": "https://bench.horology.example/batches/24",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the timing machine bridge",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package colorama",
+      "given": {
+        "package_name": "colorama"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install bcrypt?",
+      "given": {
+        "package_name": "bcrypt"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the defusedxml Python package",
+      "given": {
+        "package_name": "defusedxml"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for plotting beat error charts",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how Breguet overcoil springs improve isochronism",
+      "given": {
+        "query": "how Breguet overcoil springs improve isochronism"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 5 web results on why mechanical watch oils thicken over time",
+      "given": {
+        "query": "why mechanical watch oils thicken over time",
+        "num_results": 5
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the earliest marine chronometer testing at Greenwich",
+      "given": {
+        "query": [
+          "the earliest marine chronometer testing at Greenwich",
+          "earliest marine chronometer testing at Greenwich"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for hairspring breathing",
+      "given": {
+        "query": "hairspring breathing"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Horology collection, search for gear tooth milling",
+      "given": {
+        "collection": "Horology",
+        "query": "gear tooth milling"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for steel pivot burnishing and show 4 results",
+      "given": {
+        "query": "steel pivot burnishing",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Escapements collection for me",
+      "given": {
+        "collection": "Escapements"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "ruby pallet jewels",
+          "given": {
+            "collection": "Escapements",
+            "query": "ruby pallet jewels"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Amplitude stabilized at 285 degrees'",
+      "given": {
+        "message": "Amplitude stabilized at 285 degrees"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Bench' and the message 'Ultrasonic bath cycle finished'",
+      "given": {
+        "title": "Bench",
+        "message": "Ultrasonic bath cycle finished"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Timer' that says 'Mainspring torque test passed'",
+      "given": {
+        "title": "Timer",
+        "message": "Mainspring torque test passed"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Escapement oil verified' out loud",
+      "given": {
+        "text": "Escapement oil verified"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Crown gasket ready for pressure test' aloud in the Samantha voice",
+      "given": {
+        "text": "Crown gasket ready for pressure test",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Dial lacquer cures in twenty minutes' out loud at a rate of 155",
+      "given": {
+        "text": "Dial lacquer cures in twenty minutes",
+        "rate": 155
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Regulation tray ready for inspection' out loud to everyone",
+      "given": {
+        "text": "Regulation tray ready for inspection"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email clara@horology.example with the subject 'Jewel bearings' saying 'Tray cleared micrometer check'",
+      "given": {
+        "mode": "send",
+        "to": "clara@horology.example",
+        "subject": "Jewel bearings",
+        "body": "Tray cleared micrometer check"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 6",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 6
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for case springs",
+      "given": {
+        "mode": "search",
+        "query": "case springs",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email henrik@horology.example saying 'Timing traces attached'",
+      "given": {
+        "mode": "send",
+        "to": "henrik@horology.example",
+        "body": "Timing traces attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a brass loupe resting beside blued steel screws",
+      "given": {
+        "prompt": [
+          "a brass loupe resting beside blued steel screws",
+          "brass loupe resting beside blued steel screws"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a watercolor style image of brass balance wheels spinning above an oak workbench",
+      "given": {
+        "prompt": [
+          "brass balance wheels spinning above an oak workbench"
+        ],
+        "style": "watercolor"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of pocket watches arranged on green felt, 640 pixels wide and 480 pixels high",
+      "given": {
+        "prompt": [
+          "pocket watches arranged on green felt"
+        ],
+        "width": 640,
+        "height": 480
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `whoami` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "whoami"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -la` in /tmp/horology/traces with a timeout of 19 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -la",
+        "cwd": "/tmp/horology/traces",
+        "timeout": 19
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/horology/spec.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/horology/spec.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
