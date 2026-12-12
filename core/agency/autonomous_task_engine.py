@@ -1584,6 +1584,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             for step in plan.steps:
                 if step.status == StepStatus.PENDING:
                     self._resolve_step_args(step.args, plan, step, preflight=True)
+                elif step.status == StepStatus.SUCCEEDED and step.verified:
+                    self._check_retained_step_inputs(plan, step)
             if missing := self._plan_argument_errors(plan):
                 raise ValueError("Required tool fields are missing: " + "; ".join(missing))
         except ValueError as exc:
@@ -1714,7 +1716,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return
 
         if plan.status != "failed":
-            plan.status = "succeeded" if plan.all_complete and not plan.any_failed else "partial"
+            plan.status = "succeeded" if plan.all_succeeded else "partial"
             self._persist_plan_state(plan)
 
     @staticmethod
@@ -1824,6 +1826,14 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if input_digests is not None:
                 input_digests[field] = source.observed_output_digest
         return resolved
+
+    def _check_retained_step_inputs(self, plan: TaskPlan, step: TaskStep) -> None:
+        """A recovered success must still have the inputs it actually consumed."""
+        if step.result_bindings or step.observed_input_digests:
+            current: dict[str, str] = {}
+            self._resolve_step_args(step.args, plan, step, input_digests=current)
+            if current != step.observed_input_digests:
+                raise ValueError(f"Step {step.step_id!r} depended on an earlier result that changed")
 
     def _capture_bound_outputs(self, step: TaskStep, plan: TaskPlan, result: Any) -> None:
         uses = {
@@ -2294,10 +2304,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     async def _synthesize_result(self, plan: TaskPlan, duration: float) -> TaskResult:
         """Report the work recorded by the task engine."""
         plan.completed_at = time.time()
-        verified_steps = [
-            step for step in plan.succeeded_steps
-            if step.verified and step.raw_result and _NOT_AN_ANSWER not in str(step.raw_result)
-        ]
+        verified_steps: list[TaskStep] = []
+        lost_dependency = ""
+        for step in plan.succeeded_steps:
+            if not step.raw_result or _NOT_AN_ANSWER in str(step.raw_result):
+                continue
+            try:
+                self._check_retained_step_inputs(plan, step)
+            except ValueError as exc:
+                lost_dependency = lost_dependency or str(exc)
+                continue
+            verified_steps.append(step)
         total = len(plan.steps)
         completed = len(verified_steps)
         if plan.status not in {"failed", "aborted", "rejected"}:
@@ -2311,7 +2328,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if evidence:
             summary = f"{summary} {evidence[0]}"
         if plan.status != "succeeded":
-            reason = next((step.error for step in plan.steps if step.error), None)
+            reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
             summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"
         plan.final_result = summary
         return TaskResult(
