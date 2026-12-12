@@ -363,6 +363,37 @@ def test_memory_governor_feeds_the_detector():
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("slope", "complete", "reclaim"), [(1200.0, True, True), (0.0, True, False), (1200.0, False, False)])
+async def test_confirmed_memory_forecast_admits_protected_reclamation(monkeypatch, slope, complete, reclaim):
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.resilience.memory_governor import MemoryGovernor, ProcessMemorySample
+
+    governor = MemoryGovernor(SimpleNamespace())
+    governor.threshold_prune = 2000
+    governor.threshold_unload = 3000
+    governor.threshold_critical = 4000
+    governor._runaway = RunawayDetector("forecast_test", _policy(ceiling=1050.0, confirm_fraction=1.0))
+    _feed(governor._runaway, 1000.0 - slope / 12.0, slope, minutes=4, t0=time.time() - 300)
+    monkeypatch.setattr(governor, "_sample_rss_sync",
+                        lambda: ProcessMemorySample(200.0, 800.0 if complete else None, 1000.0))
+    monkeypatch.setattr(governor, "_system_pressure_percent", lambda: 40.0)
+    monkeypatch.setattr(governor, "_update_runaway_lifecycle", lambda *_, **__: ("resident", False))
+    monkeypatch.setattr(governor, "_say_what_grew", lambda _: None)
+    unload = AsyncMock()
+    monkeypatch.setattr(governor, "_unload_models", unload)
+    await governor.check()
+
+    assert governor.health_snapshot()["last_policy_sample"]["protected_reclaim_from_forecast"] is reclaim
+    if reclaim:
+        unload.assert_awaited_once_with(protect_chat=True)
+    else:
+        unload.assert_not_awaited()
+
+
 def test_a_runaway_actually_records_its_critical_degradation(monkeypatch):
     """The fail-closed record must be WRITTEN, not just logged.
 

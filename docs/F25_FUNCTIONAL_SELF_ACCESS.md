@@ -275,3 +275,16 @@ unverified receipts and samples outside the turn do not advance it. This
 test covers native execution and observation in isolation. Live desktop
 adoption and prospective learning from warranted action attribution
 remain open.
+
+## Forecast-driven reclamation, 11 December 2026
+
+A confirmed projection of crossing the managed-memory ceiling can now
+admit the same foreground-protected reclamation used for measured
+pressure. The memory policy records when the forecast supplied admission.
+An incomplete observation leaves forecast admission open.
+
+The paired policy test gives each arm the same current process-tree total
+and host pressure. Only the arm with a confirmed rising history requests
+protected reclamation. An incomplete sample suppresses forecast admission.
+The test intercepts the reclamation call. Actual bytes released and
+improvement in the next forecast remain live measurements.

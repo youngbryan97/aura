@@ -686,6 +686,7 @@ class MemoryGovernor:
         # just prunes again forever, emitting a receipt each time saying it
         # handled things. This is what turns "the mitigation is not working"
         # into an actual hard failure instead of a nicer log line.
+        forecast_reclaim = False
         if not sample.complete:
             if not self._trend_has_gap:
                 self._reset_trend()
@@ -708,7 +709,12 @@ class MemoryGovernor:
             assert rss_mb is not None and runtime_rss_mb is not None
             verdict = await self._observe_trend(rss_mb, runtime_rss_mb)
             runaway_status = verdict.to_dict()
+            forecast_reclaim = (
+                verdict.is_runaway() and verdict.projected_breach_s is not None
+                and verdict.projected_breach_s <= self._runaway.policy.projection_horizon_s
+            )
         policy_sample["runaway"] = runaway_status
+        policy_sample["protected_reclaim_from_forecast"] = forecast_reclaim
         self._last_policy_sample = policy_sample
 
         pressure = sys_percent if sys_percent is not None else -math.inf
@@ -732,16 +738,17 @@ class MemoryGovernor:
                 await self._critical_cleanup()
             else:
                 logger.debug("Memory Governor: critical cleanup cooldown active.")
-        elif pressure >= 88.0 or measured_mb > self.threshold_unload:
+        elif forecast_reclaim or pressure >= 88.0 or measured_mb > self.threshold_unload:
             should_unload = (
-                pressure >= 88.0
+                forecast_reclaim
+                or pressure >= 88.0
                 or measured_mb >= (self._last_unload_rss_mb + self.unload_hysteresis_mb)
                 or self._last_unload_rss_mb == 0.0
             )
             if (now - self._last_unload_action_time) >= self.unload_cooldown_s and should_unload:
                 logger.warning(
-                    "High memory: process tree at least %.2f MB. Reclaiming optional model resources.",
-                    measured_mb,
+                    "Reclaiming optional model resources at %.2f MB. Admission: %s.",
+                    measured_mb, "confirmed forecast of the memory ceiling" if forecast_reclaim else "measured pressure",
                 )
                 await self._unload_models(protect_chat=True)
                 self._last_unload_action_time = now
