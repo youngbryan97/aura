@@ -1942,3 +1942,44 @@ as `VERB root`, `fanning` as `NOUN obl`), but `chat_registered_binding.py:67`
 gated the `(LARGE, UNIVERSAL)` fallback on `displaced_request_predicate(document)`,
 which returned `None` on the `nsubj`-tagged imperative and skipped `UNIVERSAL`.
 Outside-author 100% strict `--audit` pass remains open by 1 stage.
+
+### Eleventh outside-author Gemini strict audit (v11), 12 December 2026
+
+The [eleventh outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v11_20261212.json)
+was committed and pushed at `cb1c89afcc9c578a122986235a0f3e5d6edc0c5a` before
+its first execution, pinning `3111560f80b207722ee81a1af3d057c770542e45`
+(runtime `66fc7ffbe` / `3111560f8`) and the installed spaCy + Stanza parser
+assets. The suite SHA-256 is
+`ce36542266d1c9994c3ba27a2c066bffac9c2b62a4e95b4b83f54bd6ecc1c0b4`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `66fc7ffbe`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V11_2026-12-12.json)
+has SHA-256 `45da82cbb02aed54afbac6461759dab2ae4681e5f16260839e748b1557c5ce3b`
+(exit status `1`). The strict 100% `--audit` gate reached 30 of 32 specified
+stages exact (`93.75%`), 10 of 10 typed open gaps (`100%`), 2 of 2 linked
+continuations (`100%`), **0 wrong dispatches** (fourth consecutive zero-wrong
+blind audit), 0 blocked network/process attempts, 0 timeouts, and 0 missing
+zero-generation receipts (40/42 stages = `95.2%`). Eight capability families
+(`file`, `http`, `package`, `search`, `notify`, `speak`, `email`, `terminal`)
+swept 100%, including `#18` (`"reduction atmosphere soaking"`), `#31` (`"glaze
+tests"`), `#08` (`"cooling fan controller"`), and `#04` (`"glaze checklist"`).
+
+Both misses are parsed cleanly by local `stanza` (`UNIVERSAL`) — which is
+already loaded and pinned — but was skipped at two narrow gates:
+1. `#34` (`image`): `"Create a 3d render style image of glazed teacups resting
+   on dark slate"` — `en_core_web_md` attached `resting` as `advcl(Create)`,
+   while both `LARGE` and `UNIVERSAL` attached `resting` as `acl(teacups)`.
+   Because `Create` was already `ROOT`, `chat_registered_binding.py:67`'s
+   `displaced_request_predicate` gate returned `None` and skipped `(LARGE,
+   UNIVERSAL)`.
+2. `#19` (`library`): `"Look in your local references for slip trailing and
+   show 2 results"` — both `en_core_web_md` and `en_core_web_lg` tagged
+   `trailing` as `VERB (pobj)`, while `UNIVERSAL` (`stanza`) tagged `trailing`
+   as `NOUN (nmod of references)`. `inquiry_sources.py:699` retried only
+   `LARGE` rather than `(LARGE, UNIVERSAL)`.
+
+Outside-author 100% strict `--audit` pass remains open.

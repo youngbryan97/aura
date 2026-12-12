@@ -10287,6 +10287,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     `search` as `NOUN (nsubj of fanning)`. Outside-author 100% strict audit remains open by 1 stage.
   - The [repaired v10 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v10-regression)
     passed all 42 stages with the original expectations. The fresh v11 audit is pinned to the repaired runtime.
+  - The [eleventh outside-author Gemini strict audit (v11)](F25_SYMBOLIC_REASONING_PLAN.md#eleventh-outside-author-gemini-strict-audit-v11-12-december-2026)
+    ran 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) under `--audit` (`3111560f8` / `66fc7ffbe`) and recorded 40 of 42 stages
+    passing (30/32 specified = 93.75%, 10/10 typed open = 100%, 2/2 linked = 100%, **0 wrong**
+    — fourth straight zero-wrong audit), sweeping 8 of 10 families at 100% with zero blocked
+    network/process calls or model generation. Both misses (`#34` `resting -> advcl(Create)`,
+    `#19` `trailing` tagged `VERB`) parse cleanly in local `stanza` (`UNIVERSAL`), which was
+    skipped by `chat_registered_binding.py:67`'s `displaced_request_predicate` gate and
+    `inquiry_sources.py:699` retrying only `LARGE`. Outside-author 100% strict audit remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,
