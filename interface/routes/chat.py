@@ -5509,7 +5509,9 @@ async def _the_lane_formed_no_reply(
     lane: dict[str, Any],
     *,
     status: str,
-    user_message: str = "",
+    user_message: str,
+    semantic_message: str | None = None,
+    session_id: str | None = None,
     pending_exchange_id: str | None = None,
     timed_out: bool = False,
     status_override: str = "",
@@ -5517,13 +5519,15 @@ async def _the_lane_formed_no_reply(
 ) -> JSONResponse:
     """Recover a complete native answer or report what the lane could serve."""
     complete = await _chat_no_reply.recover_complete_runtime_answer(
-        user_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id,
+        user_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id, session_id=session_id,
     )
     if complete is not None:
         return complete
     return await _chat_no_reply.no_reply_response(
         why=_conversation_lane_user_message(lane, timed_out=timed_out, status_override=status_override),
-        held=_chat_no_reply.what_the_runtime_held(user_message),
+        held=_chat_no_reply.what_the_runtime_held(
+            user_message if semantic_message is None else semantic_message, session_id=session_id,
+        ),
         status=status, user_message=user_message,
         pending_exchange_id=pending_exchange_id, conversation_lane=lane, **fields,
     )
@@ -9642,6 +9646,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             # producer surfaced as bare 'HTTP Error 503' in the nightcap soak.
             return await _the_lane_formed_no_reply(
                 lane, status="conversation_unavailable", status_code=503 if is_benchmark else 200,
+                user_message=_original_user_message, semantic_message=_semantic_user_message,
+                session_id=_chat_session_id, pending_exchange_id=pending_exchange_id,
             )
 
         if allow_chat_fastpaths:
@@ -9929,7 +9935,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 if not waking_reply:
                     return await _the_lane_formed_no_reply(
                         lane, status=status, status_override=admission_override,
-                        user_message=_semantic_user_message,
+                        user_message=_original_user_message, semantic_message=_semantic_user_message,
+                        session_id=_chat_session_id, pending_exchange_id=pending_exchange_id,
                         status_code=503 if is_benchmark else 200, headers={"Retry-After": "2"},
                         reason=admission_reason, live_turn_contract=_live_turn_contract(
                             lane_status=lane, response_confidence="failed", status=status,
@@ -10527,7 +10534,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             exchange_id, pending_exchange_id = pending_exchange_id, None
             return await _the_lane_formed_no_reply(
                 _mark_conversation_lane_timeout(), timed_out=True, status="benchmark_kernel_timeout",
-                user_message=_semantic_user_message, pending_exchange_id=exchange_id, status_code=503,
+                user_message=_original_user_message, semantic_message=_semantic_user_message, session_id=_chat_session_id,
+                pending_exchange_id=exchange_id, status_code=503,
             )
 
         if kernel_timed_out:
@@ -10555,7 +10563,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             status_code = (503 if was_ready else 504) if is_benchmark else 200
             exchange_id, pending_exchange_id = pending_exchange_id, None
             return await _the_lane_formed_no_reply(
-                lane, timed_out=True, status="timeout", user_message=_semantic_user_message,
+                lane, timed_out=True, status="timeout", user_message=_original_user_message,
+                semantic_message=_semantic_user_message, session_id=_chat_session_id,
                 pending_exchange_id=exchange_id, status_code=status_code,
             )
 
@@ -11401,7 +11410,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             exchange_id, pending_exchange_id = pending_exchange_id, None
             return await _the_lane_formed_no_reply(
                 lane, timed_out=True, status="desktop_cognitive_engine_unavailable",
-                user_message=_semantic_user_message, pending_exchange_id=exchange_id,
+                user_message=_original_user_message, semantic_message=_semantic_user_message,
+                session_id=_chat_session_id, pending_exchange_id=exchange_id,
                 # In-band for real users.
                 status_code=503 if is_benchmark else 200,
                 reason="desktop_cognitive_engine_timeout", path="desktop_cognitive_engine",
@@ -11415,7 +11425,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if is_benchmark:
             exchange_id, pending_exchange_id = pending_exchange_id, None
             return await _the_lane_formed_no_reply(
-                lane, timed_out=True, status="benchmark_timeout", user_message=body.message,
+                lane, timed_out=True, status="benchmark_timeout", user_message=_original_user_message,
+                semantic_message=_semantic_user_message, session_id=_chat_session_id,
                 pending_exchange_id=exchange_id, status_code=503,
             )
 
@@ -11448,7 +11459,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         # exact exchange; a later user turn starts cleanly.
         exchange_id, pending_exchange_id = pending_exchange_id, None
         return await _the_lane_formed_no_reply(
-            lane, timed_out=True, status="timeout", user_message=body.message, pending_exchange_id=exchange_id,
+            lane, timed_out=True, status="timeout", user_message=_original_user_message,
+            semantic_message=_semantic_user_message, session_id=_chat_session_id, pending_exchange_id=exchange_id,
             status_code=200,  # [STABILITY v53] In-band, not 503/504.
         )
     except asyncio.CancelledError as cancel_exc:

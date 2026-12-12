@@ -1532,3 +1532,13 @@ registered multiword option from the modifier constituent of its artifact.
 The original sealed receipt remains the first-run record. HTTP instruments,
 unresolved endpoints, the speech audience, and the disputed file and
 notification expectations still need resolution.
+
+### Native answers across language-lane failure
+
+Each lane failure now looks up complete results using the original request
+and its conversation identity. The lane reads partial observations using
+the isolated question, while keeping the original message in the transcript.
+This lets a checked computation survive a language-lane failure when the
+request also introduced its speaker. Partial observations remain in the
+runtime notice. Turn and delivery tests exercise both paths with generation
+unavailable.

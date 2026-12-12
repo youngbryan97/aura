@@ -401,8 +401,9 @@ async def what_a_turn_with_no_reply_returns(
         if not held:
             held = what_the_runtime_held(semantic_message, session_id=session_id)
         return await no_reply_response(
-            why=why, held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
-            pending_exchange_id=pending_exchange_id, status_code=status_code, reason=reason, path=receipt_path or reply_source,
+            why=why, held=held, status=status, user_message=original_message,
+            pending_exchange_id=pending_exchange_id,
+            status_code=status_code, reason=reason, path=receipt_path or reply_source,
             conversation_lane=lane, live_turn_contract=live_turn_contract(
                 lane_status=lane, response_confidence="failed", status=status, reply_source=reply_source,
             ),

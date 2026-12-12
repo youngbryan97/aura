@@ -94,9 +94,10 @@ async def test_a_computable_question_is_answered_despite_the_lane(monkeypatch):
         return None
 
     monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
-    set_user_question("what is 7919 * 6367?")
+    question = "what is 7919 * 6367?"
+    set_user_question(question)
     response = await chat._the_lane_formed_no_reply(
-        {"state": "failed"}, status="conversation_warming", status_override="warming_failed"
+        {"state": "failed"}, status="conversation_warming", status_override="warming_failed", user_message=question,
     )
     out = json.loads(bytes(response.body).decode())
     assert out["response"] == ""
@@ -113,9 +114,10 @@ async def test_a_question_the_runtime_cannot_answer_still_reports_the_lane(monke
         return None
 
     monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
-    set_user_question("how are you feeling today")
+    question = "how are you feeling today"
+    set_user_question(question)
     response = await chat._the_lane_formed_no_reply(
-        {"state": "failed"}, status="conversation_warming", status_override="warming_failed"
+        {"state": "failed"}, status="conversation_warming", status_override="warming_failed", user_message=question,
     )
     out = json.loads(bytes(response.body).decode())
     assert "50,420,273" not in out["notice"]
@@ -162,7 +164,7 @@ def test_every_refusal_site_uses_the_same_helper():
     assert chat_source.count("_chat_no_reply.what_a_turn_with_no_reply_returns(") == 2
     assert "_known_answer_for_this_turn()" in no_reply.split("def what_the_runtime_held", 1)[1]
     lane_exit = chat_source.split("async def _the_lane_formed_no_reply", 1)[1].split("\ndef ", 1)[0]
-    assert "held=_known_answer_for_this_turn()" in lane_exit
+    assert "_chat_no_reply.what_the_runtime_held(" in lane_exit
     assert "requested_arithmetic_result(_semantic_user_message)" not in chat_source, (
         "a second inline copy of the rescue has appeared"
     )

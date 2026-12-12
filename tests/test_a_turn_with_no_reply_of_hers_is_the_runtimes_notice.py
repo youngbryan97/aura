@@ -194,6 +194,80 @@ async def test_the_exchange_keeps_the_persons_words_and_no_reply_of_hers(monkeyp
         log[:] = before
 
 
+async def test_lane_failure_reads_the_request_and_keeps_the_original_turn(monkeypatch):
+    from interface.routes import chat, chat_no_reply, chat_preflight
+
+    async def persisted(*_args, **_kwargs):
+        return "committed"
+
+    async def persist_notice(exchange_id, session, user, notice, **_kwargs):
+        recorded.append((exchange_id, session, user, notice))
+        return "committed"
+
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", persisted)
+    monkeypatch.setattr(chat_preflight, "_persist_pending_conversation_user", persisted)
+    monkeypatch.setattr(chat_no_reply, "_persist_terminal_notice", persist_notice)
+    log = chat_preflight._conversation_log
+    before = list(log)
+    recorded = []
+    original = "I'm Ana. What is the status of the build?"
+    semantic = "What is the status of the build?"
+    session = "lane-failure-session"
+
+    def held(message, *, session_id):
+        assert (message, session_id) == (semantic, session)
+        return "No current build result."
+
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", held)
+    capture, token = chat_preflight.bind_terminal_exchanges()
+    try:
+        exchange_id = await chat_preflight._begin_logged_exchange(original, session_id=session)
+        response = await chat._the_lane_formed_no_reply(
+            {"state": "failed"}, status="conversation_unavailable",
+            user_message=original, semantic_message=semantic, session_id=session,
+        )
+        payload = json.loads(response.body)
+        assert is_no_reply(payload)
+        assert "No current build result." in payload["notice"]
+        assert exchange_id == capture.primary_exchange_id and list(capture.exchanges) == [exchange_id]
+        assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
+        assert recorded == [(exchange_id, session, original, payload["notice"])]
+        entry = next(item for item in log if item["id"] == exchange_id)
+        assert entry["user"] == original and entry["unanswered"] and entry["aura"] == ""
+    finally:
+        chat_preflight.reset_terminal_exchanges(token)
+        log[:] = before
+
+
+async def test_lane_failure_can_recover_a_native_answer_keyed_by_the_original_request(monkeypatch):
+    from core.conversation.computable_math import complete_integer_arithmetic
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from interface.routes import chat, chat_preflight
+
+    original = "I'm Ana. What is 71 * 33?"
+    semantic = "What is 71 * 33?"
+    session = "native-session"
+    completed = []
+
+    async def complete(exchange, message, text, **_kwargs):
+        completed.append((exchange, message, text))
+
+    async def receipt(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
+    with bind_turn_evidence_custody(session_id=session, turn_id="native-turn") as custody:
+        answer = await chat_preflight._read_native_chat_answer(original, complete_integer_arithmetic(semantic))
+        assert answer is not None and custody.complete_answer(semantic) is None
+        response = await chat._the_lane_formed_no_reply(
+            {"state": "failed"}, status="conversation_unavailable", pending_exchange_id="exchange",
+            user_message=original, semantic_message=semantic, session_id=session,
+        )
+    assert json.loads(response.body)["response"] == answer.text
+    assert completed == [("exchange", original, answer.text)]
+
+
 async def test_a_turn_her_engine_could_not_serve_holds_no_words_of_hers(monkeypatch):
     from interface.routes import chat, chat_no_reply
 
