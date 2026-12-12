@@ -107,6 +107,47 @@ def test_outdated_or_unattributed_sources_cannot_corroborate_a_current_answer(mo
     )
 
 
+@pytest.mark.parametrize(("publisher", "verdict"), [
+    ("https://www.esa.int/guide", sources.CHECKED),
+    ("https://science.nasa.gov/guide", sources.UNCHECKED),
+])
+def test_retained_library_publication_recovers_independent_ancestry(tmp_path, monkeypatch, publisher, verdict):
+    from core.epistemics import what_her_record_refutes
+    from core.epistemics.what_she_has_verified import source_text_digest
+    from core.knowledge import local_corpus
+
+    answer = "Land the craft on the pad."
+    original = "A prepared pad provides the craft with a landing surface."
+    note = "Pilot field note for the ceramic marker."
+    observed = time.time() - 2
+    publication = local_corpus.PublishedPassage(original, publisher, source_text_digest(original), observed)
+    store = local_corpus.LocalCorpusStore(tmp_path / "library.sqlite3")
+    assert store.add_retained_document("Field note", note, artifact_id="landing", publication=publication)
+    hit, = store.search("ceramic marker", limit=1)
+    monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: store)
+    _model_says(monkeypatch, answer)
+    read = []
+
+    def assess(excerpt, _answer):
+        read.append(excerpt)
+        return "entailment"
+
+    monkeypatch.setattr(what_her_record_refutes, "reading_of", assess)
+    web, = _told("Land on the pad.")
+    library = sources.Told(
+        web.question, sources.LIBRARY, "Field note", note, time.time(),
+        address=f"library:document/{hit.doc_id}", material_digest=source_text_digest(note),
+        library_document_id=hit.doc_id,
+    )
+    assert asyncio.run(sources.consulted(web.question, told=[web, library])) == (answer, verdict)
+    assert read == [web.words, original]
+
+    read.clear()
+    stale_note = replace(library, material_digest=source_text_digest("This note has changed."))
+    assert asyncio.run(sources.consulted(web.question, told=[web, stale_note])) == (answer, sources.UNCHECKED)
+    assert read == [web.words]
+
+
 def test_readings_of_a_different_question_cannot_settle_the_consultation(monkeypatch):
     answer = "Thursday."
     _model_says(monkeypatch, answer)

@@ -22,7 +22,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import math
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -36,6 +35,7 @@ from core.runtime.shared_read import SharedRead
 
 if TYPE_CHECKING:
     from core.cognition.a_decision_asked_of_her_mind import Asked
+    from core.epistemics.what_she_has_verified import SourceReading
 
 logger = logging.getLogger("Aura.Cognition.AskingHerSources")
 
@@ -222,6 +222,33 @@ class _OneAnswer(BaseModel):
 CHECKED, THROWN_OUT, UNCHECKED = "checked", "thrown out", "unchecked"
 
 
+async def _publication_of(source: Told) -> SourceReading | None:
+    """Recover publisher ancestry from a web observation or its retained library copy."""
+    from core.epistemics.checked_answer import published_library_reading
+    from core.epistemics.what_she_has_verified import SourceReading
+
+    digest = source.material_digest
+    if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or type(source.at) not in (int, float) or not 0 < source.at <= time.time()):
+        return None
+    if source.source == LIBRARY and source.library_document_id is not None:
+        try:
+            return await asyncio.to_thread(published_library_reading, source.library_document_id, note_digest=digest)
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            logger.info("Could not recover the library's publication observation (%s)", type(exc).__name__)
+            return None
+    if source.source != WEB:
+        return None
+    try:
+        address = urlsplit(source.address)
+        if address.scheme not in {"http", "https"} or not address.hostname:
+            return None
+        read_at = time.strftime("%Y-%m-%d", time.localtime(source.at))
+    except (OverflowError, OSError, ValueError):
+        return None
+    return SourceReading(source.words, source.address, digest, source.canonical_url, read_at, source.related_urls)
+
+
 async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = ()) -> tuple[str, str]:
     """Ask for contextual wording after retrieval and computation.
 
@@ -247,27 +274,16 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     today = time.strftime("%Y-%m-%d")
     requires_current = dated(question) or dated(answer)
     for source in sources:
-        # A saved memory, document locator or old snippet has no publisher
-        # ancestry here. They may inform the consultation.
-        if (source.question != question or source.source != WEB or type(source.at) not in (int, float)
-                or not math.isfinite(source.at) or not 0 < source.at <= time.time()):
+        if source.question != question:
             continue
-        digest = source.material_digest
-        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        publication = await _publication_of(source)
+        if publication is None or requires_current and publication.read_at != today:
             continue
-        try:
-            address = urlsplit(source.address)
-            if address.scheme not in {"http", "https"} or not address.hostname:
-                continue
-            read_at = time.strftime("%Y-%m-%d", time.localtime(source.at))
-        except (OverflowError, OSError, ValueError):
-            continue
-        if requires_current and read_at != today:
-            continue
-        reading = Attestation(source.address, INCONCLUSIVE, source.words, read_at, digest,
-                              canonical_url=source.canonical_url, related_urls=source.related_urls)
+        excerpt = _short(publication.excerpt) if source.source == LIBRARY else publication.excerpt
+        reading = Attestation(publication.url, INCONCLUSIVE, excerpt, publication.read_at, publication.material_digest,
+                              canonical_url=publication.canonical_url, related_urls=publication.related_urls)
         if counts(reading.tier):
-            relation = await asyncio.to_thread(reading_of, source.words, answer)
+            relation = await asyncio.to_thread(reading_of, excerpt, answer)
             if relation == "contradiction":
                 logger.info("a published source contradicts the consultation answer")
                 return "", THROWN_OUT
