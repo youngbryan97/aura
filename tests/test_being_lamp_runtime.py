@@ -737,8 +737,17 @@ def test_held_and_out_of_order_pressure_readings_do_not_retrain_the_forecast():
     assert "memory_pressure" not in held.prediction.errors
     assert held.prediction.free_energy == moved.prediction.free_energy
 
-    state.soma.hardware.update(vram_usage=15.0, memory_sampled_at=100.0)
-    assert "memory_pressure" not in runtime.sample(state).prediction.errors
+    original_policy = runtime.action_policy(moved, domain="tool_execution")["evidence"]
+    for earlier in (100.0, 101.0):
+        state.soma.hardware.update(vram_usage=15.0, memory_sampled_at=earlier)
+        reordered = runtime.sample(state)
+        assert "memory_pressure" not in reordered.prediction.errors
+        assert reordered.prediction.observed["memory_pressure"] == reordered.body.memory_pressure == 0.7
+        assert dict(reordered.body.pressure_acquisitions)["memory_pressure"] == 101.0
+        assert reordered.prediction.free_energy == moved.prediction.free_energy
+        policy = runtime.action_policy(reordered, domain="tool_execution")["evidence"]
+        assert policy["body_pressure"] == pytest.approx(original_policy["body_pressure"], abs=0.001)
+        assert policy["controllability"] == pytest.approx(original_policy["controllability"], abs=0.001)
     state.soma.hardware.update(vram_usage=70.0, memory_sampled_at=102.0)
     settled = runtime.sample(state)
     comparison = next(row for row in settled.higher_order if row["dimension"] == "memory_pressure")

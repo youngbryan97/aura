@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .aura_now import BodyState, PredictionState
@@ -16,8 +16,35 @@ class InteroceptiveModel:
 
     def compare(self, body: BodyState) -> PredictionState:
         """Score the previous observation as a one-step persistence forecast."""
+        return self.observe(body)[1]
+
+    def observe(self, body: BodyState) -> tuple[BodyState, PredictionState]:
+        """Supply control and calibration with the same acquisition order."""
         observed = body.pressure_vector()
         acquisitions = dict(body.pressure_acquisitions)
+        corrected = {}
+        for channel, prior in self._last_acquired.items():
+            if channel not in observed or acquisitions.get(channel, 0.0) > prior:
+                continue
+            prior_value = self._last_observed.get(channel)
+            if prior_value is None:
+                # The channel went away and has not reported anew.
+                corrected[channel] = 0.0
+                del observed[channel]
+                acquisitions.pop(channel, None)
+            elif observed[channel] != prior_value or acquisitions.get(channel) != prior:
+                corrected[channel] = observed[channel] = prior_value
+                acquisitions[channel] = prior
+        if corrected:
+            body = replace(
+                body, **corrected, observed_pressures=tuple(sorted(observed)),
+                pressure_acquisitions=tuple(sorted(acquisitions.items())),
+            )
+        return body, self._compare(body, observed, acquisitions)
+
+    def _compare(
+        self, body: BodyState, observed: dict[str, float], acquisitions: dict[str, float],
+    ) -> PredictionState:
         fresh = {}
         held_errors = {}
         for key, value in observed.items():

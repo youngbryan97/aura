@@ -239,3 +239,21 @@ different request, a failing format, or a different declared contract.
 These checks ran in isolated tests. The signed desktop was offline
 during this pass. The live action-and-learning intervention in the
 acceptance conditions remains open.
+
+## Acquisition order and native control, 11 December 2026
+
+A body sample can arrive after a newer sample for the same channel. The
+forecast already withheld calibration credit for that sample, but affect,
+welfare, and action policy still received its older pressure value. One
+acquisition order now governs both comparison and control. Duplicate or
+older samples hold the previous accepted reading and its original time.
+A channel that reported unavailable still requires a fresh acquisition
+before it returns to the pressure vector.
+
+Paired tests feed the same native policy a recent memory reading and a
+later-delivered copy of an older reading. The reordered packet cannot
+reduce measured body pressure or increase controllability, and it earns
+no additional forecast comparison. A fresh measurement can change both
+the policy inputs and the comparison. These cases execute the native
+policy in isolated tests. The running signed desktop predates this
+change.
