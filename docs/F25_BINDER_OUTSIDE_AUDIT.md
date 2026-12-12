@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the next fresh outside audit is
-`53f7e4c109fac5e84d73225d2f82f69fdf1d92be`.
+The runtime for the fresh Gemini v14 audit is
+`ee9df990ddf8937a4cfe2b4cce1fb87e046313a5`.
 Start with new requests and seal them against that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -314,3 +314,9 @@ All 32 specified stages and 10 expected gaps passed through the same owner
 ingress, including both linked replies. The run recorded zero wrong
 dispatches, blocked process or network attempts, and missing zero-generation
 receipts. Fresh independent validation remains open.
+
+The v14 runtime also preserves contiguous prepositional object spans when
+Universal Dependencies attaches a preceding delimiter to the object. It
+reparents the delimiter to the original governor while preserving the
+request and character offsets. The complete reviewed v13 suite also passed
+as a unified regression on this revision.
