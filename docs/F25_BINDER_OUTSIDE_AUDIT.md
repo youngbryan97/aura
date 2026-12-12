@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the next outside audit is
-`4dff13bceb2a0b9542095a474802c6f44d19bd2e`.
+The runtime for the fresh Gemini v7 audit is
+`b9af672584ed22ccb6a1ab6e6ff874a3057678cc`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -111,3 +111,24 @@ The [strict receipt](evidence/F25_BINDER_GEMINI_V5_REVIEWED_2026-12-11.json)
 records 32 exact stages and 10 correct typed gaps, including both linked
 continuations, with zero wrong dispatches, network or process attempts, or
 missing generation receipts. A fresh independent suite remains the transfer test.
+
+
+### Post-repair Gemini v6 regression
+
+The [original first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V6_2026-12-11.json)
+keeps the independent verdicts. The [regression suite](../tests/fixtures/binder_ingress_gemini_v6_reviewed_20261211.json)
+changes only the runtime pin and authoring label. Every request, collection,
+expected result, and continuation is unchanged.
+
+The runtime is `b9af672584ed22ccb6a1ab6e6ff874a3057678cc`. The seal is
+`1952772d8ef99579043d50ea386669f582b7fbd8`. The suite SHA-256 is
+`7e7d61a247d56fe050f73ee7859e08b71963a6db77e6611bf5b2082081d28407`.
+The [strict replay receipt](evidence/F25_BINDER_GEMINI_V6_REVIEWED_2026-12-11.json)
+has SHA-256 `9672d12c084f87360e87a4f90370d73719e0936b32a1827764f03030c42ed9e0`.
+
+The replay exited 0. All 32 specified stages were exact, all 10 intentional
+gaps were preserved, and both linked stages were reached. There were zero
+wrong dispatches, blocked network or process attempts, or missing
+zero-generation receipts. This run exercises dispatch in the isolated
+owner HTTP ingress and intercepts effects. Fresh v7 cases will test transfer
+after the repairs.

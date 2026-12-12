@@ -1782,4 +1782,8 @@ unseen English words:
    attached to `log` rather than `Remove`, and `log` was not recognized as an
    unresolved file referent.
 
-Outside-author 100% strict `--audit` pass remains open.
+The [repaired v6 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v6-regression)
+passes the strict audit with the same requests and expectations. It covers
+detached operator exclusions, clause-valued depictions, registered artifact
+settings, and file references that require a named path before any action.
+The fresh v7 outside-author audit is pending.

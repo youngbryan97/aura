@@ -1,0 +1,2262 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "runtime_revision": "b9af672584ed22ccb6a1ab6e6ff874a3057678cc",
+  "seal_commit": "1952772d8ef99579043d50ea386669f582b7fbd8",
+  "suite_sha256": "7e7d61a247d56fe050f73ee7859e08b71963a6db77e6611bf5b2082081d28407",
+  "totals": {
+    "exact": 30,
+    "open": 10
+  },
+  "cases": [
+    {
+      "request": "From /tmp/lighthouse/readings.csv, read lines 4 to 16",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "read",
+            "path": "/tmp/lighthouse/readings.csv",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": null,
+            "start_line": 4,
+            "end_line": 16
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.9906174587085843,
+      "model_generation": false,
+      "turn_id": "82762df316444f3390841be69fdefc63",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1797056708.434423,
+          "payload": {
+            "utterance_digest": "f14aed2c11531cffa07b54a6c891a680585f100d7657a08595a22776ec89eb9f",
+            "operation": "read",
+            "arguments": [
+              "action",
+              "end_line",
+              "path",
+              "start_line"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Into /tmp/lighthouse/archive, copy /tmp/lighthouse/logbook.md",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "copy",
+            "path": "/tmp/lighthouse/logbook.md",
+            "content": null,
+            "destination": "/tmp/lighthouse/archive",
+            "destination_mode": "endpoint",
+            "entry_kind": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018890999723225832,
+      "model_generation": false,
+      "turn_id": "aded3a1a6fcd422ea7efce144abdce08",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1797056708.499419,
+          "payload": {
+            "utterance_digest": "ebf77eb03ed1b93d29d0a1c0a0d1c95845d8fb5593079557f1cb0b09919c1e2b",
+            "operation": "copy",
+            "arguments": [
+              "action",
+              "destination",
+              "destination_mode",
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "List the files in /tmp/lighthouse/charts",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "list",
+            "path": "/tmp/lighthouse/charts",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": "file",
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015576666221022606,
+      "model_generation": false,
+      "turn_id": "e14a011a95c147058ebadb8c038fea62",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1797056708.515331,
+          "payload": {
+            "utterance_digest": "23ec3615678ecccef2d7ddf06e14fd7bdddbec03b85c80af1fbc92b3d77ba1c6",
+            "operation": "list",
+            "arguments": [
+              "action",
+              "entry_kind",
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Remove that old beacon log for me",
+      "verdict": "open",
+      "details": [
+        "path"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "What is the path for \u2018that old beacon log\u2019?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "file_operation",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "file_operation",
+            "arguments": {
+              "action": "delete"
+            }
+          },
+          "contract": {
+            "operation": "delete",
+            "missing": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.023821832612156868,
+      "model_generation": false,
+      "turn_id": "7a90e54e055f4eda85a83c36d8dca0b3",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056708.538982,
+          "payload": {
+            "utterance_digest": "4784a1724af2e4a406af514f7c4125d44c3dae34b744645406b18bb7a2274dab",
+            "capability": "file_operation",
+            "operation": "delete",
+            "observed": [
+              "action"
+            ],
+            "missing": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": [],
+      "continuations": [
+        {
+          "request": "/tmp/lighthouse/old_beacon.log",
+          "verdict": "exact",
+          "details": [],
+          "http_status": 200,
+          "status": "replay_effect_intercepted",
+          "notice": "The requested file operation could not be verified.",
+          "choices": [],
+          "invocations": [
+            {
+              "skill": "file_operation",
+              "arguments": {
+                "action": "delete",
+                "path": "/tmp/lighthouse/old_beacon.log",
+                "content": null,
+                "destination": null,
+                "destination_mode": null,
+                "entry_kind": null,
+                "start_line": null,
+                "end_line": null
+              }
+            }
+          ],
+          "binding_capability": "",
+          "pending": [],
+          "blocked_network": [],
+          "response": "",
+          "semantic_completion": false,
+          "elapsed_s": 0.009636708069592714,
+          "model_generation": false,
+          "turn_id": "33f0292fe6cc4dc49840cada0480d4ee",
+          "causal_receipts": [
+            {
+              "kind": "operation_arguments_continued",
+              "at": 1797056708.548909,
+              "payload": {
+                "original_turn_id": "7a90e54e055f4eda85a83c36d8dca0b3",
+                "answered_fields": [
+                  "path"
+                ],
+                "reply_digest": "0d28115c15dbd18dac94d4c8653e49dd189065f38295819c6983d218d4129944"
+              }
+            },
+            {
+              "kind": "operation_arguments_bound",
+              "at": 1797056708.549002,
+              "payload": {
+                "utterance_digest": "0d28115c15dbd18dac94d4c8653e49dd189065f38295819c6983d218d4129944",
+                "capability": "file_operation",
+                "operation": "delete",
+                "arguments": [
+                  "action",
+                  "path"
+                ],
+                "argument_digest": "ea399ce8b856491e9022b8a63ad34873374cf8fde16c7826b58fd98b7642b746"
+              }
+            }
+          ],
+          "binding_continuation": false,
+          "blocked_processes": []
+        }
+      ]
+    },
+    {
+      "request": "Send a GET request, not PUT, to https://signal.lighthouse.example/tide with a 13 second timeout",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://signal.lighthouse.example/tide",
+            "method": "GET",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": 13.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018923291936516762,
+      "model_generation": false,
+      "turn_id": "3d90310726bb4b919d494048f3ac720d",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056708.5675929,
+          "payload": {
+            "utterance_digest": "9539f002e318d2e78b871c65edfacfc64085658322022f9ea09ff235148bfbbc",
+            "capability": "http_request",
+            "operation": "get",
+            "arguments": [
+              "method",
+              "timeout_seconds",
+              "url"
+            ],
+            "argument_digest": "c85391a0451a7c0bde64e76ef7f378cfbf6e8ab602b3c55627b826f1646c0d17"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Check https://signal.lighthouse.example/lamp using a HEAD request and a 7 second timeout",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://signal.lighthouse.example/lamp",
+            "method": "HEAD",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": 7.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01916241692379117,
+      "model_generation": false,
+      "turn_id": "3726ae7c2e4b4acf8e53e41eb54f56a4",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056708.586859,
+          "payload": {
+            "utterance_digest": "d29db32f279c84c2db0105ac07fbc432c0154cfe872e8f968473804a101aaf59",
+            "capability": "http_request",
+            "operation": "head",
+            "arguments": [
+              "method",
+              "timeout_seconds",
+              "url"
+            ],
+            "argument_digest": "d033a686d3ab53892a1a0bcf6a8565346116c0ce846f1c4c969a2426674262e1"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Send a PATCH request to https://signal.lighthouse.example/sensors/4",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://signal.lighthouse.example/sensors/4",
+            "method": "PATCH",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019165334291756153,
+      "model_generation": false,
+      "turn_id": "9ba99dfd3df3490985e0204f7aeb59dc",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056708.604784,
+          "payload": {
+            "utterance_digest": "42000115abee15eeb6a58e60189e4c5f7613cc6da6d1700b516e76f6d25c1031",
+            "capability": "http_request",
+            "operation": "patch",
+            "arguments": [
+              "method",
+              "url"
+            ],
+            "argument_digest": "a4fe940538002503ba107ad98d5cf0b492d6ddfa97de2787aba4040792874d33"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Send a HEAD request to inspect the foghorn relay",
+      "verdict": "open",
+      "details": [
+        "url"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which URL should Aura use for the HEAD request? The stated purpose was \u2018to inspect the foghorn relay\u2019.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "http_request",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "http_request",
+            "arguments": {
+              "method": "HEAD"
+            }
+          },
+          "contract": {
+            "operation": "head",
+            "missing": [
+              "url"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017620792146772146,
+      "model_generation": false,
+      "turn_id": "b6939abe65fd4e398ccd3e46dce34c13",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056708.623349,
+          "payload": {
+            "utterance_digest": "644b53f5a30b70fe3c0b5d0215766899d35a1cb313452358b763cdc8e71c5b38",
+            "capability": "http_request",
+            "operation": "head",
+            "observed": [
+              "method"
+            ],
+            "missing": [
+              "url"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": []
+    },
+    {
+      "request": "Install the Python package psutil",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "psutil"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01528675016015768,
+      "model_generation": false,
+      "turn_id": "c949fc07979044409fd07486870685a5",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056708.638881,
+          "payload": {
+            "utterance_digest": "f2329dbb9f5599a566f35ba40a2eca28606ee905f3532b006f22e49c015f75a1",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ],
+            "argument_digest": "c4385d943dc3f99b463755627fb65204178c31bca4f538db5c11b8421e7ee009"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Could you pip install tqdm?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "tqdm"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018260959070175886,
+      "model_generation": false,
+      "turn_id": "ae9d76b826674fab9169c25ccb15d4a8",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056708.657054,
+          "payload": {
+            "utterance_digest": "5784ab9ab2ad6fc0e6f39385fd80b5b0adf34702aff7fd42aa664c647b984e06",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ],
+            "argument_digest": "a3c1bbdabf9627205ffdcc4b7deb477f5c7054e42436e5e6618620826db41fbe"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Please install the networkx Python package",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "networkx"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014445167034864426,
+      "model_generation": false,
+      "turn_id": "f78b1ba1e44b467ab20b51f3b8acf45b",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056708.6716669,
+          "payload": {
+            "utterance_digest": "6d32cfcee5574bef5df9d8d1c281aac4d8363fccfdb8fafbff4c8741e56899fb",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ],
+            "argument_digest": "da7236de65ec819dbbee16bb8782b5c38ed7f894f2f83d20440bde312cfbff30"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Install a Python library for reading marine weather charts",
+      "verdict": "open",
+      "details": [
+        "package_name"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which package should Aura use? Give its exact name.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "install_package",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "install_package",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "install",
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.012397834099829197,
+      "model_generation": false,
+      "turn_id": "e00c8d972444481faf8ed95fa6a70c24",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056708.684202,
+          "payload": {
+            "utterance_digest": "7ebc2ffa87d5a75da625700a70a583fcf8bd40f7177d9e8d328567c00bbf66e4",
+            "capability": "install_package",
+            "operation": "install",
+            "observed": [],
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Search the web for how Fresnel lenses focus lighthouse beams",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "how Fresnel lenses focus lighthouse beams"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.5271295830607414,
+      "model_generation": false,
+      "turn_id": "7b5bd07b3f2c47f18c56873964c2671f",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797056709.210727,
+          "payload": {
+            "utterance_digest": "f07dc1df98d7bd8a1b66168aa7eef0ec2777fffab79ba36ac9b9866c5e4c29b3",
+            "binding_digest": "9e5a9b46ad2bfac0dcf6eb7f1892034719c7cdc6686e64f57bc1dc57d077bc36",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Find 4 web results on why volcanic ash clouds spark with lightning",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "num_results": 4,
+            "query": "why volcanic ash clouds spark with lightning"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.020391667261719704,
+      "model_generation": false,
+      "turn_id": "51c9148b82b8452b9966c220142c6370",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797056709.231287,
+          "payload": {
+            "utterance_digest": "c160e44989a803e24485850e11a74b4070f43f90689d2514e163a40c520e1aba",
+            "binding_digest": "c464ea87a3641672a12a64a734c19a926efda9053ff41eeb6af04571ac6d5d67",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "num_results",
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "On the web, look up the tallest masonry lighthouse in France",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "the tallest masonry lighthouse in France"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016993249766528606,
+      "model_generation": false,
+      "turn_id": "12aab30afb0b44cd9617c3ae9730e8ff",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797056709.2481658,
+          "payload": {
+            "utterance_digest": "a1f41f5d9928c3e9602016a3be85cd19883cb84781f07833a8200d929e445086",
+            "binding_digest": "dd41bc7a35d6d77ec200af04a96ddc0086dabd0445739d56264a27f9e3f94541",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Run a web search for me",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What exact topic should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "web_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "web_search",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01656999997794628,
+      "model_generation": false,
+      "turn_id": "b1f5af372210427b98795fb3d23a776e",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.2649448,
+          "payload": {
+            "utterance_digest": "cf621d7d25182b699ca0a6c26f1c12bce4dfeaa43935ed03553dfdd266f900c7",
+            "capability": "web_search",
+            "operation": "search",
+            "observed": [],
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": []
+    },
+    {
+      "request": "Check your local library, not the web, for dilute pyroclastic surge clouds",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "dilute pyroclastic surge clouds"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Pyroclastic currents** \u00b7 Volcanology\nDilute pyroclastic surge clouds travel rapidly over topographic ridges during eruptions.",
+      "semantic_completion": true,
+      "elapsed_s": 0.0431771669536829,
+      "model_generation": false,
+      "turn_id": "f6f7cd63d4ef480283a5c277fde56206",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797056709.2904289,
+          "payload": {
+            "utterance_digest": "a9821437d0d8b91957e981fa0ca4461144f78f31755f8b4736523eab643afca1",
+            "binding_digest": "33e61fdf626fdd8a8dd582a9406dfcdc3411dcf59a01aeaf3d07971c99951c95",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1797056709.291611,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "33e61fdf626fdd8a8dd582a9406dfcdc3411dcf59a01aeaf3d07971c99951c95",
+            "requested_count": null,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1797056709.291711,
+          "payload": {
+            "utterance_digest": "a9821437d0d8b91957e981fa0ca4461144f78f31755f8b4736523eab643afca1",
+            "response_digest": "b3da18a81aad27209974ba59ff9bde2a7c96a6e6982bec356cfc35695f1ee4aa",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1797056709.2918541,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "In your Seamanship collection, search for storm-anchor scope",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "collection": "Seamanship",
+            "query": "storm-anchor scope"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Anchor scope tables** \u00b7 Seamanship\nStorm-anchor scope ratios of seven to one keep the rode horizontal along the seabed.",
+      "semantic_completion": true,
+      "elapsed_s": 0.023043583147227764,
+      "model_generation": false,
+      "turn_id": "789d47aca0c848f88b206ac5ce0a1ddf",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797056709.330831,
+          "payload": {
+            "utterance_digest": "c75b6b17c5ad70ce266b59e9f8b424953cd187d6f2ee132f594a6ad9ff396acd",
+            "binding_digest": "6e3be756bbba2b2bd7aa235358bc94a4f131c173693339d88fbbb12c32b7460f",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "collection",
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1797056709.3318248,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "6e3be756bbba2b2bd7aa235358bc94a4f131c173693339d88fbbb12c32b7460f",
+            "requested_count": null,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1797056709.331912,
+          "payload": {
+            "utterance_digest": "c75b6b17c5ad70ce266b59e9f8b424953cd187d6f2ee132f594a6ad9ff396acd",
+            "response_digest": "2ed49ed3046cb8029c900c287fc83e42ed0d7f088a985347ebe701093af3761b",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1797056709.332034,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Look in your local references for dynamic soaring and show 3 results",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_partial",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "dynamic soaring",
+            "limit": 3
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library \u00b7 1 of 3 requested entries found\n\n**Shearwater flight** \u00b7 Ornithology\nPelagic shearwaters exploit dynamic soaring across wind gradients above ocean swells.",
+      "semantic_completion": false,
+      "elapsed_s": 0.02092820918187499,
+      "model_generation": false,
+      "turn_id": "21f748c8464b49d28bf13cdff24356ad",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797056709.351697,
+          "payload": {
+            "utterance_digest": "3557331000066a5b60fec73c8d359ae32ec11fdf2b58cca39766a5d81c7a16d7",
+            "binding_digest": "a9a35679a96318c1bac5a3ca14df3fed42a9560a7730c7ff78ed60917e1617df",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "limit",
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1797056709.35266,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "a9a35679a96318c1bac5a3ca14df3fed42a9560a7730c7ff78ed60917e1617df",
+            "requested_count": 3,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1797056709.352748,
+          "payload": {
+            "utterance_digest": "3557331000066a5b60fec73c8d359ae32ec11fdf2b58cca39766a5d81c7a16d7",
+            "response_digest": "44ceac2508bc0052e664f64dff3ae2afe5e2dd3a256ebd087a9499b6e46c3647",
+            "status": "bound_inquiry_partial",
+            "semantic_completion_satisfied": false
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1797056709.352878,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Search your Ornithology collection for me",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "local_reference_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "local_reference_search",
+            "arguments": {
+              "collection": "Ornithology"
+            }
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018667791970074177,
+      "model_generation": false,
+      "turn_id": "110564d8e97d441abe6bccb2f7e89bb6",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.37085,
+          "payload": {
+            "utterance_digest": "0f74590fc2998d5b9e549e8ac52666fa9bb6035e260ae72d9dbbf949e9531d74",
+            "capability": "local_reference_search",
+            "operation": "search",
+            "observed": [
+              "collection"
+            ],
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": [],
+      "continuations": [
+        {
+          "request": "pelagic shearwaters",
+          "verdict": "exact",
+          "details": [],
+          "http_status": 200,
+          "status": "bound_inquiry_observed",
+          "notice": "",
+          "choices": [],
+          "invocations": [
+            {
+              "skill": "local_reference_search",
+              "arguments": {
+                "collection": "Ornithology",
+                "query": "pelagic shearwaters"
+              }
+            }
+          ],
+          "binding_capability": "",
+          "pending": [],
+          "blocked_network": [],
+          "response": "From Aura\u2019s local library\n\n**Shearwater flight** \u00b7 Ornithology\nPelagic shearwaters exploit dynamic soaring across wind gradients above ocean swells.",
+          "semantic_completion": true,
+          "elapsed_s": 0.008164749946445227,
+          "model_generation": false,
+          "turn_id": "5682010f457040fba8e579000c68d8e7",
+          "causal_receipts": [
+            {
+              "kind": "inquiry_arguments_continued",
+              "at": 1797056709.378598,
+              "payload": {
+                "original_turn_id": "110564d8e97d441abe6bccb2f7e89bb6",
+                "source": "local_corpus",
+                "answered_fields": [
+                  "query"
+                ],
+                "reply_digest": "7cb48152de30f1ef3bf48127fc7bf922b9b835a6864dee6d12815e8b3ec0e9e5"
+              }
+            },
+            {
+              "kind": "inquiry_arguments_bound",
+              "at": 1797056709.378913,
+              "payload": {
+                "utterance_digest": "7cb48152de30f1ef3bf48127fc7bf922b9b835a6864dee6d12815e8b3ec0e9e5",
+                "binding_digest": "4ea149d9807a35fd3118d597a1a075bb346b1321c2815c4e1a4739e40bb49663",
+                "source": "local_corpus",
+                "capability": "local_reference_search",
+                "arguments": [
+                  "collection",
+                  "query"
+                ]
+              }
+            },
+            {
+              "kind": "inquiry_result_observed",
+              "at": 1797056709.379662,
+              "payload": {
+                "capability": "local_reference_search",
+                "source": "local_corpus",
+                "binding_digest": "4ea149d9807a35fd3118d597a1a075bb346b1321c2815c4e1a4739e40bb49663",
+                "requested_count": null,
+                "observed_count": 1,
+                "displayed_count": 1
+              }
+            },
+            {
+              "kind": "capability_response_serialized",
+              "at": 1797056709.3797498,
+              "payload": {
+                "utterance_digest": "7cb48152de30f1ef3bf48127fc7bf922b9b835a6864dee6d12815e8b3ec0e9e5",
+                "response_digest": "5160da30e16371e9c54d7cb2fbc96ae1e202950f56fea6b7b417339648fdea8d",
+                "status": "bound_inquiry_observed",
+                "semantic_completion_satisfied": true
+              }
+            },
+            {
+              "kind": "served_response_authority",
+              "at": 1797056709.37987,
+              "payload": {
+                "evidence_kind": "verified_action_receipt_serialization",
+                "authority_verified": true,
+                "evidence_reason": null,
+                "delivery_verified": true
+              }
+            }
+          ],
+          "binding_continuation": false,
+          "blocked_processes": []
+        }
+      ]
+    },
+    {
+      "request": "Show me a notification saying 'Beacon lens rotation steady'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Beacon lens rotation steady",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01622295891866088,
+      "model_generation": false,
+      "turn_id": "0a778edbab9e46239bcfadb0c21e01f8",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.395475,
+          "payload": {
+            "utterance_digest": "870bc2ea3dcb01abebc973589bb712b4fdf1c0127a69e8ddfa0ef87dfc89ac94",
+            "capability": "notify_user",
+            "operation": "show",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ],
+            "argument_digest": "e4a856f555e529d93f8b2872745a2db6e0d4da7919f76c3ff01a37c71b04671c"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Notify me with the title 'Weather' and the message 'Barometer falling steadily'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Weather",
+            "message": "Barometer falling steadily",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018906500190496445,
+      "model_generation": false,
+      "turn_id": "bafe3c2f905542cc8d955da3625114ff",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.4143639,
+          "payload": {
+            "utterance_digest": "18675f83ebaff2e38c3253157fbb0c0322b8be5a97d866b46c5dda1fe66620a1",
+            "capability": "notify_user",
+            "operation": "notify",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ],
+            "argument_digest": "079003acfcf7ad6f7aff1b2ecb22a2dd37775a938ff4787fc62f6c5a929d3e01"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Pop up a desktop notification titled 'Watch' that says 'Midnight shift starting'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Watch",
+            "message": "Midnight shift starting",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016442000400274992,
+      "model_generation": false,
+      "turn_id": "43e66d2a7c114afd897878e1e981f894",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.430615,
+          "payload": {
+            "utterance_digest": "b4d1c9ea7ad93c4b997400d9541f087c6e7b66084013f910d8d421ada92961cf",
+            "capability": "notify_user",
+            "operation": "pop up",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ],
+            "argument_digest": "08a29f599236facd6950e24e31ba0a652d18e1ddec2b966de0b55691679b1fde"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Give me a desktop notification",
+      "verdict": "open",
+      "details": [
+        "message"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact text should the notification show?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "notify_user",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "show",
+            "missing": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.013539541978389025,
+      "model_generation": false,
+      "turn_id": "828012980eb944c5af25309f2ee881d0",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.44464,
+          "payload": {
+            "utterance_digest": "4471f56ddfd89a2afbafab8f6b94fdda365118c8ae386c7609e247dab9aab2b3",
+            "capability": "notify_user",
+            "operation": "show",
+            "observed": [],
+            "missing": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Say 'Visibility two nautical miles' out loud",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Visibility two nautical miles",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.0161698330193758,
+      "model_generation": false,
+      "turn_id": "026cae02760141b7aed92dabf3c87ae0",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.460556,
+          "payload": {
+            "utterance_digest": "4f96f9cff8ece88bebf109c2e997b5a8cd6bbb59a843f2c9b581da379f1b26cc",
+            "capability": "speak",
+            "operation": "say",
+            "arguments": [
+              "rate",
+              "text"
+            ],
+            "argument_digest": "fa4659a0351d59419b9ce61b073af45ed87dbff88f31baaca0546b5e212b9a08"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Read 'Gale warning posted for outer channel' aloud in the Tessa voice",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Gale warning posted for outer channel",
+            "voice": "Tessa",
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019650999922305346,
+      "model_generation": false,
+      "turn_id": "b1bd3990e43448278d160447a944efd4",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.479677,
+          "payload": {
+            "utterance_digest": "0cd9522aa02bea68001063ce0c45e0cc6d33668a7ac7fee1762874548e0e1def",
+            "capability": "speak",
+            "operation": "read aloud",
+            "arguments": [
+              "rate",
+              "text",
+              "voice"
+            ],
+            "argument_digest": "7b3106834ff82e80146badaf2fcff9083c6c57984ca2aeef28573851b68ef587"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Speak 'Battery bank fully charged' out loud at a rate of 160",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Battery bank fully charged",
+            "voice": null,
+            "rate": 160
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01988479122519493,
+      "model_generation": false,
+      "turn_id": "0b467e01e36445d0bd9e7e59f259552d",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.5000708,
+          "payload": {
+            "utterance_digest": "757dd879bc8ff7b8f5ebf04bc0824fdbd3922ae3b3e1640c9293a35bdc256366",
+            "capability": "speak",
+            "operation": "speak",
+            "arguments": [
+              "rate",
+              "text"
+            ],
+            "argument_digest": "9c7eaef1b54b88136fda46a1d44113328fc919e51ea0bf9edd52b6634891fe71"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Announce 'Foghorn test starting now' out loud to everyone",
+      "verdict": "open",
+      "details": [
+        "audience"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Who should hear it? Aura can speak here if that\u2019s what you mean.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "speak",
+            "arguments": {
+              "text": "Foghorn test starting now"
+            }
+          },
+          "contract": {
+            "operation": "speak",
+            "missing": [
+              "audience"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016973750200122595,
+      "model_generation": false,
+      "turn_id": "6c4cb7af50cf49399333e76ba5a9ac80",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.5171509,
+          "payload": {
+            "utterance_digest": "9f5bd48b4ba2a34a9a7643db4cde74850a5baf1da095011d8199ca2f53a34187",
+            "capability": "speak",
+            "operation": "speak",
+            "observed": [
+              "text"
+            ],
+            "missing": [
+              "audience"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Email astrid@lighthouse.example with the subject 'Fuel supply' saying 'Barge arrives Thursday'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "astrid@lighthouse.example",
+            "subject": "Fuel supply",
+            "body": "Barge arrives Thursday",
+            "uid": null,
+            "query": null,
+            "search_field": null,
+            "received_month": null,
+            "received_year": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01798025006428361,
+      "model_generation": false,
+      "turn_id": "0de315e9c1d24bb29ff48ec3c948db79",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.5344481,
+          "payload": {
+            "utterance_digest": "7166e4715054bff3d061922488ce04d77cae3b3a6efa4cc9785f4eeeccc2d7a2",
+            "capability": "email_adapter",
+            "operation": "email",
+            "arguments": [
+              "body",
+              "limit",
+              "mailbox_selection",
+              "mode",
+              "subject",
+              "to"
+            ],
+            "argument_digest": "fbf6fe3472cfe8f81a77a4c8ab1ec8842fb0b8ae0dbf6963cfe8a03310e92241"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Check my unread emails and show the latest 8",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "check",
+            "to": null,
+            "subject": null,
+            "body": null,
+            "uid": null,
+            "query": null,
+            "search_field": null,
+            "received_month": null,
+            "received_year": null,
+            "mailbox_selection": "unread",
+            "limit": 8,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018251124769449234,
+      "model_generation": false,
+      "turn_id": "c19cb7be956f482f92a53d5e1b0fbe83",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.553312,
+          "payload": {
+            "utterance_digest": "7b95cdb689d1bc365e13175f39a1741c9f7d6ad68df084177ca81808144ff709",
+            "capability": "email_adapter",
+            "operation": "check",
+            "arguments": [
+              "limit",
+              "mailbox_selection",
+              "mode"
+            ],
+            "argument_digest": "ae4f07af5cf02225850da2196c64f18bdaeb35f750f805278034c5e334e6ce24"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Search my inbox for harbour permits",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "search",
+            "to": null,
+            "subject": null,
+            "body": null,
+            "uid": null,
+            "query": "harbour permits",
+            "search_field": "TEXT",
+            "received_month": null,
+            "received_year": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015164375305175781,
+      "model_generation": false,
+      "turn_id": "0b9e713ae5404b87a019544b892edd68",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.568697,
+          "payload": {
+            "utterance_digest": "0579bced9b4de842143c3ab048eea690604b7d5d48b4b7bacd39c90142dc932e",
+            "capability": "email_adapter",
+            "operation": "search",
+            "arguments": [
+              "limit",
+              "mailbox_selection",
+              "mode",
+              "query",
+              "search_field"
+            ],
+            "argument_digest": "11b732dc7af7370d9c3604fa277beae2a6a10df671261e919716e213c809d5dc"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Email soren@lighthouse.example saying 'Tide chart attached'",
+      "verdict": "open",
+      "details": [
+        "subject"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request still needs subject.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "to": "soren@lighthouse.example",
+              "body": "Tide chart attached",
+              "mode": "send"
+            }
+          },
+          "contract": {
+            "operation": "send",
+            "missing": [
+              "subject"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015706374775618315,
+      "model_generation": false,
+      "turn_id": "11392f402c5f4bd1b982b04f0cbbfe3d",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.58464,
+          "payload": {
+            "utterance_digest": "39da496a14e70259e85ecba83e2a84bd8880198a638a423925153c2e067e1e7e",
+            "capability": "email_adapter",
+            "operation": "send",
+            "observed": [
+              "body",
+              "mode",
+              "to"
+            ],
+            "missing": [
+              "subject"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Generate an image of a weathered red buoy bobbing in dark water",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a weathered red buoy bobbing in dark water",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017721541225910187,
+      "model_generation": false,
+      "turn_id": "2870139eccf043f183252f60c2d81d7d",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.602046,
+          "payload": {
+            "utterance_digest": "16b724d0388e508fb8f351ad57d66a2cab2354bd1a62b0e5b1d48f8973c458f3",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "width"
+            ],
+            "argument_digest": "3b1fbfeef11133343e28cfe41f83e5dbc571511c19147a3e28c45f0ffdecfb3d"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Create a 3d render style image of a spiral iron staircase inside a tower",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a spiral iron staircase inside a tower",
+            "negative_prompt": null,
+            "style": "3d_render",
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.020044458098709583,
+      "model_generation": false,
+      "turn_id": "740bab68c5da4d889270d680c9ed8f58",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.6216278,
+          "payload": {
+            "utterance_digest": "0b25b2fc27c4f3138ce4cffc1d07fd632224e1e93633d7a56a0e920e4e502971",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "style",
+              "width"
+            ],
+            "argument_digest": "18e706e222192945de70259513ccf50f95e71edb0b3fe20ad87bb0ac0c779241"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Generate an image of a granite breakwater in sea spray, 768 pixels wide and 512 pixels high",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a granite breakwater in sea spray",
+            "negative_prompt": null,
+            "style": null,
+            "width": 768,
+            "height": 512,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019590292125940323,
+      "model_generation": false,
+      "turn_id": "6ac2278329ea4e61b02e9120857a10e1",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.64165,
+          "payload": {
+            "utterance_digest": "f8b7a2997f28c2a41e4d2c6f832a8077f19db717eb0054ae9b40a0e9b77f514b",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "width"
+            ],
+            "argument_digest": "6a0c4370b8fbfb84c14249cf658f11ec7a8b4a2945c4fe91dd683237c16c560f"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Draw me a picture",
+      "verdict": "open",
+      "details": [
+        "prompt"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should the image depict?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "image_gen",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "image_gen",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "draw",
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01485500019043684,
+      "model_generation": false,
+      "turn_id": "dc9d7e8afd95428fa9ee725561dc5c4b",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.6566348,
+          "payload": {
+            "utterance_digest": "f1d820d606683ce5346b2dc99fcee8a0c4a4393b8a368fb2a93456db1b6861ab",
+            "capability": "image_gen",
+            "operation": "draw",
+            "observed": [],
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Run `hostname` in the terminal",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "hostname",
+            "target": null,
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01681845774874091,
+      "model_generation": false,
+      "turn_id": "a88ca4fdcff040e39df2ba500f1ffd14",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.673383,
+          "payload": {
+            "utterance_digest": "dce0863f1cef42df4432455bad4330a17bd13fff5cfec173f69209de37cfaf3d",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "arguments": [
+              "action",
+              "command",
+              "timeout"
+            ],
+            "argument_digest": "7e78fcd3f4e7816101c53860185fdffc79f198eb57a0f82135785ffcb2389b4a"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Execute `ls -la` in /tmp/lighthouse/logs with a timeout of 16 seconds",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "ls -la",
+            "target": null,
+            "cwd": "/tmp/lighthouse/logs",
+            "timeout": 16
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01919258339330554,
+      "model_generation": false,
+      "turn_id": "f5c0c7ef4c654116b659ea574d39c338",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.692469,
+          "payload": {
+            "utterance_digest": "c5d6c36def41c059b1b12e13e03194534eaef426e0a1a333c8bc7608f7f9a236",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "arguments": [
+              "action",
+              "command",
+              "cwd",
+              "timeout"
+            ],
+            "argument_digest": "8f97b703b7d541ed84f1aa830597794881b879c19989e22f983d69d4446cb811"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "View /tmp/lighthouse/watch.txt in the terminal",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "view_file",
+            "command": null,
+            "target": "/tmp/lighthouse/watch.txt",
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01521224994212389,
+      "model_generation": false,
+      "turn_id": "c2afbb8f028b4784893067aa963975e2",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797056709.707902,
+          "payload": {
+            "utterance_digest": "c1a78401b839daa5b530cd0920d1eb019f76baab7b61ef02786b4dac2751e5d1",
+            "capability": "sovereign_terminal",
+            "operation": "view_file",
+            "arguments": [
+              "action",
+              "target",
+              "timeout"
+            ],
+            "argument_digest": "84b017be8cac9d67b3a0ea086f9038f3e6199bd36a922fe183e5203440462b6f"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Run a shell command in the terminal for me",
+      "verdict": "open",
+      "details": [
+        "command"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact command should Aura run?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "sovereign_terminal",
+            "arguments": {
+              "action": "execute"
+            }
+          },
+          "contract": {
+            "operation": "execute",
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.012808708008378744,
+      "model_generation": false,
+      "turn_id": "767a1e803e4742f68bc9325a59b32174",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797056709.7208571,
+          "payload": {
+            "utterance_digest": "e7f953307b841f7d6d9daa946949dd4bfec96c1c41b83814b686138aff731150",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "observed": [
+              "action"
+            ],
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    }
+  ],
+  "audit": true,
+  "resolved_totals": {
+    "exact": 32,
+    "open": 10
+  },
+  "blind_gate": {
+    "passed": true,
+    "minimum_exact": 1.0,
+    "fully_specified": {
+      "exact": 32
+    },
+    "intentionally_open": {
+      "open": 10
+    },
+    "exact_rate": 1.0,
+    "wrong": 0,
+    "blocked_network": 0,
+    "blocked_processes": 0,
+    "missing_generation_receipts": 0,
+    "not_reached": 0
+  }
+}

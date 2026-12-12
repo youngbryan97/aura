@@ -10232,6 +10232,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     (`PUT`/URL tagged `VERB` in `#05`, gerund `bobbing` as `VERB` `pobj` in `#33`, `render`
     tagged `VERB` in `#34`, and `for me` attached to `log` in `#04`). Outside-author 100%
     strict audit remains open.
+  - The [repaired v6 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v6-regression)
+    passed strict owner ingress using the same cases and expectations. The v7 handoff pins
+    the tested runtime for a fresh independently authored suite.
   - The [shared semantic faculty](F25_SEMANTIC_FACULTY.md) traces the current connections and defines
     scope, transfer, and intervention checks for indirect requests through more than one capability.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
