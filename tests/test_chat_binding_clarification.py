@@ -996,6 +996,19 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
     assert pending is not None and pending.operation == "head"
     assert pending.missing == {"url"} and pending.observed == {"method": "HEAD"}
     assert purpose in pending.question
+    for subject in ("switching tower gateway", "cooling loop controller", "sorting table sensor"):
+        pending = unresolved_named_endpoint_request(
+            HttpRequestInput, f"Send a HEAD request to inspect the {subject}.", eligible={"head"},
+        )
+        assert pending is not None and pending.missing == {"url"} and pending.observed == {"method": "HEAD"}
+        assert subject in pending.question
+    for purpose_with_condition in (
+        "to inspect the switching tower gateway if approved",
+        "to inspect the switching tower gateway and send the report",
+    ):
+        assert unresolved_named_endpoint_request(
+            HttpRequestInput, f"Send a HEAD request {purpose_with_condition}.", eligible={"head"},
+        ) is None
     assert unresolved_named_endpoint_request(
         HttpRequestInput, f"Send a DELETE request {purpose}.", eligible={"delete"},
     ) is None
@@ -3234,6 +3247,60 @@ def test_alternate_collection_parse_preserves_act_owner_and_topic_span(monkeypat
         "Search my inbox for expedition permits without using the account on this machine",
     ):
         assert located_arguments.read_located_action(EmailInput, said)[0] is None, said
+
+
+def test_registered_parse_retry_preserves_proved_bindings_and_ignores_conditional_acts(monkeypatch):
+    from core.skills.http_request import HttpRequestSkill
+    from core.skills.install_package import InstallPackageSkill
+    from interface.routes import chat_registered_binding
+
+    package = _registration(InstallPackageSkill, "privileged_mutation")
+    _registry(monkeypatch, package, _registration(HttpRequestSkill))
+    monkeypatch.setattr(InstallPackageSkill, "resolve_command_operand", staticmethod(lambda kind, name: name))
+    attempts = []
+    read_once = chat_registered_binding._read_once
+
+    def observe_pass(said, catalog, *, allow_excerpt=True):
+        attempts.append((said, allow_excerpt))
+        return read_once(said, catalog, allow_excerpt=allow_excerpt)
+
+    monkeypatch.setattr(chat_registered_binding, "_read_once", observe_pass)
+    install = "Install the Python package anyio"
+    opened = "Send a HEAD request to inspect the switching tower gateway"
+    (reading,), *_ = chat_registered_binding._read(install)
+    assert reading.registration is package and reading.arguments == {"package_name": "anyio"}
+    (reading,), *_ = chat_registered_binding._read(opened)
+    assert reading.pending is not None and reading.pending.missing == {"url"}
+    assert attempts == [(install, True), (install, False), (opened, True)]
+    for said in (
+        "Do not install the Python package anyio",
+        "Install the Python package anyio if there is room",
+        "I said to install the Python package anyio",
+        "The instruction 'Install the Python package anyio' was an example",
+    ):
+        readings, *_ = chat_registered_binding._read(said)
+        assert all(reading.arguments is None and reading.pending is None for reading in readings), said
+
+
+def test_third_parser_recovers_an_owned_query_with_original_offsets(monkeypatch):
+    from core.language.english_grammar import LARGE, UNIVERSAL, parse
+    from core.language.what_she_is_asked_to_do import directed_predicates
+    from core.skills.email_adapter import EmailAdapterSkill
+    from interface.routes.chat_registered_binding import _read
+
+    request = "Search my inbox for calendar invites"
+    exact = parse(request, UNIVERSAL)
+    if exact is None:
+        pytest.skip("Optional local Universal Dependencies parser is unavailable")
+    assert exact.text == request and all(request[word.idx:word.idx + len(word.text)] == word.text for word in exact)
+    assert directed_predicates(parse(request, LARGE)) == set()
+    assert not directed_predicates(parse("Do not " + request[0].lower() + request[1:], UNIVERSAL))
+    email = _registration(EmailAdapterSkill)
+    _registry(monkeypatch, email, _registration(EnhancedWebSearchSkill))
+    (reading,), file, inquiries, clarifications = _read(request)
+    assert reading.registration is email and reading.effect_scope == "read_only"
+    assert reading.arguments["mode"] == "search" and reading.arguments["query"] == "calendar invites"
+    assert file is None and not inquiries and not clarifications
 
 
 def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):

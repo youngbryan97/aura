@@ -690,7 +690,8 @@ def main() -> int:
     token = uuid4().hex
     with TemporaryDirectory(prefix="aura-binder-ingress-") as directory:
         root = Path(directory)
-        inherited = {name: value for name, value in os.environ.items() if not name.startswith("AURA_")} if options.audit else {}
+        inherited = {name: value for name, value in os.environ.items()
+                     if not name.startswith("AURA_") or name == "AURA_UD_MODELS"} if options.audit else {}
         with patch.dict(os.environ, inherited | {
             "AURA_API_TOKEN": token, "AURA_TEST_MODE": "1", "AURA_STATE_ROOT": str(root / "state"),
             "AURA_PATHS__HOME_DIR": str(root / "state"),

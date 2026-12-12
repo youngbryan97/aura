@@ -7,6 +7,9 @@ readers so no turn pays for the load.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any
 
@@ -27,6 +30,8 @@ PARSER = "en_core_web_md"
 #: medium one reads, and each of four other readers got a sentence of its tests wrong. Her reader of what an exchange is about
 #: loads it for the names in it and is given this one (``whole``), so it is held once.
 LARGE = "en_core_web_lg"
+UNIVERSAL = "universal_dependencies"
+_BINDING_PARSER: ContextVar[str] = ContextVar("binding_parser", default=PARSER)
 #: Where a model is not installed, the next that is.
 _OR = {PARSER: ("en_core_web_sm",), LARGE: (PARSER, "en_core_web_sm")}
 #: What a parse here does not run: names are read only by whoever asks for them (``whole``).
@@ -38,6 +43,16 @@ _HELD: dict[str, Any] = {}
 def prepositional_complements(relation: Any) -> tuple[Any, ...]:
     """Read dependency roles without using POS tags to classify their content."""
     return tuple(word for word in relation.children if word.dep_ in {"pobj", "pcomp"})
+
+
+@contextmanager
+def binding_parser(name: str) -> Iterator[None]:
+    """Run one synchronous binding pass with an alternate default parser."""
+    token = _BINDING_PARSER.set(name)
+    try:
+        yield
+    finally:
+        _BINDING_PARSER.reset(token)
 
 
 def _loaded(name: str) -> Any | None:
@@ -72,6 +87,11 @@ def whole() -> Any | None:
 
 @lru_cache(maxsize=512)
 def _parsed(text: str, name: str = PARSER) -> Any | None:
+    if name == UNIVERSAL:
+        from core.language.universal_dependencies import as_spacy
+
+        base = _parser()
+        return as_spacy(text, base.vocab, exact_text=True) if base is not None else None
     parse_with = _loaded(name)
     if parse_with is None:
         return None
@@ -96,17 +116,29 @@ def _in_hand(name: str = PARSER) -> bool:
     return behind_the_loop("english_grammar.parser" if name == PARSER else f"english_grammar.{name}", lambda: _loaded(name))
 
 
-def held(name: str = PARSER) -> bool:
+def held(name: str | None = None) -> bool:
     """Whether the parser is loaded already, loading nothing."""
+    name = name or _BINDING_PARSER.get()
+    if name == UNIVERSAL:
+        from core.language.universal_dependencies import held as universal_held
+
+        return universal_held()
     return name in _HELD
 
 
-def parse(text: str, name: str = PARSER) -> Any | None:
+def parse(text: str, name: str | None = None) -> Any | None:
     """The parse of ``text`` by the model of that name (``PARSER`` or ``LARGE``), or None when there is no parser, or when it is
     still loading and this is the event loop asking. A reader must not change the parse it is given: the same text gives the
     same object back."""
     words = str(text or "")
-    if not words.strip() or not _in_hand(name):
+    name = name or _BINDING_PARSER.get()
+    if not words.strip():
+        return None
+    if name == UNIVERSAL:
+        from core.language.universal_dependencies import is_worker_thread
+
+        return _parsed(words, name) if is_worker_thread() else None
+    if not _in_hand(name):
         return None
     return _parsed(words, name)
 

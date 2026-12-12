@@ -17,6 +17,7 @@ from core.cognition.what_each_input_is import (
     _read_as_asked,
     _semantic_type,
     _written_in,
+    displaced_request_predicate,
     held_in,
     requested_predicates,
     the_verbs_asked_of_her,
@@ -248,13 +249,11 @@ def _recover_owned_collection_query(
     if len(tuple(document.sents)) != 1:
         return None
     acts = requested_predicates(document)
-    # A topic can be tagged as the main verb. In that reading the original
-    # bare verb and its owned object still form the subject of the new root.
+    displaced = displaced_request_predicate(document) if not acts else None
     anchors = [
         (field, spec, verb.idx - ahead, source[0].idx - ahead)
         for verb in document
-        if (acts == {verb.i} or (not acts and verb.tag_ == "VB" and verb.dep_ in {"csubj", "nsubj"}
-                                and verb.head.dep_ == "ROOT" and verb.right_edge.i < verb.head.i))
+        if (acts == {verb.i} or verb == displaced)
         and not any(word.dep_ == "neg" for word in verb.children)
         for field, spec in declarations if (source := _owned_query_source(verb, spec)) is not None
     ]

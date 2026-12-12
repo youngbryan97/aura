@@ -104,13 +104,16 @@ def parse(text: str) -> tuple[Any, ...]:
     lemma, and their place in ``text``). A running event loop must call this through a worker so inference and
     serialization cannot stall that loop. A reader must not change the cached result."""
     words = str(text or "")
-    if not words.strip():
-        return ()
+    return _parsed(words) if words.strip() and is_worker_thread() else ()
+
+
+def is_worker_thread() -> bool:
+    """Whether this thread can run the parser without blocking an event loop."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return _parsed(words)
-    return ()
+        return True
+    return False
 
 
 #: UD relations by the name spaCy's English parsers give the same relation; what UD hangs a preposition from, spaCy hangs
@@ -125,7 +128,7 @@ _AS_SPACY = {"nsubj": "nsubj", "nsubj:pass": "nsubjpass", "csubj": "csubj", "obj
              "cc:preconj": "preconj"}
 
 
-def as_spacy(text: str, vocab: Any) -> Any | None:
+def as_spacy(text: str, vocab: Any, *, exact_text: bool = False) -> Any | None:
     """``text`` as Stanza parses it, made a spaCy document labelled as spaCy's English parsers label theirs, for a reader
     written on those labels; None where it is not parsed here (no models, or called on a running event loop).
 
@@ -154,7 +157,10 @@ def as_spacy(text: str, vocab: Any) -> Any | None:
             after = said[n + 1] if n + 1 < len(said) else None
             end, begins = getattr(word, "end_char", None), getattr(after, "start_char", None)
             words.append(word.text)
-            spaces.append(after is None or (end is not None and begins is not None and begins > end))
+            if after is None:
+                spaces.append(end is not None and end < len(text) if exact_text else True)
+            else:
+                spaces.append(end is not None and begins is not None and begins > end)
             tags.append(word.xpos or "")
             pos.append(word.upos or "X")
             morphs.append(word.feats or "")
@@ -167,6 +173,8 @@ def as_spacy(text: str, vocab: Any) -> Any | None:
     for i, dep in enumerate(deps):
         if dep == "xcomp" and pos[i] not in {"VERB", "AUX"}:
             deps[i] = "oprd" if any(deps[j] == "dobj" and heads[j] == heads[i] for j in range(len(deps))) else "acomp"
+        if dep == "advmod" and "Polarity=Neg" in morphs[i].split("|"):
+            deps[i] = "neg"
     for i, dep in enumerate(deps):
         if dep != "case":
             continue
@@ -177,8 +185,9 @@ def as_spacy(text: str, vocab: Any) -> Any | None:
         else:
             deps[i] = "prep" if pos[i] == "ADP" else "case"
     try:
-        return Doc(vocab, words=words, spaces=spaces, tags=tags, pos=pos, morphs=morphs, lemmas=lemmas, heads=heads, deps=deps,
-                   sent_starts=starts)
+        document = Doc(vocab, words=words, spaces=spaces, tags=tags, pos=pos, morphs=morphs, lemmas=lemmas,
+                       heads=heads, deps=deps, sent_starts=starts)
+        return document if not exact_text or document.text == text else None
     except (ValueError, KeyError) as why:
         logger.debug("not made a spaCy document (%s)", type(why).__name__)
         return None

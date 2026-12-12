@@ -848,6 +848,25 @@ def _read_as_asked(plain: str, *, grammar: str = PARSER) -> tuple[Any | None, in
     return doc, 0
 
 
+def displaced_request_predicate(document: Any) -> Any | None:
+    """Recover the location of a bare act parsed as the subject of its operand."""
+    if document is None or len(tuple(document.sents)) != 1 or requested_predicates(document):
+        return None
+    root = next(document.sents).root
+    if root.pos_ != "VERB":
+        return None
+    children = [word for word in root.children if not (word.is_punct or word.is_space)]
+    if len(children) != 1:
+        return None
+    act, = children
+    if (act.dep_ not in {"csubj", "nsubj"} or act.tag_ != "VB" or act.right_edge.i >= root.i
+            or any(word.dep_ in {"nsubj", "nsubjpass", "neg", "mark", "auxpass"} for word in act.children)
+            or any(word.dep_ in {"advcl", "parataxis"} or (word.dep_ == "conj" and word.pos_ in {"VERB", "AUX"})
+                   for word in act.subtree)):
+        return None
+    return act
+
+
 def _read_on(token: Any) -> list[Any]:
     """The words of a thing, with what follows it at once and was read as saying more of something it is in, up to what
     is done: "tide times in Whitby" and "tomorrow", "a snowy street" and "at night" in "a picture of a snowy street at
@@ -5983,8 +6002,10 @@ def unresolved_named_endpoint_request(
             if act.dep_ in {"acl", "advcl"} and act.tag_ == "VB"
             for marker in act.children if marker.tag_ == "TO" and marker.i + 1 == act.i
             for target in act.children if target.dep_ in {"dobj", "obj"} and target.pos_ in {"NOUN", "PROPN"}
-            and all(word == target or (word.dep_ in {"det", "amod", "compound"}
-                    and word.pos_ not in {"VERB", "AUX"}) for word in target.subtree)
+            and all(word == target or (word.dep_ in {"det", "amod", "compound"} and (
+                word.pos_ not in {"VERB", "AUX"}
+                or (word.dep_ != "det" and word.i < word.head.i and word.tag_ in {"VBG", "VBN"})
+            )) for word in target.subtree)
         ]
         if len(purposes) == 1:
             act, marker, target = purposes[0]

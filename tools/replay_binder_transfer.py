@@ -17,7 +17,7 @@ import subprocess
 import sys
 from collections import Counter
 from dataclasses import dataclass, replace
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -178,8 +178,17 @@ def _file_sha256(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def _asset_tree_digest(root: Path) -> str | None:
+    if not root.is_dir():
+        return None
+    files = {str(path.relative_to(root)): _file_sha256(path)
+             for path in sorted(root.rglob("*")) if path.is_file() and "__pycache__" not in path.parts}
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
 def _grammar_fingerprint() -> dict[str, Any]:
     from core.language.english_grammar import _OR, LARGE, PARSER
+    from core.language.universal_dependencies import models_at
 
     assets = {}
     for name in sorted({PARSER, LARGE, *_OR[PARSER], *_OR[LARGE]}):
@@ -187,14 +196,23 @@ def _grammar_fingerprint() -> dict[str, Any]:
         if spec is None or spec.origin is None:
             assets[name] = None
             continue
-        root = Path(spec.origin).parent
-        files = {str(path.relative_to(root)): _file_sha256(path)
-                 for path in sorted(root.rglob("*")) if path.is_file() and "__pycache__" not in path.parts}
-        assets[name] = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+        assets[name] = _asset_tree_digest(Path(spec.origin).parent)
+    packages: dict[str, str | None] = {}
+    for name in ("numpy", "pydantic", "spacy", "thinc", "stanza", "torch"):
+        try:
+            packages[name] = version(name)
+        except PackageNotFoundError:
+            packages[name] = None
+    universal = models_at()
+    resources = universal / "resources.json"
     return {
         "python": platform.python_version(),
-        "packages": {name: version(name) for name in ("numpy", "pydantic", "spacy", "thinc")},
+        "packages": packages,
         "assets": assets,
+        "universal_dependencies": {
+            "english": _asset_tree_digest(universal / "en"),
+            "resources": _file_sha256(resources) if resources.is_file() else None,
+        },
     }
 
 

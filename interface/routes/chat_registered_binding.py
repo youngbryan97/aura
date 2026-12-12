@@ -3,14 +3,26 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
+from typing import Any
 
 from fastapi.responses import JSONResponse
 
 from core.cognition.inquiry_sources import share_inquiry_sources
 from core.cognition.invoking_herself import share_registered_argument_schemas
-from core.cognition.what_each_input_is import InquiryScopeGap, pending_argument_clause
+from core.cognition.what_each_input_is import (
+    InquiryScopeGap,
+    _in_plain_words,
+    _read_as_asked,
+    _written_in,
+    displaced_request_predicate,
+    pending_argument_clause,
+    share_held_observations,
+)
+from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser
+from core.language.what_she_is_asked_to_do import directed_predicates
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
 from core.skills.file_operation import FileOperationSkill
@@ -38,17 +50,48 @@ from interface.routes.chat_inquiry_clarification import (
 )
 
 
-def _read(said: str) -> tuple[list[_OperationReading], FileReading | None, list[InquiryReading],
-                              list[BindingClarification]]:
+_Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
+
+
+def _read(said: str) -> _Readings:
     from core.cognition.invoking_herself import discoverable_skills
 
     catalog = dict(discoverable_skills())
+    with share_held_observations():
+        readings = _read_once(said, catalog)
+    if any(readings):
+        return readings
+
+    plain, _ = _in_plain_words(said, _written_in(said))
+    document, offset = _read_as_asked(plain)
+    displaced = displaced_request_predicate(document)
+    if displaced is None or displaced.idx < offset:
+        return readings
+    predicate_at = displaced.idx - offset
+    for grammar in (LARGE, UNIVERSAL):
+        alternative, offset = _read_as_asked(plain, grammar=grammar)
+        if alternative is None or len(tuple(alternative.sents)) != 1:
+            continue
+        root = next(alternative.sents).root
+        if (root.idx - offset != predicate_at or root.lemma_ != displaced.lemma_
+                or directed_predicates(alternative) != {root.i}):
+            continue
+        # Run discovery and the existing contracts again on the entire input.
+        # A typed gap or refusal from that pass ends recovery as well.
+        with binding_parser(grammar), share_held_observations():
+            recovered = _read_once(said, catalog, allow_excerpt=False)
+        if any(recovered):
+            return recovered
+    return readings
+
+
+def _read_once(said: str, catalog: Mapping[str, Any], *, allow_excerpt: bool = True) -> _Readings:
     file_registration = catalog.get(FileOperationSkill.name)
     operations = _read_operations(said, catalog)
     file = read_file_operation(said, file_registration) if file_registration is not None else None
     inquiries = _bound_inquiries(said, catalog=catalog)
     clarifications = binding_clarifications(said, catalog=catalog)
-    if (clarifications or any(item.arguments is not None or item.pending is not None for item in operations)
+    if (not allow_excerpt or clarifications or any(item.arguments is not None or item.pending is not None for item in operations)
             or (file is not None and (file.arguments is not None or file.pending is not None))
             or any(item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap)) for item in inquiries)):
         return operations, file, inquiries, clarifications
