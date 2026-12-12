@@ -2290,8 +2290,6 @@ def _was_expected(game: _Game, move: Move) -> bool:
     return False
 
 
-#: The span the machine's load is averaged over, in seconds: its one-minute load average.
-LOAD_SPAN_S = 60.0
 #: Her own use of the machine, averaged over the same span as its load: the processor time she had used when last
 #: asked, when that was, and how many cores she has kept busy.
 _HER_OWN: dict[str, float | None] = {"used": None, "at": None, "cores": 0.0}
@@ -2299,18 +2297,21 @@ _HER_OWN: dict[str, float | None] = {"used": None, "at": None, "cores": 0.0}
 
 def _her_own_cores() -> float:
     """How many cores her own process has kept busy, averaged as the machine's one-minute load is: each span since she
-    last asked weighs in by how much of the minute it is."""
+    last asked weighs in by how much of the minute it is. With them, what the processes she gives work to have
+    (core/agency/cores_her_own_processes_kept_busy.py)."""
     import math
     import time
+
+    from core.agency.cores_her_own_processes_kept_busy import LOAD_SPAN_S, of_the_load
 
     used, now = time.process_time(), monotonic_time()
     was_used, was_at = _HER_OWN["used"], _HER_OWN["at"]
     _HER_OWN["used"], _HER_OWN["at"] = used, now
     if was_used is None or was_at is None or now <= was_at:
-        return float(_HER_OWN["cores"] or 0.0)
+        return float(_HER_OWN["cores"] or 0.0) + of_the_load()
     kept = math.exp(-(now - was_at) / LOAD_SPAN_S)
     _HER_OWN["cores"] = float(_HER_OWN["cores"] or 0.0) * kept + max(0.0, used - was_used) / (now - was_at) * (1 - kept)
-    return float(_HER_OWN["cores"])
+    return float(_HER_OWN["cores"]) + of_the_load()
 
 
 def _cores_free() -> int:

@@ -135,9 +135,13 @@ def _lessons(**how):
 
 
 def test_called_away_the_processes_end_and_what_they_wrote_down_is_kept(monkeypatch):
+    from core.agency import cores_her_own_processes_kept_busy as busy
+
+    monkeypatch.setattr(busy, "_KEPT_BUSY", [])
     begun = _writing(monkeypatch, "time.sleep(60)")
     began = time.monotonic()
     lessons = _lessons(called_away=lambda: time.monotonic() - began > 1.5)
+    assert [(work.cores, work.ended is not None) for work in busy._KEPT_BUSY] == [(2, True)]
     assert time.monotonic() - began < 15 and all(child.returncode is not None for child in begun)
     assert len(lessons) == 2 and all(_same(lesson, _a_lesson(1)) for lesson in lessons)
 

@@ -34,6 +34,7 @@ from typing import IO, Any
 
 import numpy as np
 
+from core.agency.cores_her_own_processes_kept_busy import keeping_busy
 from core.agency.learning_from_a_better_one_at_a_board import GAMES_A_ROUND, ALesson, a_lesson
 from core.agency.pieces_by_their_kind import FIRST, Family, Kind, Square, Step
 from core.agency.searching_by_kind import Weights
@@ -103,11 +104,13 @@ class LessonsApart:
         begun = [one for one in (_begun(asked, n) for n in range(max(1, int(processes)))) if one is not None]
         try:
             until, away = time.monotonic() + seconds + TO_FINISH_S, False
-            while any(child.poll() is None for child, _result in begun):
-                away = called_away is not None and called_away()
-                if away or time.monotonic() >= until:
-                    break
-                time.sleep(LOOKED_AT_EVERY_S)
+            # A process plays or asks its judge, never both at once: a core for each.
+            with keeping_busy(len(begun)):
+                while any(child.poll() is None for child, _result in begun):
+                    away = called_away is not None and called_away()
+                    if away or time.monotonic() >= until:
+                        break
+                    time.sleep(LOOKED_AT_EVERY_S)
             late = not away and any(child.poll() is None for child, _result in begun)
             _ended([child for child, _result in begun])
             failed = [child.returncode for child, _result in begun if child.returncode not in (0, None)]
