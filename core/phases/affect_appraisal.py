@@ -8,6 +8,7 @@ move her feelings on one scale.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import replace
@@ -67,7 +68,7 @@ def _what_the_turn_named(state: AuraState) -> str:
     return f"{getattr(cognition, 'current_objective', '') or ''} {said}".strip()
 
 
-def _liking(state: AuraState) -> float | None:
+def _liking_of_text(text: str) -> float | None:
     """Her liking of what the turn is about: while she watches, how what she heard since she last spoke landed along her
     checked feeling direction (core/together/what_moves_her.py liking_while_watching); otherwise her record's regard
     for what the turn named."""
@@ -76,12 +77,15 @@ def _liking(state: AuraState) -> float | None:
     watched = liking_while_watching()
     if watched is not None:
         return float(watched)
-    text = _what_the_turn_named(state)
     if not text:
         return None
     from core.conation.what_she_wants import get_what_she_wants
 
     return float(get_what_she_wants().regard_for_text(text))
+
+
+def _liking(state: AuraState) -> float | None:
+    return _liking_of_text(_what_the_turn_named(state))
 
 
 def _social_need(state: AuraState) -> float | None:
@@ -113,7 +117,9 @@ class TurnAppraisal:
         #: The warmth ledger's message count when it was last read.
         self._acts_read = 0
 
-    def read(self, state: AuraState, affect: AffectVector, *, company: bool) -> Appraisal:
+    def read(
+        self, state: AuraState, affect: AffectVector, *, company: bool, liking: Callable[[], float | None] | None = None,
+    ) -> Appraisal:
         """This turn's checks, each None where its source cannot be read."""
         checks: dict[str, Any] = {
             "company": 1.0 if company else 0.0,
@@ -153,7 +159,7 @@ class TurnAppraisal:
                 checks["coping"] = sense
         except AFFECT_UPDATE_ERRORS as exc:
             logger.debug("how well she is making sense of what she watches could not be read: %s", exc)
-        for name, reader in (("novelty", _novelty), ("liking", lambda: _liking(state))):
+        for name, reader in (("novelty", _novelty), ("liking", liking or (lambda: _liking(state)))):
             try:
                 checks[name] = reader()
             except AFFECT_UPDATE_ERRORS as exc:
@@ -164,10 +170,22 @@ class TurnAppraisal:
     # attributes but skips callable ones, so a callable appraisal left its
     # reader out of every snapshot, and two untouched forks of one anchor
     # parted at the ninth frame (22 October).
-    def feel(self, state: AuraState, affect: AffectVector, *, company: bool) -> dict[str, float]:
+    async def feel_in_turn(self, state: AuraState, affect: AffectVector, *, company: bool) -> dict[str, float]:
+        """Read the conation ledger off the event loop before applying the appraisal."""
+        text = _what_the_turn_named(state)
+        try:
+            observed_liking = await asyncio.to_thread(_liking_of_text, text)
+        except AFFECT_UPDATE_ERRORS as exc:
+            logger.debug("the liking check could not be read: %s", exc)
+            observed_liking = None
+        return self.feel(state, affect, company=company, liking=lambda: observed_liking)
+
+    def feel(
+        self, state: AuraState, affect: AffectVector, *, company: bool, liking: Callable[[], float | None] | None = None,
+    ) -> dict[str, float]:
         """Appraise the turn and move each emotion it names; returns what it felt."""
         try:
-            appraisal = self.read(state, affect, company=company)
+            appraisal = self.read(state, affect, company=company, liking=liking)
             evaluated, basis = evaluate_appraisal(appraisal)
             felt = {name: value for name, value in evaluated.items() if name in affect.emotions}
             before = {name: affect.emotions[name] for name in felt}

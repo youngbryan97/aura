@@ -53,6 +53,32 @@ def test_the_appraisal_takes_each_message_once_as_their_doing():
     assert again.their_doing != first.their_doing
 
 
+@pytest.mark.asyncio
+async def test_live_affect_appraisal_reads_conation_off_the_event_loop(monkeypatch):
+    import threading
+
+    from core.phases.affect_update import AffectUpdatePhase
+    from core.state.aura_state import AuraState
+
+    loop_thread = threading.get_ident()
+    reads = []
+
+    def regard(text):
+        reads.append((threading.get_ident(), text))
+        return 0.65
+
+    monkeypatch.setattr("core.together.what_moves_her.liking_while_watching", lambda: None)
+    monkeypatch.setattr("core.conation.what_she_wants.get_what_she_wants",
+                        lambda: SimpleNamespace(regard_for_text=regard))
+    phase = AffectUpdatePhase(SimpleNamespace())
+    state = AuraState.default()
+    state.cognition.current_objective = "Restore the field notes"
+    await phase.appraisal.feel_in_turn(state, state.affect, company=True)
+    (thread, text), = reads
+    assert thread != loop_thread and text == "Restore the field notes"
+    assert state.affect.markers["appraisal"]["checks"]["liking"] == 0.65
+
+
 def test_a_quick_reply_turn_runs_the_conversation_then_affect():
     from core.brain.cognitive_engine_thinking_loop import _RunsTheThinkingLoop
 
