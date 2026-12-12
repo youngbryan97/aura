@@ -101,17 +101,24 @@ class ClaimEvidenceSnapshot:
 
 
 def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
-    """Whether two receipts describe one tool call rather than two.
+    """Whether two receipts duplicate an observation of the same call.
 
     Her tool loop's calls carry what she made, so they are told apart by that: the loop and the caller that writes its
-    batch word what came back differently, and LIVE 18 November 2026 one call reached her reply as two.
+    batch word what came back differently. Different outcomes or unverified
+    requirements are separate evidence even when the observed call is the same.
     """
+    if any(one.get(field) != other.get(field) for field in (
+        "tool", "ok", "effect_observed", "input_dispatched", "not_so",
+    )):
+        return False
     made, also_made = one.get("as_made"), other.get("as_made")
-    if made and also_made:
-        return (made.get("id"), made.get("arguments")) == (also_made.get("id"), also_made.get("arguments"))
+    call_id = made.get("id") if isinstance(made, dict) else None
+    other_id = also_made.get("id") if isinstance(also_made, dict) else None
+    if call_id and other_id:
+        return call_id == other_id and made.get("arguments") == also_made.get("arguments")
     return all(
         one.get(field) == other.get(field)
-        for field in ("tool", "action", "object_ref", "observed_content", "ok", "effect_observed", "input_dispatched")
+        for field in ("action", "object_ref", "observed_content", "evidence", "verification", "as_made")
     )
 
 

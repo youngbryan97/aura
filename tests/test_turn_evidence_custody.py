@@ -138,6 +138,28 @@ def test_nested_receipts_and_sensory_snapshots_belong_to_the_turn() -> None:
     assert custody._world_evidence == []
 
 
+def test_only_duplicate_call_observations_share_one_receipt() -> None:
+    with bind_turn_evidence_custody(session_id="s", turn_id="t") as custody:
+        initial = {"tool": "work", "action": "work_started", "ok": True, "effect_observed": True,
+                   "as_made": {"arguments": {"request": "a measurement"}, "returned": "working"}}
+        assert custody.append_receipt(initial)
+        assert custody.append_receipt(initial)
+        assert custody.append_receipt({**initial, "action": "read_work_record"})
+
+        called = {**initial, "tool": "measure", "effect_observed": False,
+                  "as_made": {**initial["as_made"], "id": "call-1"}}
+        assert custody.append_receipt(called)
+        assert custody.append_receipt({**called, "observed_content": "same call reported by the batch"})
+        assert custody.append_receipt({**called, "effect_observed": True})
+        assert custody.append_receipt({**called, "tool": "inspect"})
+
+        assert [(row["tool"], row["action"], row["effect_observed"]) for row in custody.receipts()] == [
+            ("work", "work_started", True), ("work", "read_work_record", True),
+            ("measure", "work_started", False), ("measure", "work_started", True),
+            ("inspect", "work_started", False),
+        ]
+
+
 def test_custody_does_not_outlive_its_turn() -> None:
     with bind_turn_evidence_custody(session_id="s", turn_id="t-a"):
         assert record_turn_grounding("said during turn a")
