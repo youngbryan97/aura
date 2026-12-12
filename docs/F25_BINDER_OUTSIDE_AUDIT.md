@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v9 audit is
-`5c017ed04b46239679309223e360dd03580c6a29`.
+The runtime for the fresh Gemini v10 audit is
+`ee5fecf1278a3974a5aa8e8063cd982110c2ae33`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -44,8 +44,9 @@ git commit -m "Seal outside binding audit suite"
 
 Record the full seal commit before running the suite. The audit verifies
 that the suite is the only file changed from the pinned runtime, the JSON
-matches the seal, the checkout is clean, and the installed parser matches
-the recorded fingerprint.
+matches the seal, the checkout is clean, and the installed parsers match
+the recorded fingerprint. Generate a new fingerprint for this runtime. It
+includes the local Universal Dependencies models and package versions.
 
 ## Run and inspect the result
 
@@ -187,3 +188,30 @@ full sentence under the existing query contract. The query text comes from the
 original operand span. The focused tests exercise mailbox and journal queries,
 along with denial, another owner's collection, and an additional action.
 The next independent measurement uses fresh v9 cases.
+
+### Post-repair Gemini v9 regression
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V9_2026-12-11.json)
+records one incomplete package request and one missed endpoint question.
+The [resealed regression](../tests/fixtures/binder_ingress_gemini_v9_reviewed_20261212.json)
+keeps the requests, expected arguments, typed gaps, and linked replies.
+It records the updated grammar fingerprint. Its runtime is
+`ee5fecf1278a3974a5aa8e8063cd982110c2ae33`, seal is
+`1bd0ab2c271209863bc3118d4c8eae3e75fc5fd7`, and suite SHA-256 is
+`8cdf56f5e189aaec16292cfe5f661e179bc3b6d79f315c38d509fa34130018f0`.
+The [strict receipt](evidence/F25_BINDER_GEMINI_V9_REVIEWED_2026-12-12.json)
+has SHA-256 `2bcc500ab75bfe3ed362fbf17a6ad9a45df601c5a896b650df1f20820204b85c`.
+
+The strict replay exited 0. All 32 specified stages and 10 typed gaps
+matched their expectations. Both linked replies reached their expected
+operations. The replay recorded zero wrong dispatches, blocked network or
+process attempts, and missing zero-generation receipts.
+
+Unified ingress retries an empty binding when the primary dependency tree
+shows a bare action misplaced as the subject of its operand. An alternate
+parse must establish one directed action at that same location. The binder
+then checks the full request against the registered capability contracts.
+The third parser supplies a reading only when its projection preserves the
+original text and offsets. The endpoint reader uses nominal dependency
+roles to retain participial modifiers within the stated purpose. It asks
+for the URL before any request can run.
