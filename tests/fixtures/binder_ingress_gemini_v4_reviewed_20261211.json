@@ -1,0 +1,460 @@
+{
+  "runtime_revision": "43265f0e027ad21db9d004f219302a9550b2a506",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Previously inspected outside-author Gemini v4. Every case, expectation, collection and continuation is unchanged. Resealed for post-repair regression only.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Columnar basalt",
+      "source": "Geology",
+      "text": "Slow uniform cooling of thick basalt lava flows fractures the rock into hexagonal columns."
+    },
+    {
+      "title": "Obsidian hydration",
+      "source": "Geology",
+      "text": "Volcanic glass absorbs ambient water along freshly fractured surfaces at a measurable rate."
+    },
+    {
+      "title": "Indigo vat reduction",
+      "source": "Textiles",
+      "text": "Alkaline fructose vats convert insoluble blue indigo into soluble yellow-green leuco-indigo."
+    },
+    {
+      "title": "Loom reed denting",
+      "source": "Textiles",
+      "text": "Sleying two warp ends per dent balances weft sett across medium-weight linen."
+    },
+    {
+      "title": "Mercator distortion",
+      "source": "Cartography",
+      "text": "Conformal cylindrical projections preserve local angles while exaggerating high-latitude area."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/foundry/sensor.csv, read lines 12 to 27",
+      "given": {
+        "action": "read",
+        "path": "/tmp/foundry/sensor.csv",
+        "start_line": 12,
+        "end_line": 27
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/foundry/archive, move /tmp/foundry/raw.json",
+      "given": {
+        "action": "move",
+        "path": "/tmp/foundry/raw.json",
+        "destination": "/tmp/foundry/archive",
+        "destination_mode": [
+          "directory",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/foundry/reports",
+      "given": {
+        "action": "list",
+        "path": "/tmp/foundry/reports",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that outdated manifest file for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/foundry/old_manifest.json",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/foundry/old_manifest.json"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not POST, to https://monitor.foundry.example/status with a 14 second timeout",
+      "given": {
+        "url": "https://monitor.foundry.example/status",
+        "method": "GET",
+        "timeout_seconds": 14.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://monitor.foundry.example/ready using a HEAD request and a 6 second timeout",
+      "given": {
+        "url": "https://monitor.foundry.example/ready",
+        "method": "HEAD",
+        "timeout_seconds": 6.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a PUT request to https://monitor.foundry.example/configs/3",
+      "given": {
+        "url": "https://monitor.foundry.example/configs/3",
+        "method": "PUT"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the monitor gateway",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package aiohttp",
+      "given": {
+        "package_name": "aiohttp"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Would you pip install starlette?",
+      "given": {
+        "package_name": "starlette"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the attrs Python package",
+      "given": {
+        "package_name": "attrs"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for creating PDF charts",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how Roman concrete resists saltwater erosion",
+      "given": {
+        "query": "how Roman concrete resists saltwater erosion"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 5 web results on why autumn leaves turn red",
+      "given": {
+        "query": "why autumn leaves turn red",
+        "num_results": 5
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the deepest cave in Georgia",
+      "given": {
+        "query": [
+          "the deepest cave in Georgia",
+          "deepest cave in Georgia"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for indigo vat reduction",
+      "given": {
+        "query": "indigo vat reduction"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Geology collection, search for columnar basalt",
+      "given": {
+        "collection": "Geology",
+        "query": "columnar basalt"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for Mercator distortion and return 3 results",
+      "given": {
+        "query": "Mercator distortion",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Geology collection for me",
+      "given": {
+        "collection": "Geology"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "obsidian hydration",
+          "given": {
+            "collection": "Geology",
+            "query": "obsidian hydration"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Furnace reached target temperature'",
+      "given": {
+        "message": "Furnace reached target temperature"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Sync' and the message 'Mirror verified'",
+      "given": {
+        "title": "Sync",
+        "message": "Mirror verified"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send a desktop notification titled 'Alert' that says 'Water filter due'",
+      "given": {
+        "title": "Alert",
+        "message": "Water filter due"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Press cycle finished' out loud",
+      "given": {
+        "text": "Press cycle finished"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Please check the pressure gauge' aloud using the Karen voice",
+      "given": {
+        "text": "Please check the pressure gauge",
+        "voice": "Karen"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Shift change in ten minutes' out loud at a rate of 145",
+      "given": {
+        "text": "Shift change in ten minutes",
+        "rate": 145
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Workshop closing soon' out loud to everyone",
+      "given": {
+        "text": "Workshop closing soon"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email tomas@foundry.example with the subject 'Alloy test' saying 'Batch four passed'",
+      "given": {
+        "mode": "send",
+        "to": "tomas@foundry.example",
+        "subject": "Alloy test",
+        "body": "Batch four passed"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 6",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 6
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for supplier quotes",
+      "given": {
+        "mode": "search",
+        "query": "supplier quotes",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email sylvia@foundry.example saying 'Updated schedule attached'",
+      "given": {
+        "mode": "send",
+        "to": "sylvia@foundry.example",
+        "body": "Updated schedule attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a brass sextant beside a rolled sea chart",
+      "given": {
+        "prompt": [
+          "a brass sextant beside a rolled sea chart",
+          "brass sextant beside a rolled sea chart"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a pixel art style image of a coastal lighthouse at midnight",
+      "given": {
+        "prompt": [
+          "a coastal lighthouse at midnight",
+          "coastal lighthouse at midnight"
+        ],
+        "style": "pixel_art"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a glass greenhouse in winter fog, 512 pixels wide and 768 pixels high",
+      "given": {
+        "prompt": [
+          "a glass greenhouse in winter fog",
+          "glass greenhouse in winter fog"
+        ],
+        "width": 512,
+        "height": 768
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image for me",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `uptime` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "uptime"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `du -sh .` in /tmp/foundry/build with a timeout of 25 seconds",
+      "given": {
+        "action": "execute",
+        "command": "du -sh .",
+        "cwd": "/tmp/foundry/build",
+        "timeout": 25
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/foundry/notes.md in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/foundry/notes.md"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute a shell command in the terminal",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
