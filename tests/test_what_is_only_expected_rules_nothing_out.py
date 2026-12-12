@@ -192,12 +192,12 @@ async def test_outcome_committed_off_loop_is_published_on_the_callers_loop(kept,
 
 
 def test_what_follows_a_change_is_done_with_nothing_held_and_never_undoes_it(kept, monkeypatch):
-    import core.runtime.what_she_learned as learned
+    from core.runtime.atomic_writer import a_file_lock_is_in_use
 
     held_then = []
 
     def fails(asked, option, good):
-        held_then.append(learned._CHANGING.locked())
+        held_then.append(a_file_lock_is_in_use())
         raise RuntimeError("it is not running")
 
     monkeypatch.setattr(mind, "_told_to_her_grounding", fails)
