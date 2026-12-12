@@ -2009,3 +2009,40 @@ consultation after matching the note's digest to its original observation.
 The evidence check still collapses copies and publisher aliases. Explicit
 library lookups prefer records that contain the requested phrase in order.
 The same corpus returned `Slipware` first after the ranking change.
+
+### Twelfth outside-author Gemini strict audit (v12), 12 December 2026
+
+The [twelfth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v12_20261212.json)
+was committed and pushed at `9cd11feec246653792f47ea542b5a81ba5f9f9bf` before
+its first execution, pinning `7a6b61c4a9e85082943b0446259ca8b8c535f9b8`
+(runtime `feeed80f0` / `7a6b61c4a`) and the installed spaCy + Stanza parser
+assets. The suite SHA-256 is
+`ebe0236f2d85f8e0d2b2b44573ff5a1c5bc7bb59249472ec47defd52cfa0e5e7`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `feeed80f0`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V12_2026-12-12.json)
+has SHA-256 `39c850c8bc7646a801a9ca0602e8f183708e2b8714ba5c034752d8a8ebdce88c`
+(exit status `1`). The strict 100% `--audit` gate reached 29 of 32 specified
+stages exact (`90.625%`), 10 of 10 typed open gaps (`100%`), 2 of 2 linked
+continuations (`100%`), **0 wrong dispatches** (fifth consecutive zero-wrong
+blind audit), **0 `conversation_unavailable` fallthroughs** (first time every
+stage stayed inside the binder), 0 blocked network/process attempts, 0 timeouts,
+and 0 missing zero-generation receipts (39/42 stages = `92.9%`). Eight
+capability families (`file`, `http`, `package`, `notify`, `speak`, `email`,
+`image`, `terminal`) swept 100%, including `#34` (`"Create a 3d render style
+image of marbled endpapers curling on a walnut bench"`).
+
+All 3 misses (`#15` `"codex binding"`, `#17` `"linen thread waxing"`, `#19`
+`"rag deckle couching and show 3 results"`) were `-ing` topic nouns that
+`en_core_web_md` tagged as `VERB` (`advcl`/`pcomp`) and that `UNIVERSAL`
+(`stanza`) parsed 100% cleanly as `NOUN` (`obj`/`obl`). They never reached
+`(LARGE, UNIVERSAL)` in `chat_registered_binding.py` solely because
+`feeed80f0` returned early whenever an `InquiryReading` carried a string/scope
+gap (`prior.pending is None` with `arguments is None`), and because line 119
+required `directed_predicates(alternative) == {root.i}`, which excludes
+coordinated delivery verbs like `#19`'s `"and show 3 results"`.
+Outside-author 100% strict `--audit` pass remains open.
