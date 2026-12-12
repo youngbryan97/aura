@@ -205,7 +205,8 @@ class Prepared:
     def prepare(self, family: Any, start: Any, weights: Any, *, they_answered: Any = None, went_wrong: Any = None,
                 positions: int, plies: int, seconds: float = LOOKS_FOR_S, threads: int = 1, search: Any = None,
                 doubtful: Any = None, among_equals: bool = False, answering: Any = None,
-                answering_named: str = "", by_a_better_one: str = "", called_away: Any = None) -> int:
+                answering_named: str = "", by_a_better_one: str = "", called_away: Any = None,
+                reached: list[float] | None = None) -> int:
         """Spends up to ``positions`` looks of ``seconds`` on the situations she expects to meet and has not worked
         out, walking from ``start`` through her own answers and the other side's, ``plies`` turns deep at most: each
         look goes to the one the largest share of her games reach, by the answers they have given on the way. A move
@@ -226,7 +227,9 @@ class Prepared:
         none of her looks, and against one that thinks for a few seconds, a few seconds' worth. With
         ``by_a_better_one`` (the name of the judge her record shows better than her look whose look ``search`` is),
         each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. No look or ask
-        is begun once ``called_away`` says she is wanted elsewhere. How many situations it worked out or asked about."""
+        is begun once ``called_away`` says she is wanted elsewhere. ``reached``, where given, gathers for each
+        situation of hers it worked out the share of her games that reach it. How many situations it worked out or
+        asked about."""
         from core.agency.pieces_by_their_kind import FIRST, after, moves
         from core.agency.playing_pieces_by_kind import _a_place as _a_place_alone
         from core.agency.playing_pieces_by_kind import _named
@@ -282,7 +285,7 @@ class Prepared:
                 done += 1
                 continue
             # The likeliest first; among equals, the nearest the start.
-            position, earlier, ply, place, _looked, _share = max(mine, key=lambda item: (item[5], -item[2]))
+            position, earlier, ply, place, _looked, share = max(mine, key=lambda item: (item[5], -item[2]))
             lost_here = went_wrong.already_failed_at(place) if went_wrong is not None else frozenset()
             legal = moves(family, position)
             aside = [m for m in legal if _named(m) in lost_here or (doubtful is not None and doubtful(position, m))]
@@ -293,6 +296,8 @@ class Prepared:
                             covered=covered, by_a_better_one=by_a_better_one) is None:
                 break
             done += 1
+            if reached is not None:
+                reached.append(share)
         for kept in (self.answers, self.otherwise, self.foretold):
             if len(kept) > KEPT_AT_MOST:
                 for key in sorted(kept, key=lambda k: kept[k].get("at", 0.0))[:len(kept) - KEPT_AT_MOST]:

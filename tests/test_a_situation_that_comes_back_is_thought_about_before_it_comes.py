@@ -125,24 +125,52 @@ def test_live_search_keeps_the_weight_format_used_by_prepared_answers() -> None:
     assert judged_by(weights) != before
 
 
-def test_practice_goes_where_it_has_paid_without_leaving_the_rest_untried(monkeypatch) -> None:
-    """Each kind of round is tried first once; then a round that changed what she will do (situations worked out
-    ahead) is chosen over one that did not (a rehearsal that kept nothing), and the other is still tried now and then
-    (core/cognition/where_practice_pays.py)."""
+def test_practice_goes_where_it_has_paid_without_leaving_the_rest_untried(monkeypatch, tmp_path) -> None:
+    """Each kind of round is tried first once; then a round that changes what she will do (situations every other game
+    meets, worked out ahead) is chosen over one that does not (a rehearsal that kept nothing), and the other is still
+    tried now and then (core/cognition/where_practice_pays.py)."""
+    from types import SimpleNamespace
+
+    from core.cognition.where_practice_pays import WherePracticePays
+    from core.runtime import what_she_learned
+
     ran: list[str] = []
+    monkeypatch.setattr(what_she_learned, "_KEPT_IN", tmp_path)
+    # Each round takes a minute by a clock of the test's own, so that what is drawn next is the same at every run.
+    monkeypatch.setattr(practice, "time", SimpleNamespace(monotonic=lambda: 60.0 * len(ran)))
     monkeypatch.setattr(practice, "_PAYS", {})
     monkeypatch.setattr(practice, "_ROUNDS", ("rehearses", "prepares"))
     monkeypatch.setattr(practice, "_one_rehearsal", lambda name, written: ran.append("rehearsed") or {"kept": False})
-    monkeypatch.setattr(practice, "_prepare_some", lambda name: ran.append("prepared") or 2)
-    for _ in range(16):
+    monkeypatch.setattr(practice, "_prepare_some", lambda name: ran.append("prepared") or (2, 0.5))
+    for _ in range(80):
         practice._one_round("A Board", (0, 0))
     assert ran[:2] == ["rehearsed", "prepared"]
     assert ran.count("prepared") > 2 * ran.count("rehearsed") and ran.count("rehearsed") >= 2
     # Where nothing is left to work out ahead, the round goes to the next kind.
     ran.clear()
-    monkeypatch.setattr(practice, "_prepare_some", lambda name: ran.append("nothing to prepare") and 0)
+    practice._PAYS["A Board"] = WherePracticePays()
+    monkeypatch.setattr(practice, "_ROUNDS", ("prepares", "rehearses"))
+    monkeypatch.setattr(practice, "_prepare_some", lambda name: ran.append("nothing to prepare") or (0, 0.0))
     practice._one_round("A Board", (0, 0))
     assert ran == ["nothing to prepare", "rehearsed"]
+
+
+def test_what_preparing_pays_is_the_share_of_her_games_that_reach_what_it_worked_out() -> None:
+    """Her first move is met in every game; her answer to a reply they give one time in four, in a quarter of them;
+    what else they might answer changes no move of hers by itself."""
+    from types import SimpleNamespace
+
+    from core.agency.thinking_before_it_comes import _key
+
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    first = sorted(moves(CHESS, start), key=_named)[0]
+    there = after(CHESS, start, first)
+    replies = [_named(m) for m in sorted(moves(CHESS, there), key=_named)]
+    given = SimpleNamespace(answered={_key(_a_place(there)): {replies[3]: 3, replies[5]: 1}})
+    prepared, reached = Prepared(), []
+    done = prepared.prepare(CHESS, start, weights, they_answered=given, positions=3, plies=3,
+                            search=_an_honest_look([]), reached=reached)
+    assert done == 3 and reached == [1.0, 0.75, 0.25]
 
 
 def test_a_situation_worked_out_is_not_looked_at_again_for_longer() -> None:
@@ -354,10 +382,10 @@ def test_a_kind_of_practice_that_pays_as_often_in_less_time_is_chosen_more() -> 
 
     pays = WherePracticePays()
     chosen = []
-    for n in range(60):
+    for _ in range(120):
         kind = pays.ranked(["slow", "quick"])[0]
+        pays.came_to(kind, float(chosen.count(kind) % 2), 120.0 if kind == "slow" else 30.0)
         chosen.append(kind)
-        pays.came_to(kind, n % 2 == 0, 120.0 if kind == "slow" else 30.0)
     assert chosen.count("quick") > 2 * chosen.count("slow") and chosen.count("slow") >= 2
     again = WherePracticePays.from_memory(pays.as_memory())
     assert again.ranked(["slow", "quick"]) == pays.ranked(["slow", "quick"])

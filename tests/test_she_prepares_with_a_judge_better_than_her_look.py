@@ -196,7 +196,9 @@ def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_
         return real(self, family, start, weights, **{**how, "positions": 1, "seconds": 0.05})
 
     monkeypatch.setattr(before.Prepared, "prepare", prepare)
-    assert practice._prepare_some("anything-board-of-pieces") == 1
+    # Her first move is met in every game where she moves first; where they do, their first answer was asked about, and
+    # that by itself changes no move of hers.
+    assert practice._prepare_some("anything-board-of-pieces") == (1, 1.0 if hers_first else 0.0)
     assert seen["by_a_better_one"] == JUDGE and asked
     # Without a copy of the other side, the walk stays in the opening.
     assert seen["plies"] == practice.PREPARES_TURNS

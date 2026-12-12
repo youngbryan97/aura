@@ -13,8 +13,10 @@ Nothing here knows a game: the board is whichever one she kept a record of last.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger("Aura.PractisingBetweenGames")
@@ -40,11 +42,16 @@ PREPARED_A_ROUND = 4
 PREPARES_TURNS = 20
 #: The kinds of round: rehearsing, preparing, looking into where a lost game went wrong, working a small ending out
 #: to the end, and learning from a judge better than her (core/agency/learning_from_a_better_one_at_a_board.py). Which
-#: comes next is whichever has lately paid best, with a margin for how little each has been tried
-#: (core/cognition/where_practice_pays.py); a kind with nothing to do gives its turn to the next.
+#: comes next is whichever may yet be paying most for its time (core/cognition/where_practice_pays.py); a kind with
+#: nothing to do gives its turn to the next.
 _ROUNDS = ("rehearses", "prepares", "investigates", "looks back", "looks again", "works out an ending",
            "learns from a better one")
+#: The kinds whose rounds gather positions for what a rehearsal learns of how the pieces stand together.
+_GATHER_FOR_A_REHEARSAL = ("looks back", "looks again")
+#: What each kind has paid at each board, as it is in hand; kept beside the board's record under _WHERE_IT_PAYS, so
+#: that she does not begin again at every start of hers with each kind as good as any other.
 _PAYS: dict[str, Any] = {}
+_WHERE_IT_PAYS = "where-practice-pays"
 
 
 def _cores_to_practise_with() -> int:
@@ -115,10 +122,11 @@ def _the_board_she_last_played() -> tuple[str, tuple[int, int]] | None:
     return name, written
 
 
-def _prepare_some(name: str) -> int:
+def _prepare_some(name: str) -> tuple[int, float]:
     """A round of thinking before it comes (core/agency/thinking_before_it_comes.py): the situations she is likeliest
     to meet at the board kept as ``name``, worked out ahead among the choices each offers her, kept beside its
-    record. How many were worked out. Blocks; run it in a thread."""
+    record. How many were worked out, and the chance that a game of hers meets one of them. Blocks; run it in a
+    thread."""
     from core.agency.pieces_by_their_kind import FIRST, SECOND, Position
     from core.agency.playing_pieces_by_kind import SEEN_TO_BELIEVE, _Rehearsing
     from core.agency.thinking_before_it_comes import Prepared
@@ -128,7 +136,7 @@ def _prepare_some(name: str) -> int:
     kept = _kept_under(name)
     rules = kept.get("rules")
     if rules is None or not rules.start:
-        return 0
+        return 0, 0.0
     family = rules.family(unseen_go_every_way=True)
     rehearsing = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal"))
     weights = rehearsing.weights_for(family)
@@ -145,6 +153,7 @@ def _prepare_some(name: str) -> int:
     examined_by, close_judge = _the_examiner_of_how_she_looks(name, kept, family, rehearsing.rehearsal, copies=1,
                                                               first=start.turn)
     held_judge, look, judge = None, None, ""
+    reached: list[float] = []
     try:
         if examined_by is not None:
             from core.agency.thinking_before_it_comes import a_better_ones_look
@@ -159,7 +168,7 @@ def _prepare_some(name: str) -> int:
                                 threads=_cores_to_practise_with(),
                                 doubtful=lambda position, move: rules.seen_going_there(position, move) < SEEN_TO_BELIEVE,
                                 answering=answering, answering_named=answering_named, search=look,
-                                by_a_better_one=judge, called_away=_called_away)
+                                by_a_better_one=judge, called_away=_called_away, reached=reached)
     finally:
         if held_judge is not None:
             held_judge.__exit__(None, None, None)
@@ -167,9 +176,11 @@ def _prepare_some(name: str) -> int:
         close()
     if done and not _PLAYING:
         remember_beside(name, _PREPARED, prepared.as_bytes())
-    logger.info("prepared %s between games: %d situation(s) worked out ahead in %.0f s, %d held", name, done,
-                time.monotonic() - began, len(prepared.answers))
-    return done
+    met = min(1.0, sum(reached, 0.0))
+    logger.info("prepared %s between games: %d situation(s) worked out ahead in %.0f s, %d held; one game in %s meets "
+                "one of them", name, done, time.monotonic() - began, len(prepared.answers),
+                f"{1 / met:.0f}" if met > 0 else "none")
+    return done, met
 
 
 def _conversations_kept() -> Any:
@@ -225,11 +236,11 @@ def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family
 
 
 def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
-    """One round of practice at the board kept as ``name``, kept with it: of rehearsal, preparing, looking into where a
-    lost game went wrong and working an ending out, the kind that has lately paid best, a kind with nothing left to do
-    giving its turn to the next. A round pays where it changes what she will do: a group of weights kept, a suspect
-    ruled out, an ending worked out, situations worked out ahead. What it paid is weighed by how long it took. Blocks;
-    run it in a thread."""
+    """One round of practice at the board kept as ``name``, kept with it: of the kinds in _ROUNDS the one that may yet
+    be paying most for its time, a kind with nothing left to do giving its turn to the next. A round pays the chance
+    that her next game goes otherwise for it, and better by its own test: one for a group of weights or a judgement
+    kept, a suspect ruled out or an ending worked out, and for situations worked out ahead the chance of meeting one.
+    A round that gathers for a test still to come is paid what that test comes to. Blocks; run it in a thread."""
     from core.runtime.interpreter_turns import short_turns
 
     with short_turns():
@@ -237,51 +248,98 @@ def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
 
 
 def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
-    from core.cognition.where_practice_pays import WherePracticePays
-
-    pays = _PAYS.setdefault(name, WherePracticePays())
+    pays = _where_it_pays(name)
     for kind in pays.ranked(_ROUNDS):
         began = time.monotonic()
-        if kind == "prepares":
-            done = _prepare_some(name)
-            if done:
-                pays.came_to(kind, True, time.monotonic() - began)
-                return {"prepared": True}
-        elif kind == "investigates":
-            settled = _investigate_some(name, written)
-            if settled:
-                pays.came_to(kind, settled == 2, time.monotonic() - began)
-                return {"investigated": True, "ruled out": settled == 2}
-        elif kind == "looks back":
-            looked, kept = _look_back_some(name, written)
-            if looked:
-                # A position kept from looking back changes what she learns how the pieces stand together from.
-                pays.came_to(kind, kept > 0, time.monotonic() - began)
-                return {"looked back": looked, "kept": kept > 0}
-        elif kind == "looks again":
-            looked = _look_again_some(name, written)
-            if looked:
-                # A longer look taken again changes what she learns how the pieces stand together from.
-                pays.came_to(kind, True, time.monotonic() - began)
-                return {"looked again": looked}
-        elif kind == "works out an ending":
-            if _work_out_an_ending(name, written):
-                pays.came_to(kind, True, time.monotonic() - began)
-                return {"worked out an ending": True}
-        elif kind == "learns from a better one":
-            did = _learn_from_a_better_one(name, written)
-            if did:
-                # It pays where it changes what she will do or learns from: a judgement kept, a better one found, or
-                # positions it judged added to what she learns from.
-                pays.came_to(kind, bool(did.get("kept") or did.get("teacher changed") or did.get("told")),
-                             time.monotonic() - began)
-                return {"learned from a better one": did}
-        else:
-            last = _one_rehearsal(name, written)
-            if last is not None:
-                pays.came_to(kind, bool(last.get("kept")), time.monotonic() - began)
-            return last
+        came = _A_ROUND_OF[kind](name, written)
+        if came is None:
+            continue
+        done, paid = came
+        pays.came_to(kind, paid, time.monotonic() - began)
+        # A test decided pays the rounds that gathered for it: a judgement learned from a better one by its own kind's
+        # rounds, how the pieces stand together by those that looked again at positions for it.
+        for waited, verdict in _tests_decided(kind, done):
+            pays.turned_out(waited, 1.0 if verdict else 0.0)
+        _keep_where_it_pays(name, pays)
+        return done
     return None
+
+
+def _where_it_pays(name: str) -> Any:
+    """What each kind of practice has paid at the board kept as ``name``."""
+    from core.cognition.where_practice_pays import WherePracticePays
+    from core.runtime.what_she_learned import recall_beside
+
+    if name not in _PAYS:
+        try:
+            held = json.loads(recall_beside(name, _WHERE_IT_PAYS) or b"{}")
+            _PAYS[name] = WherePracticePays.from_memory(held)
+        except (AttributeError, TypeError, ValueError) as why:
+            logger.info("what practice has paid at %s could not be read back (%s): each kind begins untried", name, why)
+            _PAYS[name] = WherePracticePays()
+    return _PAYS[name]
+
+
+def _keep_where_it_pays(name: str, pays: Any) -> None:
+    from core.runtime.what_she_learned import remember_beside
+
+    if not _PLAYING:
+        remember_beside(name, _WHERE_IT_PAYS, json.dumps(pays.as_memory()).encode())
+
+
+def _prepares(name: str, _written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    done, met = _prepare_some(name)
+    return ({"prepared": True}, met) if done else None
+
+
+def _investigates(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    settled = _investigate_some(name, written)
+    return ({"investigated": True, "ruled out": settled == 2}, float(settled == 2)) if settled else None
+
+
+def _looks_back(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    looked, kept = _look_back_some(name, written)
+    # A position kept from looking back is one more to learn how the pieces stand together from.
+    return ({"looked back": looked, "kept": kept > 0}, None if kept > 0 else 0.0) if looked else None
+
+
+def _looks_again(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    looked = _look_again_some(name, written)
+    return ({"looked again": looked}, None) if looked else None
+
+
+def _works_out_an_ending(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    return ({"worked out an ending": True}, 1.0) if _work_out_an_ending(name, written) else None
+
+
+def _learns_from_a_better_one(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    did = _learn_from_a_better_one(name, written)
+    # What she is told is for a judgement to be learned from it and tested: a round pays what the test comes to.
+    return ({"learned from a better one": did}, None) if did else None
+
+
+def _rehearses(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    last = _one_rehearsal(name, written)
+    return (last, float(bool(last.get("kept")))) if last is not None else None
+
+
+_A_ROUND_OF: dict[str, Callable[[str, tuple[int, int]], tuple[dict[str, Any], float | None] | None]] = {
+    "rehearses": _rehearses, "prepares": _prepares, "investigates": _investigates, "looks back": _looks_back,
+    "looks again": _looks_again, "works out an ending": _works_out_an_ending,
+    "learns from a better one": _learns_from_a_better_one,
+}
+
+
+def _tests_decided(kind: str, done: dict[str, Any]) -> list[tuple[str, bool]]:
+    """The kinds whose rounds gathered for a test this round decided, each with whether what was tested was kept."""
+    from core.agency.what_a_kind_is_worth import TOGETHER
+
+    learned = done.get("learned from a better one")
+    if kind == "learns from a better one" and isinstance(learned, dict) and "kept" in learned:
+        return [(kind, bool(learned["kept"]))]
+    if kind == "rehearses" and done.get("tried") == TOGETHER and done.get("decided") != "not yet":
+        return [(gathers, bool(done.get("kept"))) for gathers in _GATHER_FOR_A_REHEARSAL]
+    return []
 
 
 def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, Any] | None:

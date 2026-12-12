@@ -1,0 +1,147 @@
+"""Practice is paid for what came of it. A round that gathers for a later test is paid what the test comes to, so that
+a kind of round that is always busy and never changes how she plays does not take the time of one that does."""
+from __future__ import annotations
+
+import random
+from types import SimpleNamespace
+
+import pytest
+
+from core.agency import practising_between_games as practice
+from core.agency.what_a_kind_is_worth import TOGETHER
+from core.cognition.where_practice_pays import WherePracticePays
+from core.runtime import what_she_learned
+
+pytestmark = pytest.mark.unit
+
+BOARD = "a board of pieces"
+
+
+@pytest.fixture
+def rounds(monkeypatch, tmp_path):
+    """Each kind of round stood in for, on a clock of its own: what each was asked to do, in order."""
+    ran: list[str] = []
+    monkeypatch.setattr(what_she_learned, "_KEPT_IN", tmp_path)
+    monkeypatch.setattr(practice, "_PAYS", {})
+    now = [0.0]
+    monkeypatch.setattr(practice, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def stood_in(what: str, seconds: float, came_to):
+        def a_round(*_args):
+            ran.append(what)
+            now[0] += seconds
+            return came_to()
+        return a_round
+
+    monkeypatch.setattr(practice, "_one_rehearsal",
+                        stood_in("rehearses", 130.0, lambda: {"tried": "worth", "kept": False}))
+    monkeypatch.setattr(practice, "_prepare_some", stood_in("prepares", 150.0, lambda: (12, 0.02)))
+    monkeypatch.setattr(practice, "_look_again_some", stood_in("looks again", 180.0, lambda: 1500))
+    for nothing_to_do, said in (("_look_back_some", (0, 0)), ("_investigate_some", 0), ("_work_out_an_ending", 0)):
+        monkeypatch.setattr(practice, nothing_to_do, lambda *_args, said=said: said)
+    return ran, stood_in
+
+
+def test_what_is_always_busy_and_never_kept_does_not_take_the_time_of_what_is(rounds, monkeypatch) -> None:
+    """As her rounds went between 9 and 12 December 2026: situations few games reach worked out, positions looked at
+    again for a judgement never kept, and a judge better than her whose teaching is tested over twelve rounds."""
+    ran, stood_in = rounds
+    told = [0]
+
+    def lesson():
+        told[0] += 1
+        return {"told": 60_000, **({"kept": "a judge"} if told[0] % 12 == 0 else {})}
+
+    monkeypatch.setattr(practice, "_learn_from_a_better_one", stood_in("learns", 360.0, lesson))
+    monkeypatch.setattr(practice, "_one_rehearsal", stood_in("rehearses", 130.0,
+                                                             lambda: {"tried": TOGETHER, "kept": False}))
+    for _ in range(200):
+        practice._one_round(BOARD, (0, 0))
+    latest = ran[-100:]
+    took = {"learns": 360.0, "rehearses": 130.0, "prepares": 150.0, "looks again": 180.0}
+    spent = {kind: latest.count(kind) * each for kind, each in took.items()}
+    assert spent["learns"] > 0.6 * sum(spent.values()), spent
+    assert all(ran.count(kind) >= 5 for kind in took), "a kind was left untried"
+
+
+def test_a_round_that_gathers_is_paid_what_the_test_it_gathered_for_comes_to(rounds, monkeypatch) -> None:
+    _ran, stood_in = rounds
+    came: list[dict] = [{"told": 5}, {"told": 5}, {"told": 5, "kept": None}, {"told": 5, "kept": "a judge"}]
+    monkeypatch.setattr(practice, "_learn_from_a_better_one", stood_in("learns", 1.0, lambda: came.pop(0)))
+    monkeypatch.setattr(practice, "_ROUNDS", ("learns from a better one",))
+    kind = "learns from a better one"
+    for waiting in (1, 2):
+        practice._one_round(BOARD, (0, 0))
+        pays = practice._PAYS[BOARD]
+        assert pays.waiting[kind] == pytest.approx(waiting, abs=0.1) and not pays.tried.get(kind)
+    # Not kept: every round that gathered for it paid nothing.
+    practice._one_round(BOARD, (0, 0))
+    assert not pays.waiting.get(kind) and pays.tried[kind] == pytest.approx(3, abs=0.1) and pays.paid[kind] == 0.0
+    practice._one_round(BOARD, (0, 0))
+    assert pays.paid[kind] == pytest.approx(1.0) and pays.tried[kind] == pytest.approx(4, abs=0.1)
+
+
+@pytest.mark.parametrize(("last", "known", "paid"), [
+    ({"tried": TOGETHER, "kept": False, "decided": "not yet"}, False, None),
+    ({"tried": TOGETHER, "kept": False, "why": "it foretells no better than the one tried last"}, True, 0),
+    ({"tried": TOGETHER, "kept": True, "decided": "better"}, True, 1),
+    ({"tried": "worth", "kept": True, "decided": "better"}, False, None),
+], ids=["still on test", "no better", "kept", "another test"])
+def test_looking_again_is_paid_when_what_it_gathers_for_is_decided(rounds, monkeypatch, last, known, paid) -> None:
+    monkeypatch.setattr(practice, "_one_rehearsal", lambda *_args: last)
+    for kind in ("looks again", "rehearses"):
+        monkeypatch.setattr(practice, "_ROUNDS", (kind,))
+        practice._one_round(BOARD, (0, 0))
+    pays = practice._PAYS[BOARD]
+    assert bool(pays.tried.get("looks again")) is known and bool(pays.waiting.get("looks again")) is not known
+    if known:
+        assert pays.paid["looks again"] == pytest.approx(paid, abs=0.02)
+
+
+def test_what_practice_has_paid_outlives_the_run_that_found_it(rounds, monkeypatch) -> None:
+    """Begun again at every start of hers, each kind was as good as any other until it had been tried again."""
+    ran, stood_in = rounds
+    monkeypatch.setattr(practice, "_learn_from_a_better_one", stood_in("learns", 360.0, lambda: {"told": 1}))
+    for _ in range(30):
+        practice._one_round(BOARD, (0, 0))
+    before = practice._PAYS[BOARD].as_memory()
+    practice._PAYS.clear()
+    assert practice._where_it_pays(BOARD).as_memory() == before
+    # What cannot be read back begins each kind untried, and practice goes on.
+    practice._PAYS.clear()
+    what_she_learned.remember_beside(BOARD, practice._WHERE_IT_PAYS, b"[3, 4")
+    ran.clear()
+    assert practice._one_round(BOARD, (0, 0)) is not None and ran == ["rehearses"]
+
+
+def test_a_kind_waiting_on_a_test_another_kind_decides_does_not_run_for_ever() -> None:
+    """Looking again waits on a rehearsal, so it may not hold the turn until the rehearsal comes."""
+    pays, ran = WherePracticePays(), []
+    for _ in range(40):
+        kind = pays.ranked(("gathers", "decides"))[0]
+        ran.append(kind)
+        pays.came_to(kind, None if kind == "gathers" else 0.0, 60.0)
+        if kind == "decides":
+            pays.turned_out("gathers", 0.0)
+    assert ran.count("decides") >= 10
+
+
+def test_the_kind_that_pays_is_found_and_found_again_when_another_begins_to() -> None:
+    rng, pays, ran = random.Random(2), WherePracticePays(), []
+    for n in range(800):
+        kind = pays.ranked(("one", "other", "third"))[0]
+        ran.append(kind)
+        pays.came_to(kind, float(rng.random() < {"one": 0.5 if n < 400 else 0.02, "other": 0.02 if n < 400 else 0.5,
+                                                 "third": 0.02}[kind]), 60.0)
+    assert ran[200:400].count("one") > 120 and ran[600:].count("other") > 120
+    assert min(ran.count(kind) for kind in ("one", "other", "third")) >= 20
+
+
+def test_a_share_paid_counts_for_that_share_and_never_for_more_than_one_round() -> None:
+    pays = WherePracticePays()
+    pays.came_to("prepares", 0.25, 60.0)
+    pays.came_to("learns", 7.0, 60.0)
+    assert pays.paid["learns"] == 1.0 and pays.paid["prepares"] == pytest.approx(0.25, abs=0.01)
+    pays.turned_out("nothing of this kind waits", 1.0)
+    assert "nothing of this kind waits" not in pays.tried
+    assert WherePracticePays.from_memory("no record").ranked(("b", "a")) == ["b", "a"]

@@ -48,7 +48,7 @@ def _rounds_run(monkeypatch) -> list[int]:
     monkeypatch.setattr(trying, "wants_a_round", lambda rehearsal: False)
     # Nor a practice game against the world's other player, which would take the screen.
     monkeypatch.setattr(practice, "_a_practice_game_due", lambda board: None)
-    monkeypatch.setattr(practice, "_prepare_some", lambda name: 0)
+    monkeypatch.setattr(practice, "_prepare_some", lambda name: (0, 0.0))
     monkeypatch.setattr(practice, "_investigate_some", lambda name, written: 0)
     monkeypatch.setattr(practice, "_HELD", {})
     monkeypatch.setattr(practice, "_RUNNING", None)
@@ -141,7 +141,7 @@ def test_a_round_that_ends_during_a_game_leaves_the_record_to_the_game(monkeypat
         return rehearsal
 
     monkeypatch.setattr(worth, "rehearse", a_round_that_a_game_interrupts)
-    monkeypatch.setattr(practice, "_prepare_some", lambda name: 0)
+    monkeypatch.setattr(practice, "_prepare_some", lambda name: (0, 0.0))
     monkeypatch.setattr(practice, "_investigate_some", lambda name, written: 0)
     try:
         assert _practise()
