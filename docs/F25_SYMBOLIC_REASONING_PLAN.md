@@ -1738,3 +1738,45 @@ from first-time observation revision. With 20,000 unrelated attributed
 atoms and 600 replacements, the matched local check took 0.291 seconds
 before and 0.004 seconds after, with identical retracted and replacement
 truth values. That index was tested offline.
+
+### Sixth outside-author Gemini strict audit (v6), 11 December 2026
+
+The [sixth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v6_20261211.json)
+was committed and pushed at `94f5ad9a31772069e510e75475365589362472c8` before
+its first execution, pinning `9217ae6dc7ca5f424151eda541e56979823fa393`
+(runtime `54294fba3` / `e587fe677`) and the installed parser assets. The suite
+SHA-256 is
+`eb4929b463be4c4191a2a0a6279b807fd03e42388f9545f9004925bd4015c51f`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `54294fba3`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V6_2026-12-11.json)
+has SHA-256 `b6a6f474c841708398610e79e9b7d4da28fedd04c060770b23c6d6015b7172a6`
+(exit status `1`). The strict `--audit` gate failed, while recording **zero
+wrong dispatches** verbatim (`wrong: 0`), zero blocked network attempts, zero
+blocked process attempts, zero timeouts, and zero missing zero-generation
+receipts. Of 32 specified stages, 28 bound exactly (87.5%), 3 stayed short, and
+1 linked continuation was not reached because its open delete prompt fell
+through. Of 10 intentionally open stages, 9 matched their declared typed gaps.
+Seven capability families (`package`, `search`, `library`, `notify`, `speak`,
+`email`, `terminal`) swept 100%, and every v5 repair (`networkx` nested
+compound, counted `why` inquiry, `copy` endpoint, detached comma dimensions)
+transferred cleanly.
+
+All 4 misses were new 1-best `en_core_web_md` POS/attachment quirks on normal
+unseen English words:
+1. `#05` (`http`): `"not PUT, to https://..."` — `en_core_web_md` tagged `PUT`
+   as `VERB (dep of Send)` and the URL as `VERB (advcl of Send)`.
+2. `#33` (`image`): `"... a weathered red buoy bobbing in dark water"` —
+   `en_core_web_md` made gerund `bobbing` (`VERB`) the `pobj` of `of`, causing
+   `"What should the artifact depict?"`.
+3. `#34` (`image`): `"Create a 3d render style image ..."` — `en_core_web_md`
+   tagged `render` as `VERB (compound of image)` rather than under `style`.
+4. `#04` (`file` open): `"Remove that old beacon log for me"` — `for me`
+   attached to `log` rather than `Remove`, and `log` was not recognized as an
+   unresolved file referent.
+
+Outside-author 100% strict `--audit` pass remains open.
