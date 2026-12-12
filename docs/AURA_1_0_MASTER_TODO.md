@@ -10153,6 +10153,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     wrong handoffs, blocked network attempts, or missing zero-generation records. The signed
     desktop verified the shared local file and inquiry path with durable replay. The dedicated
     assessment records the independent runtime and suite identifiers and the remaining short case.
+  - The [Meridian sealed owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#complete-meridian-owner-ingress-assessment-11-december-2026)
+    met the 100% gate on its first run with 32 of 32 specified stages exact,
+    all ten typed gaps preserved, both linked answers completed and zero wrong
+    handoffs, generation, or attempted network retrieval. The fixture and
+    receipt pin the runtime revision and record the implementation-session authorship.
   - The [outside-author Gemini owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#outside-author-gemini-owner-ingress-assessment-11-december-2026)
     replayed 40 independently authored requests (30 specified, 10 open) against the exact
     Observatory runtime (`ed72640cf`) and failed the blind gate: 14 of 30 specified requests

@@ -1395,3 +1395,24 @@ also passed at `4ea741e99`. It returned exact handoffs for 41 specified
 cases and preserved 11 intentionally open cases. Every case went through
 the same owner HTTP ingress. The receipt SHA-256 is
 `deecb5d5c1e3331c86a66273797d1e5408dcd658c34074e0ab69e3a1a5b6418b`.
+
+### Complete Meridian owner-ingress assessment, 11 December 2026
+
+The implementation session sealed the
+[Meridian fixture](../tests/fixtures/binder_ingress_meridian_seal_20261211.json)
+at `616f0fa1485b2c5bfb23a89ed218631c7576786c` before any execution.
+The suite SHA-256 is
+`6278f28422f649b863480ec867bdd8866f4aaf025014921aa37cf984863f46b7`.
+The pinned runtime was `6fc6822600dcf9dad816bb6be166d24500eb815e`.
+The strict gate required 100% exact handoffs, every typed clarification
+and zero wrong dispatches through one isolated owner chat ingress.
+
+The [first-run receipt](evidence/F25_BINDER_MERIDIAN_SEALED_2026-12-11.json)
+has SHA-256 `1b710be1c2c055bfa4db1027ac9aa76a3bd83eedf79d7e717f9d6617f868578b`.
+All 32 specified stages bound exactly, including both linked answers.
+All ten intentionally incomplete requests opened with the declared typed
+gaps. There were zero wrong handoffs, blocked network attempts, and
+missing zero-generation receipts. The test intercepted real effects.
+The suite includes new instances across ten capability families and some
+previously tested clarification forms. This run closes that gate on
+Meridian. The independent outside-author result remains separately recorded.
