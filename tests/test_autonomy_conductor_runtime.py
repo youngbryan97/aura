@@ -247,3 +247,48 @@ def test_the_conductor_beats_while_a_long_job_of_its_sweep_runs(tmp_path, monkey
     assert len(beats) >= 5, "a beat at the sweep's start, then one each 0.02 s of the job's 0.2 s"
     said = [r.getMessage() for r in caplog.records if "her_goal_pass" in r.getMessage()]
     assert len(said) == 1 and "past its interval" in said[0], "a job past its interval is said once, by name"
+
+
+class _DriverGone(Exception):
+    """An error of a type no tuple in the conductor names, as Playwright's Error is."""
+
+
+def test_a_job_failing_with_an_error_of_any_type_is_that_job_s_failure(tmp_path):
+    """LIVE 2026-12-12: a job's browser lost its driver, and Playwright's Error, which the conductor's tuple did not
+    name, ended the sweep and the conductor with it."""
+    async def scenario():
+        tracker = get_degradation_tracker()
+        tracker.reset()
+
+        async def a_job_whose_browser_went():
+            raise _DriverGone("Browser.close: Connection closed while reading from the driver")
+
+        conductor = AutonomyConductor(tmp_path / "autonomy.jsonl")
+        conductor.register("what_else_it_could_be", 1, a_job_whose_browser_went, run_immediately=True)
+        result = await conductor.run_due_once()
+        assert result["what_else_it_could_be"]["last_status"] == "failed"
+        assert any("kept conductor alive" in r.action for r in tracker.recent(subsystem="autonomy_conductor"))
+        tracker.reset()
+
+    asyncio.run(scenario())
+
+
+def test_a_conductor_that_ended_on_an_error_of_any_type_can_still_be_stopped(tmp_path):
+    """Every restart of the conductor stopped it first, and the stop raised the error it had ended on, so for an hour
+    and a half no restart got past the stop."""
+    async def scenario():
+        tracker = get_degradation_tracker()
+        tracker.reset()
+        conductor = AutonomyConductor(tmp_path / "autonomy.jsonl")
+        conductor._stop = asyncio.Event()
+
+        async def ended():
+            raise _DriverGone("Browser.close: Connection closed while reading from the driver")
+
+        conductor._task = asyncio.get_running_loop().create_task(ended())
+        await asyncio.wait({conductor._task})
+        await conductor.stop()
+        assert any("completed conductor stop" in r.action for r in tracker.recent(subsystem="autonomy_conductor"))
+        tracker.reset()
+
+    asyncio.run(scenario())

@@ -353,7 +353,21 @@ async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
         try:
             yield ExperimentBrowser(browser, experiment) if experiment is not None else browser
         finally:
-            await browser.close()
+            await _closed(browser)
+
+
+async def _closed(browser: Any) -> None:
+    """Close a browser whose driver may already be gone. Closing it then raises, and the raise would stand in for
+    whatever the work had met first. LIVE 12 December 2026: the driver went while a program ran, and the error from
+    closing ended her autonomy conductor."""
+    from playwright.async_api import Error as PlaywrightError
+
+    from core.runtime.errors import record_degradation
+
+    try:
+        await browser.close()
+    except PlaywrightError as exc:
+        record_degradation("making", exc, action="left a browser whose driver was already gone")
 
 
 def _made_here(folder: Path) -> bool:

@@ -343,14 +343,14 @@ class AutonomyConductor:
                 task.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
+            # What a finished conductor failed with is read, not raised: raised, a failure of a type no tuple named
+            # made every stop fail, so nothing could restart the conductor.
             for task in done:
-                try:
-                    task.result()
-                except asyncio.CancelledError:
+                if task.cancelled():
                     logger.debug("Autonomy conductor task cancelled during stop.")
-                except _AUTONOMY_RECOVERABLE_ERRORS as exc:
+                elif (failed := task.exception()) is not None:
                     _record_autonomy_degradation(
-                        exc,
+                        failed,
                         action="completed conductor stop after background task surfaced failure",
                         stage="stop.task_result",
                     )
@@ -450,7 +450,10 @@ class AutonomyConductor:
             job.last_result = _normalize_job_result(result)
             job.last_status = "ok"
             job.failures = 0
-        except _AUTONOMY_RECOVERABLE_ERRORS as exc:
+        # A job's failure is that job's, whatever its type. LIVE 12 December 2026: a job's browser lost its driver, and
+        # Playwright's Error, which no tuple here named, ended the sweep and the conductor with it. Every restart then
+        # failed on that same error for an hour and a half.
+        except Exception as exc:
             _record_autonomy_degradation(
                 exc,
                 action="marked autonomy job failed and kept conductor alive",
