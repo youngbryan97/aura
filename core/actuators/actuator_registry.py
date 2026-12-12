@@ -497,12 +497,12 @@ class SandboxedSynthesizedActuator(BaseActuator):
 
             try:
                 entity_updates: dict[str, Any] = {}
-                for field in ("capacity", "load", "flow_rate", "max_flow_rate", "latency"):
-                    if field in fields:
-                        value = _finite_float(fields[field], minimum=0.0)
+                for name in ("capacity", "load", "flow_rate", "max_flow_rate", "latency"):
+                    if name in fields:
+                        value = _finite_float(fields[name], minimum=0.0)
                         if value is not None:
-                            setattr(entity, field, value)
-                            entity_updates[field] = value
+                            setattr(entity, name, value)
+                            entity_updates[name] = value
 
                 if "coordinates" in fields:
                     coords = fields["coordinates"]
@@ -532,9 +532,9 @@ class SandboxedSynthesizedActuator(BaseActuator):
             except (AttributeError, TypeError, ValueError, KeyError) as exc:
                 # Roll this entity back — partial mutations must not survive a
                 # constraint or field error.
-                for field, prior in before.items():
-                    if prior is not None or hasattr(entity, field):
-                        setattr(entity, field, prior)
+                for name, prior in before.items():
+                    if prior is not None or hasattr(entity, name):
+                        setattr(entity, name, prior)
                 if hasattr(entity, "attributes"):
                     entity.attributes.clear()
                     entity.attributes.update(before_attrs)

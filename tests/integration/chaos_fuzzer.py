@@ -68,7 +68,7 @@ def setup_services():
             if _tmp_db is not None:
                 os.unlink(_tmp_db.name)
         except FileNotFoundError:
-            return
+            logger.debug("chaos fuzzer temp database %s was already removed", _tmp_db.name)
         except OSError as exc:
             logger.warning("Failed to remove chaos fuzzer temp database %s: %s", _tmp_db.name, exc)
 

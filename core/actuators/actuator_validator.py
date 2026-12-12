@@ -303,14 +303,14 @@ except ACTUATOR_RUNTIME_ERRORS as e:
             for entity_id, fields in updates.items():
                 if not isinstance(entity_id, str) or not isinstance(fields, dict):
                     return ValidationResult(False, "Actuator returned malformed update payload")
-                for field, value in fields.items():
-                    if field == "attributes":
+                for name, value in fields.items():
+                    if name == "attributes":
                         if not isinstance(value, dict):
                             return ValidationResult(
                                 False, "Actuator returned malformed attributes update"
                             )
                         continue
-                    if field == "coordinates":
+                    if name == "coordinates":
                         if not isinstance(value, (list, tuple)) or len(value) != 2:
                             return ValidationResult(
                                 False, "Actuator returned malformed coordinates"
@@ -322,7 +322,7 @@ except ACTUATOR_RUNTIME_ERRORS as e:
                         continue
                     if not math.isfinite(float(value)) or float(value) < 0.0:
                         return ValidationResult(
-                            False, f"Actuator returned invalid update {field}={value!r}"
+                            False, f"Actuator returned invalid update {name}={value!r}"
                         )
 
             return ValidationResult(True, details=exec_res.details)

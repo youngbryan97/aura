@@ -635,10 +635,10 @@ class MissionState:
                 if producer not in completed:
                     return None, None
                 value: Any = completed[producer].result
-                for field in path:
-                    if not isinstance(value, dict) or field not in value:
+                for key in path:
+                    if not isinstance(value, dict) or key not in value:
                         return None, None
-                    value = value[field]
+                    value = value[key]
                 return value, producer
 
             if name == "sources" and node.action == "summarize_sources":
