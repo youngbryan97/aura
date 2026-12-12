@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v11 audit is
-`66fc7ffbe23a294592eb1e30781566fc732532d7`.
+The runtime for the fresh Gemini v12 audit is
+`716ff6bbfbd2b2e3465ca624f618596df4b9bfeb`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -239,3 +239,25 @@ and possessive terms observed in the full request and resolves the collection
 against the registered catalog. A fronted qualifier keeps recovery on explicit
 source contracts. Focused tests cover two collections, denials, conditional
 requests, and a collection absent from the catalog.
+
+### Post-repair Gemini v11 regression
+
+The [first independent receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V11_2026-12-12.json)
+records one incomplete library topic and one unbound depiction. The
+[resealed regression](../tests/fixtures/binder_ingress_gemini_v11_reviewed_20261212.json)
+retains all requests, expected arguments, catalog fixtures, linked replies,
+and parser assets. Its runtime is `716ff6bbfbd2b2e3465ca624f618596df4b9bfeb`,
+seal is `131432c8def9dd50e6521013518532e7b1cfe35b`, and suite SHA-256 is
+`a072919aa37ac3a129d6b5c490d4ed88ffb681d12649afc97110bb4fc40f5df0`.
+The [strict receipt](evidence/F25_BINDER_GEMINI_V11_REVIEWED_2026-12-12.json)
+has SHA-256 `d7e90ace07b7ab98e71c2b6dc39cd2b42dd262998a51e45b7211a3a040e80b87`.
+
+The replay exited 0. All 32 specified stages and 10 expected gaps matched
+through owner chat, including both linked replies. It recorded zero wrong
+dispatches, blocked network or process attempts, and missing generation receipts.
+
+An alternate reading can establish a missing inquiry topic when it retains
+the proven source, settings, and exact topic span. An alternate depiction
+must retain the action, artifact, relation, and subject at their original
+positions and place the non-finite modifier within that subject. The existing
+artifact contract still accounts for the full request before it can run.

@@ -10296,6 +10296,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     `#19` `trailing` tagged `VERB`) parse cleanly in local `stanza` (`UNIVERSAL`), which was
     skipped by `chat_registered_binding.py:67`'s `displaced_request_predicate` gate and
     `inquiry_sources.py:699` retrying only `LARGE`. Outside-author 100% strict audit remains open.
+  - The [repaired v11 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v11-regression)
+    passed all 42 stages with the original expectations. The next independent audit pins the repaired runtime.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

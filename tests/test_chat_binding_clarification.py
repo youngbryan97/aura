@@ -956,7 +956,7 @@ def test_closed_inquiry_readings_keep_clauses_catalogs_and_their_results(monkeyp
 
 
 def test_nominal_topic_recovery_keeps_the_source_and_result_count(tmp_path, monkeypatch):
-    from core.cognition.invoking_herself import bind_observed_read_arguments
+    from core.cognition.invoking_herself import observe_read_arguments
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.language.english_grammar import UNIVERSAL, parse
     from core.skills.local_reference import LocalReferenceSearchSkill
@@ -971,11 +971,11 @@ def test_nominal_topic_recovery_keeps_the_source_and_result_count(tmp_path, monk
     local = _registration(LocalReferenceSearchSkill)
     with _owned_turn():
         for count in (2, 4):
-            assert bind_observed_read_arguments(local, f"{anchor} and show {count} results") == (
+            assert observe_read_arguments(local, f"{anchor} and show {count} results", include_inquiry_defaults=False) == (
                 {"query": topic, "limit": count}, "",
             )
         for suffix in (" and show 2 results if I ask", " and send it to Jamie"):
-            assert bind_observed_read_arguments(local, anchor + suffix)[0] is None
+            assert observe_read_arguments(local, anchor + suffix)[0] is None
 
 
 def test_operation_receipts_preserve_fronted_resources_and_structured_payloads():
