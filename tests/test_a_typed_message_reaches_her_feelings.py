@@ -79,6 +79,27 @@ async def test_live_affect_appraisal_reads_conation_off_the_event_loop(monkeypat
     assert state.affect.markers["appraisal"]["checks"]["liking"] == 0.65
 
 
+@pytest.mark.asyncio
+async def test_own_work_and_current_conversation_supply_their_own_appraisal_subjects(monkeypatch):
+    from core.conversation.session_scope import her_own_turn_scope, set_user_question
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.phases.affect_update import AffectUpdatePhase
+    from core.state.aura_state import AuraState
+
+    subjects = []
+    monkeypatch.setattr("core.phases.affect_appraisal._liking_of_text", lambda text: subjects.append(text))
+    phase = AffectUpdatePhase(SimpleNamespace())
+    state = AuraState.default()
+    state.cognition.current_objective = "Restore the field notes"
+    state.cognition.working_memory = [{"role": "user", "content": "Find the lighthouse game"}]
+    with bind_turn_evidence_custody(session_id="owner", turn_id="physics"):
+        set_user_question("Explain how the pendulum moves")
+        await phase.appraisal.feel_in_turn(state, state.affect, company=True)
+        with her_own_turn_scope():
+            await phase.appraisal.feel_in_turn(state, state.affect, company=False)
+    assert subjects == ["Explain how the pendulum moves", "Restore the field notes"]
+
+
 def test_a_quick_reply_turn_runs_the_conversation_then_affect():
     from core.brain.cognitive_engine_thinking_loop import _RunsTheThinkingLoop
 

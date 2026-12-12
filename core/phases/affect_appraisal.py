@@ -15,6 +15,7 @@ from dataclasses import replace
 from typing import Any
 
 from core.affect.appraisal import Appraisal, OutcomeReader, appraisal_check_meanings, coping_of, evaluate_appraisal
+from core.conversation.session_scope import current_user_question, is_her_own_turn
 from core.phases.affect_readings import AFFECT_UPDATE_ERRORS, RecordsADegradation, _her_agency
 from core.runtime.cognitive_provenance import (
     AppraisalContribution,
@@ -58,14 +59,10 @@ def _world_surprise() -> float | None:
 
 
 def _what_the_turn_named(state: AuraState) -> str:
-    """The objective and the last thing said to her, the text her likes are read in."""
-    cognition = state.cognition
-    said = ""
-    for item in reversed(list(getattr(cognition, "working_memory", []) or [])):
-        if isinstance(item, dict) and item.get("role") == "user":
-            said = str(item.get("content") or "")
-            break
-    return f"{getattr(cognition, 'current_objective', '') or ''} {said}".strip()
+    """Read the subject carried by this execution."""
+    if not is_her_own_turn() and (asked := current_user_question().strip()):
+        return asked
+    return str(state.cognition.current_objective or "").strip()
 
 
 def _liking_of_text(text: str) -> float | None:
