@@ -162,6 +162,15 @@ def test_the_full_anchor_resolves(scan):
     assert scan(body) == set()
 
 
+def test_a_dash_dropped_from_a_heading_leaves_two_hyphens_as_github_slugs_it(scan):
+    """The master TODO links #...-audit-v15--100-pass-... at "Audit (v15) — 100% PASS"; GitHub turns each of the two
+    spaces the dropped dash leaves into a hyphen, and the gate ran them together and called a working link broken."""
+    body = ("# Doc\n\n[Audit](#strict-audit-v15--100-pass-12-december-2026)\n\n"
+            "## Strict audit (v15) — 100% PASS, 12 December 2026\n")
+    assert scan(body) == set()
+    assert "bad_anchor" in scan(body.replace("v15--100", "v15-100"))
+
+
 @pytest.mark.parametrize("name", ["SyntaxError", "ZeroDivisionError", "FileNotFoundError"])
 def test_python_builtin_names_are_not_missing_aura_classes(scan, name):
     assert scan(f"The runtime can raise `{name}`.") == set()

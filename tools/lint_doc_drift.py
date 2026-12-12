@@ -226,10 +226,11 @@ def is_published(rel: str) -> bool:
 
 
 def slug(text: str) -> str:
-    """GitHub's heading anchor: lowercased, punctuation dropped, spaces hyphened."""
+    """GitHub's heading anchor: lowercased, punctuation dropped, each space a hyphen. Spaces are not run together:
+    "audit (v15) — 100% PASS" is ``audit-v15--100-pass`` on GitHub, where the dash dropped leaves two."""
     t = re.sub(r"[`*_\[\]()]", "", text.strip().lower())
     t = re.sub(r"[^\w\s-]", "", t)
-    return re.sub(r"\s+", "-", t).strip("-")
+    return re.sub(r"\s", "-", t).strip("-")
 
 
 def tracked_docs() -> list[str]:
