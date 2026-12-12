@@ -1,3 +1,4 @@
+import asyncio
 import time
 from types import SimpleNamespace
 
@@ -192,3 +193,40 @@ async def test_executive_authority_reroutes_visible_presence_when_user_was_recen
     assert kwargs["metadata"]["visible_presence"] is True
     assert kwargs["metadata"]["spontaneous"] is False
     assert kwargs["metadata"]["authority_reason"] == "user_recently_active"
+
+
+@pytest.mark.asyncio
+async def test_release_claims_in_flight_expression_within_its_exchange(service_container):
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def emit(_content, **kwargs):
+        if kwargs["metadata"]["transcript_exchange_id"] == "first":
+            started.set()
+            await finish.wait()
+        return "output-receipt"
+
+    gate = SimpleNamespace(emit=AsyncCallFixture(side_effect=emit))
+    authority = ExecutiveAuthority(SimpleNamespace(output_gate=gate))
+    words = "Here is the verified result.\n\n    preserve its indentation"
+
+    async def release(exchange):
+        return await authority.release_expression(
+            words, source="checked_inquiry", urgency=1.0,
+            metadata={"transcript_exchange_id": exchange},
+        )
+
+    primary = asyncio.create_task(release("first"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        competing = await release("first")
+        independent = await release("second")
+    finally:
+        finish.set()
+        committed = await primary
+
+    assert competing["reason"] == "duplicate_expression"
+    assert independent["output_receipt_id"] == "output-receipt"
+    assert committed["output_receipt_id"] == "output-receipt"
+    assert gate.emit.await_count == 2
+    assert all(args == (words,) for args, _ in gate.emit.calls)

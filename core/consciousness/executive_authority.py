@@ -61,7 +61,8 @@ class ExecutiveAuthority:
     def __init__(self, orchestrator: Any = None):
         self.orchestrator = orchestrator
         self._snapshot = ExecutiveAuthoritySnapshot()
-        self._recent_fingerprints: Dict[str, float] = {}
+        self._recent_fingerprints: dict[tuple[str, str, str], float] = {}
+        self._pending_fingerprints: set[tuple[str, str, str]] = set()
 
     def bind(self, orchestrator: Any) -> None:
         if orchestrator is not None:
@@ -859,7 +860,7 @@ class ExecutiveAuthority:
         metadata: Optional[Dict[str, Any]] = None,
         target: str = "primary",
     ) -> Dict[str, Any]:
-        content = _normalize_text(content)
+        content = str(content or "").strip()
         if len(content) < 4:
             return self._record("suppressed", "empty_content", source=source, content=content, target="discarded")
 
@@ -880,11 +881,8 @@ class ExecutiveAuthority:
             )
 
         urgency = _clamp01(urgency)
-        fingerprint = hashlib.sha1(content.lower().encode("utf-8")).hexdigest()
+        merged_meta = dict(metadata or {})
         now = time.time()
-        self._prune_fingerprints(now)
-        if fingerprint in self._recent_fingerprints:
-            return self._record("suppressed", "duplicate_expression", source=source, content=content, target="discarded")
 
         orch = self._get_orchestrator()
         gate = getattr(orch, "output_gate", None) if orch else None
@@ -902,7 +900,6 @@ class ExecutiveAuthority:
         need_pressure = float(closure.get("need_pressure", 0.0) or 0.0)
         closure_score = float(closure.get("closure_score", 0.0) or 0.0)
         vitality = float(closure.get("vitality", 1.0) or 1.0)
-        merged_meta = dict(metadata or {})
         visible_presence = self._is_visible_presence(merged_meta)
 
         release_target = target
@@ -928,17 +925,32 @@ class ExecutiveAuthority:
                 release_target = "secondary"
                 reason = "processing_guard"
 
+        fingerprint = (
+            str(merged_meta.get("transcript_exchange_id") or ""),
+            release_target,
+            hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        )
+        self._prune_fingerprints(now)
+        if fingerprint in self._recent_fingerprints or fingerprint in self._pending_fingerprints:
+            return self._record("suppressed", "duplicate_expression", source=source, content=content, target="discarded")
+
         merged_meta.setdefault("autonomous", True)
         merged_meta.setdefault("executive_authority", True)
         merged_meta.setdefault("visible_presence", visible_presence)
         merged_meta.setdefault("authority_reason", reason)
         merged_meta.setdefault("authority_urgency", round(urgency, 4))
 
-        if release_target == "primary":
-            merged_meta.setdefault("spontaneous", True)
+        primary = release_target == "primary"
+        merged_meta.setdefault("spontaneous", primary)
+        if primary:
             merged_meta.setdefault("force_user", True)
-            receipt_id = await gate.emit(content, origin=source, target="primary", metadata=merged_meta)
-            self._recent_fingerprints[fingerprint] = now
+        self._pending_fingerprints.add(fingerprint)
+        try:
+            receipt_id = await gate.emit(content, origin=source, target=release_target, metadata=merged_meta)
+            self._recent_fingerprints[fingerprint] = time.time()
+        finally:
+            self._pending_fingerprints.discard(fingerprint)
+        if primary:
             if not isinstance(receipt_id, str) or not receipt_id:
                 return self._record(
                     "deferred", "primary_delivery_unconfirmed",
@@ -958,10 +970,7 @@ class ExecutiveAuthority:
                 "output_receipt_id": receipt_id,
             }
 
-        merged_meta.setdefault("spontaneous", False)
-        await gate.emit(content, origin=source, target="secondary", metadata=merged_meta)
         self._emit_thought_card(source, content, reason)
-        self._recent_fingerprints[fingerprint] = now
         self._record_constitutional_decision(
             kind="expression",
             source=source,
