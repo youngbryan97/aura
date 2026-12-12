@@ -164,7 +164,7 @@ def test_ownership_conflict_marks_tool_mismatch() -> None:
 
     assert now.ownership.attribution == "tool_mismatch"
     assert now.ownership.agency_confidence < 0.6
-    assert "partly mine" in runtime.renderer.render(now).lower()
+    assert "reported a tool failure" in runtime.renderer.render(now).lower()
 
 
 def test_functional_soul_requires_will_receipt_and_hash_chains() -> None:

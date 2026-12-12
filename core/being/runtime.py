@@ -960,6 +960,7 @@ class BeingRuntime:
         free_energy = float(now.prediction.free_energy)
         ignition = float(now.workspace.ignition_strength)
         agency = float(now.ownership.agency_confidence)
+        action_attribution = getattr(now.ownership, "attribution", "unobserved")
 
         body_cost_estimate, welfare = self._action_policy_welfare_driven_constraints(consequential, constraints, context, defers, domain_name, internal_evidence_memory_write, priority, repair_lane)
 
@@ -1032,7 +1033,9 @@ class BeingRuntime:
                 "dominant_drive": now.affect.dominant_drive,
                 "workspace_winner": now.workspace.winner,
                 "workspace_ignition": round(ignition, 4),
-                "agency_confidence": round(agency, 4),
+                "agency_confidence": round(agency, 4) if action_attribution != "unobserved" else None,
+                "action_attribution": action_attribution,
+                "verified_turn_executions": getattr(now.ownership, "verified_executions", 0),
                 "controllability": round(controllability, 4),
                 "distress": round(distress, 4),
                 "body_pressure": round(body_pressure, 4),

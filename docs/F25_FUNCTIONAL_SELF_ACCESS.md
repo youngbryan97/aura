@@ -257,3 +257,21 @@ no additional forecast comparison. A fresh measurement can change both
 the policy inputs and the comparison. These cases execute the native
 policy in isolated tests. The running signed desktop predates this
 change.
+
+## Action observation and self-attribution, 11 December 2026
+
+The execution lane now connects a durable, independently verified
+post-action receipt to the turn that ran the action. Receipt identifiers
+deduplicate the observation. The current turn can report its verified
+executions while attribution to Aura's own intention remains open.
+The ownership reader no longer computes a match from overlap between
+verbal descriptions of expected and actual outcomes. An unobserved
+attribution contributes no ownership evidence to continuity pressure.
+
+The paired test passes matching descriptions before the action and
+different descriptions after it. Only successful file readback and durable
+receipt custody advance the observed execution count. Repeated receipts,
+unverified receipts and samples outside the turn do not advance it. This
+test covers native execution and observation in isolation. Live desktop
+adoption and prospective learning from warranted action attribution
+remain open.

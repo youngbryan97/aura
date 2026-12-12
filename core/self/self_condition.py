@@ -1033,9 +1033,11 @@ def build_self_condition_projection(
             continuity = score
             source_times["crsm"] = crsm_at
             selected["continuity"] = "crsm"
+    ownership = (None if getattr(aura_ownership, "attribution", None) == "unobserved"
+                 else getattr(aura_ownership, "agency_confidence", None))
     agency = choose(
         "agency",
-        (("aura_now", getattr(aura_ownership, "agency_confidence", None)),),
+        (("aura_now", ownership),),
         0.5,
     )
     body_pressure = choose(

@@ -86,8 +86,8 @@ class IntrospectionRenderer:
         del question
         if now.ownership.attribution == "tool_mismatch":
             text = (
-                "I intended an action, but the tool result diverged from my prediction. "
-                "That lowers my agency confidence, so I should treat the outcome as only partly mine."
+                "The runtime reported a tool failure. "
+                "Whether the action had its intended effect is still open."
             )
         else:
             observations: list[str] = []
@@ -139,7 +139,11 @@ class IntrospectionRenderer:
             elif now.prediction.controllability >= 0.70:
                 observations.append("controllability is strong enough to support direct planning")
 
-            if now.ownership.agency_confidence <= 0.40:
+            if now.ownership.verified_executions:
+                observations.append(f"this turn holds {now.ownership.verified_executions} verified action executions")
+            if now.ownership.attribution == "unobserved":
+                observations.append("attribution of the outcome to my own intention remains open")
+            elif now.ownership.agency_confidence <= 0.40:
                 observations.append("agency confidence is low, so outcomes should be attributed cautiously")
             elif now.ownership.agency_confidence >= 0.70:
                 observations.append("agency confidence is high enough to support owned action")

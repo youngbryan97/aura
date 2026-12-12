@@ -388,4 +388,10 @@ class _RunsTheActionSteps:
                     enforce_failure_policy=False,
                 )
                 result["external_execution_receipt_linked"] = False
+                return
+        from core.runtime.turn_outcome import current_turn
+
+        turn = current_turn()
+        if turn is not None:
+            turn.record_verified_execution(persisted_post_receipt)
 

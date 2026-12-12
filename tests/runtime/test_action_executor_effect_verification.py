@@ -55,17 +55,27 @@ async def test_file_write_requires_readback_and_emits_complete_causal_receipt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from core.agency.autonomous_task_engine import AutonomousTaskEngine, TaskStep
+    from core.being.self_ownership import assess_ownership
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
 
     executor, fake_will, store = action_runtime
     target = tmp_path / "artifact.txt"
 
-    result = await executor.ActionExecutor.execute(
-        domain="file_write",
-        action_name="write_artifact",
-        params={"path": str(target), "text": "verified body"},
-        source="effect_test",
-        action_id="action-file-write-1",
-    )
+    turn = TurnOutcome(origin="effect_test")
+    with bind_turn(turn):
+        before = assess_ownership(intended_action="write", predicted_outcome="written", actual_outcome="written")
+        result = await executor.ActionExecutor.execute(
+            domain="file_write",
+            action_name="write_artifact",
+            params={"path": str(target), "text": "verified body"},
+            source="effect_test",
+            action_id="action-file-write-1",
+        )
+        after = assess_ownership(intended_action="write", predicted_outcome="absent", actual_outcome="present")
+    assert before.attribution == after.attribution == "unobserved"
+    assert before.predicted_action_match is after.predicted_action_match is None
+    assert (before.verified_executions, after.verified_executions) == (0, 1)
+    assert assess_ownership().verified_executions == 0
 
     assert target.read_text(encoding="utf-8") == "verified body"
     assert result["ok"] is True
@@ -89,6 +99,9 @@ async def test_file_write_requires_readback_and_emits_complete_causal_receipt(
     assert receipt.transport_succeeded is True
     assert receipt.effect_verified is True
     assert receipt.welfare_transaction_completed is True
+    turn.record_verified_execution(receipt)
+    turn.record_verified_execution(replace(receipt, receipt_id="unverified", effect_verified=False))
+    assert turn.verified_execution_count() == 1
     monkeypatch.setattr("core.runtime.post_action_receipt.get_post_action_receipt_store", lambda: store)
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     step = TaskStep(step_id="write", description="Write the artifact", tool="file_operation", args={},
@@ -570,7 +583,8 @@ async def test_copy_cannot_verify_from_one_matching_file_alone(
     destination = tmp_path / "desired"
     source.write_text("original", encoding="utf-8")
 
-    async def routed_effect(original: Path, target: Path, *, source: str) -> str:
+    async def routed_effect(original: Path, target: Path, *, source: str, exact_destination: bool = False) -> str:
+        assert source == "effect_test" and exact_destination
         original, target = Path(original), Path(target)
         if violation == "different_destination":
             return str(original)

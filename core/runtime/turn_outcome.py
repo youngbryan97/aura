@@ -58,6 +58,7 @@ from core.runtime.turn_progress import TurnProgress
 
 if TYPE_CHECKING:
     from core.runtime.cognitive_provenance import TurnAffectEvidence
+    from core.runtime.post_action_receipt import PostActionReceipt
 
 logger = logging.getLogger("Aura.TurnOutcome")
 
@@ -635,6 +636,27 @@ class TurnOutcome:
     def receipts(self) -> tuple[dict[str, Any], ...]:
         with self._lock:
             return tuple(self._receipts)
+
+    def record_verified_execution(self, receipt: PostActionReceipt) -> None:
+        """Link one durable executor receipt to the turn that ran the action."""
+        if (not receipt.receipt_id or not receipt.will_receipt_id or not receipt.request_digest
+                or not receipt.action_id or not receipt.transport_succeeded or not receipt.effect_verified
+                or not receipt.welfare_transaction_completed or receipt.manual_reconciliation_required):
+            return
+        try:
+            self.record_receipt("verified_action_execution", {
+                "post_action_receipt_id": receipt.receipt_id,
+                "will_receipt_id": receipt.will_receipt_id,
+                "request_digest": receipt.request_digest,
+                "action_id": receipt.action_id,
+            }, once=True)
+        except AlreadyFinalized:
+            logger.debug("Verified action %s completed after turn %s closed", receipt.action_id, self.turn_id)
+
+    def verified_execution_count(self) -> int:
+        with self._lock:
+            return len({row["payload"].get("post_action_receipt_id") for row in self._receipts
+                        if row["kind"] == "verified_action_execution" and row["payload"].get("post_action_receipt_id")})
 
     def keep_affect_evidence(self, evidence: TurnAffectEvidence) -> None:
         """Retain the latest completed foreground observation until delivery."""

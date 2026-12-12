@@ -371,7 +371,8 @@ def vector_from_aura_now(
     free_energy = float(getattr(now.prediction, "free_energy", 0.0) or 0.0)
     controllability = float(getattr(now.prediction, "controllability", 0.5) or 0.5)
     workspace_ignition = float(getattr(now.workspace, "ignition_strength", 0.0) or 0.0)
-    ownership = float(getattr(now.ownership, "agency_confidence", 0.5) or 0.5)
+    ownership_observed = getattr(now.ownership, "attribution", "unobserved") != "unobserved"
+    ownership = float(getattr(now.ownership, "agency_confidence", 0.5))
     memory_conflict = float(getattr(now.memory_context, "memory_conflict", 0.0) or 0.0)
     continuity_risk = float(getattr(now.self_model, "continuity_risk", 0.0) or 0.0)
     identity_stability = float(getattr(now.self_model, "identity_stability", 1.0) or 1.0)
@@ -400,8 +401,11 @@ def vector_from_aura_now(
     resource_pressure = max(body_pressure, 1.0 - welfare_score)
     governance_pressure = max(refusal_pressure, action_inhibition, policy_pressure)
     verification_need = max(uncertainty, trust_debt, memory_conflict, (1.0 - self_report_conf))
-    self_integrity = min(1.0, max(0.0, 0.35 * identity_stability + 0.25 * will_confidence + 0.20 * truth_protection + 0.20 * ownership))
-    continuity_pressure = max(continuity_risk, 1.0 - identity_stability, 1.0 - ownership)
+    integrity_evidence = 0.35 * identity_stability + 0.25 * will_confidence + 0.20 * truth_protection
+    self_integrity = min(1.0, max(0.0, (
+        integrity_evidence + 0.20 * ownership if ownership_observed else integrity_evidence / 0.80
+    )))
+    continuity_pressure = max(continuity_risk, 1.0 - identity_stability, 1.0 - ownership if ownership_observed else 0.0)
 
     if blind_report is not None:
         try:
@@ -424,7 +428,10 @@ def vector_from_aura_now(
         "continuity_pressure": _sig("continuity_pressure", continuity_pressure, "SelfState+OwnershipState", 0.84),
         "self_integrity": _sig("self_integrity", self_integrity, "Identity+Will+Truth+Ownership", 0.84),
         "workspace_ignition": _sig("workspace_ignition", workspace_ignition, "WorkspaceIgnition", 0.78),
-        "ownership_confidence": _sig("ownership_confidence", ownership, "OwnershipTracker", 0.78),
+        "ownership_confidence": (
+            _sig("ownership_confidence", ownership, "OwnershipTracker", 0.78) if ownership_observed
+            else CausalSignal("ownership_confidence", ownership, "OwnershipTracker", 0.0, status="unobserved")
+        ),
     }
     cvw = _evaluate_causal_valenced_workspace(
         now=now,

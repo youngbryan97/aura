@@ -316,9 +316,10 @@ class PredictionState:
 class OwnershipState:
     mineness: float = 0.5
     agency_confidence: float = 0.5
-    predicted_action_match: float = 0.5
-    attribution: str = "mixed"
+    predicted_action_match: float | None = None
+    attribution: str = "unobserved"
     mismatch_reason: str = ""
+    verified_executions: int = 0
 
 
 @dataclass(frozen=True)
@@ -435,8 +436,8 @@ class AuraNow:
             f"- Dominant drive: {affect.get('dominant_drive') or 'unknown'}\n"
             f"- Will: assertiveness={will.get('assertiveness', 0.5):.2f}, "
             f"refusal_pressure={will.get('refusal_pressure', 0.0):.2f}\n"
-            f"- Ownership: {ownership['attribution']} "
-            f"(agency={ownership['agency_confidence']:.2f}, mineness={ownership['mineness']:.2f})\n"
+            f"- Action attribution: {ownership['attribution']}. "
+            f"Verified executions in this turn: {ownership['verified_executions']}.\n"
             f"- Prediction: free_energy={prediction['free_energy']:.2f}, controllability={prediction['controllability']:.2f}\n"
             f"- Workspace: {packet['workspace']['winner'] or 'none'} "
             f"(ignition={packet['workspace']['ignition_strength']:.2f})\n"
