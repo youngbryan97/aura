@@ -3188,6 +3188,54 @@ def test_private_collection_terms_stay_with_the_owner_even_when_the_read_is_open
     assert not has_registered_source_inquiry("Find the history of electronic mail")
 
 
+def test_alternate_collection_parse_preserves_act_owner_and_topic_span(monkeypatch):
+    from typing import Annotated
+
+    from pydantic import BaseModel
+
+    from core.cognition import located_arguments
+    from core.runtime.argument_types import OwnedCollectionQuery
+    from core.skills.email_adapter import EmailInput
+
+    class JournalQuery(BaseModel):
+        topic: Annotated[str, OwnedCollectionQuery(
+            "search", "journal", "for", "search", "month", "year", frozenset({"from"}),
+        )]
+        month: int | None = None
+        year: int | None = None
+
+    fallback_reads = []
+    read_as_asked = located_arguments._read_as_asked
+
+    def observe_parse(plain, **settings):
+        if settings.get("grammar") == located_arguments.LARGE:
+            fallback_reads.append(plain)
+        return read_as_asked(plain, **settings)
+
+    monkeypatch.setattr(located_arguments, "_read_as_asked", observe_parse)
+    request = "Search my inbox for expedition permits"
+    assert located_arguments.read_located_action(EmailInput, request) == (
+        {"query": "expedition permits", "search_field": "TEXT"}, "search", None,
+    )
+    journal_request = "Search my journal for agency permits"
+    assert located_arguments.read_located_action(JournalQuery, journal_request) == (
+        {"topic": "agency permits"}, "search", None,
+    )
+    assert located_arguments.read_located_action(EmailInput, "Search my inbox for invoices")[0]["query"] == "invoices"
+    assert fallback_reads == [request, journal_request]
+
+    for said in (
+        "Do not search my inbox for expedition permits",
+        "Search their inbox for expedition permits",
+        "Can a search of my inbox for expedition permits improve this?",
+        "Search my inbox for expedition permits access",
+        "If you search my inbox for expedition permits, call me",
+        "Search my inbox for expedition permits and delete them",
+        "Search my inbox for expedition permits without using the account on this machine",
+    ):
+        assert located_arguments.read_located_action(EmailInput, said)[0] is None, said
+
+
 def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):
     from core.runtime import app_target_resolution as apps
     from core.skills.sovereign_terminal import SovereignTerminalSkill

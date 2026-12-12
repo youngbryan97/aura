@@ -23,6 +23,7 @@ from core.cognition.what_each_input_is import (
     what_each_input_is,
 )
 from core.language.english_grammar import LARGE
+from core.language.what_she_is_asked_to_do import directed_predicates
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
@@ -223,6 +224,54 @@ def names_caller_collection(form: Any, said: str) -> bool:
     return document is not None and any(word.lemma_ in kinds and _caller_possessor(word) is not None for word in document)
 
 
+def _owned_query_source(predicate: Any, spec: OwnedCollectionQuery) -> tuple[Any, Any] | None:
+    if predicate.lemma_ != spec.predicate:
+        return None
+    sources = []
+    for noun in predicate.children:
+        if noun.dep_ not in {"dobj", "obj"} or noun.lemma_ != spec.collection:
+            continue
+        caller = _caller_possessor(noun)
+        if caller is not None and all(
+            word == caller or (word.dep_ == "prep" and word.lemma_ == spec.relation) for word in noun.children
+        ):
+            sources.append((noun, caller))
+    return sources[0] if len(sources) == 1 else None
+
+
+def _recover_owned_collection_query(
+    form: Any, said: str, plain: str, document: Any, ahead: int,
+    written: list[tuple[str, str, int, int]], positions: dict[int, int],
+    declarations: list[tuple[str, OwnedCollectionQuery]],
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None] | None:
+    """Recover a missing topic reading with the same observed act and owner."""
+    if len(tuple(document.sents)) != 1:
+        return None
+    acts = requested_predicates(document)
+    # A topic can be tagged as the main verb. In that reading the original
+    # bare verb and its owned object still form the subject of the new root.
+    anchors = [
+        (field, spec, verb.idx - ahead, source[0].idx - ahead)
+        for verb in document
+        if (acts == {verb.i} or (not acts and verb.tag_ == "VB" and verb.dep_ in {"csubj", "nsubj"}
+                                and verb.head.dep_ == "ROOT" and verb.right_edge.i < verb.head.i))
+        and not any(word.dep_ == "neg" for word in verb.children)
+        for field, spec in declarations if (source := _owned_query_source(verb, spec)) is not None
+    ]
+    if len(anchors) != 1:
+        return None
+    (field, spec, predicate_at, source_at), = anchors
+    alternative, offset = _read_as_asked(plain, grammar=LARGE)
+    if alternative is None or len(tuple(alternative.sents)) != 1:
+        return None
+    root = next(alternative.sents).root
+    source = _owned_query_source(root, spec)
+    if (source is None or root.idx - offset != predicate_at or source[0].idx - offset != source_at
+            or directed_predicates(alternative) != {root.i}):
+        return None
+    return _read_owned_collection_query(form, said, alternative, root, offset, written, positions, [(field, spec)])
+
+
 def _read_owned_collection_query(
     form: Any, said: str, document: Any, root: Any, ahead: int,
     written: list[tuple[str, str, int, int]], positions: dict[int, int],
@@ -241,12 +290,10 @@ def _read_owned_collection_query(
             spec.fixed_input[0] == field or spec.fixed_input[0] not in form.model_fields
         ):
             continue
-        sources = [(noun, caller) for noun in root.children
-                   if noun.dep_ in {"dobj", "obj"} and noun.lemma_ == spec.collection
-                   and (caller := _caller_possessor(noun)) is not None and set(noun.children) == {caller}]
-        if len(sources) != 1:
+        found = _owned_query_source(root, spec)
+        if found is None:
             continue
-        (source, caller), = sources
+        source, caller = found
         topics = [(edge, noun) for owner in (source, root) for edge in owner.children
                   if edge.dep_ == "prep" and edge.lemma_ == spec.relation
                   for noun in edge.children if (noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"})
@@ -590,8 +637,12 @@ def read_located_action(
     root = sentences[0].root
     if recent and (window := _read_recent_collection(form, document, root, ahead, recent)):
         return window
-    if owned and (query := _read_owned_collection_query(form, said, document, root, ahead, written, begins, owned)):
-        return query
+    if owned:
+        query = _read_owned_collection_query(form, said, document, root, ahead, written, begins, owned)
+        if query is None:
+            query = _recover_owned_collection_query(form, said, plain, document, ahead, written, begins, owned)
+        if query is not None:
+            return query
     if len(sentences) != 1 or requested_predicates(document) != {root.i} or (
         the_verbs_asked_of_her(document.text) != [root.lemma_]
     ):
