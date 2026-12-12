@@ -339,7 +339,12 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
             sealed_reply = str(sealed_payload["response"])
         elif request.id not in interrupted:
             continue
-        while not ready() or any(not task.done() for task in _UNDER_WAY.values()):
+        # Keep restored owner work serial. A private experiment uses its own
+        # admission and cannot indefinitely occupy the owner's recovery queue.
+        while (not ready() or work_somebody_asked_for.under_way()
+               or (taken and is_under_way(taken[-1]))):
+            if is_shutdown_requested():
+                return taken
             await asyncio.sleep(waits_s)
         if request.chat_admission != admission or request.removed_at or is_held(request):
             continue

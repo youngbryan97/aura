@@ -406,6 +406,40 @@ def test_what_was_her_own_is_not_taken_up_for_her_when_she_is_opened(works):
     assert f"make:{hers.id}" in [option.id for option in could.things_to_make(route._make_her_own)]
 
 
+@pytest.mark.asyncio
+async def test_an_active_private_experiment_does_not_block_recovering_owner_work(works):
+    private = _asked(works)
+    owner = _asked(works, "c", stands=CUT_SHORT, tries=[Try(at=1.0, how=LEFT_OFF)])
+    private_started = asyncio.Event()
+    told = asyncio.Event()
+
+    async def private_carrier(_request, _tell):
+        private_started.set()
+        await asyncio.Future()
+
+    async def owner_carrier(_request, _tell):
+        assert carrying_out.is_under_way(private) and work_somebody_asked_for.under_way()
+        return CameTo(how="built", parts=[Part("it runs", MET)])
+
+    async def note(request):
+        assert request is owner
+        told.set()
+
+    assert carrying_out.begin(private, tell=lambda _: None, told=note, carrier=private_carrier)
+    try:
+        await asyncio.wait_for(private_started.wait(), 1.0)
+        from unittest.mock import patch
+
+        with patch.object(carrying_out, "carriers", return_value={"program": owner_carrier}):
+            resumed = await asyncio.wait_for(carrying_out.take_up_what_was_left(
+                tell=lambda _: None, told=note, ledger=works.ledger, waits_s=0.01,
+            ), 1.0)
+        await asyncio.wait_for(told.wait(), 1.0)
+        assert resumed == [owner] and owner.stands == MET
+    finally:
+        await _let_go(private)
+
+
 # ── what came of it ─────────────────────────────────────────────────────────
 
 
