@@ -1,5 +1,5 @@
 {
-  "runtime_revision": "6fc6822600dcf9dad816bb6be166d24500eb815e",
+  "runtime_revision": "2d7ad6c83987629452c89979a670a43a95565780",
   "grammar": {
     "python": "3.12.13",
     "packages": {
