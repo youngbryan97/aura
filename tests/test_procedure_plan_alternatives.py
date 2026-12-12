@@ -92,6 +92,7 @@ def test_a_failed_search_retains_the_specific_observations_that_open_an_alternat
 
     restricted = _search(registry, {a: 8}, target, max_plans=1)
     assert len(restricted.frontier) == 1 and restricted.frontier_truncated
+    assert restricted.shared_provider_gaps() == ()
     depth = _search(registry, {a: 8}, target, max_steps=1)
     assert not depth.complete and all(path.reason == "depth_limit" for path in depth.frontier)
 
@@ -132,11 +133,17 @@ def test_missing_producer_is_shared_only_when_every_terminal_path_needs_it(domai
     bounded = _search(registry, {}, (target,), max_steps=1)
     assert bounded.shared_provider_gaps() is None
     omitted = _search(registry, {}, (target,), max_plans=1)
-    assert omitted.complete and omitted.frontier_truncated and omitted.shared_provider_gaps() is None
+    assert omitted.complete and omitted.frontier_truncated and omitted.shared_provider_gaps() == (required,)
+    single = plan_procedure(registry, {}, (target,), max_steps=4, max_expansions=100)
+    assert single.frontier_truncated and single.shared_provider_gaps() == (required,)
     changed = _search(registry, {required.key: "differently typed"}, (target,))
     assert changed.shared_provider_gaps() == ()
     active = _search(registry, {required.key: 3, sources[0].key: [1, 2]}, (target,))
     assert active.plans and active.shared_provider_gaps() == ()
+
+    registry.register("independent", Backend.TOOL, Signature((sources[0],), (output,)))
+    bypass = _search(registry, {}, (target,), max_plans=1)
+    assert bypass.complete and bypass.frontier_truncated and bypass.shared_provider_gaps() == ()
 
 
 def test_procedure_search_knows_a_composition_exists_when_its_backend_is_unavailable():

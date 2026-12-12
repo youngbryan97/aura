@@ -49,6 +49,7 @@ class ProcedurePlan:
     frontier: tuple[ProcedureFrontier, ...] = ()
     frontier_truncated: bool = False
     require_owned_inputs: bool = False
+    common_missing_providers: tuple[Precondition, ...] | None = None
 
     def requirements_without_provider(self) -> tuple[Precondition, ...]:
         """Read unsupported observables from the retained planning frontier."""
@@ -58,9 +59,7 @@ class ProcedurePlan:
         """Read missing producer declarations common to an exhausted search."""
         if self.found or self.reason == "contradictory_requirements":
             return ()
-        if self.frontier_truncated or self.reason != "no_dependency_plan":
-            return None
-        return _shared_provider_gaps(self.frontier)
+        return self.common_missing_providers
 
     def verify_bindings(self, registry: ProcedureRegistry) -> None:
         """Check that this plan still addresses the procedures it selected."""
@@ -97,6 +96,7 @@ class ProcedurePlanSearch:
     reason: str
     frontier: tuple[ProcedureFrontier, ...] = ()
     frontier_truncated: bool = False
+    common_missing_providers: tuple[Precondition, ...] | None = None
 
     def missing_observations(self) -> tuple[Precondition, ...]:
         """Expose inputs that still need an observation from an admitted source."""
@@ -115,11 +115,9 @@ class ProcedurePlanSearch:
 
     def shared_provider_gaps(self) -> tuple[Precondition, ...] | None:
         """Read common gaps, with None for an incomplete dependency search."""
-        if self.plans:
+        if self.plans or self.reason == "contradictory_requirements":
             return ()
-        if not self.complete or self.frontier_truncated:
-            return None
-        return _shared_provider_gaps(self.frontier)
+        return self.common_missing_providers
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,18 +145,6 @@ def _without_provider(frontier: Sequence[ProcedureFrontier]) -> tuple[Preconditi
         need.requirement for path in frontier for need in path.obstructions
         if not need.providers and not need.unavailable_providers
     ]))
-
-
-def _shared_provider_gaps(frontier: Sequence[ProcedureFrontier]) -> tuple[Precondition, ...]:
-    by_path = [
-        {_requirement_key(need.requirement): need.requirement for need in path.obstructions
-         if need.state == "unobserved" and not (need.providers or need.unavailable_providers or need.excluded_providers)}
-        for path in frontier
-    ]
-    if not by_path:
-        return ()
-    common = set.intersection(*(set(requirements) for requirements in by_path))
-    return tuple(by_path[0][key] for key in sorted(common))
 
 
 def _requirement_key(requirement: Precondition) -> str:
@@ -252,6 +238,7 @@ def plan_procedure(
     return search.plans[0] if search.plans else ProcedurePlan(
         search.requirements, (), False, search.expanded, search.reason, frontier=search.frontier,
         frontier_truncated=search.frontier_truncated, require_owned_inputs=require_owned_inputs,
+        common_missing_providers=search.common_missing_providers,
     )
 
 
@@ -338,18 +325,18 @@ def _search_procedure_plans(
     depth_limited = False
     excluded_by_effect: dict[str, list[tuple[str, Effect]]] = {}
     excluded_indexed = False
+    common_gaps: dict[str, Precondition] | None = None
+    stale_evidence = False
 
     def keep_blocked(
         needed: tuple[tuple[str, Precondition], ...], path: tuple[str, ...],
         observations: tuple[tuple[str, Precondition], ...], reason: Literal["no_predecessor", "depth_limit", "expansion_limit"],
     ) -> None:
-        nonlocal truncated, excluded_indexed
-        if len(blocked) >= max_plans:
-            truncated = True
-            return
+        nonlocal truncated, excluded_indexed, common_gaps, stale_evidence
         bindings = tuple(registry.plan_binding(identity) for identity in path)
         if None in bindings:
             truncated = True
+            stale_evidence = True
             return
         if allowed is not None and not excluded_indexed:
             for procedure in registry.procedures():
@@ -377,10 +364,24 @@ def _search_procedure_plans(
                              if _effect_may_meet(effect, item))),
             ))
         if missing:
-            blocked.append(ProcedureFrontier(path, bindings, tuple(missing), observations, reason))
+            if len(blocked) < max_plans:
+                blocked.append(ProcedureFrontier(path, bindings, tuple(missing), observations, reason))
+            else:
+                truncated = True
+        # Intersect the evidence before dropping the path's detailed report.
+        if reason == "no_predecessor" and common_gaps != {}:
+            gaps = {_requirement_key(need.requirement): need.requirement for need in missing
+                    if need.state == "unobserved" and not (
+                        need.providers or need.unavailable_providers or need.excluded_providers
+                    )}
+            common_gaps = gaps if common_gaps is None else {key: gaps[key] for key in common_gaps if key in gaps}
 
     def result(complete: bool, reason: str) -> ProcedurePlanSearch:
-        return ProcedurePlanSearch(requested, tuple(plans), expanded, complete, reason, tuple(blocked), truncated)
+        gap_summary = tuple(common_gaps[key] for key in sorted(common_gaps)) if common_gaps else ()
+        return ProcedurePlanSearch(
+            requested, tuple(plans), expanded, complete, reason, tuple(blocked), truncated,
+            gap_summary if complete and not stale_evidence else None,
+        )
 
     while frontier:
         needed, suffix, obligations = frontier.popleft()
@@ -410,6 +411,7 @@ def _search_procedure_plans(
                 bindings = tuple(registry.plan_binding(identity) for identity in path)
                 if None in bindings:
                     truncated = True
+                    stale_evidence = True
                     continue
                 plans.append(ProcedurePlan(
                     requested, path, True, expanded,

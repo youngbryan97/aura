@@ -114,10 +114,11 @@ Making requirements, unidentified percepts, self-knowledge, and valuation.
 
 The planner now retains compatible providers outside the admitted scope
 separately from providers whose backend is unavailable. It can report a
-shared missing provider after every retained terminal path requires the same
-unobserved input and the search is exhaustive. An incomplete search or
-omitted path leaves that conclusion unknown. The Floor uses this distinction
-in planning failures. It supplies evidence for a later development decision.
+shared missing provider after every terminal path requires the same
+unobserved input and the search is exhaustive. The intersection includes all
+visited terminal paths even when the detailed report has reached its size
+limit. An incomplete search or an invalidated registration leaves the
+conclusion unknown. The Floor exposes the distinction in planning failures.
 
 Use existing memory and evidence to search for a candidate. Use G09 for
 procedures, the Universal Floor for supported proofs and counterexamples, and
