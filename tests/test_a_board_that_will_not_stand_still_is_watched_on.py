@@ -63,7 +63,8 @@ def test_a_board_temporarily_unreadable_is_watched_on_and_the_game_goes_on(monke
     monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 1.0)
     monkeypatch.setattr(playing, "SETTLES_WITHIN_S", SETTLES_WITHIN_S)
     monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
-    app = _ABoardThatFlickers(NOBODYS_GAME, seed=5, drops_frames=drops_frames)
+    # The other side leaves the game going: ended on its third move, one run in three, there was no game to go on with.
+    app = _ABoardThatFlickers(NOBODYS_GAME, seed=5, drops_frames=drops_frames, leaves_it_going=True)
     said: list[str] = []
 
     async def run() -> dict:
