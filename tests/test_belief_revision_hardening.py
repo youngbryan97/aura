@@ -90,3 +90,26 @@ async def test_start_is_idempotent_when_event_bus_registration_fails(monkeypatch
     assert getattr(first_task, "_aura_supervised", False) is True
 
     await engine.stop()
+
+
+@pytest.mark.asyncio
+async def test_retained_beliefs_are_mirrored_off_the_event_loop_before_start(monkeypatch, tmp_path):
+    import threading
+
+    engine = BeliefRevisionEngine(db_path=str(tmp_path / "beliefs.json"))
+    expected = [(belief.id, belief.revision) for belief in engine.beliefs]
+    observed = []
+    loop_thread = threading.get_ident()
+
+    def mirror(belief):
+        assert threading.get_ident() != loop_thread
+        assert not engine.running
+        observed.append((belief.id, belief.revision))
+
+    monkeypatch.setattr(engine, "_mirror_claim_to_atomspace", mirror)
+    monkeypatch.setattr("core.epistemics.belief_revision.get_event_bus", lambda: None)
+    await engine.start()
+    try:
+        assert engine.running and observed == expected
+    finally:
+        await engine.stop()

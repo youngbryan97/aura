@@ -11,7 +11,7 @@ import json
 import logging
 import shutil
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -198,11 +198,11 @@ class BeliefRevisionEngine:
                 }
 
             self._resolve_dependencies()
+            # Rebuild the mirror from a stable set of revisions. AtomSpace's
+            # version checks let a concurrent update supersede this snapshot.
+            snapshot = tuple(replace(belief) for belief in self.beliefs)
+            await asyncio.to_thread(self._mirror_belief_snapshot, snapshot)
             self.running = True
-            # Rebuild the AtomSpace mirror from the persisted belief store so
-            # the PLN metagraph is live from boot, not only after new claims.
-            for b in self.beliefs:
-                self._mirror_claim_to_atomspace(b)
             self._revision_task = task_tracker.create_task(
                 self._revision_loop(),
                 name="BeliefRevisionEngine.loop",
@@ -475,6 +475,10 @@ class BeliefRevisionEngine:
                 exc,
             )
             return False
+
+    def _mirror_belief_snapshot(self, beliefs: tuple[Belief, ...]) -> None:
+        for belief in beliefs:
+            self._mirror_claim_to_atomspace(belief)
 
     def _mirror_claim_to_atomspace(self, belief: Belief) -> None:
         """Assert the belief into the AtomSpace (PLN metagraph mirror).
