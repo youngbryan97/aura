@@ -10247,6 +10247,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     into `query` without `limit=2` (`#19`). Outside-author 100% strict audit remains open.
   - The [shared semantic faculty](F25_SEMANTIC_FACULTY.md) traces the current connections and defines
     scope, transfer, and intervention checks for indirect requests through more than one capability.
+  - The [self-initiated development proposal](F25_SEMANTIC_FACULTY.md#self-initiated-competency-development)
+    tracks competency gaps, bounded prerequisite acquisition, independent promotion, and task resumption.
+    Closure needs an autonomous acquisition, transfer after restart, and the matched held-out trial.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

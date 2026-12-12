@@ -86,3 +86,58 @@ Measure response latency, wrong source or action, typed gap accuracy, and
 how often the proposed action leads to the independently observed outcome.
 Use fresh tasks with legitimate ambiguity and replay matched interventions.
 The binder audit and these cross-faculty trials answer different questions.
+
+## Self-initiated competency development
+
+Expose the semantic faculty as native operations that Aura can invoke on an
+unresolved observation, failed prediction, missing plan prerequisite, or
+unfamiliar construction during her own work. Give each operation typed
+inputs, outputs, scope, and budget. The same operations can serve a user
+request or a goal Aura has already admitted under her own goal authority.
+
+| Operations | What they produce |
+| --- | --- |
+| Interpret and ground | Candidate meanings, attributable observations, conflicting readings, and the evidence gap that would distinguish them. |
+| Abstract, formalize, and relate | Candidate invariants, computable representations, and proposed correspondences with stated assumptions. |
+| Compose and investigate | Candidate procedures with typed inputs and effects, a way to test the predicted result, and evidence about the alternatives. |
+| Generalize, acquire, and integrate | An independently evaluated version, the conditions under which it transfers, and a registry entry subject to existing admission and rollback. |
+| Reflect and develop | A measurable competency gap and a bounded development plan whose observations can revise the original goal. |
+
+Start with [procedure planning](../core/cognition/procedure_planning.py). A
+goal with no producer for a required field can supply the target for
+development. An unavailable backend, an exhausted search budget, and an
+unobserved input need their own recovery paths. Keep the original goal and
+its evidence address so that acquisition can trigger a new plan against the
+current state. Future triggers can come from prediction errors, disputed
+memory, G03 relations, G09 transfer observations, Floor formalization gaps,
+Making requirements, unidentified percepts, self-knowledge, and valuation.
+
+Use existing memory and evidence to search for a candidate. Use G09 for
+procedures, the Universal Floor for supported proofs and counterexamples, and
+Making for isolated prototypes. Represent prerequisite acquisitions as a
+dependency graph keyed by the capability sought and its conditions of use.
+Reject cycles, bound depth and cumulative cost, and retain unresolved
+prerequisites when the available evidence or budget runs out. A candidate
+stays experimental until independent checks establish where it works.
+Promotion requires a versioned contract, evidence of transfer, and a rollback
+path through existing authority. Development itself supplies no additional
+permission to read, mutate, or promote. Model output can supply linguistic
+candidates. Aura's runtime owns the tests and every promotion decision.
+
+Use the same process for conceptual, procedural, computational, and
+integrative gaps. A separate meta-development trial can test a proposed change
+to acquisition itself. It should measure whether the new process finds valid
+competencies faster or more reliably under equal budgets across held-out
+domains. Keep the scoring rule, held-out evaluator, and existing authority
+outside the process under test.
+
+Freeze the language model and seal unfamiliar tasks before the first run.
+Compare the current runtime, development enabled, and development enabled
+with the acquired competency withheld. Record whether Aura independently
+identified the correct gap, produced a verified acquisition, resumed the
+original task, and reused the same revision after restart on a different
+task. Include a counterexample outside its conditions and a prerequisite
+cycle. Measure end-to-end success, acquisition time and cost, transfer, and
+wrong promotions. A second sealed trial can test improvement to the
+acquisition process itself. The repository has individual mechanisms for
+these stages. The self-triggered acquisition and resumption loop is proposed.
