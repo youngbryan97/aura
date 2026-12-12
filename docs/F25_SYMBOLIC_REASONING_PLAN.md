@@ -1907,3 +1907,38 @@ The 2 misses occurred because `5c017ed04` added recovery only inside
    tagged `switching` as `NOUN (compound of gateway)`.
 
 Outside-author 100% strict `--audit` pass remains open.
+
+### Tenth outside-author Gemini strict audit (v10), 12 December 2026
+
+The [tenth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v10_20261212.json)
+was committed and pushed at `601c57c6964401aeac859b8b120c0e8bb749a739` before
+its first execution, pinning `789b11ca2fd68764e876d6927e481d0d9e877c08`
+(runtime `ee5fecf12` / `789b11ca2`) and the updated spaCy + Stanza parser
+assets. The suite SHA-256 is
+`f01e203bac0b0380fe7e1fa0824603b881ac2a1136f54d8983535ebfe6ea01bb`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `ee5fecf12`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V10_2026-12-12.json)
+has SHA-256 `9b4f4b632a16174cc80723c5fa418a528b9ebfea536332c5758ae6f562635fd7`
+(exit status `1`). The strict 100% `--audit` gate again missed by **one single
+stage out of 42**: 31 of 32 specified stages exact (`96.875%` — third
+consecutive unseen audit at `31/32` with `0` wrong), 10 of 10 typed open gaps
+(`100%`), 2 of 2 linked continuations (`100%`), **0 wrong dispatches**, 0
+blocked network/process attempts, 0 timeouts, and 0 missing zero-generation
+receipts. Nine of ten capability families (`file`, `http`, `package`, `search`,
+`notify`, `speak`, `email`, `image`, `terminal`) swept 100%, including every
+v9 fix (`#08` `"heating element controller"`, `#09`–`#11` `"sniffio"`, `"h11"`,
+`"idna"`, and `#31` `"queen orders"`).
+
+The sole remaining miss (`#18`: `"In your Apiculture collection, search for
+winter cluster fanning"`) occurred because both `en_core_web_md` and
+`en_core_web_lg` tagged `search` as `NOUN (nsubj of fanning)` and `fanning` as
+`VERB (ROOT)`. Local `stanza` (`UNIVERSAL`) parses it 100% cleanly (`search`
+as `VERB root`, `fanning` as `NOUN obl`), but `chat_registered_binding.py:67`
+gated the `(LARGE, UNIVERSAL)` fallback on `displaced_request_predicate(document)`,
+which returned `None` on the `nsubj`-tagged imperative and skipped `UNIVERSAL`.
+Outside-author 100% strict `--audit` pass remains open by 1 stage.
