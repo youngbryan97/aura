@@ -22,7 +22,7 @@
       "category": "action_executor",
       "count": 1,
       "path": "core/capabilities/host_automation_screen.py",
-      "scope": "<module>._ReadsTheScreen._enforce_screenshot_retention"
+      "scope": "<module>._ReadsTheScreen._capture_screen_text"
     },
     {
       "callee": "core.runtime.action_executor.ActionExecutor.execute",
@@ -30,7 +30,7 @@
       "category": "action_executor",
       "count": 1,
       "path": "core/capabilities/host_automation_screen.py",
-      "scope": "<module>._ReadsTheScreen.get_screen_text"
+      "scope": "<module>._ReadsTheScreen._enforce_screenshot_retention"
     },
     {
       "callee": "core.runtime.action_executor.ActionExecutor.execute",
@@ -15849,7 +15849,7 @@
       "scope": "<module>.HostAutomationProvider.type_text"
     },
     {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
@@ -17642,6 +17642,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "727fac6718b8de12863d79bc925ea8bfa7ba8e8c79aa6a7e9136d4b85cb9712a",
+  "inventory_sha256": "78a48688a406597c96ea543b8a080a673e69e887eea22baf50e723db30f82027",
   "schema_version": 1
 }

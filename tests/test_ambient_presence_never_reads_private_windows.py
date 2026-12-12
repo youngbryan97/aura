@@ -240,6 +240,7 @@ def test_successful_observation_retains_end_to_end_capture_provenance(presence):
             result="pytest: 12 passed",
             duration_ms=8.75,
             receipt_id="capture-456",
+            evidence={"capture_receipt_id": "frame-789", "capture_adapter": "screencapture"},
         )
 
     presence._current_context = _context
@@ -263,6 +264,8 @@ def test_successful_observation_retains_end_to_end_capture_provenance(presence):
             "adapter": "accessibility",
             "receipt_id": "capture-456",
             "duration_ms": 8.75,
+            "frame_receipt_id": "frame-789",
+            "frame_adapter": "screencapture",
         },
         "drawn_by_her": False,
     }
@@ -696,6 +699,24 @@ def test_the_loop_backs_off_instead_of_spinning_on_a_broken_capture(presence, mo
 
     assert sleeps == sorted(sleeps), f"delay did not grow: {sleeps}"
     assert max(sleeps) <= 300.0, "back-off is unbounded"
+
+
+def test_timed_out_tick_cannot_leave_the_prior_foreground_current(presence, monkeypatch):
+    from core.perception.ambient_presence import ScreenContext
+
+    presence._foreground_context = ScreenContext(app="Terminal", title="Prior document")
+
+    async def timed_out():
+        raise TimeoutError
+
+    async def stop_after_cycle(_seconds):
+        presence.stop()
+
+    monkeypatch.setattr(presence, "tick", timed_out)
+    monkeypatch.setattr(asyncio, "sleep", stop_after_cycle)
+    asyncio.run(presence.run())
+    assert presence._foreground_context is None
+    assert presence._last_skip is not None and presence._last_skip[:2] == ("capture_failed", "TimeoutError")
 
 
 def test_a_waiting_message_is_not_replaced(presence, monkeypatch):

@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # annotation only; that module imports this one
 
 import asyncio
 import os
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from core.runtime.action_executor import ActionExecutor
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.task_ownership import drain_owned_awaitable
 
 
 class _ReadsTheScreen:
@@ -257,14 +259,9 @@ class _ReadsTheScreen:
                 cmd.extend(["-R", f"{x},{y},{w},{h}"])
             cmd.append(save_path)
 
-            proc = await get_subprocess_gateway().spawn_async(
-                cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                source="host_automation.screenshot",
-                accelerator_capability="auto",
+            proc = await get_subprocess_gateway().run_async(
+                cmd, timeout=5.0, source="host_automation.screenshot", accelerator_capability="auto",
             )
-            await asyncio.wait_for(proc.communicate(), timeout=5.0)
 
             def _fresh_capture() -> bool:
                 p = Path(save_path)
@@ -284,7 +281,7 @@ class _ReadsTheScreen:
                 result=save_path if success else "",
                 duration_ms=(time.time() - start) * 1000,
             )
-        except (TimeoutError, OSError) as e:
+        except (TimeoutError, OSError, subprocess.TimeoutExpired) as e:
             receipt = AutomationReceipt(
                 action="take_screenshot", target=save_path,
                 adapter="screencapture", success=False,
@@ -401,7 +398,7 @@ class _ReadsTheScreen:
             from PIL import Image
 
             with Image.open(str(image_path)) as image:
-                return str(pytesseract.image_to_string(image) or "").strip(), []
+                return str(pytesseract.image_to_string(image, timeout=5.0) or "").strip(), []
         except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             fallback_error = f"{type(exc).__name__}:{exc}"
             raise RuntimeError(
@@ -418,8 +415,24 @@ class _ReadsTheScreen:
         """Take a screenshot and extract text via OCR.
 
         Verification callers set ``retain_screenshot=False`` so repeated
-        desktop actions do not accumulate private screen captures indefinitely.
+        desktop actions release the capture even if the caller times out.
         """
+        if retain_screenshot:
+            return await self._capture_screen_text(region, retain_screenshot=True)
+
+        owned = await drain_owned_awaitable(
+            self._capture_screen_text(region, retain_screenshot=False),
+            name="host-screen-ephemeral-ocr", owner="core.capabilities.host_automation_screen",
+        )
+        if owned.cancellation is not None:
+            if not owned.task.cancelled():
+                owned.task.exception()
+            raise owned.cancellation
+        return owned.task.result()
+
+    async def _capture_screen_text(
+        self, region: tuple[int, int, int, int] | None, *, retain_screenshot: bool,
+    ) -> AutomationReceipt:
         from .host_automation import (
             _HOST_AUTOMATION_ERRORS,
             AutomationReceipt,
@@ -499,5 +512,10 @@ class _ReadsTheScreen:
             error=ocr_error[:500],
             duration_ms=(time.time() - start) * 1000,
             layout=regions,
+            evidence={
+                **(getattr(ss, "evidence", None) or {}),
+                "capture_adapter": getattr(ss, "adapter", ""),
+                "capture_receipt_id": getattr(ss, "receipt_id", ""),
+            },
         )
         return receipt

@@ -818,17 +818,24 @@ class AmbientPresence(_CarriesTheBubble):
             self._invalidate_foreground()
             return self._skip(SkipReason.NO_FOREGROUND, detail="the observed window owner could not be read")
 
+        capture = {
+            "adapter": capture_adapter,
+            "receipt_id": capture_receipt_id,
+            "duration_ms": round(capture_duration_ms, 3),
+        }
+        evidence = getattr(reading, "evidence", None)
+        if isinstance(evidence, dict):
+            frame_receipt = evidence.get("capture_receipt_id")
+            if isinstance(frame_receipt, str) and frame_receipt:
+                capture["frame_receipt_id"] = frame_receipt
+                capture["frame_adapter"] = str(evidence.get("capture_adapter") or "")
         provenance = {
             "context": {
                 "adapter": context.adapter,
                 "receipt_id": context.receipt_id,
                 "duration_ms": round(context.duration_ms, 3),
             },
-            "capture": {
-                "adapter": capture_adapter,
-                "receipt_id": capture_receipt_id,
-                "duration_ms": round(capture_duration_ms, 3),
-            },
+            "capture": capture,
             "drawn_by_her": ownership,
         }
 
@@ -1048,6 +1055,7 @@ class AmbientPresence(_CarriesTheBubble):
         consecutive_failures = 0
         while self._running:
             budget = None
+            result = None
             try:
                 budget = await asyncio.to_thread(self._compute_budget, interval_s)
                 self._last_compute_budget = budget
@@ -1066,13 +1074,16 @@ class AmbientPresence(_CarriesTheBubble):
                 self._skip(SkipReason.NO_FOREGROUND, detail="a process exited during ambient observation")
             except (TimeoutError, RuntimeError, OSError, TypeError, ValueError) as exc:
                 consecutive_failures += 1
+                if result is None:
+                    self._invalidate_foreground()
+                    self._skip(SkipReason.CAPTURE_FAILED, detail=type(exc).__name__)
                 record_degradation(
                     "ambient_presence",
                     exc,
                     severity="warning" if consecutive_failures > 3 else "debug",
                     action=(
-                        "ambient tick failed; she will fall back to looking "
-                        "when asked"
+                        "ambient tick failed; she will fall back to looking when asked"
+                        if result is None else "ambient follow-up failed; her screen observation remains available"
                     ),
                 )
             # Back off on repeated failure rather than hammering a broken

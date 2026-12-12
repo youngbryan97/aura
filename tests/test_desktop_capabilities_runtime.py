@@ -267,6 +267,51 @@ async def test_ephemeral_ocr_capture_is_deleted_after_verification(
 
 
 @pytest.mark.asyncio
+async def test_cancelled_ephemeral_ocr_waits_for_its_governed_cleanup(monkeypatch, tmp_path):
+    import asyncio
+    import threading
+
+    provider = HostAutomationProvider()
+    capture_path = tmp_path / "scratch.png"
+    capture_path.write_bytes(b"opaque test capture")
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    async def take_screenshot(*_args, **_kwargs):
+        return AutomationReceipt("take_screenshot", str(capture_path), "test", True, str(capture_path))
+
+    def ocr(path):
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+        assert Path(path).is_file()
+        return "Test screen text", []
+
+    async def cleanup(*, params, source, **_kwargs):
+        assert source == "host_automation.ephemeral_ocr_cleanup"
+        assert Path(params["path"]) == capture_path
+        capture_path.unlink()
+        return {"ok": True, "effect_verified": True, "receipt_persisted": True, "post_action_receipt_id": "cleaned"}
+
+    monkeypatch.setattr(provider, "take_screenshot", take_screenshot)
+    monkeypatch.setattr(provider, "_ocr_image_reading", ocr)
+    monkeypatch.setattr("core.capabilities.host_automation.ActionExecutor.execute", cleanup)
+
+    reading = asyncio.create_task(provider.get_screen_text(retain_screenshot=False))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        reading.cancel()
+        await asyncio.sleep(0)
+        assert not reading.done()
+        assert capture_path.is_file()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    assert not capture_path.exists()
+
+
+@pytest.mark.asyncio
 async def test_screenshot_retention_bounds_capture_count(monkeypatch, tmp_path) -> None:
     from core.capabilities import host_automation
 
