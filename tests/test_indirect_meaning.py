@@ -495,6 +495,38 @@ def test_contradictory_observations_remain_disputed():
         _RETALIATION.to_dict(),)
 
 
+@pytest.mark.parametrize("subject,predicate,first,second", [
+    ("door", "position", "closed", "open"),
+    ("inbox item", "author", "first contact", "second contact"),
+    ("computed result", "classification", "interior", "boundary"),
+])
+def test_observed_exclusion_changes_both_interpretation_and_inquiry(subject, predicate, first, second):
+    episode, readings, _ = _scene()
+    focal = UsageRelation(subject, predicate, first, "current", "claim", "fable", 10, exclusive=True)
+    alternatives = tuple(replace(row, basis_source_ids=("fable",), interpretation=Interpretation(
+        row.interpretation.hypothesis, believed_facts=((focal.proposition, expected),),
+    )) for row, expected in zip(readings, (False, True), strict=True))
+    record = UsageRelation(subject, predicate, second, "current", "observation", "record", 11, exclusive=True)
+
+    def assess(source_relation, *, as_of=11, observed_at=11):
+        bound = replace(episode, utterance=replace(episode.utterance, relations=(focal,)),
+                        context=(*episode.context[:-1], replace(episode.context[-1], relations=(source_relation,))))
+        evidence = PragmaticEvidence(source_relation.proposition, True, "record", source_relation.kind,
+                                     observed_at, "A council record", source_relation)
+        return assess_indirect_meaning(bound, alternatives, (evidence,), as_of=as_of)
+
+    for unresolved in (assess(record, as_of=10), assess(record, observed_at=12),
+                       assess(replace(record, scope="different")), assess(replace(record, exclusive=False))):
+        assert unresolved["discriminating_inquiries"] == ((focal.proposition.to_dict(), True),)
+        assert unresolved["retained_inquiry_evidence"][0]["status"] == "reported_only"
+
+    assessed = assess(record)
+    assert assessed["readings"][0]["observed_support"] == ((focal.proposition.to_dict(), "record"),)
+    assert assessed["readings"][1]["observed_contradictions"] == ((focal.proposition.to_dict(), "record"),)
+    assert assessed["discriminating_inquiries"] == assessed["retained_inquiry_evidence"] == ()
+    assert assessed["serving_authority"] is False
+
+
 def test_retained_runtime_path_and_later_correction(tmp_path, monkeypatch):
     episode, readings, evidence = _scene()
     service = SemanticDevelopment(registry=ConceptRegistry(),

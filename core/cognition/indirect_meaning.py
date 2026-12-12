@@ -409,18 +409,24 @@ def assess_indirect_meaning(
                  if hearing is not None and received <= hearing}
         hearings[audience.identity] = (hearing, prior, deliveries)
 
-    observed = {}
+    predictions = tuple(dict.fromkeys(
+        proposition for reading in readings
+        for proposition, _ in reading.interpretation.believed_facts
+        if isinstance(proposition, ScopedProposition)
+    ))
+    admitted_evidence = tuple(item for item in evidence if item.observed_at <= as_of)
+    scoped = {row.proposition: row for row in scope_usage_evidence(
+        predictions, episode.utterance, episode.context, as_of=as_of,
+        admitted_observations=frozenset(item.relation for item in admitted_evidence
+                                        if item.kind == "observation"),
+    )}
+    stable_observed = {key: (row.observations[0][1], row.observations[0][0])
+                       for key, row in scoped.items() if row.status in {"observed_true", "observed_false"}}
+    disputed_propositions = {key for key, row in scoped.items() if row.status == "disputed"}
     reported = {}
-    for item in evidence:
-        if item.observed_at > as_of or item.source_id not in available_sources:
-            continue
-        destination = observed if item.kind == "observation" else reported
-        destination.setdefault(item.proposition, []).append(item)
-    # Disagreement within one scoped state cannot be resolved by counting
-    # reports, and an observation of a similar state belongs to a different key.
-    stable_observed = {key: (rows[0].value, rows[0].source_id)
-                       for key, rows in observed.items()
-                       if len({item.value for item in rows}) == 1}
+    for item in admitted_evidence:
+        if item.kind == "report":
+            reported.setdefault(item.proposition, []).append(item)
     generalizer = RelationalGeneralizer()
     direct_fit = compare_pragmatic_context(
         episode.utterance, episode.context, as_of=as_of)
@@ -451,8 +457,7 @@ def assess_indirect_meaning(
             (_render_proposition(name), item.value == expected, item.source_id)
             for name, expected in claims.items()
             for item in reported.get(name, ()))
-        disputed = tuple(name for name in claims if name in observed
-                         and name not in stable_observed)
+        disputed = tuple(name for name in claims if name in disputed_propositions)
         missing_basis = tuple(source for source in reading.basis_source_ids
                               if source not in available_sources)
         audience_views = []
@@ -506,11 +511,6 @@ def assess_indirect_meaning(
     inquiries = generalizer.plan_discrimination(
         available_readings, observations=stable_observed,
     ) if len(available_readings) > 1 else ()
-    scoped_inquiries = tuple(item for item in inquiries if isinstance(item.proposition, ScopedProposition))
-    retained = scope_usage_evidence(
-        tuple(item.proposition for item in scoped_inquiries),
-        episode.utterance, episode.context, as_of=as_of,
-    ) if scoped_inquiries else ()
     reading_ids = {row.interpretation.hypothesis: row.identity for row in readings}
     audience_echo_contrasts = []
     for audience in episode.audiences:
@@ -544,12 +544,12 @@ def assess_indirect_meaning(
         "discriminating_inquiries": tuple((_render_proposition(item.proposition), item.decisive)
                                          for item in inquiries),
         "retained_inquiry_evidence": tuple({
-            **found.to_dict(),
+            **scoped[item.proposition].to_dict(),
             "decisive": item.decisive,
             "remaining_if_false": item.remaining_if[0],
             "remaining_if_true": item.remaining_if[1],
             "predictions": tuple((reading_ids[hypothesis], value) for hypothesis, value in item.predictions),
-        } for item, found in zip(scoped_inquiries, retained, strict=True)),
+        } for item in inquiries if item.proposition in scoped),
         "speaker_intent": "unmeasured",
         "literal_content_retained": True,
         "serving_authority": False,

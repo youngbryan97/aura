@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -54,8 +54,9 @@ def scope_usage_evidence(
     context: Sequence[UsageEvent],
     *,
     as_of: float,
+    admitted_observations: Collection[UsageRelation] | None = None,
 ) -> tuple[ScopedUsageEvidence, ...]:
-    """Use already retained evidence from the focal context and observation cutoff."""
+    """Use retained evidence at the cutoff, optionally under a narrower admission."""
     if not math.isfinite(as_of) or as_of < focal.observed_at:
         raise ValueError("pragmatic context cannot precede the focal event")
     wanted = dict.fromkeys(propositions)
@@ -71,6 +72,9 @@ def scope_usage_evidence(
             continue
         for relation in event.relations:
             if relation.observed_at > as_of:
+                continue
+            if (relation.kind == "observation" and admitted_observations is not None
+                    and (relation.source_id != event.source_id or relation not in admitted_observations)):
                 continue
             proposition = relation.proposition
             if relation.kind == "observation" and relation.exclusive and relation.polarity:
