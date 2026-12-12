@@ -46,6 +46,8 @@ logger = logging.getLogger("Aura.Consciousness.Broadcast")
 
 INQUIRY_OBSERVATION_SOURCE = "inquiry_observation"
 _INQUIRY_OBSERVATION_SCHEMA = "aura.inquiry_observation.v1"
+_INVOCATION_SOURCE = "invoking_herself"
+_INVOCATION_SCHEMA = "aura.invoked_herself.v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,10 +118,13 @@ def _recurrent_stimulus_content(winner: Any) -> str | None:
                     return f"Source inquiry observed {observed} entries."
                 coverage = "complete" if observed == requested else "partial"
                 return f"Source inquiry {coverage}. Observed {observed} of {requested} requested entries."
-        if (winner.source == "invoking_herself" and payload.get("schema") == "aura.invoked_herself.v1"
-                and payload.get("verified") is True and payload.get("outcome") in ("proved", "refuted")):
-            return f"The checked specialist result {payload['outcome']} the claim."
-    if getattr(winner, "source", None) in {FILE_OBSERVATION_SOURCE, INQUIRY_OBSERVATION_SOURCE}:
+        if winner.source == _INVOCATION_SOURCE and payload.get("schema") == _INVOCATION_SCHEMA:
+            digest = payload.get("receipt_sha256")
+            if (payload.get("verified") is True and payload.get("outcome") in ("proved", "refuted")
+                    and isinstance(digest, str) and len(digest) == 64
+                    and all(character in "0123456789abcdef" for character in digest)):
+                return f"The checked specialist result {payload['outcome']} the claim."
+    if getattr(winner, "source", None) in {FILE_OBSERVATION_SOURCE, INQUIRY_OBSERVATION_SOURCE, _INVOCATION_SOURCE}:
         return None
     return str(winner.content)[:512]
 

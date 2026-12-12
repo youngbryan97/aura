@@ -113,6 +113,15 @@ async def test_rejected_specialist_payload_cannot_stimulate_recurrence_as_prose(
         winner = _winner(source)
         winner.metadata = {"payload": {"schema": "incomplete"}}
         await workspace.broadcast(winner)
+    for payload in (
+        {"verified": False, "outcome": "proved", "receipt_sha256": "a" * 64},
+        {"verified": True, "outcome": "unresolved", "receipt_sha256": "a" * 64},
+        {"verified": True, "outcome": "proved"},
+        {"verified": True, "outcome": "proved", "receipt_sha256": "z" * 64},
+    ):
+        winner = _winner("invoking_herself")
+        winner.metadata = {"payload": {"schema": "aura.invoked_herself.v1", **payload}}
+        await workspace.broadcast(winner)
     assert substrate.injected == []
 
 
@@ -203,7 +212,7 @@ async def test_checked_specialist_output_changes_recurrent_state_only_through_th
         workspace = _Workspace()
         register_broadcast_consumers(workspace, substrate=substrate)
         await invoking.record_closed_invocation(problem, "integer Floor", {
-            "status": outcome, "receipt_sha256": "checked-digest",
+            "status": outcome, "receipt_sha256": "a" * 64,
         }, 0.2, verified=True)
         source, payload, reason = bids[-1]
         assert payload["verified"] is True and payload["outcome"] == outcome
