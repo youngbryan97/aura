@@ -34,6 +34,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.perception.reading_a_program import ProgramRead
 
 logger = logging.getLogger("Aura.TheCodeAnAppCarries")
 
@@ -302,7 +306,7 @@ def _the_code_it_carries(bundle_path: str, _inode: int, _changed: int) -> TheCod
     return out
 
 
-def read_what_the_app_runs(app: str):  # -> ProgramRead
+def read_what_the_app_runs(app: str) -> ProgramRead:
     """What the program an app carries says of how it is worked, read as a page's programs are, to the length one
     program is read to, in the order the app runs them; an empty read where the app is not installed or carries
     nothing that can be read."""

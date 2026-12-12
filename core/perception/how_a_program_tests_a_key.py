@@ -159,7 +159,9 @@ class _Tests:
         self.found = _Found()
 
     def expression(self, node: Any, scope: dict[str, Any], keys: _Keys, doing: bool = False) -> Any:
-        raise NotImplementedError
+        """What an expression comes to, where only what is written as a constant is read; the handler reader reads
+        the rest, and what it does."""
+        return self.constant(node) if node is not None else _UNKNOWN
 
     def text(self, node: Any) -> str:
         return self.source[node.start_byte:node.end_byte].decode("utf-8", "replace") if node is not None else ""
