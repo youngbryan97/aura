@@ -119,8 +119,6 @@ class LifecycleCoordinator:
                 await orch._start_sensory_systems()
             if hasattr(orch, 'belief_sync') and orch.belief_sync:
                 await orch.belief_sync.start()
-            if hasattr(orch, 'attention_summarizer') and orch.attention_summarizer:
-                await orch.attention_summarizer.start()
             if hasattr(orch, 'probe_manager') and orch.probe_manager:
                 tracker.create_task(
                     orch.probe_manager.auto_cleanup_loop(),

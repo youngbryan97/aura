@@ -383,6 +383,8 @@ def operational_identity(*, assess_capability: bool = False) -> str:
         backends = sorted({card.backend for card in cards.values() if card.backend})
         if backends:
             records.append("My registered ways of working use " + ", ".join(backends) + " as execution backends.")
+        if workspace := _workspace_broadcast_evidence():
+            records.append(workspace)
         faculties = [f"- **{card.name.replace('_', ' ').capitalize()}**. {card.what_for}"
                      for card in cards.values() if card.sort == FACULTY and card.what_for]
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -399,6 +401,21 @@ def operational_identity(*, assess_capability: bool = False) -> str:
     if faculties:
         parts.extend(("My faculty registry describes these functions.", "\n".join(faculties)))
     return "\n\n".join(part for part in parts if part)
+
+
+def _workspace_broadcast_evidence() -> str:
+    from core.runtime.service_access import resolve_global_workspace
+
+    workspace = resolve_global_workspace()
+    read = getattr(workspace, "latest_broadcast_reach", None)
+    reach = read() if callable(read) else None
+    if reach is None or not reach.processors:
+        return ""
+    changed = sum(effect.wrote for effect in reach.effects)
+    recorded = len(reach.effects)
+    unmeasured = reach.processors - recorded
+    report = f"On my latest workspace broadcast, I recorded a change in {changed} of {reach.processors} receivers."
+    return f"{report} Receivers without measurements numbered {unmeasured}." if unmeasured else report
 
 
 def what_of_herself_bears(objective: str, parts: dict[str, str]) -> set[str] | None:

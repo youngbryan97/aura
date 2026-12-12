@@ -84,7 +84,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
     reflex_engine: Any
     final_engines: Any
     motivation: Any
-    attention_summarizer: Any
     probe_manager: Any
 
     def _start_skill_catalog_warmup(self) -> None:
@@ -586,7 +585,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
 
         await self._init_proactive_comm_subsystem()
         await self._init_belief_sync_subsystem()
-        await self._init_attention_summarizer_subsystem()
         await self._init_probe_manager_subsystem()
         await self._init_curiosity_engine_subsystem()
         await self._init_sensory_motor_integration_subsystem(tracker)
@@ -649,20 +647,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
             logger.error("Proactive Communication init failed: %s", e)
             self.proactive_comm = None
             ServiceContainer.register_instance("proactive_comm", None, required=False)
-
-    async def _init_attention_summarizer_subsystem(self):
-        """Initialize the Attention Summarizer."""
-        try:
-            from core.memory.attention import AttentionSummarizer
-
-            self.attention_summarizer = AttentionSummarizer(self)
-            ServiceContainer.register_instance("attention_summarizer", self.attention_summarizer)
-        except _BOOT_AUTONOMY_BOUNDARY_ERRORS as e:
-            _record_boot_autonomy_degradation(
-                e, "Boot autonomy optional subsystem failed; continuing degraded boot: %s"
-            )
-            logger.error("AttentionSummarizer init failed: %s", e)
-            ServiceContainer.register_instance("attention_summarizer", None, required=False)
 
     async def _init_probe_manager_subsystem(self):
         """Initialize the Probe Manager."""

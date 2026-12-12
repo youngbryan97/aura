@@ -1075,8 +1075,6 @@ class RobustOrchestrator(
                     logger.error("Failed to start Continuous Sensory Buffer: %s", e)
             if hasattr(self, "belief_sync") and self.belief_sync:
                 await await_while_the_task_moves(self.belief_sync.start(), stall_s=15.0, name='start:self.belief_sync.start()')
-            if hasattr(self, "attention_summarizer") and self.attention_summarizer:
-                await await_while_the_task_moves(self.attention_summarizer.start(), stall_s=15.0, name='start:self.attention_summarizer.start()')
             swarm_protocol = getattr(self, "swarm_protocol", None)
             if swarm_protocol and hasattr(swarm_protocol, "start"):
                 await await_while_the_task_moves(swarm_protocol.start(), stall_s=15.0, name='start:swarm_protocol.start()')

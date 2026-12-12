@@ -569,11 +569,14 @@ async def test_drive_bids_cannot_rebroadcast_a_consumed_or_superseded_reading(mo
 async def test_workspace_measures_processor_writes_for_the_same_broadcast(monkeypatch):
     from core.consciousness.broadcast_consumers import _counted, _wrote
     from core.consciousness.global_workspace import CognitiveCandidate, GlobalWorkspace
+    from core.conversation.her_operational_self import _workspace_broadcast_evidence
 
     _install_services(monkeypatch)
     _install_auxiliary_feeds(monkeypatch, broken=False)
     workspace = GlobalWorkspace()
+    monkeypatch.setattr("core.runtime.service_access.resolve_global_workspace", lambda: workspace)
     assert workspace.latest_broadcast_reach() is None
+    assert _workspace_broadcast_evidence() == ""
 
     async def updates_destination(event):
         _wrote()
@@ -594,6 +597,9 @@ async def test_workspace_measures_processor_writes_for_the_same_broadcast(monkey
         "updated": True,
         "quiet": False,
     }
+    assert _workspace_broadcast_evidence() == (
+        "On my latest workspace broadcast, I recorded a change in 1 of 2 receivers."
+    )
 
     workspace.register_processor(stays_quiet)
     assert await workspace.submit(CognitiveCandidate("a memory", "memory", 0.7))
@@ -602,6 +608,7 @@ async def test_workspace_measures_processor_writes_for_the_same_broadcast(monkey
     assert newer is not None and newer.sequence > reach.sequence
     assert newer.processors == 3
     assert newer.breadth is None
+    assert "Receivers without measurements numbered 1." in _workspace_broadcast_evidence()
 
 
 @pytest.mark.asyncio

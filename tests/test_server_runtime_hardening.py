@@ -4863,7 +4863,6 @@ async def test_lifecycle_coordinator_start_tracks_background_boot_loops(monkeypa
         _async_init_threading=lambda: None,
         _start_sensory_systems=_AsyncCallRecorder(return_value=None),
         belief_sync=None,
-        attention_summarizer=None,
         probe_manager=SimpleNamespace(auto_cleanup_loop=_hold),
         self_model=None,
         hardware_manager=None,

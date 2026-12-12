@@ -142,7 +142,7 @@ def _emit_workspace_gate_receipt(receipt: WorkspaceGateReceipt) -> WorkspaceGate
 
 @dataclass(order=True)
 class WorkItem:
-    """Backward compatibility for legacy AttentionSummarizer."""
+    """Backward compatibility for earlier workspace readers."""
     priority: float
     ts: float = field(compare=False)
     id: str = field(compare=False)
@@ -846,8 +846,7 @@ class GlobalWorkspace:
     def history(self) -> HistoryBuffer:
         """Broadcast history. Bounded by construction — see HistoryBuffer.
 
-        Iterable, sliceable and len()-able like the list it replaced, so
-        AttentionSummarizer and other readers are unaffected.
+        Callers can iterate and slice the retained broadcasts.
         """
         return self._history
 

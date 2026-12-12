@@ -392,7 +392,6 @@ class OrchestratorBootMixin(
     motivation: Any | None
     belief_sync: Any | None
     attention: Any | None
-    attention_summarizer: Any | None
     probe_manager: Any | None
     cognitive_engine: Any | None
     dream_cycle: Any | None

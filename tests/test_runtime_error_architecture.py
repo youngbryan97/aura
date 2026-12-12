@@ -1646,7 +1646,6 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
     import core.health.system_health as system_health
     import core.initializers.self_knowing as self_knowing
     import core.morality.master_moral_integration as master_moral_integration
-    import core.memory.attention as attention
     import core.observability.neural_feed as neural_feed
     import core.orchestrator.initializers.core_baseline as core_baseline
     import core.phases.consciousness_phase as consciousness_phase
@@ -1714,10 +1713,6 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
         async def think(self, *_args, **_kwargs):
             return SimpleNamespace(content="seed thought")
 
-    class Router:
-        async def think(self, *_args, **_kwargs):
-            return "seed thought"
-
     class Graph:
         def __init__(self):
             self.beliefs = []
@@ -1744,10 +1739,6 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
         "executive_closure": object(),
         "causal_world_model": SimpleNamespace(get_prompt_context=lambda: "causal context"),
         "cognitive_engine": Brain(),
-        # The summarizer asks the router, not the cognitive engine: a full
-        # cognitive turn assembled 96,998 characters around fifty items
-        # (2026-09-15). The fake answers either way.
-        "llm_router": Router(),
         "skill_router": object(),
         "cognitive_integration_layer": recovery,
         "mycelium": bus,
@@ -1795,9 +1786,6 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
         assert sensory.trigger_spike("audio", 0.4, emotion="curiosity") is True
         assert liquid.updates[-1]["delta_curiosity"] == 0.4
 
-        summarizer = attention.AttentionSummarizer(SimpleNamespace(cognitive_engine=Brain()))
-        assert asyncio.run(summarizer._generate_seed_thought(workspace.history[:2])) == "seed thought"
-
         augmentor = web_augmentor.SovereignWebAugmentor()
         asyncio.run(augmentor.refresh_world_state(force=True))
         assert "world signal" in augmentor.world_context
@@ -1829,7 +1817,6 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
         system_health,
         self_knowing,
         master_moral_integration,
-        attention,
         neural_feed,
         core_baseline,
         consciousness_phase,

@@ -32,7 +32,6 @@ This file outlines every registered service, its source code location, registrat
 | `architecture_governor` | `core/service_registration.py` | `core/service_registration.py` | optional features | `degrade_with_receipt` |
 | `architecture_index` | `core/orchestrator/main.py` | `core/orchestrator/main.py` | boot | `fail-closed` |
 | `attention_schema` | `core/consciousness/system.py` | `core/consciousness/system.py` | boot | `fail-closed` |
-| `attention_summarizer` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
 | `audit` | `core/orchestrator/initializers/core_baseline.py` | `core/orchestrator/initializers/core_baseline.py` | boot | `fail-closed` |
 | `aura_kernel` | `core/kernel/kernel_interface.py` | `core/kernel/kernel_interface.py` | boot | `fail-closed` |
 | `aura_now` | `core/being/runtime.py` | `core/being/runtime.py` | optional features | `degrade_with_receipt` |
