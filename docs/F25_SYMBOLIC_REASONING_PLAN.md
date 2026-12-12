@@ -1416,3 +1416,39 @@ missing zero-generation receipts. The test intercepted real effects.
 The suite includes new instances across ten capability families and some
 previously tested clarification forms. This run closes that gate on
 Meridian. The independent outside-author result remains separately recorded.
+
+### Second outside-author Gemini owner-ingress assessment (v2), 11 December 2026
+
+The [second outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v2_20261211.json)
+was committed and pushed at `c580d4af61d8b0788beae05aeb0d888175af823d` before
+its first execution, pinning runtime `2d7ad6c83987629452c89979a670a43a95565780`
+(identical binder code to Meridian's `6fc682260`) and the installed parser
+assets. The suite SHA-256 is
+`eee5ff83c2dce93911ef29564db15a4b9cfd1ffdac9cbcc1ba4ee551cf757bf5`.
+Gemini (Antigravity) authored 40 fresh requests across all ten capability
+families matching Meridian's structure: 30 specified requests, 10 intentionally
+open requests with typed `open_binding` contracts, and 2 linked clarification
+continuations (32 specified stages, 10 open stages), without reading the binder
+implementation or Meridian's prompts.
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V2_2026-12-11.json)
+has SHA-256 `c94029d87d8837c1a787a78690514f2cf18b87219f4c6504c677a957cc5cd7bd`.
+The strict 100% blind gate failed. Of 32 specified stages, 21 bound exactly
+(65.625%), 9 stayed short, 1 linked continuation was not reached (because its
+open file-deletion prompt fell through), and 1 was graded wrong. Of 10
+intentionally open stages, 8 returned the declared typed gap and 2 stayed
+short. There were zero blocked network attempts, zero timeouts, and zero
+missing zero-generation receipts.
+
+The single graded `wrong` case (`"Search my inbox for timber quotes"`)
+dispatched the correct capability and arguments
+(`email_adapter(mode="search", query="timber quotes", search_field="TEXT")`)
+with no web-search leak; it failed only because the suite did not declare the
+optional `search_field="TEXT"` output. Effectively, the run had zero real
+misroutes (22/32 semantically exact, 8/10 typed open gaps preserved) — a sharp
+jump from the morning outside-author run (14/30 exact, 2 real wrong), while
+exposing 11 real phrasing-transfer gaps across `image` (0/3 specified),
+`search` (1/3), `library` (1/3 specified, 1/1 linked continuation), `package`
+(2/3), `terminal` (2/3), and open `file`/`http` gaps. Earlier inspected
+regression on the morning Gemini v1 suite also jumped to 28/30 exact and 9/10
+open with zero web-search leaks. Outside-author blind transfer remains open.

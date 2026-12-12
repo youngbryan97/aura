@@ -10165,6 +10165,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     routed to `web_search` and a file copy with `into` given `destination_mode="directory"`),
     and 6 of 10 open requests preserved, with zero model generation or network attempts.
     Outside-author transfer remains open.
+  - The [second outside-author Gemini owner-ingress assessment (v2)](F25_SYMBOLIC_REASONING_PLAN.md#second-outside-author-gemini-owner-ingress-assessment-v2-11-december-2026)
+    matched Meridian's 32-stage + 10-open structure on 40 brand-new unseen requests against
+    `2d7ad6c83` (same binder as Meridian's `6fc682260`) and failed the blind gate: 21 of 32
+    specified stages exact (65.6%), 9 short, 1 unreached continuation, 1 fixture-schema mismatch
+    (`search_field='TEXT'` on an otherwise correct `email_adapter` search — zero real misroutes),
+    and 8 of 10 typed open gaps preserved, with zero model generation or network attempts.
+    Outside-author blind transfer remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,
