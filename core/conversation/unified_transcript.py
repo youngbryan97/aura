@@ -26,9 +26,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
 import threading
 import time
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -206,6 +208,8 @@ class UnifiedTranscript:
         modality: ModalityType = "typed",
         metadata: dict[str, Any] | None = None,
         conversation_id: str | None = None,
+        *,
+        observed_at: float | None = None,
     ) -> TranscriptEntry:
         """Add a message to the transcript. Thread-safe."""
         details = dict(metadata or {})
@@ -220,7 +224,10 @@ class UnifiedTranscript:
             ),
             modality=modality,
             metadata=details,
+            timestamp=observed_at if observed_at is not None else time.time(),
         )
+        if not math.isfinite(entry.timestamp):
+            raise ValueError("transcript time must be finite")
         with self._lock:
             # Durable delivery recovery may replay either half of an exchange.
             # A correction must use replace_aura_reply, never append a second answer.
@@ -236,7 +243,11 @@ class UnifiedTranscript:
                         if existing.content != content:
                             raise ValueError("transcript exchange replay changed its content")
                         return existing
-            self._entries.append(entry)
+            if self._entries and entry.timestamp < self._entries[-1].timestamp:
+                position = bisect_right(self._entries, entry.timestamp, key=lambda item: item.timestamp)
+                self._entries.insert(position, entry)
+            else:
+                self._entries.append(entry)
             # Prune if over max
             if len(self._entries) > self._max_history:
                 self._entries = self._entries[-self._max_history:]

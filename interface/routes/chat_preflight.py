@@ -120,7 +120,8 @@ def capture_terminal_tool_receipts(exchange_id: str) -> None:
 
 
 async def finalize_terminal_exchanges(
-    capture: TerminalExchangeCapture, payload: dict[str, Any], *, prepare_next: bool = False,
+    capture: TerminalExchangeCapture, payload: dict[str, Any], *,
+    prepare_next: bool = False, opened_at: float | None = None,
 ) -> bool:
     """Persist the exact sealed answer, including early returns and cancellation."""
     reply = str(payload.get("response") or "")
@@ -152,6 +153,7 @@ async def finalize_terminal_exchanges(
                     and payload.get("status") != "cancelled_by_user",
                     exchange_metadata=metadata,
                     tool_receipts=entry.get("tool_receipts", []),
+                    opened_at=opened_at,
                 )
                 committed = committed and state == "committed"
                 if state == "committed" and payload.get("status") != "cancelled_by_user":
@@ -206,6 +208,7 @@ async def reconcile_terminal_history(journal=None, *, limit: int = 20) -> bool:
         for record, entries in pending:
             committed = await finalize_terminal_exchanges(
                 TerminalExchangeCapture(exchanges=entries), dict(record.response or {}),
+                opened_at=record.created_at,
             )
             if committed:
                 await journal.acknowledge_history(record)
@@ -782,6 +785,7 @@ async def _complete_logged_exchange(
     record_experience: bool = True,
     exchange_metadata: dict[str, Any] | None = None,
     tool_receipts: list[dict[str, Any]] | None = None,
+    opened_at: float | None = None,
 ) -> str:
     """Finalize a pending exchange in place so history is never duplicated."""
     capture = _TERMINAL_EXCHANGES.get()
@@ -807,13 +811,17 @@ async def _complete_logged_exchange(
             principal_id, principal_surface = _chat_memory_state._chat_memory_identity()
             target = {
                 "id": exchange_id or _new_exchange_id(),
-                "timestamp": _utc_now_iso(),
+                "timestamp": _utc_now_iso() if opened_at is None else datetime.fromtimestamp(opened_at, tz=UTC).isoformat(),
                 "user": recorded_user,
                 "principal_id": principal_id,
                 "principal_surface": principal_surface,
                 "session_id": str(_CHAT_REQUEST_SESSION.get() or "")[:64],
             }
-            _conversation_log.append(target)
+            position = len(_conversation_log)
+            if opened_at is not None:
+                while position and str(_conversation_log[position - 1].get("timestamp") or "") > target["timestamp"]:
+                    position -= 1
+            _conversation_log.insert(position, target)
 
         # A pending exchange was opened with the wire-visible user text. Do not
         # replace it with the semantic utterance used for intent and generation
@@ -878,6 +886,7 @@ async def _complete_logged_exchange(
         session_id=str(target.get("session_id") or ""),
         exchange_id=str(target.get("id") or exchange_id or ""),
         exchange_metadata=target.get("metadata"),
+        opened_at=opened_at,
     )
 
     if record_experience and not learning_owned_by_outbox and durability_state == "committed":
@@ -901,6 +910,7 @@ def _record_unified_transcript_exchange(
     session_id: str,
     exchange_id: str,
     exchange_metadata: Any = None,
+    opened_at: float | None = None,
 ) -> None:
     """Put the terminally delivered HTTP exchange into core continuity.
 
@@ -922,11 +932,13 @@ def _record_unified_transcript_exchange(
             str(user_message or ""),
             metadata=metadata,
             conversation_id=session_id,
+            observed_at=opened_at,
         )
         transcript.add_text_output(
             str(aura_response or ""),
             metadata=metadata,
             conversation_id=session_id,
+            observed_at=opened_at,
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.unified_transcript", exc)

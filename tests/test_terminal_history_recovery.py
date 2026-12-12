@@ -1,6 +1,7 @@
 """A sealed delivery retains its transcript obligation across process death."""
 
 from dataclasses import replace
+from datetime import UTC, datetime
 import hashlib
 import json
 import sqlite3
@@ -144,6 +145,16 @@ async def test_real_transcript_and_learning_outbox_survive_replayed_history_comm
     assert len(store.get_session_history("session-1")) == 2
     assert store.memory_log_outbox_status()["pending"] == 1
     monkeypatch.setattr(journal, "acknowledge_history", acknowledge)
+    transcript = UnifiedTranscript()
+    transcript.add_voice_input("The next question.", conversation_id="session-1",
+                               observed_at=record.created_at + 1)
+    transcript.add_voice_output("The next answer.", conversation_id="session-1",
+                                observed_at=record.created_at + 1)
+    chat_preflight._conversation_log[:] = [{
+        "id": "later", "user": "The next question.", "aura": "The next answer.",
+        "session_id": "session-1", "status": "complete",
+        "timestamp": datetime.fromtimestamp(record.created_at + 1, tz=UTC).isoformat(),
+    }]
     with bind_turn_evidence_custody(session_id="another-session", turn_id="another-turn"):
         assert record_tool_receipt("unrelated_source", ok=True, effect_observed=True)
         assert await chat_preflight.reconcile_terminal_history(journal) is False
@@ -151,7 +162,11 @@ async def test_real_transcript_and_learning_outbox_survive_replayed_history_comm
     assert store.memory_log_outbox_status()["pending"] == 1
     work, = store.claim_memory_log_batch(limit=1)
     assert json.loads(work["tool_receipts_json"]) == first_turn_receipts
-    assert len(transcript.entries_for_conversation("session-1")) == 2
+    assert [item.content for item in transcript.entries_for_conversation("session-1")] == [
+        "Hello", "The sealed answer.", "The next question.", "The next answer.",
+    ]
+    assert transcript.preceding_turns(conversation_id="session-1") == ("The next question.", "The next answer.")
+    assert [entry["user"] for entry in chat_preflight._conversation_log] == ["Hello", "The next question."]
     assert (await journal.get(record.identity)).response == record.response
 
 
