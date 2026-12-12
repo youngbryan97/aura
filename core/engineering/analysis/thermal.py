@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from core.engineering.analysis import Finding, register
+from core.engineering.analysis.findings import Finding, register
 from core.engineering.units import Q, Quantity
 from typing import Any
 

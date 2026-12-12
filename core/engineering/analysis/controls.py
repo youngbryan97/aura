@@ -12,7 +12,7 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from core.engineering.analysis import Finding, register
+from core.engineering.analysis.findings import Finding, register
 from core.engineering.units import Q
 
 

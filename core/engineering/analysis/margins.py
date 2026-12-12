@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from core.engineering.analysis import Finding, register
+from core.engineering.analysis.findings import Finding, register
 from core.engineering.assurance import (
     DERATING,
     FailureMode,

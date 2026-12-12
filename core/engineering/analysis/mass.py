@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from core.engineering.analysis import Finding, register
+from core.engineering.analysis.findings import Finding, register
 from core.engineering.materials import STANDARD_GRAVITY
 from core.engineering.units import Q
 
