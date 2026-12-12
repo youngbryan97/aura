@@ -25,6 +25,7 @@ def _governor(samples, workers):
     governor.threshold_prune, governor.threshold_unload, governor.threshold_critical = 1.0, 2.0, 3.0
     governor._cleanup_events = []
     governor._last_policy_sample = {}
+    governor._last_forecast_reclaim = {}
     governor._workers_now = lambda: workers
     return governor
 

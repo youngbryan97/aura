@@ -129,6 +129,7 @@ class MemoryGovernor:
         self._last_unload_rss_mb = 0.0
         self._loop_failure_count = 0
         self._last_policy_sample: dict[str, Any] = {}
+        self._last_forecast_reclaim: dict[str, Any] = {}
         self._cleanup_events: list[dict[str, Any]] = []
         self._model_resource_state = "boot"
         self._model_allocation_identity: tuple[tuple[Any, ...], ...] = ()
@@ -169,6 +170,7 @@ class MemoryGovernor:
                 "critical": self.threshold_critical,
             },
             "last_policy_sample": self._copy_last_policy_sample(),
+            "last_forecast_reclaim": self._last_forecast_reclaim.copy(),
             "resource_lifecycle": {
                 "state": self._model_resource_state,
                 "trend_provisional": self._trend_provisional,
@@ -284,14 +286,17 @@ class MemoryGovernor:
         return (sys_percent is not None and sys_percent > 98 or measured > self.threshold_critical,
                 sys_percent, measured)
 
-    async def _shed_idle_worker_owner(self) -> bool:
+    async def _shed_idle_worker_owner(self, *, forecast: bool = False) -> bool:
         """Reclaim one optional worker under its own idle-only lease."""
         registry = _mlx_registry_snapshot(sys.modules.get("core.brain.llm.mlx_client"))
         primary = self._her_own_model_pids()
         state = resolve_inference_gate(default=None)
         primary_client = getattr(state, "_mlx_client", None)
         ladder = getattr(state, "_fallback_ladder_paths", None)
+        if forecast and (not callable(ladder) or (primary_client is None and not primary)):
+            return False
         protected = ladder() if callable(ladder) else frozenset()
+        reason = "governor_forecast_pressure" if forecast else "governor_critical_pressure"
         seen = set()
         for path, client in registry.items():
             process = getattr(client, "_process", None)
@@ -307,7 +312,7 @@ class MemoryGovernor:
                         or pid in seen or not callable(unload)):
                     continue
                 seen.add(pid)
-                if await unload("governor_critical_pressure", expected_process=process) is True:
+                if await unload(reason, expected_process=process) is True:
                     return True
             except _MODEL_UNLOAD_ERRORS as exc:
                 self._record_degradation(
@@ -500,6 +505,7 @@ class MemoryGovernor:
                 "workers_now": [(round(mb, 1), pid, name) for mb, pid, name in self._workers_now()],
                 "state": self._model_resource_state,
                 "last_policy_sample": latest,
+                "last_forecast_reclaim": self._last_forecast_reclaim.copy(),
                 "thresholds_mb": {"prune": self.threshold_prune, "unload": self.threshold_unload, "critical": self.threshold_critical},
                 "recent_cleanup_events": list(self._cleanup_events[-10:])}
 
@@ -666,13 +672,24 @@ class MemoryGovernor:
         rss_mb, runtime_rss_mb = sample.core_mb, sample.children_mb
         measured_mb = sample.measured_lower_bound_mb
         sys_percent = await asyncio.to_thread(self._system_pressure_percent)
+        sampled_at = time.time()
+        prior_reclaim = self._last_forecast_reclaim
+        if (prior_reclaim.get("state") == "awaiting_observation"
+                and sampled_at > prior_reclaim["completed_at"] and sample.complete):
+            self._last_forecast_reclaim = {
+                **prior_reclaim,
+                "state": "observed",
+                "observed_at": sampled_at,
+                "managed_after_mb": measured_mb,
+                "managed_change_mb": measured_mb - prior_reclaim["managed_before_mb"],
+            }
         policy_sample = {
             "core_rss_mb": rss_mb,
             "runtime_rss_mb": runtime_rss_mb,
             "managed_rss_mb": measured_mb if sample.complete else None,
             "managed_rss_lower_bound_mb": measured_mb,
             "system_percent": sys_percent,
-            "sampled_at": time.time(),
+            "sampled_at": sampled_at,
         }
 
         lifecycle_state, trend_provisional = self._update_runaway_lifecycle(now, worker_pids=sample.worker_pids)
@@ -750,9 +767,23 @@ class MemoryGovernor:
                     "Reclaiming optional model resources at %.2f MB. Admission: %s.",
                     measured_mb, "confirmed forecast of the memory ceiling" if forecast_reclaim else "measured pressure",
                 )
-                await self._unload_models(protect_chat=True)
                 self._last_unload_action_time = now
                 self._last_unload_rss_mb = measured_mb
+                if forecast_reclaim and pressure < 88.0 and measured_mb <= self.threshold_unload:
+                    # Forecast-only pressure can release an optional idle worker.
+                    # Keep the foreground and fallback lanes reserved here.
+                    stopped = await self._shed_idle_worker_owner(forecast=True)
+                    self._last_forecast_reclaim = {
+                        "state": "awaiting_observation" if stopped else "no_worker_released",
+                        "forecast_at": sampled_at,
+                        "completed_at": time.time(),
+                        "managed_before_mb": measured_mb,
+                        "projected_breach_s": runaway_status["projected_breach_s"],
+                    }
+                    self._remember_cleanup_event("forecast_worker_release", "ok" if stopped else "skipped",
+                                                 performed_cleanup=stopped)
+                else:
+                    await self._unload_models(protect_chat=True)
             else:
                 logger.debug("Memory Governor: unload skipped (cooldown or stable baseline).")
         elif pressure >= 84.0 or measured_mb > self.threshold_prune:

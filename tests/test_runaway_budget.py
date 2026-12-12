@@ -385,13 +385,53 @@ async def test_confirmed_memory_forecast_admits_protected_reclamation(monkeypatc
     monkeypatch.setattr(governor, "_say_what_grew", lambda _: None)
     unload = AsyncMock()
     monkeypatch.setattr(governor, "_unload_models", unload)
+    shed = AsyncMock(return_value=True)
+    monkeypatch.setattr(governor, "_shed_idle_worker_owner", shed)
     await governor.check()
 
     assert governor.health_snapshot()["last_policy_sample"]["protected_reclaim_from_forecast"] is reclaim
+    unload.assert_not_awaited()
     if reclaim:
-        unload.assert_awaited_once_with(protect_chat=True)
+        shed.assert_awaited_once_with(forecast=True)
+        assert governor.health_snapshot()["last_forecast_reclaim"]["state"] == "awaiting_observation"
+        monkeypatch.setattr(governor, "_sample_rss_sync", lambda: ProcessMemorySample(200.0, None, 200.0))
+        await governor.check()
+        assert governor.health_snapshot()["last_forecast_reclaim"]["state"] == "awaiting_observation"
+        monkeypatch.setattr(governor, "_sample_rss_sync", lambda: ProcessMemorySample(210.0, 650.0, 860.0))
+        await governor.check()
+        measured = governor.health_snapshot()["last_forecast_reclaim"]
+        assert measured["state"] == "observed" and measured["managed_change_mb"] == -140.0
+        shed.assert_awaited_once()
     else:
-        unload.assert_not_awaited()
+        shed.assert_not_awaited()
+        assert not governor.health_snapshot()["last_forecast_reclaim"]
+
+
+@pytest.mark.asyncio
+async def test_forecast_reclaims_only_an_optional_worker_with_its_idle_lease(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.resilience import memory_governor as module
+
+    governor = module.MemoryGovernor(SimpleNamespace())
+    primary, fallback, optional = (
+        SimpleNamespace(_process=SimpleNamespace(pid=pid), unload_idle_worker=AsyncMock(return_value=True))
+        for pid in (41, 42, 43)
+    )
+    monkeypatch.setattr(module, "_mlx_registry_snapshot", lambda _: {
+        "primary": primary, "fallback": fallback, "optional": optional,
+    })
+    monkeypatch.setattr(module, "resolve_inference_gate", lambda **_: None)
+    monkeypatch.setattr(governor, "_her_own_model_pids", lambda: {41})
+    assert not await governor._shed_idle_worker_owner(forecast=True)
+    monkeypatch.setattr(module, "resolve_inference_gate", lambda **_: SimpleNamespace(
+        _mlx_client=primary, _fallback_ladder_paths=lambda: {"fallback"},
+    ))
+    assert await governor._shed_idle_worker_owner(forecast=True)
+    primary.unload_idle_worker.assert_not_awaited()
+    fallback.unload_idle_worker.assert_not_awaited()
+    optional.unload_idle_worker.assert_awaited_once_with("governor_forecast_pressure", expected_process=optional._process)
 
 
 def test_a_runaway_actually_records_its_critical_degradation(monkeypatch):

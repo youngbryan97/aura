@@ -288,3 +288,12 @@ and host pressure. Only the arm with a confirmed rising history requests
 protected reclamation. An incomplete sample suppresses forecast admission.
 The test intercepts the reclamation call. Actual bytes released and
 improvement in the next forecast remain live measurements.
+
+The follow-up connected forecast-only admission to an idle-worker lease.
+It requires the inference gate's foreground and fallback ownership before
+selecting one optional worker. A successful release waits for a complete
+process-tree sample. Aura can see this comparison in the memory governor's
+health and self-observation records even when a worker exit starts a new
+trend baseline. The comparison reports the change in the managed total.
+A controlled comparison would be needed to attribute every changed byte to
+the release.
