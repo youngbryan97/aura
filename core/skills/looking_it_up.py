@@ -125,6 +125,36 @@ async def _get(url: str, seconds: float) -> tuple[int, str, str]:
     return reply.status_code, reply.text, reply.url
 
 
+#: What her grammar calls a word that says what is asked about: a thing, a name, a doing, a quality, a number, or a word
+#: it cannot place (a name in code, "MBCBoardView").
+_SAYS_WHAT = frozenset({"NOUN", "PROPN", "VERB", "ADJ", "NUM", "X"})
+
+
+def _answering(query: str, hits: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The hits whose title or address has a word the query asks about, and every word it asks about that her parser's
+    English does not know: such a word is a name, and pins what is asked. An engine that answers a word it does not know
+    with whatever is popular has not answered: LIVE 12 December 2026 one answered "MBCBoardView", a name in a program's
+    code, with Microsoft's home page, and "What are the rules of Kōnane?" with a dictionary's page on "rule". All of them
+    where the query has no such word, or there is no parser to tell."""
+    from core.language.english_grammar import parse
+
+    doc = parse(query)
+    if doc is None:
+        return hits
+    asked = {w for t in doc if t.pos_ in _SAYS_WHAT for w in (t.text.lower(), t.lemma_.lower())}
+    if not asked:
+        return hits
+    # A parser with no vectors knows no word by them, and names none.
+    names = {t.text.lower() for t in doc if t.pos_ in _SAYS_WHAT and not t.has_vector} if len(doc.vocab.vectors) else set()
+
+    def words(title: str, url: str) -> set[str]:
+        said = {w for text in (title, url) for w in re.findall(r"\w+", urllib.parse.unquote(text).lower())}
+        titled = parse(title)
+        return said | {t.lemma_.lower() for t in (titled if titled is not None else [])}
+
+    return [(title, url) for title, url in hits if asked & (said := words(title, url)) and names <= said]
+
+
 async def search_and_read(query: str, seconds: float, *, pages: int = PAGES) -> list[tuple[str, str, str]]:
     """``query`` searched, and the first pages found read: (title, address, words), all within ``seconds``."""
     began = time.monotonic()
@@ -146,9 +176,10 @@ async def search_and_read(query: str, seconds: float, *, pages: int = PAGES) -> 
         if status != 200 or _CHALLENGED.search(text[:4000]):
             logger.info("%s would not answer a search from here (%s)", name, status)
             continue
-        hits = read(text)
+        hits = await asyncio.to_thread(_answering, query, read(text))
         if hits:
             break
+        logger.info("%s answered with nothing of what was asked", name)
     read_pages: list[tuple[str, str, str]] = []
 
     async def fetch(title: str, url: str) -> None:
