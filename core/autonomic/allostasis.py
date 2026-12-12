@@ -591,6 +591,9 @@ class Forecast:
     first_eta_upper_unix: float = 0.0
     revisions: int = 0
     last_revised_at: float = 0.0
+    # When the trend it was made from stopped bearing it out, 0 while it does. It stays open, to be scored against what
+    # it said; nothing is held back for it meanwhile.
+    not_borne_out_since: float = 0.0
     status: str = "open"         # "open" | ForecastOutcome value
     resolved_at: float = 0.0
     crossed_at: float = 0.0
@@ -620,6 +623,7 @@ class Forecast:
             "first_eta_upper_unix": round(self.first_eta_upper_unix, 3),
             "revisions": self.revisions,
             "last_revised_at": round(self.last_revised_at, 3),
+            "not_borne_out_since": round(self.not_borne_out_since, 3),
             "status": self.status,
             "resolved_at": round(self.resolved_at, 3),
             "crossed_at": round(self.crossed_at, 3),
@@ -1198,7 +1202,6 @@ class AllostasisEngine:
                     self._finalize_forecast(
                         fc,
                         ForecastOutcome.SUPERSEDED,
-                ForecastOutcome.UNOBSERVED,
                         now,
                         note=note,
                     )
@@ -1365,6 +1368,12 @@ class AllostasisEngine:
         # keeping power for genuine trends.
         trends = self._trend_pass(now)
         admitted_p = self._admissible_p_value(trends)
+        # A forecast speaks for as long as the trend it was made from does. LIVE 12 December 2026 the processes that
+        # gather her lessons began at 19:07 and her process tree was foretold to cross its red line; they ended, the
+        # trend with them, and the last crossing time it had given stood. It came nearer by the minute, put her in a
+        # tier that stops her metabolism, her practice with it, and would have passed for a crisis as it ran out, with
+        # her tree far under the line.
+        borne_out: set[tuple[str, str]] = set()
         for key, spec in self._specs.items():
             trend = trends.get(key)
             if trend is None:
@@ -1379,11 +1388,14 @@ class AllostasisEngine:
                 )
                 if not credible:
                     continue
+                borne_out.add(fc_key)
+                existing = self._open_forecasts.get(fc_key)
                 remaining = threshold - current
                 eta_mid = now + remaining / estimate.slope
-                if eta_mid - now > self._horizon_s:
+                if eta_mid - now > self._horizon_s and existing is None:
                     # Trend is real but the crossing is beyond the honest
-                    # forecast horizon; refresh next pulse.
+                    # forecast horizon; refresh next pulse. One already made is
+                    # moved out to where the trend now puts it.
                     continue
                 widen = self._calibration.setdefault(key, _VitalCalibration()).widen_factor(
                     target_coverage=self._target_coverage)
@@ -1395,8 +1407,8 @@ class AllostasisEngine:
                 eta_lower = eta_mid - (eta_mid - eta_early) * widen
                 eta_upper = eta_mid + (eta_late - eta_mid) * widen
                 eta_upper = min(eta_upper, now + self._eta_cap_s)
-                existing = self._open_forecasts.get(fc_key)
                 if existing is not None:
+                    existing.not_borne_out_since = 0.0
                     existing.slope_per_s = estimate.slope
                     existing.slope_lower = estimate.lower
                     existing.slope_upper = estimate.upper
@@ -1440,6 +1452,11 @@ class AllostasisEngine:
                     _fmt_eta(eta_mid - now), _fmt_eta(eta_lower - now), _fmt_eta(eta_upper - now),
                     estimate.slope * 3600.0, spec.unit, mk.p_value,
                 )
+        for fc_key, fc in self._open_forecasts.items():
+            if fc_key not in borne_out and not fc.not_borne_out_since:
+                fc.not_borne_out_since = now
+                logger.info("[Allostasis] forecast %s on %s: the trend it was made from no longer bears it out; it is "
+                            "kept to be scored and nothing is held back for it.", fc.forecast_id, fc.vital)
         return issued
 
     def _observed_forecast_window(self, fc: Forecast, now: float) -> tuple[float | None, float]:
@@ -1646,7 +1663,8 @@ class AllostasisEngine:
     def _current_forecasts(self, now: float) -> tuple[Forecast, ...]:
         return tuple(
             fc for fc in self._open_forecasts.values()
-            if self._vital_is_fresh(fc.vital, now) and now <= fc.eta_upper_unix + self._resolution_grace_s
+            if not fc.not_borne_out_since and self._vital_is_fresh(fc.vital, now)
+            and now <= fc.eta_upper_unix + self._resolution_grace_s
         )
 
     def _latest_observation_at(self) -> float | None:
