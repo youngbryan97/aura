@@ -100,3 +100,16 @@ def test_a_question_in_names_given_elsewhere_is_asked_only_of_a_sentence_that_sa
     alone = restated_in_its_words(["A rook moves any number of squares along a rank or a file."],
                                   "A rook can move any number of squares along a rank or file.", ["rook"])
     assert alone == ["A rook can move any number of squares along a rank or a file."], "a question alone is weighed too"
+
+
+def test_what_the_sentence_before_said_a_kind_did_is_the_kind_s_where_it_is_named_again():
+    """LIVE 12 December 2026 Chess's knight read no way of moving: its own sentence says where it goes only by what those
+    squares are not, and the next says the L of "the move"."""
+    page = ('A knight moves to any of the closest squares that are not on the same rank, file, or diagonal. (Thus the '
+            'move forms an "L"-shape: two squares vertically and one square horizontally, or two squares horizontally '
+            'and one square vertically.) The knight is the only piece that can jump over other pieces.')
+    rules = board_game._Rules("", [page])
+    clauses = board_game._clauses(rules, "knight")
+    shaped = [c for c in clauses if c.startswith("A knight's move")]
+    assert shaped and "two squares vertically and one square horizontally" in shaped[0], clauses
+    assert not any(c.startswith("A knight forms") for c in clauses), "the move forms the L, not the knight"

@@ -678,7 +678,14 @@ def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
     moves one square forward and captures diagonally" is two. A clause said of "it" or "they" is said of the kind that did the
     sentence before; one said of a piece in general is said of every kind, as "a piece captures by moving onto ..."; and one
     that tells somebody to do it to the kind ("jump a peg over ...") is said as a player doing it. ``own``: only what is said of
-    the kind by its own name, and nothing said of a piece in general."""
+    the kind by its own name, and nothing said of a piece in general.
+
+    A clause whose subject names, with "the", what the sentence before said the kind did is said of the kind's deed: after "a
+    knight moves to any of the closest squares ...", "the move forms an L-shape" is said as "a knight's move forms an
+    L-shape". Words after a colon that have no verb of their own say more of the clause the colon ends, and are read as part
+    of it: "an L-shape: two squares vertically and one square horizontally". LIVE 12 December 2026 Chess's knight read no way
+    of moving: its own sentence says where it goes only by what those squares are not, and the next said the L of "the
+    move"."""
     from core.language.english_grammar import LARGE, parse
 
     said = [s.format(name) for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
@@ -690,16 +697,27 @@ def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
     parts = [(i, part) for i, text in enumerate(texts) for part in re.split(r":\s+", text) if part.strip()]
     out: list[str] = []
     before = None
+    # The deeds the sentence before said a kind did, by the verb's lemma; and whether the part before ended on a clause.
+    did: dict[str, str] = {}
+    ended_on_one = False
     for at, (i, text) in enumerate(parts):
         if at == 0 or parts[at - 1][0] != i:
-            before = None
+            before, did, ended_on_one = None, {}, False
         # The large model, which reads "moves ... and captures by moving onto it" as two doings where the medium one reads a
         # plural "captures" (9 December 2026).
         doc = parse(text, LARGE)
         if doc is None:
+            ended_on_one = False
             continue
-        for sentence in doc.sents:
+        sentences = list(doc.sents)
+        if ended_on_one and sentences and not any(t.pos_ in {"VERB", "AUX"} for t in sentences[0]):
+            out[-1] = f"{out[-1][:-1]}: {' '.join(sentences[0].text.split()).rstrip('.) ')}."
+            sentences = sentences[1:]
+        ended_on_one = False
+        for sentence in sentences:
             this = None
+            doing: dict[str, str] = {}
+            read = False
             for verb in sentence:
                 if verb.pos_ != "VERB":
                     continue
@@ -710,10 +728,16 @@ def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
                         break
                     head = head.head
                 who = subject.lemma_.lower() if subject is not None else ""
+                deed = ""
                 if subject is not None and subject.pos_ == "PRON":
                     who = before or ""
-                if subject is not None and subject.pos_ == "NOUN" and this is None:
+                elif subject is not None and subject.pos_ == "NOUN" and who in did and \
+                        any(c.dep_ == "det" and c.morph.get("Definite") == ["Def"] for c in subject.children):
+                    who, deed = did[who], who
+                if subject is not None and subject.pos_ == "NOUN" and this is None and not deed:
                     this = who
+                if who and not deed:
+                    doing[verb.lemma_.lower()] = who
                 skip = {t.i for c in verb.children if c.dep_ in {"nsubj", "nsubjpass", "conj", "cc", "punct"} for t in c.subtree}
                 words = " ".join(t.text for t in verb.subtree if t.i not in skip).strip()
                 if not words:
@@ -722,10 +746,14 @@ def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
                 # advance a pawn to the opposite end of the board" bore out moving one square any way (11 December 2026).
                 aim = any(c.tag_ == "TO" or (c.dep_ in {"aux", "mark"} and c.lower_ == "to") for c in verb.children)
                 if who == name or (who == A_PIECE and not own):
-                    out.append(f"A {name} {words}.")
+                    out.append(f"A {name}'s {deed} {words}." if deed else f"A {name} {words}.")
+                    read = True
                 elif subject is None and not aim and any(c.dep_ in {"dobj", "obj"} and c.lemma_.lower() == name for c in verb.children):
                     out.append(f"A player {words}.")
+                    read = True
             before = this or before
+            did = doing
+            ended_on_one = read
     return list(dict.fromkeys(out))
 
 
