@@ -652,7 +652,6 @@ from .chat_lane_bookkeeping import (  # noqa: E402
     _apply_aura_voice_shaping_compat,
     _asks_to_read_a_named_file,
     _assess_live_mind_snapshot,
-    _assess_the_engine_reply,
     _audit_recent_response_reasoning_sync,
     _authored_answer_can_serve_unfinished,
     _only_cue_words_stand_against_her,
@@ -4665,27 +4664,6 @@ async def _run_cognitive_engine_chat_turn(
                 }
             )
             _run_cognitive_engine_chat_turn_part_14(assessment_reasons, assessment_text, groundable_self_process_miss)
-            # Assistant voice has a deterministic repair. Use it here, not only
-            # deeper in the stack.
-            #
-            # Live 2026-07-27 Bryan replied "I dont need assistance You arent an
-            # assistant" — the gate had caught generic_assistant_language, the
-            # bounded same-worker correction was exhausted, and the draft
-            # reached him anyway. repair_generic_assistant_language already
-            # existed and is applied by the worker and the response-generation
-            # phase; this route, the one the desktop actually uses, never
-            # called it. Detection without a reachable repair is how a caught
-            # defect still gets served.
-            assessment, assessment_reasons, text = _assess_the_engine_reply(
-                assessment=assessment,
-                assessment_reasons=assessment_reasons,
-                assessment_text=assessment_text,
-                antecedent=route_assessment_antecedent,
-                grounding=route_assessment_grounding,
-                recent_user_messages=recent_user_messages,
-                text=text,
-                visible=visible,
-            )
             if require_engine and memory_state_contract:
                 grounded_memory_reply = _canonical_memory_state_grounding_reply(
                     visible,
