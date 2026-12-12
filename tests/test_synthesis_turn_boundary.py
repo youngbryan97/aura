@@ -71,6 +71,10 @@ async def test_the_prompt_carries_the_outcome_summary():
 
     assert "TOOL OUTCOMES" in brain.prompts[0]
     assert "1 reported failure" in brain.prompts[0]
+    assert "unverified results distinct from checked outcomes" in brain.prompts[0]
+    assert "Sardonic Wit" not in brain.prompts[0]
+    assert "YOUR VOICE" not in brain.prompts[0]
+    assert "BANNED PHRASES" not in brain.prompts[0]
 
 
 # --- truncation does not fabricate a whole world (08551d41) -------------
