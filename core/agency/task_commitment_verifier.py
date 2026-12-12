@@ -225,6 +225,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                          even for short tasks.
             tries:     How many times it has been put off, where it is asked again.
             commitment_id: The commitment it was first given, where it is asked again.
+            resume_plan_id: The already admitted plan to keep during a retry.
 
         Returns:
             TaskAcceptance — always. Never raises. Errors become FAILED outcomes.
@@ -235,9 +236,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         normalized_objective = " ".join(requested_objective.split()).strip()
         objective = requested_objective or normalized_objective
         followup_entry = None
-        resume_plan_id = ""
 
-        if await asyncio.to_thread(self.is_continuation_request, requested_objective):
+        if not resume_plan_id and await asyncio.to_thread(self.is_continuation_request, requested_objective):
             followup_entry = self._continuable_task()
             if followup_entry is None:
                 elapsed = (time.monotonic() - t0) * 1000
@@ -591,6 +591,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 "objective": objective,
                 "requested_objective": requested_objective[:120] if requested_objective and requested_objective != objective else "",
                 "continued_from_task_id": continued_from_task_id,
+                "resume_plan_id": resume_plan_id,
                 "status": "running",
                 "started_at": time.time(),
             },
@@ -766,6 +767,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 "objective": objective,
                 "requested_objective": requested_objective[:120] if requested_objective and requested_objective != objective else "",
                 "continued_from_task_id": continued_from_task_id,
+                "resume_plan_id": resume_plan_id,
                 "commitment_id": commitment_id,
                 "status": "running_async",
                 "started_at": time.time(),

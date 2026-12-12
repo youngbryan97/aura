@@ -58,6 +58,35 @@ class _FastTaskEngine:
 
 
 @pytest.mark.asyncio
+async def test_deferred_retries_keep_the_admitted_plan_even_if_admission_did_not_return_it(monkeypatch, tmp_path):
+    verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "commitments.json")
+    contexts = []
+    retried = asyncio.Event()
+
+    async def execute(goal, context):
+        contexts.append(context)
+        if len(contexts) <= 2:
+            return SimpleNamespace(succeeded=False, deferred_reason="waiting for a compute lane")
+        retried.set()
+        return SimpleNamespace(succeeded=False, summary="The test could not verify completion.")
+
+    monkeypatch.setattr(verifier, "_get_task_engine", lambda: SimpleNamespace(execute=execute))
+    monkeypatch.setattr(verifier, "_get_goal_engine", lambda: None)
+    monkeypatch.setattr(verifier, "_assess_capability", lambda _: CapabilityAssessment(can_fulfil=True))
+    monkeypatch.setattr(verifier, "DEFERRED_RETRY_DELAY_S", 0)
+    monkeypatch.setattr(verifier, "_settle_commitment", lambda *_: None)
+
+    acceptance = await verifier.verify_and_dispatch("Check the project records", state=object(), force_async=True,
+                                                    resume_plan_id="saved-plan", commitment_id="original-commitment")
+    await asyncio.wait_for(retried.wait(), timeout=5)
+
+    assert acceptance.outcome is DispatchOutcome.DEFERRED
+    assert {context["resume_plan_id"] for context in contexts} == {"saved-plan"}
+    assert {context["commitment_id"] for context in contexts} == {"original-commitment"}
+    assert len({context["task_id"] for context in contexts}) == 3
+
+
+@pytest.mark.asyncio
 async def test_inline_timeout_keeps_task_running_in_background(monkeypatch, tmp_path):
     tracker = _GoalTracker()
     task_engine = _SlowTaskEngine()
