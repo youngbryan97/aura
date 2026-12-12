@@ -227,9 +227,9 @@ class Prepared:
         none of her looks, and against one that thinks for a few seconds, a few seconds' worth. With
         ``by_a_better_one`` (the name of the judge her record shows better than her look whose look ``search`` is),
         each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. No look or ask
-        is begun once ``called_away`` says she is wanted elsewhere. ``reached``, where given, gathers for each
-        situation of hers it worked out the share of her games that reach it. How many situations it worked out or
-        asked about."""
+        is begun once ``called_away`` says she is wanted elsewhere. ``reached``, where given, gathers the share of her
+        games that reach each situation of hers whose answer is new: worked out again to the answer she held, it
+        changes nothing she will do. How many situations it worked out or asked about."""
         from core.agency.pieces_by_their_kind import FIRST, after, moves
         from core.agency.playing_pieces_by_kind import _a_place as _a_place_alone
         from core.agency.playing_pieces_by_kind import _named
@@ -291,12 +291,13 @@ class Prepared:
             aside = [m for m in legal if _named(m) in lost_here or (doubtful is not None and doubtful(position, m))]
             covered = (lambda there: self.answer(_a_place(there), among(moves(family, there))) is not None) \
                 if among_equals else None
+            stood = self.answer(place, among(legal), count=position.count, limit=family.count_to_draw)
             if self._looked(search, family, position, earlier, weights, seconds, threads,
                             aside if len(aside) < len(legal) else [], place, ply, among(legal),
                             covered=covered, by_a_better_one=by_a_better_one) is None:
                 break
             done += 1
-            if reached is not None:
+            if reached is not None and (stood is None or self.answers[_key(place)]["move"] != stood.get("move")):
                 reached.append(share)
         for kept in (self.answers, self.otherwise, self.foretold):
             if len(kept) > KEPT_AT_MOST:

@@ -125,8 +125,8 @@ def _the_board_she_last_played() -> tuple[str, tuple[int, int]] | None:
 def _prepare_some(name: str) -> tuple[int, float]:
     """A round of thinking before it comes (core/agency/thinking_before_it_comes.py): the situations she is likeliest
     to meet at the board kept as ``name``, worked out ahead among the choices each offers her, kept beside its
-    record. How many were worked out, and the chance that a game of hers meets one of them. Blocks; run it in a
-    thread."""
+    record. How many were worked out, and the chance that a game of hers meets one whose answer is new. Blocks; run it
+    in a thread."""
     from core.agency.pieces_by_their_kind import FIRST, SECOND, Position
     from core.agency.playing_pieces_by_kind import SEEN_TO_BELIEVE, _Rehearsing
     from core.agency.thinking_before_it_comes import Prepared
@@ -157,8 +157,17 @@ def _prepare_some(name: str) -> tuple[int, float]:
     try:
         if examined_by is not None:
             from core.agency.thinking_before_it_comes import a_better_ones_look
+            from core.skills.a_judge_her_world_keeps import the_program_of
 
-            judge, player = examined_by
+            # An answer is the program's, whatever length of look it was found under: every answer here is looked at
+            # for the same time. LIVE 12 December 2026 the judge her record shows went from a program looking at 1,500
+            # positions to the same one looking at 30,000, and the 694 answers it had given were to be asked for
+            # again; of the first eight asked, two came out otherwise.
+            named, player = examined_by
+            judge = the_program_of(named)
+            for answer in prepared.answers.values():
+                if answer.get("by_a_better_one"):
+                    answer["by_a_better_one"] = the_program_of(answer["by_a_better_one"])
             held_judge = player()
             look = a_better_ones_look(held_judge.__enter__(), judge, at_least=LONGER_LOOK_NODES)
         done = prepared.prepare(family, start, weights, they_answered=kept.get("they_answered"),
@@ -178,7 +187,7 @@ def _prepare_some(name: str) -> tuple[int, float]:
         remember_beside(name, _PREPARED, prepared.as_bytes())
     met = min(1.0, sum(reached, 0.0))
     logger.info("prepared %s between games: %d situation(s) worked out ahead in %.0f s, %d held; one game in %s meets "
-                "one of them", name, done, time.monotonic() - began, len(prepared.answers),
+                "a new answer", name, done, time.monotonic() - began, len(prepared.answers),
                 f"{1 / met:.0f}" if met > 0 else "none")
     return done, met
 

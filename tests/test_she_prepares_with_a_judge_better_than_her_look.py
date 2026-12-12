@@ -94,6 +94,76 @@ def test_what_a_weaker_look_chose_is_worked_out_again_by_a_better_one_before_the
     assert len(asked) == 4 and asked[3][0] != asked[1][0]
 
 
+def test_an_answer_worked_out_again_to_the_same_move_is_no_new_answer() -> None:
+    """LIVE 12 December 2026 a round worked out her opening again, came to the moves she held, and was paid as if
+    every game of hers would go otherwise for it."""
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    prepared, asked = Prepared(), []
+
+    def round_of(judge: str, pick: int) -> list[float]:
+        reached: list[float] = []
+
+        def choose(place, offered, setting):
+            asked.append(place)
+            return pick
+
+        prepared.prepare(CHESS, start, weights, positions=1, plies=2, seconds=0.05, by_a_better_one=judge,
+                         search=a_better_ones_look(choose, judge, at_least=1_000), reached=reached)
+        return reached
+
+    # Every game of hers begins there: new, the answer is met by all of them.
+    assert round_of("one judge", 0) == [1.0]
+    assert round_of("another judge", 0) == [] and len(asked) == 4
+    assert round_of("a third judge", 1) == [1.0]
+
+
+def test_the_same_program_found_under_another_length_of_look_is_not_asked_again(monkeypatch) -> None:
+    import core.runtime.what_she_learned as learned
+    import core.skills.screen_pursuit_board_of_pieces as board
+    from types import SimpleNamespace
+
+    from core.agency.games_against_another_player import place_of
+    from core.skills.a_judge_her_world_keeps import the_program_of
+
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    rules = HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells))
+    prepared = Prepared()
+    family = rules.family(unseen_go_every_way=True)
+    # Kept as her record of 5 December 2026 kept it, under the judge's whole name.
+    prepared.prepare(family, start, weights, positions=1, plies=2, seconds=0.05, search=a_better_ones_look(
+        lambda place, offered, setting: 0, "a program", at_least=1_000),
+        by_a_better_one="a program, looking at 1500 positions")
+    worked_out = prepared.answer(_a_place(start), among(moves(family, start)))["move"]
+    record = SimpleNamespace(earned=[], better_one=object())
+    monkeypatch.setattr(board, "_kept_under",
+                        lambda name: {"rules": rules, "app": "anything", "rehearsal": record, "prepared": prepared})
+    monkeypatch.setitem(practice._HELD, "rehearsal", None)
+    monkeypatch.setattr(learned, "remember_beside", lambda *a, **k: None)
+    monkeypatch.setattr(practice, "_the_other_side_as_the_world_runs_it",
+                        lambda kept, name, family, first: (None, "", lambda: None))
+    asked: list = []
+
+    class _Hold:
+        def __enter__(self):
+            # Asked about the start again, it would answer otherwise.
+            return lambda place, offered, setting: asked.append(place) or 1
+
+        def __exit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks",
+                        lambda *a, **k: (("a program, looking at 30000 positions", _Hold), lambda: None))
+    monkeypatch.setattr(practice, "PREPARED_A_ROUND", 1)
+    # Rules that have seen no move doubt every one, and a doubted answer is worked out again whoever gave it.
+    monkeypatch.setattr("core.agency.playing_pieces_by_kind.SEEN_TO_BELIEVE", 0)
+    practice._prepare_some("anything-board-of-pieces")
+    held = prepared.answer(_a_place(start), among(moves(family, start)))
+    assert held["by_a_better_one"] == "a program" and held["move"] == worked_out
+    # It was asked about what follows the start instead.
+    assert asked and place_of(start) not in asked
+    assert the_program_of("a program") == the_program_of("a program, looking at 9 positions") == "a program"
+
+
 def _her_first(family, position, **_):
     first = sorted(moves(family, position), key=_named)[0]
     return Found(first, 0, 1, 1, [first])

@@ -52,7 +52,8 @@ from typing import Any
 logger = logging.getLogger("Aura.AJudgeHerWorldKeeps")
 
 __all__ = ["AJudge", "Answering", "AsTheWorldRunsIt", "Choosing", "Notation", "Player", "Said", "as_the_world_runs",
-           "judges_her_world_keeps", "others_as_the_world_runs_them", "players_her_world_keeps", "programs_an_app_keeps"]
+           "judges_her_world_keeps", "others_as_the_world_runs_them", "players_her_world_keeps", "programs_an_app_keeps",
+           "the_program_of"]
 
 #: How long the program is given to answer its greeting, and to answer a question, in seconds.
 GREETED_WITHIN_S = 5.0
@@ -510,9 +511,18 @@ def _started_side_by_side(program: Path, copies: int) -> list[AJudge | None]:
         return [one.result() for one in started]
 
 
+_LOOKING_AT = ", looking at "
+
+
 def _named(program: Path, nodes: int) -> str:
     """A judge's name: its program, and how many positions it looks at, for a judge looking longer is another judge."""
-    return f"{program.name}, looking at {nodes} positions"
+    return f"{program.name}{_LOOKING_AT}{nodes} positions"
+
+
+def the_program_of(named: str) -> str:
+    """The program a judge's name names, without how many positions it looks at: asked for as long as the same time
+    affords, it is one player whichever judge it was found as."""
+    return named.rpartition(_LOOKING_AT)[0] or named
 
 
 def _lined_up_programs(app: str, start: dict, *, first: int,
