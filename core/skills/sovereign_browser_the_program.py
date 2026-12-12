@@ -96,6 +96,8 @@ def programs_of(loaded: list[Any]) -> list[str]:
 
 async def read_what_the_page_runs(page: Any) -> Any:
     """What the programs a page runs say of how it is worked (a ``ProgramRead``), or an empty read."""
+    import asyncio
+
     from core.perception.reading_a_program import ProgramRead, merged, read_program
     from core.runtime.what_she_learned import named, remember
 
@@ -115,7 +117,8 @@ async def read_what_the_page_runs(page: Any) -> Any:
         if data is None:
             continue
         try:
-            read = read_program(data, url)
+            # Off her loop: a page's bundle may be megabytes, parsed and read.
+            read = await asyncio.to_thread(read_program, data, url)
         except (ValueError, MemoryError):
             continue
         if not read.kind.startswith("flash"):

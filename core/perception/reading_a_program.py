@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["LANGUAGES", "MOST_TEXT", "ProgramRead", "key_named", "merged", "read_program", "says_how_it_is_worked"]
+__all__ = ["LANGUAGES", "MOST_TEXT", "ProgramRead", "key_code_named", "key_name_spellings", "key_named", "merged", "read_program", "says_how_it_is_worked"]
 
 #: The most of a program's text read, in characters.
 MOST_TEXT = 4_000_000
@@ -157,11 +157,23 @@ class ProgramRead:
             initial_values=values.values), values)
 
 
+def key_name_spellings() -> tuple[str, ...]:
+    """Every name a program may give a key that is read here, lowered: "arrowleft", "space", "escape"."""
+    return tuple(dict.fromkeys([*_NAMES, *_CODES.values()]))
+
+
+def key_code_named(code: int) -> str:
+    """A key by the code a program tests it by, as the hands press it; "" where the code is none of theirs."""
+    return _CODES.get(int(code), "")
+
+
 def key_named(name: str) -> str:
     """A key as a program names it ("ArrowLeft", "KeyW", "Space", " "), as the hands press it; "" where not a key."""
     lowered = str(name or "").lower()
     if lowered in _NAMES:
         return _NAMES[lowered]
+    if lowered in _CODES.values():
+        return lowered
     if re.fullmatch(r"key[a-z]", lowered):
         return lowered[-1]
     if re.fullmatch(r"digit\d", lowered):
@@ -344,7 +356,17 @@ def read_program(data: bytes, name: str = "") -> ProgramRead:
         visual_layers = ()
     text = "\n".join([code, *texts, " ".join(names), " ".join(labels)])[:MOST_TEXT].lower()
     pointer = [way for way, sign in _POINTER.items() if sign.search(text)]
-    keys = {key: purpose for key, purpose in _keys_in(text, names).items() if purpose != "cheat"}
+    tested = _keys_in(text, names)
+    keys = {key: purpose for key, purpose in tested.items() if purpose != "cheat"}
+    if not kind.startswith("flash"):
+        # What its key handlers do with each key, followed through the program as parsed
+        # (core/perception/the_keys_a_program_listens_for.py): the keys a table looked up by the key holds, and what
+        # the statements run for each call. A purpose read above is kept, and a key read above as a cheat stays out.
+        from core.perception.the_keys_a_program_listens_for import keys_listened_for
+
+        for key, does in keys_listened_for(data[:MOST_TEXT], page=kind == "page").items():
+            if tested.get(key) != "cheat" and not keys.get(key):
+                keys[key] = does
     # A Flash file's texts are the lines its screens draw, read as runs; a script's strings are each whole already.
     prose = _prose(_runs(texts) if kind.startswith("flash") else texts)
     return ProgramRead(words=prose[:80], keys=keys, keyed=_acts_keyed(names), pointer=pointer,
