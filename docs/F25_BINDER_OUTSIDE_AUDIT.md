@@ -261,3 +261,13 @@ the proven source, settings, and exact topic span. An alternate depiction
 must retain the action, artifact, relation, and subject at their original
 positions and place the non-finite modifier within that subject. The existing
 artifact contract still accounts for the full request before it can run.
+
+The signed desktop runtime on `97f58423912f1b2620123b44314183a36a2fe30a`
+also executed both repaired requests. The native chat library request
+returned two local entries on turn `8582ff4584c944a68991e9e62839cb56`
+through `bound_inquiry_observed`. The first entry's relevance was weak.
+The owner chat API image request returned a generated image and completed
+delivery on turn `8249c8e7434a4fedbeed5742a4db4b98` through
+`bound_operation_observed`. Both receipts recorded zero conversational
+model generations. The image turn spent 0.12 seconds binding and 39.92
+seconds in the image tool.

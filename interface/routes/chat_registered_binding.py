@@ -53,37 +53,82 @@ from interface.routes.chat_inquiry_clarification import (
 _Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
 
 
+def _single_argument_reading(readings: _Readings) -> _OperationReading | None:
+    """Put one unambiguous reading in the common form used by operation groups."""
+    from core.skills.action_scope import resolve_skill_target
+
+    operations, file, inquiries, clarifications = readings
+    if len(operations) + int(file is not None) + len(inquiries) != 1 or clarifications:
+        return None
+    if operations:
+        return operations[0]
+    if file is not None:
+        action = file.arguments.get("action", "") if file.arguments is not None else (
+            file.pending.operation if file.pending is not None else ""
+        )
+        return _OperationReading(FileOperationSkill.name, file.registration, action, None,
+                                 file.arguments, file.gap, file.pending)
+    name, registration, source, arguments, gap = inquiries[0]
+    pending = gap if isinstance(gap, PendingArguments) else None
+    operation = getattr(resolve_skill_target(registration), "inquiry_object_operation", "")
+    return _OperationReading(name, registration, operation,
+                             "read_only", arguments, "", pending, inquiry_source=source)
+
+
+def _completes_arguments(original: _OperationReading, candidate: _OperationReading | None) -> bool:
+    from core.cognition.procedure import _same_constant
+
+    pending = original.pending
+    if pending is None or candidate is None or candidate.arguments is None:
+        return False
+    if (original.registration is not candidate.registration
+            or (original.name, pending.operation, original.inquiry_source)
+            != (candidate.name, candidate.operation, candidate.inquiry_source)):
+        return False
+    arguments = candidate.arguments
+    return pending.missing <= arguments.keys() and all(
+        name in arguments and _same_constant(arguments[name], value)
+        for name, value in pending.observed.items()
+    )
+
+
 def _read(said: str) -> _Readings:
     from core.cognition.invoking_herself import discoverable_skills
 
     catalog = dict(discoverable_skills())
     with share_held_observations():
         readings = _read_once(said, catalog)
-    if any(readings):
+    prior = _single_argument_reading(readings)
+    if any(readings) and (prior is None or prior.pending is None or prior.pending.operation_options):
         return readings
 
     plain, _ = _in_plain_words(said, _written_in(said))
     document, offset = _read_as_asked(plain)
-    displaced = displaced_request_predicate(document)
-    if displaced is None or displaced.idx < offset:
+    if document is None or len(tuple(document.sents)) != 1:
         return readings
-    predicate_at = displaced.idx - offset
-    fronted = fronted_preposition(displaced, governor=displaced.head)
+    root = next(document.sents).root
+    predicate = root if directed_predicates(document) == {root.i} else displaced_request_predicate(document)
+    if predicate is None or predicate.idx < offset:
+        return readings
+    predicate_at = predicate.idx - offset
+    fronted = fronted_preposition(predicate, governor=predicate.head)
     for grammar in (LARGE, UNIVERSAL):
         alternative, offset = _read_as_asked(plain, grammar=grammar)
         if alternative is None or len(tuple(alternative.sents)) != 1:
             continue
         root = next(alternative.sents).root
-        if (root.idx - offset != predicate_at or root.lemma_ != displaced.lemma_
+        if (root.idx - offset != predicate_at or root.lemma_ != predicate.lemma_
                 or directed_predicates(alternative) != {root.i}):
             continue
         if fronted is not None and fronted_preposition(root) is None:
             continue
         # Run discovery and the existing contracts again on the entire input.
-        # A typed gap or refusal from that pass ends recovery as well.
         with binding_parser(grammar), share_held_observations():
-            recovered = _read_once(said, catalog, allow_excerpt=False, include_default_source=fronted is None)
-        if any(recovered):
+            recovered = _read_once(said, catalog, allow_excerpt=False,
+                                   include_default_source=fronted is None and fronted_preposition(root) is None)
+        if prior is None and any(recovered):
+            return recovered
+        if prior is not None and _completes_arguments(prior, _single_argument_reading(recovered)):
             return recovered
     return readings
 

@@ -3300,7 +3300,8 @@ def test_registered_parse_retry_preserves_proved_bindings_and_ignores_conditiona
     assert reading.registration is package and reading.arguments == {"package_name": "anyio"}
     (reading,), *_ = chat_registered_binding._read(opened)
     assert reading.pending is not None and reading.pending.missing == {"url"}
-    assert attempts == [(install, True), (install, False), (opened, True)]
+    assert attempts[:3] == [(install, True), (install, False), (opened, True)]
+    assert all(request == opened and not excerpt for request, excerpt in attempts[3:])
     for said in (
         "Do not install the Python package anyio",
         "Install the Python package anyio if there is room",
@@ -3309,6 +3310,42 @@ def test_registered_parse_retry_preserves_proved_bindings_and_ignores_conditiona
     ):
         readings, *_ = chat_registered_binding._read(said)
         assert all(reading.arguments is None and reading.pending is None for reading in readings), said
+
+
+def test_registered_parse_retry_requires_the_same_operation_and_known_arguments(monkeypatch):
+    from core.language.english_grammar import LARGE, UNIVERSAL, _BINDING_PARSER
+    from core.runtime.pending_arguments import PendingArguments
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat_registered_binding as binding
+    from interface.routes.chat_bound_operation import _OperationReading
+
+    registration = _registration(HttpRequestSkill)
+    _registry(monkeypatch, registration)
+    read_as_asked = binding._read_as_asked
+    monkeypatch.setattr(binding, "_read_as_asked", lambda words, **_: read_as_asked(words))
+    url = "https://example.invalid/status"
+    pending = PendingArguments("HEAD", {"method": "HEAD"}, frozenset({"url"}), "Which URL?")
+    results = {
+        LARGE: ("GET", {"url": url, "method": "GET"}),
+        UNIVERSAL: ("HEAD", {"url": url, "method": "HEAD"}),
+    }
+
+    def read_once(said, catalog, *, allow_excerpt=True, **_):
+        if allow_excerpt:
+            reading = _OperationReading(registration.name, registration, "HEAD", "external_io", None, "", pending)
+        else:
+            operation, arguments = results[_BINDING_PARSER.get()]
+            reading = _OperationReading(registration.name, registration, operation, "external_io", arguments, "")
+        return [reading], None, [], []
+
+    monkeypatch.setattr(binding, "_read_once", read_once)
+    said = "Send a HEAD request to https://example.invalid/status"
+    (accepted,), *_ = binding._read(said)
+    assert accepted.arguments == results[UNIVERSAL][1]
+
+    results[UNIVERSAL] = ("HEAD", {"url": url, "method": "GET"})
+    (unresolved,), *_ = binding._read(said)
+    assert unresolved.pending is pending and unresolved.arguments is None
 
 
 def test_third_parser_recovers_an_owned_query_with_original_offsets(monkeypatch):
