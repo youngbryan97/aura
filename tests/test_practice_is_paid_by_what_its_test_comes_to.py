@@ -114,6 +114,21 @@ def test_what_practice_has_paid_outlives_the_run_that_found_it(rounds, monkeypat
     assert practice._one_round(BOARD, (0, 0)) is not None and ran == ["rehearses"]
 
 
+def test_a_long_round_not_yet_known_to_pay_is_not_passed_over_for_a_short_one() -> None:
+    """Her own record of 12 December 2026, with nothing kept yet: a round of lessons took 620 s and one of looking
+    again 130 s, both waiting on a test. Lessons were to be drawn once in 500 rounds."""
+    record = {"tried": {"rehearses": 2.85, "prepares": 0.92}, "paid": {"rehearses": 0.0, "prepares": 0.04},
+              "waiting": {"looks again": 4.84, "learns": 0.94},
+              "seconds": {"rehearses": 375.5, "prepares": 160.4, "looks again": 626.3, "learns": 584.4}}
+    kinds, first = ("rehearses", "prepares", "looks again", "learns"), []
+    for moment in range(1000):
+        # The same record a moment on, for each draw is made from the record itself.
+        record["seconds"]["learns"] = 584.4 + moment / 1000
+        first.append(WherePracticePays.from_memory(record).ranked(kinds)[0])
+    assert 0.25 < first.count("learns") / 1000 < 0.5 and 0.25 < first.count("looks again") / 1000 < 0.5
+    assert all(first.count(kind) > 50 for kind in kinds)
+
+
 def test_a_kind_waiting_on_a_test_another_kind_decides_does_not_run_for_ever() -> None:
     """Looking again waits on a rehearsal, so it may not hold the turn until the rehearsal comes."""
     pays, ran = WherePracticePays(), []

@@ -8,26 +8,28 @@ for it, and better by its own test: one where a round kept a new way of judging,
 out where it worked something out ahead, nothing where it ran and changed nothing.
 
 A round may only gather for a test that comes later, by itself or by a round of another kind. What it paid is not
-known until then. It is counted as tried, and as paying what rounds of its kind have paid so far, until the test is
-decided (``turned_out``); then every round that gathered for it is paid what it came to. Paid for having gathered, a
-kind that gathers for what is never kept would be chosen before the rest for ever. LIVE, 9 to 12 December 2026: of 270
-rounds between games, 112 worked out ahead situations that one game in fifty or fewer would reach, 106 looked again at
-positions for a judgement that was not kept once, and 16 learned from the judges her record shows to be better than
-hers; the test of what they had taught her stood at 65 openings after two days, of the 60 to 480 it takes to decide.
+known until then, and it says nothing of its kind until the test is decided (``turned_out``); then every round that
+gathered for it is paid what it came to. Paid for having gathered, a kind that gathers for what is never kept would be
+chosen before the rest for ever. LIVE, 9 to 12 December 2026: of 270 rounds between games, 112 worked out ahead
+situations that one game in fifty or fewer would reach, 106 looked again at positions for a judgement that was not kept
+once, and 16 learned from the judges her record shows to be better than hers; the test of what they had taught her
+stood at 65 openings after two days, of the 60 to 480 it takes to decide.
 
 The kind tried next is drawn by how likely each is to be the one that pays most for its time (Thompson 1933): for
-each kind a share of rounds that pay is drawn from those its record leaves open (a beta distribution of the rounds that
-paid and those that did not), and divided by how long a round of it takes, since time spent on one kind is time not
-spent on another. A kind that has paid nothing is tried less and less often, and one hardly tried is tried on a fair
-chance that it pays. A kind never tried comes first. Later rounds count for more than old ones (each round's record
-fades by FADES), because what pays changes as she learns.
+each kind a rate of pay, so much a second, is drawn from those its record leaves open (a gamma distribution of what it
+has paid and the time that took). A kind that has paid nothing is tried less and less often. One whose worth is not
+known is taken to pay as much a second as any other, as if once in the time a round of any kind takes; a kind never
+tried comes first. Later rounds count for more than old ones (each round's record fades by FADES), because what pays
+changes as she learns.
 
-The rule before this one took the kind with the highest bound on its share (UCB1), whose margin takes no account of how
-little a share near nought can vary. SIMULATED 12 December 2026, hundreds of rounds of four kinds as long as hers, one
-paying at the end of every twelve of its rounds three times in five. Paid for gathering and ranked by that rule, it was
-given 0.07 of the time. Paid for what came of it and ranked by a bound that does take account of it (Garivier and Cappe
-2011), it was given 0.18 of the first 40 rounds and 0.52 of the first 400; drawn as here, 0.50 of the first 40 and 0.84
-of the last 400.
+Pay is reckoned by the second from the start because rounds differ in length. Until 12 December 2026 a share of
+*rounds* that pay was drawn, then divided by how long a round takes, so a kind not yet known to pay was taken to be
+worth less the longer its rounds. LIVE that morning a round of lessons took 620 s and a round of looking again 130 s,
+neither yet decided by its test: lessons would have been drawn once in 500 rounds, looking again three times in four.
+
+SIMULATED 12 December 2026 with rounds as long as hers that morning, one kind paying at the end of every twelve of its
+600 s rounds, three times in five. By the second, that kind was given 0.71 of the first 40 rounds' time and 0.83 of the
+last 300 of 600; by the round, 0.28 and 0.82. Where it never paid, 0.36 and 0.32 of the last 300.
 
 Nothing here knows what is practised: a kind is a name.
 """
@@ -43,8 +45,8 @@ from typing import Any
 __all__ = ["FADES", "WherePracticePays"]
 
 #: How much of a kind's record each later round of any kind leaves. In the same simulation the kind that paid was given
-#: 0.71, 0.83 and 0.90 of the last 400 rounds' time at 0.98, 0.99 and 0.995, and where it had stopped paying 0.33, 0.28
-#: and 0.20: the slower the fading, the longer too before a kind that begins to pay is found.
+#: 0.83 and 0.90 of the last 300 rounds' time at 0.99 and 0.995, and where it never paid 0.36 and 0.28: the slower the
+#: fading, the longer too before a kind that begins to pay is found.
 FADES = 0.99
 #: The least a round is counted as taking, in seconds.
 LEAST_SECONDS = 1.0
@@ -65,21 +67,20 @@ class WherePracticePays:
         return self.tried.get(kind, 0.0) + self.waiting.get(kind, 0.0)
 
     def ranked(self, kinds: Sequence[str]) -> list[str]:
-        """``kinds`` in the order to try them now: those never tried first, in the order given, then by a share of
-        rounds paying drawn for each from what its record leaves open, over how long a round of it takes. The draw is
-        made from the record itself: the same record gives the same order, and each round changes it."""
+        """``kinds`` in the order to try them now: those never tried first, in the order given, then by a rate of pay
+        drawn for each from what its record leaves open. The draw is made from the record itself: the same record
+        gives the same order, and each round changes it."""
         drawn = random.Random(json.dumps(self.as_memory(), sort_keys=True))
+        rounds = {kind: self._rounds(kind) for kind in self.seconds}
+        # A round is counted as taking a second at least: shorter, how long it took says nothing of what it costs.
+        a_round = max(LEAST_SECONDS, sum(self.seconds.values()) / max(1e-9, sum(rounds.values())))
 
         def promise(kind: str) -> float:
-            rounds = self._rounds(kind)
-            if rounds < 1e-9:
+            if rounds.get(kind, 0.0) < 1e-9:
                 return math.inf
-            paid, tried = self.paid.get(kind, 0.0), self.tried.get(kind, 0.0)
-            # What waits is counted as paying what its kind has paid, read as if once more each way had been seen.
-            paying = paid + self.waiting.get(kind, 0.0) * (paid + 1.0) / (tried + 2.0)
-            # A round is counted as taking a second at least: shorter, how long it took says nothing of what it costs.
-            length = max(LEAST_SECONDS, self.seconds.get(kind, 0.0) / rounds)
-            return drawn.betavariate(1.0 + paying, 1.0 + max(0.0, rounds - paying)) / length
+            # Only the time of rounds whose worth is known says what the kind pays.
+            known = self.seconds[kind] * self.tried.get(kind, 0.0) / rounds[kind]
+            return drawn.gammavariate(1.0 + self.paid.get(kind, 0.0), 1.0 / (a_round + known))
 
         promised = {kind: promise(kind) for kind in kinds}
         order = {kind: i for i, kind in enumerate(kinds)}
