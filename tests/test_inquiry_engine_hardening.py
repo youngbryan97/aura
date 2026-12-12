@@ -392,6 +392,77 @@ def test_active_inquiry_uses_exact_readings_already_retrieved_from_the_web(monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("replace_note", [False, True])
+async def test_interrupted_inquiry_rechecks_retained_library_evidence(monkeypatch, tmp_path, replace_note):
+    from core.cognition.asking_her_sources import LIBRARY, MEMORY, SourceRead, Told
+    from core.epistemics import inquiry_engine as module
+    from core.epistemics import what_she_has_verified as verified
+    from core.knowledge import local_corpus
+
+    engine = _blank_engine(tmp_path)
+    claim = "Copper conducts electricity"
+    question = engine.open_question(claim, "materials")
+    now = time.time()
+    digest = verified.source_text_digest
+    web = verified.SourceReading.from_material(
+        f"{claim}. Conductivity varies with temperature.", "https://www.nist.gov/conductivity",
+        read_at=time.strftime("%Y-%m-%d"),
+    )
+    original = f"{claim}. The experiment compared three metals."
+    note = "A retained note about copper and its uses."
+    store = local_corpus.LocalCorpusStore(tmp_path / "library.sqlite3")
+    url = "https://www.britannica.com/science/copper"
+    publication = local_corpus.PublishedPassage(original, url, digest(original), now)
+    assert store.add_retained_document("Copper experiment", note, artifact_id="copper", publication=publication)
+    hit, = store.search("copper", witness_documents=True)
+    retained = Told(claim, LIBRARY, "Copper experiment", note, now, f"library:document/{hit.doc_id}",
+                    hit.document_digest, library_document_id=hit.doc_id)
+
+    async def read_locally(subject):
+        assert subject == claim
+        return (SourceRead(LIBRARY, "complete", now, (retained,)), SourceRead(MEMORY, "unavailable", now))
+
+    def interrupted(_claim, readings):
+        if readings:
+            raise asyncio.CancelledError
+        return None
+
+    monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: store)
+    monkeypatch.setattr(verified, "her_verified_facts", lambda: verified.VerifiedFacts(tmp_path / "facts.json"))
+    monkeypatch.setattr(module, "checked_answer", lambda _: None)
+    monkeypatch.setattr(module, "_held_publications", lambda _: [])
+    monkeypatch.setattr(module, "read_local_sources", read_locally)
+    check = module.checked_passage_answer
+    monkeypatch.setattr(module, "checked_passage_answer", interrupted)
+    with pytest.raises(asyncio.CancelledError):
+        await engine._research_question(question)
+
+    restored = _blank_engine(tmp_path)
+    restored._load()
+    [pending] = restored._questions
+    assert pending.source_check_pending and pending.research_rounds == 0
+    assert pending.local_publication_witnesses == [(hit.doc_id, digest(note))]
+    if replace_note:
+        with store._connect_rw() as conn:
+            conn.execute("UPDATE docs_fts SET body = ? WHERE rowid = ?", ("A different note", hit.doc_id))
+
+    async def no_second_read(_):
+        pytest.fail("resume the existing evidence check before attempting a new source read")
+
+    monkeypatch.setattr(module, "read_local_sources", no_second_read)
+    monkeypatch.setattr(module, "checked_passage_answer", check)
+    monkeypatch.setattr(module, "_held_publications", lambda _: [web])
+    await restored._research_question(pending)
+
+    assert pending.research_rounds == 1 and not pending.source_check_pending
+    if replace_note:
+        assert pending.status == "open" and pending.answer_evidence is None
+    else:
+        assert pending.status == "settled" and pending.answer_evidence.matches(claim)
+        assert {reading.address for reading in pending.answer_evidence.readings} == {url, web.url}
+
+
+@pytest.mark.asyncio
 async def test_scheduler_visits_questions_in_each_researchable_state(tmp_path, monkeypatch):
     engine = _blank_engine(tmp_path)
     questions = [engine.open_question(state, "test") for state in ("open", "forming", "contested", "suspended")]

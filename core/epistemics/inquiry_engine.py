@@ -16,6 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 from core.cognition.asking_her_sources import (
     LIBRARY,
     MODEL,
+    OF_EACH,
     WEB,
     SourceRead,
     read_local_sources,
@@ -93,18 +94,22 @@ def _held_publications(question: str) -> list[SourceReading]:
     return publications
 
 
-def _local_publications(question: str, local: tuple[SourceRead, ...]) -> list[SourceReading]:
-    publications = []
-    for read in local:
-        if read.source != LIBRARY or not read.completed:
-            continue
-        for piece in read.told:
-            if (piece.source == LIBRARY and piece.question == question
-                    and piece.library_document_id is not None and piece.material_digest):
-                original = published_library_reading(piece.library_document_id, note_digest=piece.material_digest)
-                if original is not None:
-                    publications.append(original)
-    return publications
+def _library_witnesses(question: str, local: tuple[SourceRead, ...]) -> list[tuple[int, str]]:
+    return [
+        (piece.library_document_id, piece.material_digest)
+        for read in local if read.source == LIBRARY and read.completed
+        for piece in read.told
+        if piece.source == LIBRARY and piece.question == question
+        and type(piece.library_document_id) is int and piece.library_document_id > 0
+        and piece.material_digest
+    ]
+
+
+def _local_publications(witnesses: tuple[tuple[int, str], ...]) -> list[SourceReading]:
+    return [
+        original for document, digest in witnesses
+        if (original := published_library_reading(document, note_digest=digest)) is not None
+    ]
 
 
 def _clamp(value: Any, *, low: float, high: float, default: float) -> float:
@@ -151,6 +156,8 @@ class OpenQuestion:
     conversation_references: int = 0
     answer_evidence: AnswerEvidence | None = None
     local_reads: list[dict[str, Any]] = field(default_factory=list)
+    local_publication_witnesses: list[tuple[int, str]] = field(default_factory=list)
+    source_check_pending: bool = False
     last_research_at: float = 0.0
     opposing_readings: tuple[Reading, ...] = ()
     #: Every answer proposed for it, held at once (WhatCouldStillBe.as_record), with where each came from, what
@@ -685,48 +692,65 @@ class InquiryEngine:
         if not self._researchable(q):
             return
         question = q.question
+        coverage = q.source_check_pending and bool(q.local_reads) and all(
+            read.get("status") in ("complete", "empty") for read in q.local_reads
+        )
         try:
             answer = await off_the_loop(checked_answer, question)
-            reads = ()
             if answer is None or not answer.matches(question):
                 held = await off_the_loop(_held_publications, question)
-                answer = await off_the_loop(checked_passage_answer, question, held)
-                if answer is None:
+                witnesses = tuple(q.local_publication_witnesses)
+                publications = await off_the_loop(_local_publications, witnesses) if witnesses else []
+                answer = await off_the_loop(checked_passage_answer, question, held + publications)
+                if answer is None and not q.source_check_pending:
                     reads = await read_local_sources(question)
-                    publications = await off_the_loop(_local_publications, question, reads)
-                    if publications:
-                        answer = await off_the_loop(checked_passage_answer, question, held + publications)
+                    if self._get_by_id(q.id) is not q or q.question != question:
+                        return
+                    if reads:
+                        coverage = all(read.completed for read in reads)
+                        q.local_reads = [
+                            {**read.receipt(), "sources": [
+                                {"where": piece.where, "address": piece.address,
+                                 "material_digest": piece.material_digest, "words": piece.words}
+                                for piece in read.told if piece.question == question
+                            ]}
+                            for read in reads
+                        ]
+                        recent = _library_witnesses(question, reads)
+                        q.local_publication_witnesses = list(dict.fromkeys((*recent, *witnesses)))[
+                            :OF_EACH * self.MAX_RESEARCH_ATTEMPTS
+                        ]
+                        q.source_check_pending = True
+                        await off_the_loop(self._save)
+                        if self._get_by_id(q.id) is not q or q.question != question:
+                            return
+                        combined = tuple(q.local_publication_witnesses)
+                        if set(combined) != set(witnesses):
+                            publications = await off_the_loop(_local_publications, combined)
+                            answer = await off_the_loop(checked_passage_answer, question, held + publications)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             _record_inquiry_degradation(
                 exc,
                 action="kept the inquiry open after an independent research pass failed",
                 extra={"question_id": q.id},
             )
-            reads, answer = (), None
+            coverage, answer = False, None
         if self._get_by_id(q.id) is not q or q.question != question:
             return
         q.research_rounds = max(q.research_attempts, q.research_rounds) + 1
         q.last_research_at = time.time()
+        q.source_check_pending = False
         if answer is not None and answer.matches(question):
             self._settle_checked_question(q, answer)
             if q.id.startswith(_WONDERED_ID_PREFIX):
                 await off_the_loop(_answered_where_she_wondered, q.id.removeprefix(_WONDERED_ID_PREFIX), answer.answer)
-        elif reads:
-            if all(read.completed for read in reads):
-                q.research_attempts += 1
-            q.local_reads = [
-                {**read.receipt(), "sources": [
-                    {"where": piece.where, "address": piece.address,
-                     "material_digest": piece.material_digest, "words": piece.words}
-                    for piece in read.told if piece.question == question
-                ]}
-                for read in reads
-            ]
+        elif coverage:
+            q.research_attempts += 1
         if q.status != "settled" and q.research_rounds >= self.MAX_RESEARCH_ATTEMPTS:
             q.status = "suspended"
             q.suspension_reason = (
                 "The independent sources did not establish a checked answer."
-                if reads and all(read.completed for read in reads)
+                if coverage
                 else "The research budget ended with source observations unavailable."
             )
         await off_the_loop(self._save)
@@ -853,6 +877,14 @@ class InquiryEngine:
         local_reads = payload.get("local_reads", [])
         if isinstance(local_reads, list):
             question.local_reads = [item for item in local_reads if isinstance(item, dict)]
+        witnesses = payload.get("local_publication_witnesses")
+        if isinstance(witnesses, list):
+            question.local_publication_witnesses = list(dict.fromkeys(
+                (row[0], row[1]) for row in witnesses[:OF_EACH * self.MAX_RESEARCH_ATTEMPTS]
+                if isinstance(row, list) and len(row) == 2 and type(row[0]) is int and row[0] > 0
+                and isinstance(row[1], str) and len(row[1]) == 64 and all(c in "0123456789abcdef" for c in row[1])
+            ))
+        question.source_check_pending = payload.get("source_check_pending") is True and bool(question.local_reads)
         typed_answers = payload.get("evidence_schema") == question.evidence_schema
         told = payload.get("told")
         if typed_answers and isinstance(told, list):
