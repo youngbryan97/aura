@@ -584,26 +584,40 @@ def prenominal_options(
     for noun in artifact.lefts:
         if noun.dep_ not in {"compound", "amod"} or noun.lemma_ not in roles:
             continue
-        terms = tuple(noun.subtree)
-        value_terms = terms[:-1]
-        if (terms[-1] != noun or len(terms) != noun.i - terms[0].i + 1 or not value_terms
-                or any(word.dep_ not in {"compound", "amod", "nummod"} for word in value_terms)):
-            continue
-        first, last = offset(value_terms[0])[0], offset(value_terms[-1])[1]
-        spelled = "_".join(said[first:last].casefold().split())
-        matches = [name for name in roles[noun.lemma_] if spelled in inventory[name]]
+        # The inventory owns the value's spelling and span. A parser can
+        # attach part of a compound value to the artifact instead of its
+        # role noun. Both are inside the same nominal modifier.
+        names = roles[noun.lemma_]
+        widths = {1, *(len(value.split("_")) for name in names for value in inventory[name])}
+        matches = []
+        for width in widths:
+            if noun.i - width < artifact.sent.start:
+                continue
+            terms = tuple(artifact.doc[noun.i - width:noun.i])
+            first, last = offset(terms[0])[0], offset(terms[-1])[1]
+            value = "_".join(said[first:last].casefold().split())
+            fields = [name for name in names if value in inventory[name]]
+            if not fields:
+                continue
+            phrase = {noun, artifact, *terms}
+            if any(word.dep_ not in {"compound", "amod", "nummod"} or word.head not in phrase
+                   for word in terms) or any(word not in phrase for word in noun.subtree):
+                continue
+            matches.extend((name, value, terms, first, last) for name in fields)
         if not matches:
             continue
-        if len(matches) != 1 or matches[0] in supplied:
+        if len(matches) != 1:
             return None
-        name, = matches
+        (name, spelled, terms, first, last), = matches
+        if name in supplied or any(word.i in covered for word in terms):
+            return None
         info = form.model_fields[name]
         held = Held(spelled, "words", "registered option", "what was said", (first, last))
         valid, value = _could_be(held, info, _semantic_type(info))
         if not valid:
             return None
         supplied[name] = value
-        covered.update(word.i for word in terms)
+        covered.update((noun.i, *(word.i for word in terms)))
         spans.append((first, offset(noun)[1]))
     return supplied, covered, spans
 

@@ -164,3 +164,20 @@ def test_delimited_coordinates_stay_outside_the_artifact_subject():
 def test_unproved_coordinates_cannot_be_absorbed_into_the_artifact_subject(suffix):
     request = f"Create an image of a paper boat in mist, {suffix}"
     assert bind_exact_literal_action(ImageGenInput, request)[0] is None
+
+
+@pytest.mark.parametrize(("request_text", "expected"), [
+    ("Generate an image of a weathered red buoy bobbing in dark water",
+     {"prompt": "a weathered red buoy bobbing in dark water"}),
+    ("Create a 3d render style image of a spiral iron staircase inside a tower",
+     {"prompt": "a spiral iron staircase inside a tower", "style": "3d_render"}),
+    ('Create an image of "an eerie 3d render style staircase"',
+     {"prompt": "an eerie 3d render style staircase"}),
+])
+def test_subject_and_prenominal_inventory_own_their_respective_spans(request_text, expected):
+    assert bind_exact_literal_action(ImageGenInput, request_text) == (expected, "draw", "")
+
+
+def test_prenominal_inventory_does_not_discard_an_unverified_modifier():
+    request_text = "Create a 3d render or digital art style image of a tower"
+    assert bind_exact_literal_action(ImageGenInput, request_text)[0] is None

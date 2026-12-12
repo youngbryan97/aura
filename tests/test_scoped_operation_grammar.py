@@ -20,8 +20,12 @@ from core.skills.install_package import InstallPackageParams, InstallPackageSkil
 @pytest.mark.parametrize(("said", "expected"), [
     ("Remove that duplicate folder for me.", "delete"),
     ("Remove the older file.", "delete"),
+    ("Remove the diagnostic log.", "delete"),
+    ("Remove that duplicate csv for me.", "delete"),
     ("Remove the filter from that file.", None),
     ("Remove the old repository.", None),
+    ("Remove that log if the experiment passed.", None),
+    ("Remove the old log from that server.", None),
     ("Don't remove that folder.", None),
     ("Remove that folder after I confirm.", None),
     ("Remove /tmp/architecture/notes.txt.", None),
@@ -185,6 +189,8 @@ def test_a_boundary_address_alone_does_not_authorize_an_append():
     ("GET https://example.org/notes, but do not POST to it.", {"method": "GET"}),
     ("Send a HEAD request, not DELETE, to https://example.org/notes with a 6 second timeout.",
      {"method": "HEAD", "timeout_seconds": 6.0}),
+    ("Send a GET request, not PUT, to https://example.org/notes with a 13 second timeout.",
+     {"method": "GET", "timeout_seconds": 13.0}),
 ])
 def test_named_http_method_covers_its_endpoint_and_attached_options(said, want):
     result, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"head", "get"})

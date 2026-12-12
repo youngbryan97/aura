@@ -4574,13 +4574,49 @@ def _independent_operation_denial(
     doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
     if doc is None:
         return None
+    from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
+
+    declared = {name.casefold(): name for name in operations}
+    sentences = tuple(doc.sents)
+    if len(sentences) == 1:
+        sentence, = sentences
+        root = sentence.root
+        roles = {rule.label for rule in _argument_metadata(form.model_fields[selector])
+                 if isinstance(rule, ArgumentRole)}
+        for anchor in root.children:
+            if (anchor.dep_ not in {"obj", "dobj"}
+                    or anchor.lemma_ not in roles and anchor.text.casefold() not in declared):
+                continue
+            apposition = contrastive_apposition(anchor)
+            if apposition is None and anchor.i + 4 < sentence.end:
+                # A declared operator can be read as a separate verb and its
+                # negation placed on the carrier. Recover only the entire
+                # delimited alternate, then prove the remaining command anew.
+                opening, negation, alternative, closing = doc[anchor.i + 1:anchor.i + 5]
+                if (opening.text == closing.text == "," and negation.dep_ == "neg"
+                        and alternative.head == root and alternative.dep_ in {"dep", "xcomp"}
+                        and negation.head in {root, alternative}
+                        and all(word in {alternative, negation} or word.is_punct for word in alternative.subtree)):
+                    apposition = opening, closing, (alternative,)
+            if apposition is None:
+                continue
+            opening, closing, alternative = apposition
+            denied = declared.get(alternative[0].text.casefold()) if len(alternative) == 1 else None
+            if denied is None:
+                continue
+            projected = mask_apposition(said, opening, closing, lambda index: _back(written, index - ahead))
+            if nominal := _nominal_operation(form, selector, operations, projected):
+                start, end, _ = nominal
+                positive = declared.get(said[start:end].casefold())
+                if positive is not None and excludes(positive, denied):
+                    return projected, positive, 0
+
     acts = requested_predicates(doc)
     if len(acts) != 1:
         return None
     root = doc[next(iter(acts))]
     first = root.sent
     others = tuple(sentence for sentence in doc.sents if sentence.root != root)
-    declared = {name.casefold(): name for name in operations}
     positive = declared.get(root.lemma_.casefold())
     if root != first.root or the_verbs_asked_of_her(doc.text) != [root.lemma_.casefold()]:
         return None
@@ -4625,24 +4661,6 @@ def _independent_operation_denial(
         start = _back(written, first.start_char - ahead)
         end = _back(written, first.end_char - ahead)
         return said[start:end], positive, start
-
-    from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
-
-    for anchor in root.children:
-        if anchor.dep_ not in {"obj", "dobj"} or not (apposition := contrastive_apposition(anchor)):
-            continue
-        opening, closing, alternative = apposition
-        denied_name = declared.get(alternative[0].text.casefold()) if len(alternative) == 1 else None
-        if denied_name is None:
-            continue
-        projected = mask_apposition(said, opening, closing, lambda index: _back(written, index - ahead))
-        nominal = _nominal_operation(form, selector, operations, projected)
-        if nominal is None:
-            continue
-        start, end, _ = nominal
-        positive_name = declared.get(said[start:end].casefold())
-        if positive_name is not None and excludes(positive_name, denied_name):
-            return projected, positive_name, 0
 
     # An operator can also be the direct object and its denied counterpart
     # parsed as a verbal complement, e.g. an uppercase operation acronym.
@@ -4932,7 +4950,7 @@ def bind_exact_operation_request(
             options = [default]
             using_default = True
     if (not options and on_pending is not None and projection is None and not written
-            and requested_predicates(parsed) == {root.i}):
+            and requested_predicates(parsed) == directed_predicates(parsed) == {root.i}):
         pending = _declared_effect_with_missing_object(form, selector, operations, root, ahead, held_in(said))
         if pending is not None and pending.operation.casefold() in eligible:
             on_pending(pending)
@@ -5093,12 +5111,6 @@ def _declared_effect_with_missing_object(
         kind = kinds.get(name)
         if not kind:
             continue
-        pending = _operation_with_unresolved_operand(
-            form, operation, Inputs(given={selector: operation}, open={name: ""}),
-            root, ahead, {}, (), observations,
-        )
-        if pending is None:
-            continue
         declaration = parse(description)
         if declaration is None or len(tuple(declaration.sents)) != 1:
             continue
@@ -5112,19 +5124,26 @@ def _declared_effect_with_missing_object(
         patients = (obj, *obj.conjuncts)
         nouns = object_class_of(kind) or {kind}
         stated_patients = {patient.lemma_ for patient in patients}
-        if requested[0].lemma_ not in stated_patients or not stated_patients <= nouns:
+        if not stated_patients <= nouns:
             continue
         covered = {effect, *patients}
         covered.update(token for patient in patients for token in patient.children
                        if token.dep_ == "det" or (token.dep_ == "cc" and token.lemma_ == "or"))
-        if all(token in covered or token.is_punct or token.is_space for token in declaration):
+        if not all(token in covered or token.is_punct or token.is_space for token in declaration):
+            continue
+        pending = _operation_with_unresolved_operand(
+            form, operation, Inputs(given={selector: operation}, open={name: ""}),
+            root, ahead, {}, (), observations, declared_patients=stated_patients,
+        )
+        if pending is not None:
             proved.append(pending)
     return proved[0] if len(proved) == 1 else None
 
 
 def _operation_with_unresolved_operand(
     form: Any, operation: str, inputs: Inputs, root: Any, ahead: int, begins: dict[int, int],
-    written: Sequence[tuple[str, str, int, int]], observations: Sequence[Held],
+    written: Sequence[tuple[str, str, int, int]], observations: Sequence[Held], *,
+    declared_patients: set[str] | None = None,
 ) -> PendingArguments | None:
     """Retain literal options when the direct object still needs a referent."""
     fields = form.model_fields
@@ -5136,25 +5155,38 @@ def _operation_with_unresolved_operand(
     from core.language.concepts import object_class_of
 
     category = getattr(form, "operation_operand_kinds", {}).get(field)
-    labels = set(object_class_of(category) or {category}) if category else set()
-    if category and (source_kinds := getattr(form, "unresolved_operand_source_kinds", None)) is not None:
+    labels = set(declared_patients or object_class_of(category) or {category}) if category else set()
+    admits_kind = category and (declared_patients is None or category in declared_patients)
+    if admits_kind and (source_kinds := getattr(form, "unresolved_operand_source_kinds", None)) is not None:
         labels.update(source_kinds(field))
+    recognizes = getattr(form, "recognizes_unresolved_operand", None) if admits_kind else None
     objects = []
     for word in root.children:
         if word.dep_ not in {"dobj", "obj"}:
             continue
+        beneficiary = _caller_beneficiary_terms(root, word)
         span = (_back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead))
         if word.pos_ == "PRON" and span in references:
-            objects.append({word.i})
-        elif word.lemma_ in labels:
-            beneficiary = _caller_beneficiary_terms(word)
-            if all(child.i in beneficiary or (child.dep_ in {"det", "amod", "compound"}
-                    and child.idx - ahead not in begins) for child in word.subtree if child != word):
-                objects.append({part.i for part in word.subtree})
+            objects.append(({word.i, *beneficiary}, ""))
+            continue
+        terms = tuple(child for child in word.subtree if child.i not in beneficiary)
+        if any(child != word and (child.dep_ not in {"det", "amod", "compound"} or child.idx - ahead in begins)
+               for child in terms):
+            continue
+        covered = {*(part.i for part in word.subtree), *beneficiary}
+        if word.lemma_ in labels:
+            objects.append((covered, ""))
+        elif (callable(recognizes) and word.pos_ == "NOUN" and terms[-1] == word
+              and word.i - terms[0].i + 1 == len(terms)
+              and any(term.dep_ == "det"
+                      and ("Dem" in term.morph.get("PronType") or "Def" in term.morph.get("Definite")) for term in terms)):
+            description = word.doc.text[terms[0].idx:word.idx + len(word.text)]
+            if recognizes(field, word.lemma_):
+                objects.append((covered, description))
     if len(objects) != 1 or any(word.dep_ == "neg" for word in root.children):
         return None
-    covered = {root.i, *objects[0], *(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})}
-    covered.update(_caller_beneficiary_terms(root))
+    (object_terms, description), = objects
+    covered = {root.i, *object_terms, *(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})}
     arguments = dict(inputs.given)
     for prep in root.children:
         if prep.dep_ != "prep":
@@ -5185,7 +5217,9 @@ def _operation_with_unresolved_operand(
     if missing != {field} or any(word.i not in covered and not (word.is_space or word.is_punct)
                                  for word in root.sent if word.idx >= ahead):
         return None
-    return PendingArguments(operation, arguments, missing, f"What should Aura use for {field.replace('_', ' ')}?")
+    label = field.replace("_", " ")
+    question = f"What is the {label} for ‘{description}’?" if description else f"What should Aura use for {label}?"
+    return PendingArguments(operation, arguments, missing, question)
 
 
 def _unspoken_operation_arguments(

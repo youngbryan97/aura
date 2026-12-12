@@ -505,8 +505,9 @@ def read_artifact_description(
         if len(locators) != 1:
             return None, operation, question
         locator, = locators
-        subjects = [word for word in locator.children if word.dep_ in {"pobj", "pcomp"}
-                    and word.pos_ in {"NOUN", "PROPN"}]
+        # The declared relation owns a depiction span. A gerund or a
+        # clause can fill that span without becoming a requested action.
+        subjects = [word for word in locator.children if word.dep_ in {"pobj", "pcomp"}]
         if len(subjects) != 1:
             return None, operation, "What should the artifact depict?"
         subject, = subjects
