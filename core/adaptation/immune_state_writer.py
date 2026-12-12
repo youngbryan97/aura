@@ -101,16 +101,20 @@ class SingleSlotStateWriter:
         make, which keeps a durable write on the caller's own thread and
         starts no thread at all.
         """
-        starter = None
         with self._slot_lock:
             if self._slot is not None:
                 self._replaced += 1
             self._slot = payload
             self._submitted += 1
             self._idle.clear()
-            if background and not self._stopping:
-                starter = self._reserve_thread_locked()
         self._wakeup.set()
+        if background:
+            self.start_background()
+
+    def start_background(self) -> None:
+        """Start a worker for a request that was already put in the slot."""
+        with self._slot_lock:
+            starter = self._reserve_thread_locked() if self._slot is not None and not self._stopping else None
         if starter is not None:
             try:
                 starter.start()

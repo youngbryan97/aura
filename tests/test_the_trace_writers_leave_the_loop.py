@@ -153,7 +153,9 @@ def test_the_belief_graph_writes_off_the_lock_and_off_the_loop(tmp_path):
         causal_path=str(tmp_path / "causal.json"),
     )
     writers: list[tuple[str, bool]] = []
+    starters = []
     real = graph._write_graph_payload
+    start_background = graph._state_writer.start_background
 
     def spy(payload):
         # Not under the graph lock: a second acquire from another thread
@@ -172,6 +174,12 @@ def test_the_belief_graph_writes_off_the_lock_and_off_the_loop(tmp_path):
     graph._write_graph_payload = spy
     graph._state_writer._write = spy
 
+    def start_from_worker():
+        starters.append(threading.current_thread().name)
+        start_background()
+
+    graph._state_writer.start_background = start_from_worker
+
     async def on_loop():
         graph.graph.add_node("test.belief", value=1.0)
         graph._save(force=True)
@@ -179,6 +187,7 @@ def test_the_belief_graph_writes_off_the_lock_and_off_the_loop(tmp_path):
 
     asyncio.run(on_loop())
     assert graph.flush(5.0)
+    assert starters and all(name != "MainThread" for name in starters)
     assert writers
     assert all(name != "MainThread" for name, _ in writers)
     assert all(not held for _, held in writers)

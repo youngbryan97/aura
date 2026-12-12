@@ -48,15 +48,6 @@ class BeliefEdge:
         }
 
 
-def _on_a_running_loop() -> bool:
-    try:
-        asyncio.get_running_loop()
-    # not a failure: the question was whether a loop is running here, and it is not.
-    except RuntimeError:
-        return False
-    return True
-
-
 def _params_overlap(p1: Dict[str, Any], p2: Dict[str, Any]) -> bool:
     """Whether two parameter sets describe the same occasion.
 
@@ -287,10 +278,10 @@ class BeliefGraph:
             contradiction = self.detect_contradiction(source, relation, target)
             if contradiction:
                 # CONTRADICTION FOUND - Resolve through Epistemic weighting
-                return self._resolve_cognitive_dissonance(source, relation, target, contradiction["target"], confidence_score, centrality)
+                self._resolve_cognitive_dissonance(source, relation, target, contradiction["target"], confidence_score, centrality)
 
             # 2. Update logic
-            if self.graph.has_edge(source, target):
+            elif self.graph.has_edge(source, target):
                 edge_data = self.graph[source][target]
                 # Reinforce: move toward 1.0 based on evidence
                 new_conf = max(0.0, min(1.0, (edge_data['confidence'] * 0.8) + (confidence_score * 0.2)))
@@ -318,11 +309,11 @@ class BeliefGraph:
                     is_goal=is_goal
                 )
 
-            # Update indices (BUG-044)
-            self._update_indices(source, target, relation, confidence_score, is_goal)
+            if not contradiction:
+                self._update_indices(source, target, relation, confidence_score, is_goal)
+                logger.info("Belief Updated: %s -[%s]-> %s (Cent: %.2f)", source, relation, target, centrality)
 
-            logger.info("Belief Updated: %s -[%s]-> %s (Cent: %.2f)", source, relation, target, centrality)
-            self._save()
+        self._save()
 
     def _resolve_cognitive_dissonance(self, s: str, p: str, o_new: str, o_old: str, new_conf: float, new_cent: float = 0.1):
         """Resolve conflicting information by weighing confidence AND centrality.
@@ -354,10 +345,9 @@ class BeliefGraph:
                 edge_data['last_updated'] = time.time()
                 self._update_indices(s, o_old, old_p, edge_data['confidence'], edge_data.get('is_goal', False))
 
-            self._save()
-
     def contradict_belief(self, source: str, relation: str, target: str, strength: float = 0.3):
         """Weaken a belief based on contradicting evidence."""
+        changed = False
         with self._graph_lock:
             if self.graph.has_edge(source, target):
                 edge_data = self.graph[source][target]
@@ -371,7 +361,9 @@ class BeliefGraph:
                         self.graph[source][target]['confidence'] = new_conf
                         self.graph[source][target]['last_updated'] = time.time()
                         self._update_indices(source, target, relation, new_conf, edge_data.get('is_goal', False))
-                    self._save()
+                    changed = True
+        if changed:
+            self._save()
 
     def check_action_coherence(self, action_type: str, params: Dict[str, Any]) -> Tuple[bool, float, str]:
         """
@@ -547,9 +539,9 @@ class BeliefGraph:
                 self._remove_from_indices(u, v)
                 self.graph.remove_edge(u, v)
 
-            if to_remove:
-                self._save()
-                logger.info("Belief decay: %d beliefs dissolved", len(to_remove))
+        if to_remove:
+            self._save()
+            logger.info("Belief decay: %d beliefs dissolved", len(to_remove))
 
     def get_goals(self) -> List[Dict[str, Any]]:
         """Return all active goals (O(K) via index)."""
@@ -573,13 +565,9 @@ class BeliefGraph:
             }
 
     def _save(self, force: bool = False):
-        """Throttled save to prevent O(N) writes (BUG-039).
-
-        The snapshot is built under the graph lock and written off it, by
-        one writer thread. The write used to happen under the lock and on
-        whichever thread called — the loop thread, at boot, while the
-        sovereign goals were installed (2026-09-16).
-        """
+        """Coalesce persistence requests and let the writer capture the latest graph."""
+        if self._ephemeral:
+            return
         with self._graph_lock:
             now = time.time()
             if not force and now - self._last_save < 30:
@@ -587,7 +575,20 @@ class BeliefGraph:
                 return
             self._last_save = now
             self._dirty = False
-            # Serialization of NetworkX graph to simple dict for JSON
+        self._state_writer.submit(True, background=False)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._state_writer.flush()
+            return
+        try:
+            loop.run_in_executor(None, self._state_writer.start_background)
+        except RuntimeError as exc:
+            # Shutdown can close the executor before the acknowledged slot drains.
+            _record_graph_write_failure(exc)
+
+    def _write_graph_payload(self, _pending: bool) -> None:
+        with self._graph_lock:
             data = {
                 "nodes": {n: dict(self.graph.nodes[n]) for n in self.graph.nodes},
                 "edges": [
@@ -595,15 +596,7 @@ class BeliefGraph:
                     for u, v, d in self.graph.edges(data=True)
                 ],
             }
-        on_loop = _on_a_running_loop()
-        self._state_writer.submit(json.dumps(data, indent=2), background=on_loop)
-        if not on_loop:
-            # Off the loop the write is the caller's, as it always was.
-            self._state_writer.flush()
-
-    def _write_graph_payload(self, payload: str) -> None:
-        if self._ephemeral:
-            return
+        payload = json.dumps(data, indent=2)
         from core.runtime.file_write_gateway import get_file_write_gateway
 
         gateway = get_file_write_gateway()

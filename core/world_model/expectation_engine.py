@@ -4,6 +4,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from core.runtime.executors import off_the_loop
+
 logger = logging.getLogger("WorldModel.ExpectationEngine")
 
 _FAILURE_OUTCOMES = frozenset(
@@ -198,6 +200,9 @@ class ExpectationEngine:
         confidence: float = 0.8,
     ) -> None:
         """Keep what a tool's result states in a form read exactly as beliefs in her belief graph."""
+        await off_the_loop(self._observe_result, action, result, confidence)
+
+    def _observe_result(self, action: str, result: Any, confidence: float) -> None:
         deterministic = self._extract_deterministic_beliefs(action, result)
         if not deterministic:
             logger.debug("What %s returned is in no form read exactly, so no belief is kept of it", action)
