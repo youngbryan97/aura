@@ -260,6 +260,42 @@ def test_result_delivery_binds_outside_the_complete_topic(tmp_path, monkeypatch,
     assert args == expected and not gap
 
 
+def test_topic_recovery_preserves_the_named_source_and_the_whole_request(tmp_path, monkeypatch):
+    from core.cognition.registered_inquiries import read_registered_inquiries
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Paper", "A reference on preparing rag paper.", "Papermaking")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    local = _registration()
+    web = SimpleNamespace(name=EnhancedWebSearchSkill.name, enabled=True, effect_scope="read_only",
+                          skill_class=EnhancedWebSearchSkill, input_model=WebSearchInput,
+                          schema_def=WebSearchInput.model_json_schema())
+    catalog = {local.name: local, web.name: web}
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: catalog)
+    scope = SharedPastScope("reading", "person", "owner")
+
+    for said, registration, arguments in (
+        ("On the web, look up the oldest intact codex binding in Europe",
+         web, {"query": "the oldest intact codex binding in Europe"}),
+        ("Check your local library, not the web, for linen thread waxing",
+         local, {"query": "linen thread waxing"}),
+        ("Look in your local references for rag deckle couching and show 3 results",
+         local, {"query": "rag deckle couching", "limit": 3}),
+    ):
+        [reading] = read_registered_inquiries(said, catalog, scope=scope)
+        assert reading[1] is registration and reading[3:] == (arguments, "")
+
+    for said in (
+        "On the web, look up the oldest intact codex binding in Europe if I ask again",
+        "On the web, look up the oldest intact codex binding in my inbox",
+        "On the web, look up the oldest intact codex binding in the Papermaking collection",
+        "Check your local library, not the local library, for linen thread waxing",
+        "Look in your local references for rag deckle couching and email 3 results",
+    ):
+        assert all(reading[3] is None for reading in read_registered_inquiries(said, catalog, scope=scope)), said
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("required_skill", ["", "search_web"])
 async def test_lookup_registrations_with_the_same_open_input_surface_its_question(monkeypatch, required_skill):

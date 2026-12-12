@@ -397,6 +397,45 @@ def _source_selection_act(owner: Any, contract: InquiryContent, predicate: Any) 
     return len(purposes) == 1
 
 
+def _displaced_topic_terms(predicate: Any, uncovered: set[Any], topic: Any | None) -> tuple[Any, ...]:
+    """Find one unmarked participial constituent left outside an observed topic."""
+    adjuncts = [word for word in uncovered if word.head == predicate and word.dep_ == "advcl"]
+    if len(adjuncts) != 1:
+        return ()
+    adjunct, = adjuncts
+    if adjunct.tag_ not in {"VBG", "VBN"} or any(
+        child.dep_ in {"mark", "nsubj", "nsubjpass", "csubj", "aux", "auxpass", "neg"}
+        for child in adjunct.children
+    ):
+        return ()
+    detached = set(adjunct.subtree)
+    if uncovered != {word for word in detached if not (word.is_punct or word.is_space)}:
+        return ()
+    if topic is not None and topic.right_edge.i + 1 != adjunct.left_edge.i:
+        return ()
+    terms = detached | (set(topic.subtree) if topic is not None else set())
+    ordered = tuple(sorted(terms, key=lambda word: word.i))
+    return ordered if len(ordered) == ordered[-1].i - ordered[0].i + 1 else ()
+
+
+def _fronted_nominal_topic_is_scoped(topic: Any, source: InquirySource) -> bool:
+    """Keep conditions and competing locations outside the unquoted operand."""
+    if any(word.dep_ in {"advcl", "parataxis"} for word in topic.subtree):
+        return False
+    for edge in topic.subtree:
+        if edge.dep_ != "prep":
+            continue
+        for place in prepositional_complements(edge):
+            if place.pos_ not in {"NOUN", "PROPN"}:
+                continue
+            if any(word.dep_ == "poss" and word.pos_ == "PRON" for word in place.children):
+                return False
+            mention = " ".join(word.text for word in place.subtree if word.dep_ != "det" or word.head != place)
+            if _other_source_named(mention, source):
+                return False
+    return True
+
+
 def _read_direct_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None, *, grammar: str = PARSER, question: Held | None = None,
@@ -463,6 +502,14 @@ def _read_direct_source(
             if (index := positions.get(word.idx - ahead)) is not None and written[index][0] == "quoted words"
         )
 
+    def declared_particles(predicate: Any) -> tuple[Any, ...]:
+        return tuple(
+            word for word in predicate.children
+            if (predicate.lemma_, word.lemma_) in contract.topic_particles and (
+                word.dep_ == "prt" or (word.dep_ == "prep" and word.tag_ == "RP" and not tuple(word.children))
+            )
+        )
+
     for position in requested:
         predicate = document[position]
         governing_act = predicate.lemma_.casefold()
@@ -476,7 +523,9 @@ def _read_direct_source(
         nouns.extend((noun, edge) for edge in children if edge.dep_ == "prep"
                      and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
                      for noun in edge.children if noun.dep_ == "pobj"
-                     and any(child.dep_ == "prep" and child.lemma_ == "for" for child in (*children, *noun.children)))
+                     and ((edge == fronted and len(declared_particles(predicate)) == 1)
+                          or any(child.dep_ == "prep" and child.lemma_ == "for"
+                                 for child in (*children, *noun.children))))
         for noun, source_locator in dict.fromkeys(nouns):
             if noun.pos_ not in {"NOUN", "PROPN"}:
                 continue
@@ -597,6 +646,13 @@ def _read_direct_source(
                 topics.append((None, literal_topic))
                 if particle is not None:
                     particles.append(particle)
+    fronted_particles = declared_particles(predicate) if source_locator is not None and source_locator == fronted else ()
+    if len(fronted_particles) == 1:
+        particle, = fronted_particles
+        particles.append(particle)
+        topics.extend((None, word) for word in predicate.children
+                      if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}
+                      and word.left_edge.i == particle.i + 1 and (None, word) not in topics)
     fixed = dict(source.parameters)
     if fixed.keys() & chosen_modes.keys():
         return None, "The requested settings conflict with the source's scope."
@@ -621,13 +677,19 @@ def _read_direct_source(
         covered.add(source_locator.i)
     covered.update(word.i for pair in beneficiaries for word in pair)
     covered.update(word.i for edge, _ in settings for word in edge.subtree)
+    literal = None
     if topics:
         location, topic = topics[0]
         if location is not None:
             covered.update(word.i for word in location.subtree)
         else:
-            covered.add(topic.i)
-            covered.update(word.i for word in topic.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            literal = positions.get(topic.idx - ahead)
+            if literal is None:
+                covered.update(word.i for word in topic.subtree)
+            else:
+                covered.add(topic.i)
+                covered.update(word.i for word in topic.children
+                               if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     else:
         # The source can already be closed while the direct topic is an
         # indefinite placeholder. Keep that absence attached to this act.
@@ -637,9 +699,38 @@ def _read_direct_source(
         if len(placeholders) == 1:
             covered.add(placeholders[0].i)
     inspected = document if topics else predicate.sent
-    if any(word.i not in covered and not (word.is_punct or word.is_space
-           or (word.head == predicate and word.dep_ in {"nsubj", "aux", "intj"}))
-           for word in inspected if word.idx >= ahead):
+    uncovered = {word for word in inspected if word.idx >= ahead and word.i not in covered
+                 and not (word.is_punct or word.is_space
+                          or (word.head == predicate and word.dep_ in {"nsubj", "aux", "intj"}))}
+
+    def recover_topic(value: str) -> dict[str, Any] | None:
+        if grammar != PARSER or len(sentences) != 1 or field in fixed:
+            return None
+        predicate_at = predicate.idx - ahead
+        for parser in (LARGE, UNIVERSAL):
+            alternate, offset = _read_as_asked(plain, grammar=parser)
+            if alternate is None or len(tuple(alternate.sents)) != 1:
+                continue
+            act = next(alternate.sents).root
+            if (act.idx - offset, act.lemma_) != (predicate_at, predicate.lemma_):
+                continue
+            alternative, _ = _read_direct_source(
+                owner, form, field, contract, request, scope, grammar=parser, expected_source=source,
+            )
+            if alternative == fixed | {field: value}:
+                return alternative
+        return None
+
+    if uncovered:
+        if literal is None and question is None:
+            topic = topics[0][1] if topics else None
+            terms = _displaced_topic_terms(predicate, uncovered, topic)
+            if terms and (topic is not None or (
+                len(fronted_particles) == 1 and terms[0].i == fronted_particles[0].i + 1
+            )):
+                recovered = recover_topic(text(*span(terms[0], terms[-1])))
+                if recovered is not None:
+                    return recovered, ""
         return None, "The named source owns this search, but part of the requested effect is still open."
     if field in fixed:
         return None, "The inquiry conflicts with the named source's scope."
@@ -652,12 +743,14 @@ def _read_direct_source(
             return None, ""
         valid, query = _could_be(question, form.model_fields[field])
         return (fixed | {field: query}, "") if valid else (None, "")
-    if location is None:
-        sort, value, first, last = written[positions[topic.idx - ahead]]
+    if literal is not None:
+        sort, value, first, last = written[literal]
         observed = next((item for item in held_in(request) if item.sort == sort and item.at == (first, last)
                          and item.value == value and not (item.outside or item.asks or item.reference)), None)
         valid, query = _could_be(observed, form.model_fields[field]) if observed is not None else (False, None)
         return (fixed | {field: query}, "") if valid else (None, "The topic does not fit the selected source.")
+    if location is None and not _fronted_nominal_topic_is_scoped(topic, source):
+        return None, "The unquoted topic includes a condition or a location whose scope is unresolved."
     # An indefinite result object can carry the actual subject as its sole
     # modifier. Its grammatical role asks for any matching record.
     modifiers = tuple(topic.children)
@@ -692,13 +785,8 @@ def _read_direct_source(
         return None, ReferencedInquiry(operation, fixed, frozenset({field}),
                                        "What should Aura look up in that source?", topic_span)
     if observation is None:
-        if grammar == PARSER and len(sentences) == 1 and (not interrogative or nominal_gerund):
-            for parser in (LARGE, UNIVERSAL):
-                alternative, _ = _read_direct_source(
-                    owner, form, field, contract, request, scope, grammar=parser, expected_source=source,
-                )
-                if alternative == fixed | {field: value}:
-                    return alternative, ""
+        if (not interrogative or nominal_gerund) and (alternative := recover_topic(value)) is not None:
+            return alternative, ""
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What exact topic should Aura look up in that source?")
     valid, query = _could_be(observation, form.model_fields[field])
