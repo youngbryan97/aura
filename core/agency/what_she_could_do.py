@@ -554,11 +554,13 @@ async def _imagined(request: Any) -> CameOf:
 def things_to_imagine() -> list[Option]:
     """What else each thing she made on a kit could be, offered beside everything else she could do (F26). No threshold
     makes it an act: she chooses it as she chooses anything, by what came of imagining before."""
-    from core.understanding import carrying_out
+    from core.understanding.carrying_out import is_held
+    from core.understanding.project_lifecycle import project_is_busy
+    from core.understanding.requests_of_her import SET_ASIDE
 
     out = []
     for request in reversed(her_own_makes()):
-        if carrying_out.is_under_way(request) or request.retained_at:
+        if request.retained_at or request.stands == SET_ASIDE or is_held(request) or project_is_busy(request):
             continue
         folder = _made_on_a_kit(request)
         if folder is None:

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from core.understanding import project_lifecycle as projects
-from core.understanding.requests_of_her import MET, PARTLY, WORKING, RequestsOfHer
+from core.understanding.requests_of_her import MET, PARTLY, SET_ASIDE, WORKING, RequestsOfHer
 from interface.routes import work
 
 
@@ -498,3 +498,96 @@ async def test_experiment_recovery_requires_the_same_assignment(ledger):
         recover_existing=True,
     )
     assert first.id != second.id
+
+
+@pytest.mark.asyncio
+async def test_autonomous_variants_own_the_workspace_through_the_last_write(ledger, tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+    from threading import Event
+    from types import SimpleNamespace
+
+    from core.making import maker
+    from core.making.design import Design
+    from core.rebuilding import her_build_writes
+    from core.understanding import carrying_out, requests_of_her, workbench
+    from core.understanding.carriers import building
+
+    request = _project(ledger)
+    folder = projects.project_root(request)
+    request.made["page"] = str(_write(folder))
+    bench = workbench.Workbench(tmp_path / "workbench.json")
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(building, "get_workbench", lambda: bench)
+    monkeypatch.setattr(carrying_out, "get_workbench", lambda: bench)
+    monkeypatch.setattr(work, "get_workbench", lambda: bench)
+    monkeypatch.setattr(work, "request_access_profile", lambda _request: {"surface": "owner"})
+
+    @asynccontextmanager
+    async def browser(*, experiment):
+        assert experiment == folder
+        yield object()
+
+    monkeypatch.setattr(building, "_a_browser", browser)
+    design = Design(name="Test", kind="app", about="Keep an offline field.")
+    monkeypatch.setattr(maker, "parts_of", lambda _folder: (design, maker.Parts(), request.said))
+
+    async def variants(*_args, **_kwargs):
+        change = SimpleNamespace(said=lambda: "Use one field", kind="field", at=(), course={}, far_from_hers=1, far_from_any=1)
+        return [(change, SimpleNamespace(generic=[SimpleNamespace(ok=True)]))]
+
+    monkeypatch.setattr(maker._Maker, "what_else_it_could_be", variants)
+    writing = asyncio.Event()
+    commit = Event()
+    loop = asyncio.get_running_loop()
+    governed = her_build_writes.governed
+
+    def wait_for_variant_write(operation, path, *args, **kwargs):
+        if path.name == maker.WHAT_ELSE:
+            loop.call_soon_threadsafe(writing.set)
+            assert commit.wait(timeout=10)
+        return governed(operation, path, *args, **kwargs)
+
+    monkeypatch.setattr(her_build_writes, "governed", wait_for_variant_write)
+    active = asyncio.create_task(building.what_else_it_could_be(request, within_s=1))
+    started = asyncio.create_task(writing.wait())
+    try:
+        done, _ = await asyncio.wait((started, active), timeout=5, return_when=asyncio.FIRST_COMPLETED)
+        if active in done:
+            await active
+            pytest.fail("Variant ended before writing its record.")
+        assert started in done
+        assert projects.project_is_busy(request)
+        assert bench.get(request.id).state == "going"
+        assert await building.taken_up(request, {}) is None
+        assert not carrying_out.begin(request, tell=None, told=None, carrier=object(), ledger=ledger)
+        for operation in ("keep", "delete"):
+            with pytest.raises(work.HTTPException) as error:
+                await work.retention(request.id, operation, None)
+            assert error.value.status_code == 409
+        request.opened_at = time.time() - 2 * projects.EXPERIMENT_LIFETIME_S
+        await projects.expire(ledger)
+        assert folder.is_dir() and not request.removed_at
+        stopped = await work._control_work(request.id, "stop")
+        assert stopped.status_code == 200 and request.stands == SET_ASIDE
+        assert projects.project_is_busy(request) and bench.get(request.id).state == "going"
+        active.cancel()
+        await asyncio.sleep(0)
+        active.cancel()
+        await asyncio.sleep(0)
+        assert not active.done() and projects.project_is_busy(request)
+    finally:
+        commit.set()
+        started.cancel()
+        await asyncio.gather(started, return_exceptions=True)
+    with pytest.raises(asyncio.CancelledError):
+        await active
+    assert (folder / maker.WHAT_ELSE).is_file()
+    assert bench.get(request.id).state == "stopped"
+    restored = workbench.Workbench(tmp_path / "workbench.json")
+    restored.load()
+    assert restored.get(request.id).state == "stopped"
+    assert not projects.project_is_busy(request)
+    assert await building.what_else_it_could_be(request, within_s=1) is None
+    await projects.expire(ledger)
+    assert not folder.exists() and request.removed_at
+    assert await building.what_else_it_could_be(request, within_s=1) is None

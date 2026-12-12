@@ -7,7 +7,8 @@ import os
 import plistlib
 import re
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,7 @@ RETENTION_CHECK_INTERVAL_S = 300.0
 
 _lock = checked_async_lock("understanding.project_lifecycle")
 _preparing_removal: tuple[frozenset[int], frozenset[str]] = (frozenset(), frozenset())
+_project_edits: dict[str, Path | None] = {}
 
 
 class ProjectConflictError(RuntimeError):
@@ -274,7 +276,7 @@ def _directory_identity(path: Path) -> list[int]:
 
 def claim_existing_build(request: Request, folder: Path, ledger: RequestsOfHer) -> bool:
     """Publish the work's custody before the carrier yields to another task."""
-    if str(folder) in _preparing_removal[1] or any(
+    if folder in _project_edits.values() or str(folder) in _preparing_removal[1] or any(
         str(folder) in item.removal_paths for item in ledger.all() if item.removed_at
     ):
         return False
@@ -302,11 +304,48 @@ def removal_is_preparing(request: Request) -> bool:
     return id(request) in _preparing_removal[0]
 
 
+def project_edit_is_active(request: Request) -> bool:
+    edits = _project_edits
+    folder = _page_folder(request)
+    return request.id in edits or (folder is not None and folder in edits.values())
+
+
 def project_is_busy(request: Request) -> bool:
     from core.understanding.carrying_out import is_under_way
     from core.understanding.requests_of_her import WORKING
 
-    return removal_is_preparing(request) or request.stands == WORKING or is_under_way(request)
+    return (removal_is_preparing(request) or project_edit_is_active(request)
+            or request.stands == WORKING or is_under_way(request))
+
+
+@asynccontextmanager
+async def autonomous_project_edit(request: Request, ledger: RequestsOfHer) -> AsyncIterator[bool]:
+    """Hold a project through its autonomous trial or accepted revision."""
+    from core.runtime.shutdown_coordinator import is_shutdown_requested
+    from core.understanding.carrying_out import is_held
+    from core.understanding.requests_of_her import HERSELF, SET_ASIDE
+
+    global _project_edits
+    async with _lock:
+        records = await asyncio.to_thread(ledger.all)
+        folder = _page_folder(request)
+        aliases = [
+            item for item in records if item.id != request.id and folder is not None and _page_folder(item) == folder
+        ]
+        admitted = (
+            ledger.get(request.id) is request and request.conversation == HERSELF
+            and not request.removed_at and not request.retained_at and request.stands != SET_ASIDE
+            and not is_held(request) and not is_shutdown_requested()
+            and not any(project_is_busy(item) for item in (request, *aliases))
+        )
+        if admitted:
+            # Work views read this snapshot from worker threads.
+            _project_edits = {**_project_edits, request.id: folder}
+    try:
+        yield admitted
+    finally:
+        if admitted:
+            _project_edits = {key: path for key, path in _project_edits.items() if key != request.id}
 
 
 def _assert_idle(request: Request) -> None:

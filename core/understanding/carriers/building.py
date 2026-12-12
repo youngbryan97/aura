@@ -200,58 +200,78 @@ async def build(request: Request, tell: Tell) -> CameTo:
     return await _as_it_came_out(request, made)
 
 
-async def what_else_it_could_be(request: Request, *, within_s: float, stop: Callable[[], bool] | None = None) -> tuple[int, int] | None:
-    """What else a program she made for herself on a kit could be, each change tried in its experiment workspace for up to
-    ``within_s`` seconds or until ``stop`` says to (F26, core/making/maker.py ``what_else``): how many were tried and how
-    many held. None where there is no program of hers to try, or it is not in its workspace."""
+@asynccontextmanager
+async def _project_variant(request: Request) -> AsyncIterator[tuple[Path, Any, Work] | None]:
+    """Open the saved project under exclusive custody until its edits settle."""
     from contextlib import nullcontext
 
-    from core.making import maker
     from core.rebuilding.her_build_writes import bounded_build_storage
-    from core.understanding.project_lifecycle import check_build_write, project_root
+    from core.understanding.carrying_out import _bench_kept
+    from core.understanding.project_lifecycle import autonomous_project_edit, check_build_write, project_root
     from core.understanding.requests_of_her import get_requests_of_her
 
-    experiment = project_root(request) if request.experiment else None
-    page = Path(str(request.made.get("page") or ""))
-    if not request.made.get("page") or not await asyncio.to_thread(page.is_file):
-        return None
-    folder = page.parent
-    scope = nullcontext()
-    if experiment is not None:
-        if not await asyncio.to_thread(lambda: experiment.resolve() == experiment and folder.resolve().is_relative_to(experiment)):
+    ledger = get_requests_of_her()
+    async with autonomous_project_edit(request, ledger) as admitted:
+        if not admitted or not request.made.get("page"):
+            yield None
+            return
+        page = Path(str(request.made["page"]))
+        folder = page.parent
+        experiment = project_root(request) if request.experiment else None
+
+        def owns_page() -> bool:
+            return page.is_file() and (
+                experiment is None or (
+                    experiment.resolve() == experiment and folder.resolve().is_relative_to(experiment)
+                )
+            )
+
+        if not await asyncio.to_thread(owns_page):
+            yield None
+            return
+
+        storage = nullcontext() if experiment is None else bounded_build_storage(
+            lambda path, size: check_build_write(request, ledger, path, size),
+        )
+        bench = get_workbench().begin(request.id, request.said, request.effect)
+        ended = "stopped"
+        try:
+            async with _a_browser(experiment=experiment) as browser:
+                with storage:
+                    yield folder, browser, bench
+            ended = "done"
+        finally:
+            if request.user_held and not bench.stopped:
+                bench.hold()
+            else:
+                bench.finished("stopped" if bench.stopped else ended)
+            await _bench_kept()
+
+
+async def what_else_it_could_be(request: Request, *, within_s: float, stop: Callable[[], bool] | None = None) -> tuple[int, int] | None:
+    """Try changes in the project's workspace and count what held."""
+    from core.making import maker
+
+    async with _project_variant(request) as workspace:
+        if workspace is None:
             return None
-        ledger = get_requests_of_her()
-        scope = bounded_build_storage(lambda path, size: check_build_write(request, ledger, path, size))
-    async with _a_browser(experiment=experiment) as browser:
-        with scope:
-            tried = await maker.what_else(folder, work=_this(request), browser=browser, most=None, within_s=within_s, stop=stop)
+        folder, browser, work = workspace
+        tried = await maker.what_else(
+            folder, work=work, browser=browser, most=None, within_s=within_s,
+            stop=lambda: work.stopped or bool(request.user_held) or (stop is not None and stop()),
+        )
     return len(tried), sum(1 for _change, trial in tried if all(r.ok for r in trial.generic))
 
 
 async def taken_up(request: Request, course: dict[str, Any]) -> bool | None:
-    """A change she imagined to a program she made for herself, taken up as the program in its experiment workspace (F26,
-    core/making/maker.py ``taken_up``): whether it held and was kept; None where there is no program of hers on a kit."""
-    from contextlib import nullcontext
-
+    """Keep a change that passed the project's checks in its workspace."""
     from core.making import maker
-    from core.rebuilding.her_build_writes import bounded_build_storage
-    from core.understanding.project_lifecycle import check_build_write, project_root
-    from core.understanding.requests_of_her import get_requests_of_her
 
-    experiment = project_root(request) if request.experiment else None
-    page = Path(str(request.made.get("page") or ""))
-    if not request.made.get("page") or not await asyncio.to_thread(page.is_file):
-        return None
-    folder = page.parent
-    scope = nullcontext()
-    if experiment is not None:
-        if not await asyncio.to_thread(lambda: experiment.resolve() == experiment and folder.resolve().is_relative_to(experiment)):
+    async with _project_variant(request) as workspace:
+        if workspace is None:
             return None
-        ledger = get_requests_of_her()
-        scope = bounded_build_storage(lambda path, size: check_build_write(request, ledger, path, size))
-    async with _a_browser(experiment=experiment) as browser:
-        with scope:
-            trial = await maker.taken_up(folder, course, work=_this(request), browser=browser)
+        folder, browser, work = workspace
+        trial = await maker.taken_up(folder, course, work=work, browser=browser)
     return None if trial is None else all(r.ok for r in trial.generic)
 
 

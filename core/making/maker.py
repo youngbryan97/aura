@@ -1462,7 +1462,7 @@ class _Maker:
         )
         out: list[tuple[Change, Trial]] = []
         for change in changes:
-            if out and ((within_s is not None and time.monotonic() - began >= within_s) or (stop is not None and stop())):
+            if (stop is not None and stop()) or (out and within_s is not None and time.monotonic() - began >= within_s):
                 break
             parts = self.parts.copy()
             parts.functions[name] = kit.written(change.course)[name]
@@ -3420,6 +3420,17 @@ async def mend(folder: Path, *, ask: Asks, write: Writes, work: Work, browser: A
 WHAT_ELSE = "what_else.json"
 
 
+async def _settle_variant_record(write: Awaitable[None]) -> None:
+    from core.runtime.task_ownership import drain_owned_awaitable
+
+    completion = await drain_owned_awaitable(
+        write, name="WorkVariantRecordWrite", owner="making.maker", allow_during_shutdown=True,
+    )
+    completion.task.result()
+    if completion.cancellation is not None:
+        raise completion.cancellation
+
+
 async def what_else(folder: Path, *, work: Work, browser: Any, most: int | None, within_s: float | None = None,
                     stop: Callable[[], bool] | None = None) -> list[tuple[Change, Trial]]:
     """What else a program she made could be, each tried as it is (F26, ``_Maker.what_else_it_could_be``), beside the other
@@ -3440,8 +3451,10 @@ async def what_else(folder: Path, *, work: Work, browser: Any, most: int | None,
                  "far_from_hers": change.far_from_hers, "far_from_any": change.far_from_any,
                  "held": all(r.ok for r in trial.generic), "failing": [r.name for r in trial.generic if not r.ok]}
                 for change, trial in tried]
-        await asyncio.to_thread(governed, "write_text", Path(folder) / WHAT_ELSE,
-                                json.dumps({"at": time.time(), "tried": rows}, indent=1, ensure_ascii=False))
+        await _settle_variant_record(asyncio.to_thread(
+            governed, "write_text", Path(folder) / WHAT_ELSE,
+            json.dumps({"at": time.time(), "tried": rows}, indent=1, ensure_ascii=False),
+        ))
     return tried
 
 
@@ -3466,10 +3479,12 @@ async def taken_up(folder: Path, course: dict[str, Any], *, work: Work, browser:
     maker._diagnosed, maker._tried_for, maker.came_from = await asyncio.to_thread(_mending_of, folder)
     maker.parts.functions[name] = kit.written(course)[name]
     trial = await maker.tried(what="Taking up what else it could be")
+    if work.stopped or work.state == "held":
+        return None
     if all(r.ok for r in trial.generic):
         maker.trial = trial
         await maker.kept()
-        await asyncio.to_thread(_marked_taken_up, Path(folder), course)
+        await _settle_variant_record(asyncio.to_thread(_marked_taken_up, Path(folder), course))
     return trial
 
 

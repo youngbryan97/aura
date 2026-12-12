@@ -312,13 +312,14 @@ async def _control_work(work_id: str, what: str) -> JSONResponse:
             if request is not None:
                 await ledger.keep_work_hold(request, held=False, stopped=True)
             work.stop()
-            if request is not None and not is_under_way(request):
+            if request is not None and not (is_under_way(request) or project_lifecycle.project_edit_is_active(request)):
                 work.finished("stopped")
         elif work.state == "held":
             if request is not None:
                 await ledger.keep_work_hold(request, held=False)
             work.go_on()
-            if request is not None and not is_under_way(request) and not resume_held_work(request):
+            if (request is not None and not is_under_way(request)
+                    and not project_lifecycle.project_edit_is_active(request) and not resume_held_work(request)):
                 work.hold()
                 await ledger.keep_work_hold(request, held=True)
                 raise HTTPException(status_code=409, detail="This work cannot resume right now.")
