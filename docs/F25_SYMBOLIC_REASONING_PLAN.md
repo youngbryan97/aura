@@ -1452,3 +1452,19 @@ exposing 11 real phrasing-transfer gaps across `image` (0/3 specified),
 (2/3), `terminal` (2/3), and open `file`/`http` gaps. Earlier inspected
 regression on the morning Gemini v1 suite also jumped to 28/30 exact and 9/10
 open with zero web-search leaks. Outside-author blind transfer remains open.
+
+### Outside-author regression after structural binding repairs, 11 December 2026
+
+Revision `c0200337cf3c3de64f231674904da1ba60b5ad56` reread the inspected
+Gemini v2 fixture through the same owner ingress. The fixture and its first-run
+receipt retain their original grades. The
+[regression receipt](evidence/F25_BINDER_GEMINI_V2_GRAMMAR_REGRESSION_2026-12-11.json)
+has SHA-256 `7d69a0f6cd090b941145a828f6811d9fb2bd51276204118c2d5023d8541663b2`.
+
+The regression returned 29 exact specified stages, one source-scope
+clarification, one short depiction request and one grading disagreement on
+the explicit inbox search field. All ten typed gaps stayed open as specified,
+and both linked replies completed. There were zero blocked network calls
+and zero missing zero-generation receipts. Meridian still passed its exact
+gate on this revision. A fresh independent seal and signed-desktop adoption
+remain open.
