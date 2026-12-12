@@ -311,6 +311,20 @@ def test_those_who_play_are_not_pieces_whatever_the_rules_say_they_do(follows):
     assert "player" not in got and "piece" in got, got
 
 
+def test_a_noun_her_dictionary_has_only_with_the_word_before_it_is_judged_whole(follows):
+    """Wikipedia's Rules of chess, read 12 December 2026: in "except when capturing en passant" her grammar reads
+    "passant" as what is captured, and it was taken for a kind of piece. Her dictionary has no noun "passant" and has "en
+    passant" whole, as a capture, which has no body."""
+    from core.language import what_a_word_names as words
+
+    if words._nouns() is None:
+        pytest.skip("WordNet is not here")
+    rules = board_game._Rules("A pawn moves one square forward. It cannot move to those squares when vacant except when "
+                              "capturing en passant.")
+    got = board_game._named(rules)
+    assert "passant" not in got and "pawn" in got, got
+
+
 def test_only_what_speaks_of_a_thing_as_a_thing_says_it_is_a_piece(follows, monkeypatch):
     """LIVE 11 December 2026 "an ability is one of the playing pieces" followed 0.93 from a sentence of Russian draughts on
     offering a draw, which says nothing of an ability, and "a taking is" 0.98 from Arimaa's "taking an opponent's camel

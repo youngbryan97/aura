@@ -420,6 +420,7 @@ def _named(rules: _Rules) -> list[str]:
     from core.language.english_grammar import LARGE, parse
 
     names: list[str] = []
+    with_the_word_before: dict[str, str] = {}
     said = [s.format("piece") for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
     for text in [rules.asked, *rules._near(said, most=4 * NEAREST)]:
         doc = parse(text, LARGE)
@@ -428,13 +429,23 @@ def _named(rules: _Rules) -> list[str]:
             if (token.pos_ == "NOUN" and lemma.isalpha() and len(lemma) > 1 and lemma not in names
                     and (token.dep_ in {"nsubj", "nsubjpass"} or (token.dep_ in {"dobj", "obj"} and token.head.pos_ == "VERB"))):
                 names.append(lemma)
+                if token.i > 0:
+                    with_the_word_before[lemma] = f"{doc[token.i - 1].lemma_.lower()} {lemma}"
     who = _who_plays()
     # A kind of piece has a body. Her grammar cannot tell "ability" from "king" as what a moving verb is said of, and her
     # dictionary can: a noun none of whose senses names a physical thing is not a kind (core/language/what_a_word_names.py).
     # LIVE 11 December 2026 Russian draughts gave "ability" as a kind, and Dameo "positioning".
-    from core.language.what_a_word_names import can_name_a_thing
+    from core.language.what_a_word_names import can_name_a_thing, senses_with_a_body
 
-    names = [n for n in names if n not in who and can_name_a_thing(n) is not False]
+    def as_her_dictionary_has_it(name: str) -> str:
+        # A word her grammar calls a noun and her dictionary has no noun for may be the end of a noun of two words her
+        # dictionary has whole. Chess's "capturing en passant" gave "passant" as a kind; "en passant" is a capture.
+        pair = with_the_word_before.get(name)
+        if pair and senses_with_a_body(name) is None and senses_with_a_body(pair) is not None:
+            return pair
+        return name
+
+    names = [n for n in names if n not in who and can_name_a_thing(as_her_dictionary_has_it(n)) is not False]
     return [n for n in names if n not in OWN_WORDS] + [n for n in names if n in OWN_WORDS]
 
 
