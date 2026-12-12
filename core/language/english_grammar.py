@@ -17,7 +17,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.EnglishGrammar")
 
-__all__ = ["LARGE", "PARSER", "held", "parse", "prepositional_complements", "prepositions_left_without_object",
+__all__ = ["LARGE", "PARSER", "held", "parse", "plural", "prepositional_complements", "prepositions_left_without_object",
            "prewarm_english_grammar", "whole"]
 
 #: The parse that reads it. The small English model read "Beat Stockfish at chess for me" as a name ("Beat
@@ -153,6 +153,22 @@ def parse(text: str, name: str | None = None) -> Any | None:
     if not _in_hand(name):
         return None
     return _parsed(words, name)
+
+
+@lru_cache(maxsize=1)
+def _inflector() -> Any:
+    import inflect
+
+    return inflect.engine()
+
+
+@lru_cache(maxsize=4096)
+def plural(noun: str) -> str:
+    """``noun`` as more than one of it is said in English: "men", "geese", "sheep". A name of more than one word is made
+    plural on its head, the last word: "silver generals", where the inflector gives "silvers general" as it gives
+    "attorneys general"."""
+    *before, head = str(noun).split() or [""]
+    return " ".join([*before, str(_inflector().plural_noun(head))]) if head else str(noun)
 
 
 def prepositions_left_without_object(text: str, gaps: tuple[int, ...]) -> list[tuple[int, int]]:

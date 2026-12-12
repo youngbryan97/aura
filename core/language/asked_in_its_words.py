@@ -28,7 +28,6 @@ mapper read her "one" as the page's "space" and her "square" as its "target squa
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Collection, Sequence
 from typing import Any
 
@@ -183,15 +182,10 @@ def _form(u: Any, plural: bool) -> str:
     return _inflected(str(u.lemma_), plural)
 
 
-@functools.cache
-def _english() -> Any:
-    import inflect
-
-    return inflect.engine()
-
-
 def _inflected(lemma: str, plural: bool) -> str:
-    return str(_english().plural_noun(lemma)) if plural else lemma
+    from core.language.english_grammar import plural as many
+
+    return many(lemma) if plural else lemma
 
 
 def _restated(question: str, doc: Any, bound: dict[str, Any], moods: dict[str, str], keep: set[str]) -> str:

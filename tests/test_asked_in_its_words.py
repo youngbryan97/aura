@@ -114,3 +114,13 @@ def test_her_reader_reads_a_rule_said_in_the_page_s_own_words(monkeypatch):
     assert got[asked.index(("step", "forward diagonal"))] == 0.9
     assert got[asked.index(("step", "forward"))] == 0.1, "what is asked stays asked"
     assert rules.given(page, _moves("man")) == got, "a name in every question that the page has too is its own"
+
+
+def test_more_than_one_of_a_kind_is_said_as_english_says_it():
+    """Her board reader asked whether "each side's mans begin on its first row" and "gooses": a plural made by adding "s".
+    A name of more than one word is made plural on its head."""
+    from core.language.english_grammar import plural
+
+    assert [plural(w) for w in ("man", "goose", "pawn", "sheep", "silver general")] == [
+        "men", "geese", "pawns", "sheep", "silver generals"]
+    assert board_game._plural("man") == "men"

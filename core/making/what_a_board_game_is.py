@@ -435,7 +435,10 @@ def _speaks_of(text: str, name: str) -> bool:
 
 
 def _plural(name: str) -> str:
-    return f"{name}es" if name.endswith(("s", "x", "ch", "sh")) else f"{name}s"
+    """More than one of a kind, as English says it: "men", not "mans"."""
+    from core.language.english_grammar import plural
+
+    return plural(name)
 
 
 def read(asked: str, pages: Sequence[str] = ()) -> Reading:
@@ -518,6 +521,10 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
         start = [s for s in start if s.get("kind") != kind] + _whole_start(whole, kind, columns or 0, rows or 0)
         said.append({"centre": "four begin in the centre", "full but a corner": "the board begins full but a corner",
                      "full but the centre": "the board begins full but its middle", "alternating": "the board begins full, the sides alternating"}[whole])
+    # A kind the page counts begins on as many squares as it counts, whichever reading placed it. LIVE 11 December 2026
+    # Minishogi's one pawn a side was read as filling the two rows nearest each side.
+    counted = _counts(rules, list(dict.fromkeys(str(s.get("kind")) for s in start))) if start else {}
+    start = [s for s in start if s.get("kind") not in counted or counted[s["kind"]] in _covered(s, columns or 0)]
     if moving and not start:
         gaps.append("where the pieces begin")
 
@@ -703,6 +710,15 @@ _WAYS["all"] = _WAYS["orthogonal"] | _WAYS["diagonal"]
 
 def _ways(dirs: str) -> set[tuple[int, int]]:
     return set(_WAYS.get(dirs, set()))
+
+
+def _covered(start: dict[str, Any], columns: int) -> set[int]:
+    """How many squares a side's start covers, in the game piece's terms: every count it could be, where the colouring of
+    the board leaves that open."""
+    if "at" in start:
+        return {len(start["at"])}
+    many = int(start.get("rows") or 0) * columns
+    return {many} if start.get("squares", "all") == "all" else {many // 2, many - many // 2}
 
 
 def _whole_start(how: str, kind: str, columns: int, rows: int) -> list[dict[str, Any]]:

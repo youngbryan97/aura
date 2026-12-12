@@ -377,3 +377,11 @@ def test_a_kind_the_page_counts_begins_on_as_many_squares_as_it_counts(monkeypat
             "A variant gives each player two bishops and one king.")
     got = board_game._counts(board_game._Rules("Make me a game", [page]), ["king", "bishop", "knight", "pawn", "rook"])
     assert got == {"king": 1, "knight": 2, "pawn": 9}, got
+
+
+def test_a_start_is_as_many_squares_as_the_page_counts_of_its_kind():
+    """LIVE 11 December 2026 Minishogi's one pawn a side was read as filling the two rows nearest each side. A start of a kind
+    the page counts covers as many squares as it counts, however it was read."""
+    assert board_game._covered({"kind": "pawn", "side": "both", "rows": 2, "squares": "all"}, 5) == {10}
+    assert board_game._covered({"kind": "man", "side": "both", "rows": 3, "squares": "dark"}, 7) == {10, 11}
+    assert board_game._covered({"kind": "pawn", "side": "both", "at": [[2, 1]]}, 5) == {1}
