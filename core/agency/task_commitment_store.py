@@ -216,12 +216,16 @@ class _KeepsTheTaskLedger:
                 needs_save = True
                 continue
             status = str(entry.get("status", "") or "")
-            if status in _RUNNING_TASK_STATUSES:
+            deferred_retry_lost = status == "deferred" and not entry.get("completed_at")
+            if status in _RUNNING_TASK_STATUSES or deferred_retry_lost:
                 entry["status"] = "interrupted"
-                entry.setdefault(
-                    "summary",
-                    "The last run was interrupted before it could finish, so it needs an explicit resume.",
-                )
+                if deferred_retry_lost:
+                    entry["summary"] = "The runtime restarted while this task was waiting to retry. It needs an explicit resume."
+                else:
+                    entry.setdefault(
+                        "summary",
+                        "The last run was interrupted before it could finish, so it needs an explicit resume.",
+                    )
                 entry["interrupted_at"] = now
                 entry["updated_at"] = now
                 needs_save = True

@@ -652,6 +652,47 @@ def test_task_commitment_verifier_persistence_marks_running_tasks_interrupted(tm
 
 
 @pytest.mark.asyncio
+async def test_restart_can_resume_a_deferred_plan_under_the_original_commitment(monkeypatch, tmp_path):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    path = tmp_path / "commitments.json"
+    initial = TaskCommitmentVerifier(kernel=None, persist_path=path)
+    with bind_shared_past_scope(SharedPastScope("owner", "desktop", "owner")):
+        await initial._store_task_entry_async("old-task", {
+            "objective": "Verify the project records", "status": "deferred",
+            "resume_plan_id": "saved-plan", "commitment_id": "original-commitment",
+        })
+        await initial._store_task_entry_async("inline-task", {
+            "objective": "Count the inventory", "status": "deferred", "completed_at": time.time(),
+        })
+        restored = TaskCommitmentVerifier(kernel=None, persist_path=path)
+        assert restored.get_task_status("old-task")["status"] == "interrupted"
+        assert restored.get_task_status("inline-task")["status"] == "deferred"
+
+        engine = _FastTaskEngine()
+        engine.get_active_plans = lambda: [{
+            "plan_id": "saved-plan", "task_id": "old-task", "goal": "Verify the project records",
+            "status": "deferred", "task_scope": ["owner", "desktop", "owner"],
+        }]
+        fulfilled = asyncio.Event()
+        monkeypatch.setattr("core.agency.commitment_engine.get_commitment_engine", lambda: SimpleNamespace(
+            fulfill=lambda commitment_id, **_: fulfilled.set() if commitment_id == "original-commitment" else None,
+        ))
+        monkeypatch.setattr(restored, "_get_task_engine", lambda: engine)
+        monkeypatch.setattr(restored, "_get_goal_engine", lambda: None)
+        monkeypatch.setattr(restored, "_assess_capability", lambda _: CapabilityAssessment(can_fulfil=True))
+        monkeypatch.setattr(restored, "_register_commitment", lambda _: pytest.fail("a second commitment was created"))
+
+        acceptance = await restored.verify_and_dispatch("Let's do it", state=None)
+        await asyncio.wait_for(fulfilled.wait(), timeout=5)
+
+    assert acceptance.outcome is DispatchOutcome.COMPLETED
+    assert acceptance.requested_objective == "Let's do it"
+    assert engine.goals[0][1]["resume_plan_id"] == "saved-plan"
+    assert restored.get_task_status("old-task")["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
 async def test_task_commitment_persistence_runs_off_loop_without_state_lock(
     monkeypatch,
     tmp_path,

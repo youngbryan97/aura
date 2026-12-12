@@ -255,9 +255,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
 
             reuse_acceptance = self._build_continuation_reuse_acceptance(followup_entry, t0=t0)
             if reuse_acceptance is not None:
+                reuse_acceptance.requested_objective = requested_objective
                 return reuse_acceptance
 
-            resume_plan_id = str(followup_entry["plan_id"])
+            resume_plan_id = str(followup_entry.get("resume_plan_id") or followup_entry["plan_id"])
+            commitment_id = str(followup_entry.get("commitment_id") or "") or None
             objective = str(followup_entry["objective"])
             normalized_objective = " ".join(objective.split()).strip()
 
@@ -298,7 +300,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
 
         # 3. Estimate plan size to decide inline vs. async
         estimated_steps = self._estimate_steps(objective, assessment)
-        is_long = force_async or estimated_steps > self.INLINE_STEP_THRESHOLD
+        is_long = force_async or commitment_id is not None or estimated_steps > self.INLINE_STEP_THRESHOLD
         # Unless the person asked to be with her while she does it.
         #
         # Handing a long task to the background and answering with a receipt
@@ -307,7 +309,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         # telling is the thing they asked for, and a ticket cannot deliver
         # it. Live 2026-08-26, "play it and say what you are about to do
         # before each move" was answered with a task id and a commitment id.
-        if is_long and not force_async:
+        if is_long and not force_async and commitment_id is None:
             try:
                 from core.runtime.desktop_objective_intent import (  # noqa: PLC0415
                     asks_to_be_accompanied,
@@ -328,7 +330,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
 
         if is_long:
             self._remember_dispatch_state(task_id, state)
-            return await self._dispatch_async(
+            acceptance = await self._dispatch_async(
                 task_id,
                 objective,
                 state,
@@ -342,6 +344,10 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 tries=tries,
                 commitment_id=commitment_id,
             )
+            if followup_entry is not None and commitment_id:
+                await self._let_go_of(str(followup_entry["task_id"]), None,
+                                      "Resumed under the existing commitment.", "")
+            return acceptance
         else:
             return await self._dispatch_inline(
                 task_id,
@@ -756,6 +762,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         """Launch task in the background and register a CommitmentEngine entry."""
         execution_origin = self._resolve_execution_origin(state)
         # Register with CommitmentEngine for cross-session tracking. Asked again, it is the same commitment.
+        continuing_commitment = commitment_id is not None
         commitment_id = commitment_id or self._register_commitment(objective)
         slot = a_place_for_its_commitment()
         slot["id"] = commitment_id
@@ -847,7 +854,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                         task_id,
                         deferral,
                     )
-                    if not tries and execution_origin in _USER_FACING_ORIGINS:
+                    if not continuing_commitment and not tries and execution_origin in _USER_FACING_ORIGINS:
                         # The turn answers it now. Asked again as well, it was done twice, and then over and over.
                         self._not_asked_again[task_id] = _ANSWERED_IN_THE_TURN
                         await self._let_go_of(task_id, commitment_id, _ANSWERED_IN_THE_TURN, deferral)
@@ -1370,7 +1377,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             }
         for entry in self._task_engine_entries():
             if entry["task_scope"] == scope:
-                records[entry["task_id"]] = entry
+                task_id = entry["task_id"]
+                ledger = records.get(task_id, {})
+                records[task_id] = {**ledger, **entry}
+                if ledger.get("status") == "interrupted" and entry.get("status") == "deferred":
+                    records[task_id].update(status="interrupted", summary=ledger["summary"])
         return records
 
     @staticmethod
@@ -1385,7 +1396,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         records = [
             entry for entry in self._scoped_task_entries().values()
             if entry.get("status") in _RUNNING_TASK_STATUSES | {"completed", "starting", "waiting_for_approval"}
-            or (entry.get("status") in {"interrupted", "deferred"} and entry.get("plan_id"))
+            or (entry.get("status") in {"interrupted", "deferred"}
+                and (entry.get("resume_plan_id") or entry.get("plan_id")))
         ]
         open_tasks = [entry for entry in records if entry["status"] != "completed"]
         candidates = open_tasks or records
