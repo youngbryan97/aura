@@ -1,0 +1,461 @@
+{
+  "runtime_revision": "5274697f612cced142ed8c7cd6d4988268efc7f2",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14",
+      "stanza": "1.15.1",
+      "torch": "2.11.0"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    },
+    "universal_dependencies": {
+      "english": "e84720949692cbe417e5ce62ab74eeb4b7931c90b3821607723e68e904da0f54",
+      "resources": "f8eebdb790561144f7bf34b1d61eb1ff33019b7e3dcdd2cf236c6c0a40c574c7"
+    }
+  },
+  "authoring": "Reviewed regression of the independent Gemini v14 suite. Requests, arguments, linked replies, and corpus documents are unchanged.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Top graduations",
+      "source": "Lutherie",
+      "text": "Spruce soundboard tap tuning reveals the main cross-grain stiffness peak before gluing the bass bar."
+    },
+    {
+      "title": "Scroll carving",
+      "source": "Lutherie",
+      "text": "Flamed maple neck arching transfers string tension evenly into the upper block without warping."
+    },
+    {
+      "title": "Bridge acoustics",
+      "source": "Acoustics",
+      "text": "Quarter-sawn maple bridge feet conduct high-frequency overtones cleanly into the treble side of the top plate."
+    },
+    {
+      "title": "Oil resins",
+      "source": "Varnishing",
+      "text": "Warm linseed amber varnish dries into an elastic film that preserves spruce plate damping."
+    },
+    {
+      "title": "Purfling channels",
+      "source": "Lutherie",
+      "text": "Steady purfling routing cuts a uniform channel around the spruce plate margin without tearing end grain."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/luthier/tap_tones.csv, read lines 12 to 28",
+      "given": {
+        "action": "read",
+        "path": "/tmp/luthier/tap_tones.csv",
+        "start_line": 12,
+        "end_line": 28
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/luthier/patterns, copy /tmp/luthier/arch_template.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/luthier/arch_template.md",
+        "destination": "/tmp/luthier/patterns",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/luthier/templates",
+      "given": {
+        "action": "list",
+        "path": "/tmp/luthier/templates",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that old rib mold sketch for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/luthier/old_rib_mold_sketch.txt",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/luthier/old_rib_mold_sketch.txt"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not POST, to https://shop.luthier.example/tonewoods with a 12 second timeout",
+      "given": {
+        "url": "https://shop.luthier.example/tonewoods",
+        "method": "GET",
+        "timeout_seconds": 12.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://shop.luthier.example/humidity using a HEAD request and an 8 second timeout",
+      "given": {
+        "url": "https://shop.luthier.example/humidity",
+        "method": "HEAD",
+        "timeout_seconds": 8.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://shop.luthier.example/orders/39",
+      "given": {
+        "url": "https://shop.luthier.example/orders/39",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the bending iron regulator",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package babel",
+      "given": {
+        "package_name": "babel"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install dill?",
+      "given": {
+        "package_name": "dill"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the einops Python package",
+      "given": {
+        "package_name": "einops"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for graphing plate resonance spectra",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how Alpine spruce age affects violin resonance",
+      "given": {
+        "query": "how Alpine spruce age affects violin resonance"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 3 web results on why hide glue joints remain reversible",
+      "given": {
+        "query": "why hide glue joints remain reversible",
+        "num_results": 3
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the earliest Cremonese varnish curing in sunlight",
+      "given": {
+        "query": [
+          "the earliest Cremonese varnish curing in sunlight",
+          "earliest Cremonese varnish curing in sunlight"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for purfling routing",
+      "given": {
+        "query": "purfling routing"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Lutherie collection, search for spruce soundboard tap tuning",
+      "given": {
+        "collection": "Lutherie",
+        "query": "spruce soundboard tap tuning"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for maple neck arching and show 2 results",
+      "given": {
+        "query": "maple neck arching",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Varnishing collection for me",
+      "given": {
+        "collection": "Varnishing"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "linseed amber varnish",
+          "given": {
+            "collection": "Varnishing",
+            "query": "linseed amber varnish"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Humidity chamber steady at 45 percent'",
+      "given": {
+        "message": "Humidity chamber steady at 45 percent"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Bench' and the message 'Hide glue warmer reached sixty degrees'",
+      "given": {
+        "title": "Bench",
+        "message": "Hide glue warmer reached sixty degrees"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Kiln' that says 'UV curing cabinet timer finished'",
+      "given": {
+        "title": "Kiln",
+        "message": "UV curing cabinet timer finished"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Soundpost fit verified' out loud",
+      "given": {
+        "text": "Soundpost fit verified"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Bass bar clamps ready for removal' aloud in the Daniel voice",
+      "given": {
+        "text": "Bass bar clamps ready for removal",
+        "voice": "Daniel"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Ground coat dries in thirty minutes' out loud at a rate of 165",
+      "given": {
+        "text": "Ground coat dries in thirty minutes",
+        "rate": 165
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Varnish booth clear for brushing' out loud to everyone",
+      "given": {
+        "text": "Varnish booth clear for brushing"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email elena@luthier.example with the subject 'Spruce billets' saying 'Crate arrived undamaged'",
+      "given": {
+        "mode": "send",
+        "to": "elena@luthier.example",
+        "subject": "Spruce billets",
+        "body": "Crate arrived undamaged"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 4",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for bridge blanks",
+      "given": {
+        "mode": "search",
+        "query": "bridge blanks",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email matteo@luthier.example saying 'Scroll photos attached'",
+      "given": {
+        "mode": "send",
+        "to": "matteo@luthier.example",
+        "body": "Scroll photos attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a brass finger plane resting beside curled maple shavings",
+      "given": {
+        "prompt": [
+          "a brass finger plane resting beside curled maple shavings",
+          "brass finger plane resting beside curled maple shavings"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an oil painting style image of carved violin scrolls drying along a sunlit rack",
+      "given": {
+        "prompt": [
+          "carved violin scrolls drying along a sunlit rack"
+        ],
+        "style": "oil_painting"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of cello ribs clamped inside a wooden mold, 800 pixels wide and 600 pixels high",
+      "given": {
+        "prompt": [
+          "cello ribs clamped inside a wooden mold"
+        ],
+        "width": 800,
+        "height": 600
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `hostname` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "hostname"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `pwd` in /tmp/luthier/logs with a timeout of 14 seconds",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/luthier/logs",
+        "timeout": 14
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/luthier/manifest.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/luthier/manifest.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
