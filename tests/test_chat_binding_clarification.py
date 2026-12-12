@@ -1005,6 +1005,7 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
         (f"Is there a file at `{path}`?", {"action": "exists"}),
         (f"At the end of `{path}`, append 'Proofs delivered'.", {"action": "append", "content": "Proofs delivered"}),
         (f"Append 'The doors are open' to `{path}`.", {"action": "append", "content": "The doors are open"}),
+        (f"Append the line 'Check the upper latch' to {path}.", {"action": "append", "content": "Check the upper latch"}),
     ):
         bound, _ = bind_exact_operation_request(FileOpInput, request, eligible={expected["action"]})
         assert bound is not None and bound.given == expected | {"path": path}
@@ -1069,6 +1070,10 @@ def test_negative_apposition_uses_the_registered_effect_contract():
         HttpRequestInput, f"Please make a HEAD request to {url} instead of POST.", eligible={"head", "post"},
     )
     assert attached is not None and attached.given == {"method": "HEAD", "url": url}
+    split, _ = bind_exact_operation_request(
+        HttpRequestInput, f"Make a HEAD request against {url} instead of PUT.", eligible={"head", "put"},
+    )
+    assert split is not None and split.given == {"method": "HEAD", "url": url}
     for ending in ("instead of HEAD?", "instead of GET or POST?", "instead of GET if the site is ready?"):
         assert bind_exact_operation_request(HttpRequestInput, f"{carrier} {ending}", eligible={"head", "get"})[0] is None
 
@@ -1181,6 +1186,15 @@ def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
         )[0] is None
     assert bind_exact_operation_request(
         HttpRequestInput, f"Give the HEAD request to {endpoint} eight seconds.", eligible={"get"},
+    )[0] is None
+
+    request = f"Allow sixteen seconds to send GET to {endpoint}."
+    allotted, detail = bind_exact_operation_request(HttpRequestInput, request, eligible={"get"})
+    assert allotted is not None, detail
+    assert allotted.given == {"method": "GET", "url": endpoint, "timeout_seconds": 16.0}
+    assert request[slice(*allotted.came_from["timeout_seconds"].at)] == "sixteen seconds"
+    assert bind_exact_operation_request(
+        HttpRequestInput, request[:-1] + " if it is online.", eligible={"get"},
     )[0] is None
 
     for suffix in ("and stop after 12 minutes", "and stop after 15 seconds if alerted", "and send the data on",
@@ -2199,6 +2213,11 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
         assert binding.registration is speech and binding.arguments is None and binding.pending is not None
         assert binding.pending.operation == "speak"
         assert binding.pending.observed == {"text": "The weather is clearing"} and binding.pending.missing == {"audience"}
+    (spoken_reading,) = _read_operations("Read ‘Use the low shelf’ aloud to somebody.", catalog)
+    assert spoken_reading.pending is not None and spoken_reading.pending.operation == "speak"
+    assert spoken_reading.pending.observed == {"text": "Use the low shelf"}
+    assert spoken_reading.pending.missing == {"audience"}
+    assert not any(item.pending for item in _read_operations("Read ‘Use the low shelf’ to somebody.", catalog))
     assert bind_exact_literal_action(
         speech.input_model, "Say ‘Station four, not five’ to me. Use Samantha as the voice.",
     )[0] == {"text": "Station four, not five", "voice": "Samantha"}

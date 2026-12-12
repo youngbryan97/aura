@@ -800,16 +800,18 @@ def _quoted_audience_gap(
         return None
     operand, = operands
     info = form.model_fields[field]
-    manners = {spec.manner for spec in _argument_metadata(info) if isinstance(spec, LiteralAction)
-               and spec.predicate == root.lemma_ and spec.manner and not spec.particle}
+    actions = [spec for spec in _argument_metadata(info) if isinstance(spec, LiteralAction)
+               and spec.predicate == root.lemma_]
+    manners = {((spec.particle,) if spec.particle else ()) + spec.manner for spec in actions}
     patterns = []
-    for declared in manners:
+    for declared in manners - {()}:
         words = tuple(root.doc[operand.i + 1:operand.i + 1 + len(declared)])
         if tuple(word.lemma_ for word in words) == declared and all(
-            word.pos_ == "ADV" and word.head in {root, operand, *words} for word in words
+            (word.pos_ in {"ADV", "PART"} or word.dep_ == "prt")
+            and word.head in {root, operand, *words} for word in words
         ):
             patterns.append(words)
-    if len(patterns) > 1:
+    if len(patterns) > 1 or (not patterns and () not in manners):
         return None
     manner = patterns[0] if patterns else ()
     receivers = [(edge, word) for owner in (root, operand, *manner) for edge in owner.children

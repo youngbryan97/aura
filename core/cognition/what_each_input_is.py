@@ -2701,10 +2701,12 @@ def literal_end_placement(
     predicate = payload.head
     belonging, endpoint = resource.head, resource.head.head
     placement = endpoint.head
-    if (requested_predicates(doc) != frozenset({predicate.i}) or predicate.dep_ != "ROOT"
-            or payload.dep_ not in {"dobj", "obj"} or placement.head.i != predicate.i
-            or resource.dep_ != "pobj" or belonging.dep_ != "prep" or belonging.lemma_ != "of"
-            or endpoint.dep_ != "pobj" or endpoint.lemma_ != "end" or placement.dep_ != "prep"):
+    if requested_predicates(doc) != frozenset({predicate.i}) or resource.dep_ != "pobj" or belonging.dep_ != "prep":
+        return None
+    explicit_end = (placement.head == predicate and belonging.lemma_ == "of"
+                    and endpoint.dep_ == "pobj" and endpoint.lemma_ == "end" and placement.dep_ == "prep")
+    direct_append = predicate.lemma_ == declared_append and belonging.head == predicate and belonging.lemma_ == "to"
+    if not (explicit_end or direct_append):
         return None
     # A directional complement also denotes placement when its governor
     # declares that effect. The preposition alone conveys no write authority.
@@ -2718,15 +2720,19 @@ def literal_end_placement(
         carrier, = objects
     anchored_placement = placement.lemma_ == "onto"
     declared_direction = placement.lemma_ in {"to", "at"} and (predicate.lemma_ == declared_append or carrier is not None)
-    if not (anchored_placement or declared_direction):
+    if not (direct_append or anchored_placement or declared_direction):
         return None
-    terms = {word.i for word in (predicate, payload, placement, endpoint, belonging, resource)}
+    terms = {word.i for word in (predicate, payload, belonging, resource)}
+    if explicit_end:
+        terms.update((endpoint.i, placement.i))
     terms.update(
         word.i for word in predicate.children
         if word.dep_ == "nsubj" and "2" in word.morph.get("Person")
         or word.dep_ == "aux" and word.tag_ == "MD"
     )
-    nominal_heads = {payload.i, endpoint.i, resource.i}
+    nominal_heads = {payload.i, resource.i}
+    if explicit_end:
+        nominal_heads.add(endpoint.i)
     if carrier is not None:
         nominal_heads.add(carrier.i)
         terms.add(carrier.i)
@@ -4658,7 +4664,10 @@ def _independent_operation_denial(
             members = tuple(relation.subtree)
         elif relation.dep_ == "cc" and relation.head in locators and relation.i + 1 < first.end:
             alternative = doc[relation.i + 1]
-            if alternative.head != relation.head or alternative.dep_ != "conj" or tuple(alternative.children):
+            by_operand = alternative.head == relation.head and alternative.dep_ == "conj" and not tuple(alternative.children)
+            misattached = (alternative.head == root and alternative.dep_ == "ccomp" and alternative.pos_ == "PROPN"
+                           and all(word.i < relation.i for word in alternative.children))
+            if not (by_operand or misattached):
                 continue
             members = (*relation.subtree, alternative)
         else:

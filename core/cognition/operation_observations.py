@@ -63,6 +63,10 @@ def read_nominal_operation_budget(
                  and relation.i == amount.i + 1
                  for event in relation.children if event.dep_ == "pobj" and event.lemma_ in roles]
     events = direct_events + allocated
+    if not events:
+        return _allocate_to_infinitive(
+            form, said, selector, operations, eligible, root, ahead, written, objects, budget_name, budget_info, spec,
+        )
     if len(events) != 1:
         return None
     event, fronted_amount, allocation = events[0]
@@ -132,6 +136,61 @@ def read_nominal_operation_budget(
         spec.anchor: replace(endpoint, value=typed, utterance_digest=digest),
         budget_name: replace(limit, value=seconds, at=(start, stop), utterance_digest=digest),
     })
+
+
+def _allocate_to_infinitive(
+    form: type, said: str, selector: str, operations: Mapping[str, OptionArguments], eligible: Collection[str],
+    root, ahead: int, written, objects, budget_name: str, budget_info, spec: OperationBudget,
+) -> Inputs | None:
+    """Allocate a closed measured allowance to an infinitival operation."""
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    actions = [word for word in root.children if word.dep_ == "xcomp" and word.tag_ == "VB"]
+    if len(objects) != 1 or len(actions) != 1:
+        return None
+    (amount,), (action,) = objects, actions
+    marker = action.doc[action.i - 1]
+    terms = tuple(amount.subtree)
+    if marker.tag_ != "TO" or marker.head != action or terms[-1].i != marker.i - 1:
+        return None
+    covered = {root.i, *(word.i for word in terms), *(word.i for word in action.subtree)}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.idx >= ahead and word.i not in covered and not (word.is_space or word.is_punct) for word in root.sent):
+        return None
+    start = _back(written, terms[0].idx - ahead)
+    end = _back(written, terms[-1].idx + len(terms[-1].text) - ahead)
+    clause = "Use " + said[start:end]
+    readings = [held for held in held_in(clause) if held.measure is not None and held.at == (len("Use "), len(clause))]
+    if len(readings) != 1:
+        return None
+    reading, = readings
+    valid, seconds = _could_be(reading, budget_info, _semantic_type(budget_info))
+    if not valid:
+        return None
+
+    begin = _back(written, action.idx - ahead)
+    bound, _ = bind_exact_operation_request(form, said[begin:], eligible=eligible, action_selector=selector)
+    if bound is None or spec.anchor not in bound.given or budget_name in bound.given:
+        return None
+    given = bound.given | {budget_name: seconds}
+    operation = operations.get(given.get(selector))
+    if operation is None or not operation.accepts_supplied(given.keys() - {selector}):
+        return None
+
+    digest = hashlib.sha256(said.encode()).hexdigest()
+
+    def shifted(span: tuple[int, int] | None) -> tuple[int, int] | None:
+        return None if span is None else (span[0] + begin, span[1] + begin)
+
+    originals = {
+        name: replace(held, at=shifted(held.at), construction_span=shifted(held.construction_span),
+                      clause_at=None if held.clause_at is None else held.clause_at + begin,
+                      component_spans=tuple((left + begin, right + begin) for left, right in held.component_spans),
+                      utterance_digest=digest)
+        for name, held in bound.came_from.items()
+    }
+    originals[budget_name] = replace(reading, value=seconds, at=(start, end), utterance_digest=digest)
+    return replace(bound, given=given, came_from=originals)
 
 
 def declared_operation_observations(

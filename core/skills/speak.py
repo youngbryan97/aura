@@ -72,6 +72,7 @@ class SpeakInput(BaseModel):
         LiteralAction("speak", "out", to_caller=True, manner=("loud",)),
         LiteralAction("speak", to_caller=True, manner=("aloud",)),
         DeliveryAudience("say", "tell", operation="speak"),
+        DeliveryAudience("read", "tell", operation="speak"),
     ] = Field(..., description="The text to convert to speech.")
     voice: Annotated[
         str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice", adjunct=True),
