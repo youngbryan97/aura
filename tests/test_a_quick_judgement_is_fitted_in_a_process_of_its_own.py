@@ -38,13 +38,35 @@ def test_the_child_learns_what_fitting_here_learns():
     assert there.held_out_after == pytest.approx(here.held_out_after, rel=1e-4)
 
 
+def test_things_given_some_at_a_time_teach_what_they_teach_together(monkeypatch):
+    parts, glance, slow, game, inputs = _problem(6_000)
+    whole = quick.learned_from_slow_ones(parts, glance, slow, game, inputs=inputs, scale=200.0, widths=(8, 16))
+    ends, given = [0, 1_000, 1_001, 4_000, 6_000], []
+
+    def blocks():
+        for start, end in zip(ends, ends[1:], strict=False):
+            given.append(end - start)
+            # Each block is as wide as its own widest thing: here one column of nothing more for each before it.
+            padded = np.pad(parts[start:end], ((0, 0), (0, len(given) % 3)), constant_values=-1)
+            yield padded, glance[start:end], slow[start:end], game[start:end]
+
+    apart = quick.learned_a_block_at_a_time(blocks, inputs=inputs, scale=200.0, widths=(8, 16))
+    assert given == [1_000, 1, 2_999, 2_000], "each block is read once, and in turn"
+    assert whole is not None and apart is not None and apart.held_out_after == pytest.approx(whole.held_out_after, rel=1e-4)
+    assert np.allclose(apart.first, whole.first, atol=1e-4)
+    # With no child to be had, offline, they are put together here.
+    monkeypatch.setattr(quick, "_in_a_process_of_its_own", lambda _asked, _blocks: None)
+    here = quick.learned_a_block_at_a_time(blocks, inputs=inputs, scale=200.0, widths=(8, 16))
+    assert here is not None and np.allclose(here.first, whole.first, atol=1e-4)
+
+
 def test_the_child_answers_and_the_thread_that_asked_does_not_do_the_fit(monkeypatch):
     parts, glance, slow, game, inputs = _problem(40_000, per=40, inputs=1_500)
     answered: list[bool] = []
     asking = quick._in_a_process_of_its_own
 
-    def watched(asked):
-        said = asking(asked)
+    def watched(asked, blocks):
+        said = asking(asked, blocks)
         answered.append(said is not None)
         return said
 
@@ -84,7 +106,7 @@ def test_live_fit_failure_does_not_move_work_back_into_the_runtime(monkeypatch):
     from core.runtime import state_ownership
 
     monkeypatch.setattr(state_ownership, "runtime_profile", lambda: state_ownership.RuntimeProfile.LIVE)
-    monkeypatch.setattr(quick, "_in_a_process_of_its_own", lambda _asked: None)
+    monkeypatch.setattr(quick, "_in_a_process_of_its_own", lambda _asked, _blocks: None)
 
     def unsafe_fallback(*args, **kwargs):
         pytest.fail("the live runtime tried the heavy fit in its own interpreter")

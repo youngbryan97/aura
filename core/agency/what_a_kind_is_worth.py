@@ -43,7 +43,7 @@ import io
 import logging
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -212,32 +212,52 @@ def learned_together(pieces: np.ndarray, glance: np.ndarray, slow: np.ndarray, g
     rules hold some kinds ``royal``, a layer that also weighs how far each piece stands from each side's royal pieces
     (core/agency/standing_to_what_is_kept_safe.py) is learned beside it, on the same positions with the same held back,
     and kept where it foretells those better. ``widths`` are the widths of layer tried, where not the usual ones."""
+    return learned_together_from(lambda: iter([(pieces, glance, slow, games)]), kinds=kinds, squares=squares,
+                                 columns=columns, scale=scale, seed=seed, royal=royal, widths=widths, threads=threads)
+
+
+def learned_together_from(some: Callable[[], Iterable[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]], *,
+                          kinds: Sequence[str], squares: int, columns: int, scale: float, seed: int = 0,
+                          royal: Sequence[str] = (), widths: tuple[int, ...] | None = None,
+                          threads: int = 1) -> Together | None:
+    """``learned_together``, of positions given some at a time, as ``learned_a_block_at_a_time`` takes them: ``some``
+    goes through all of them from the first, as often as it is called."""
     from core.agency.standing_to_what_is_kept_safe import span, with_standing_parts
-    from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_from_slow_ones
+    from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_a_block_at_a_time
 
     widths, kinds = widths or WIDTHS, list(kinds)
     # How many pieces stand is one more input, after every kind's: the same pieces in the same places stand
     # differently on a board that has emptied. Measured 23 November 2026 on her 74,454 positions: what her layer
     # leaves of her first look's error on positions held back, 0.700 without it and 0.687 with it.
     counted_at = len(kinds) * 2 * squares
-    piece_counts = (pieces >= 0).sum(axis=1)
     around_at = counted_at + squares + 1
-    parts = np.full((len(pieces), pieces.shape[1] + 1), -1, dtype=np.int16 if around_at < 1 << 15 else np.int32)
-    parts[:, :-1] = pieces
-    parts[np.arange(len(pieces)), piece_counts] = counted_at + np.minimum(piece_counts, squares)
+
+    def counted(pieces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        piece_counts = (pieces >= 0).sum(axis=1)
+        parts = np.full((len(pieces), pieces.shape[1] + 1), -1, dtype=np.int16 if around_at < 1 << 15 else np.int32)
+        parts[:, :-1] = pieces
+        parts[np.arange(len(pieces)), piece_counts] = counted_at + np.minimum(piece_counts, squares)
+        return parts, piece_counts
+
     across = _from_the_other_side(len(kinds), squares, columns, None)
-    learned = learned_from_slow_ones(parts, glance, slow, games, inputs=around_at, scale=scale, seed=seed,
-                                     widths=widths, across=across, threads=threads)
+    learned = learned_a_block_at_a_time(lambda: ((counted(pieces)[0], *rest) for pieces, *rest in some()),
+                                        inputs=around_at, scale=scale, seed=seed, widths=widths, across=across,
+                                        threads=threads)
     found = None if learned is None else Together(learned, kinds, squares, columns, None, across)
     slots = [k for k, letter in enumerate(kinds) if letter in set(royal)]
     if not slots or not columns:
         return found
     each = span(squares // columns, columns)
-    wider = with_standing_parts(parts.astype(np.int64), piece_counts, squares=squares, columns=columns, royal=slots,
-                                at=around_at)
+
+    def wider(pieces: np.ndarray) -> np.ndarray:
+        parts, piece_counts = counted(pieces)
+        return with_standing_parts(parts.astype(np.int64), piece_counts, squares=squares, columns=columns, royal=slots,
+                                   at=around_at)
+
     across = _from_the_other_side(len(kinds), squares, columns, each)
-    with_royal = learned_from_slow_ones(wider, glance, slow, games, inputs=len(across), scale=scale, seed=seed,
-                                        widths=widths, across=across, threads=threads)
+    with_royal = learned_a_block_at_a_time(lambda: ((wider(pieces), *rest) for pieces, *rest in some()),
+                                           inputs=len(across), scale=scale, seed=seed, widths=widths, across=across,
+                                           threads=threads)
     if with_royal is not None and (learned is None or with_royal.held_out_after < learned.held_out_after):
         logger.info("how far each piece stands from the royal pieces foretells her longer look better: %.6f "
                     "against %s held back", with_royal.held_out_after,

@@ -38,6 +38,7 @@ import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -57,7 +58,7 @@ from core.agency.what_a_kind_is_worth import (
     _engine,
     _pace,
     calibrated_scale,
-    learned_together,
+    learned_together_from,
     side_by_side,
 )
 from core.agency.where_her_results_vary import LOWEST, Ladder
@@ -81,10 +82,13 @@ __all__ = ["A_FORCED_END", "ABetterOne", "ALesson", "HER_FIRST_LOOK", "JUDGES_LO
 HER_FIRST_LOOK = "her first look"
 #: What a judge says of a position whose end is forced: her own search says so with 999,999.
 A_FORCED_END = 1_000_000.0
-#: The positions a better one judged, kept at most, by size once packed: at about nine bytes a position (12 December
-#: 2026) some seven million. What is learned from them goes on improving as far as it has been measured, in matches at
-#: 30,000 positions a move: from 4.6 million it won 0.531 +- 0.020 a game against what was learned from 2.9 million.
-TAUGHT_HELD_AT_MOST_BYTES = 64 * 2 ** 20
+#: The positions a better one judged, kept at most, by size once packed: at some ten bytes a position (12 December
+#: 2026) about seventeen million. What is learned from them goes on improving as far as it has been measured, in
+#: matches at 30,000 positions a move: from 4.6 million it won 0.531 +- 0.020 a game against what was learned from 2.9
+#: million. Told 1,300 a second she would have filled the 64 MB this was in a day. MEASURED the same day with it full:
+#: 0.4 seconds to save after a round and 0.2 to read back, and for a fit 92 MB in her process and 2.3 GB in the
+#: child's.
+TAUGHT_HELD_AT_MOST_BYTES = 160 * 2 ** 20
 #: Positions packed into a sheet together. Kept open, a position takes some three hundred bytes of Python's, and half a
 #: million of them were as much as a sheet of them all takes packed at six million.
 A_SHEET = 50_000
@@ -245,21 +249,18 @@ class ABetterOne:
             for labels in self.said.values():
                 del labels[:A_SHEET]
 
-    def told_by(self, judge: str, units: float) -> dict[str, np.ndarray]:
-        """The positions ``judge`` said something of, those it counts settled left out: their pieces, her first look,
-        what it said in ``units`` of hers, and the game each came from."""
-        kept: dict[str, list[np.ndarray]] = {"pieces": [], "glance": [], "slow": [], "games": []}
+    def told_by(self, judge: str, units: float) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        """The positions ``judge`` said something of, those it counts settled left out, a sheet of them at a time: their
+        pieces, her first look, what it said in ``units`` of hers, and the game each came from. MEASURED 12 December
+        2026 on 4.6 million: unpacked all at once for a fit they took 1,137 MB of her process, and a sheet at a time
+        27."""
         for some in self.every_position():
             if judge not in some.said:
                 continue
             slow = some.said[judge].astype(np.float64) * units
             spoke = np.isfinite(slow) & (np.abs(np.nan_to_num(slow)) < SETTLED_AT)
-            for name, column in (("pieces", some.pieces), ("glance", some.glance), ("slow", slow), ("games", some.game)):
-                kept[name].append(column[spoke])
-        wide = max((rows.shape[1] for rows in kept["pieces"]), default=0)
-        kept["pieces"] = [np.pad(rows, ((0, 0), (0, wide - rows.shape[1])), constant_values=-1) for rows in kept["pieces"]]
-        return {name: np.concatenate(columns) if columns else np.zeros((0, 0) if name == "pieces" else 0)
-                for name, columns in kept.items()}
+            if spoke.any():
+                yield some.pieces[spoke], some.glance[spoke], slow[spoke], some.game[spoke]
 
     def what_does_not_hold(self) -> list[str]:
         """What is wrong with the positions taught as they are kept: a judge's judgements, first looks or games not as
@@ -927,6 +928,15 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     asking = [teacher for teacher in learning.lessons_from() if teacher in judges] or teachers
     did: dict[str, Any] = {"games": games, "positions": len(places), "teachers": teachers, "judges": sorted(judges),
                            "examiner": examiner}
+    # How long each part of the round took, in seconds, for whoever reads the trace to see where its time went.
+    since = [began]
+
+    def part_done(part: str) -> None:
+        now = time.monotonic()
+        did.setdefault("seconds", {})[part] = round(now - since[0], 1)
+        since[0] = now
+
+    part_done("her games and what each judge says")
     # What is on test was fitted on half of what she has been told or less: its test gives way, and this round's end
     # fits on all of it instead of playing the old ones' test.
     on_test_before = len(learning.testing or {})
@@ -961,6 +971,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         elif verdict == "not kept":
             did["kept"] = None
             logger.info("what she learned is not kept: %s", learning.tried[-on_test:])
+        part_done("the test")
     # The quiet positions, kept with what every judge said of them in its own units; each fit leaves out those its
     # teacher counts settled, on her scale as her record shows it then.
     squares, columns = family.rows * family.columns, family.columns
@@ -987,6 +998,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         if kept:
             did["taught by the test"] = by_the_test
             told += kept
+        part_done("teaching by the test")
     if not (called_away is not None and called_away()):
         # Her lessons come also from her games against the examiner where it can be played, at the setting of its
         # strength where her results against it vary, as its test by games plays it.
@@ -1000,6 +1012,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         if lessons:
             did["lessons"] = lessons
             told += sum(lessons.values())
+        part_done("lessons")
     store = better.taught
     if told:
         store.scales.append(calibrated_scale([float(x) for x in longer], results))
@@ -1009,6 +1022,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     # With no examiner what each teacher said is kept and her record goes on, and the fit waits for one.
     if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST):
         learning.to_be_tested(_fitted(better, seed=seed, threads=threads, did=did))
+        part_done("the fit")
     better.rounds += 1
     return did
 
@@ -1028,30 +1042,39 @@ def _fitted(better: ABetterOne, *, seed: int, threads: int, did: dict[str, Any])
     scale = float(np.median(store.scales)) if store.scales else 0.0
     fitted, told, did["fitted"] = {}, {}, {}
     for teacher in learning.teachers:
-        told[teacher] = by = better.told_by(teacher, float(learning.units[teacher]))
+        by = partial(better.told_by, teacher, float(learning.units[teacher]))
+        games = [games for _pieces, _glance, _slow, games in by()]
+        told[teacher] = by, np.concatenate(games) if games else np.zeros(0, dtype=np.int64)
         found = None
-        if scale > 0.0 and len(by["pieces"]):
-            found = learned_together(by["pieces"], by["glance"], by["slow"], by["games"], kinds=store.kinds,
-                                     squares=store.squares, columns=store.columns, scale=scale, seed=seed,
-                                     widths=WIDTHS_TAUGHT, threads=threads)
+        if scale > 0.0 and games:
+            found = learned_together_from(by, kinds=store.kinds, squares=store.squares, columns=store.columns,
+                                          scale=scale, seed=seed, widths=WIDTHS_TAUGHT, threads=threads)
         did["fitted"][teacher] = None if found is None else {
-            "positions": len(by["pieces"]), "hidden": int(found.layer.first.shape[1]),
+            "positions": len(told[teacher][1]), "hidden": int(found.layer.first.shape[1]),
             "held_out": [round(found.layer.held_out_before, 6), round(found.layer.held_out_after, 6)]}
         if found is not None:
             fitted[teacher] = found
     if not fitted:
         return {}
     misses: dict[str, list[float]] = {teacher: [] for teacher in fitted}
-    for judge, by in told.items():
+    for judge, (by, games) in told.items():
         if judge == HER_LONGER_LOOK and len(told) > 1:
             continue
-        back = np.flatnonzero(held_back(by["games"], seed))[:HELD_AGAINST_AT_MOST]
-        if not len(back):
-            continue
-        said = chance_of(by["slow"][back], scale)
-        for teacher, found in fitted.items():
-            seen = chance_of(by["glance"][back] + found.added(by["pieces"][back]), scale)
-            misses[teacher].append(float(np.mean((seen - said) ** 2)))
+        back = np.flatnonzero(held_back(games, seed))[:HELD_AGAINST_AT_MOST]
+        missing: dict[str, list[np.ndarray]] = {teacher: [] for teacher in fitted}
+        at = 0
+        for pieces, glance, slow, _games in by():
+            here = back[(back >= at) & (back < at + len(pieces))] - at
+            at += len(pieces)
+            if len(here):
+                said = chance_of(slow[here], scale)
+                for teacher, found in fitted.items():
+                    missing[teacher].append(chance_of(glance[here] + found.added(pieces[here]), scale) - said)
+            if not len(back) or at > back[-1]:
+                break
+        for teacher, each in missing.items():
+            if each:
+                misses[teacher].append(float(np.mean(np.concatenate(each) ** 2)))
     missed = {teacher: sum(each) / len(each) for teacher, each in misses.items() if each}
     best = min(missed, key=missed.__getitem__) if missed else next(iter(fitted))
     learning.best_taught = best

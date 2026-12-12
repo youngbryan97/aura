@@ -36,10 +36,11 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-from zipfile import BadZipFile
+from typing import IO, Any
+from zipfile import ZIP_STORED, BadZipFile, ZipFile
 
 import numpy as np
 
@@ -221,6 +222,11 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
     return best, best_weights
 
 
+#: Some of the things learned from, as ``learned_from_slow_ones`` names them: parts, glance, slow and occasions.
+Block = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+_BLOCK = ("parts", "glance", "slow", "occasions")
+
+
 def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
                            inputs: int, scale: float, seed: int = 0, widths: tuple[int, ...] = WIDTHS,
                            across: np.ndarray | None = None, threads: int = 1) -> LearnedJudgement | None:
@@ -233,15 +239,21 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
 
     Fitted in a child process. A live runtime can keep its existing judgement
     if that fit is unavailable; offline callers may complete the fit locally."""
+    return learned_a_block_at_a_time(lambda: iter([(parts, glance, slow, occasions)]), inputs=inputs, scale=scale,
+                                     seed=seed, widths=widths, across=across, threads=threads)
+
+
+def learned_a_block_at_a_time(blocks: Callable[[], Iterable[Block]], *, inputs: int, scale: float, seed: int = 0,
+                              widths: tuple[int, ...] = WIDTHS, across: np.ndarray | None = None,
+                              threads: int = 1) -> LearnedJudgement | None:
+    """``learned_from_slow_ones``, of things given some at a time: ``blocks`` goes through them all from the first, as
+    often as it is called. The caller holds one block and the child holds them all, so what is learned from may be more
+    than the caller has room for."""
     if across is not None:
         across = np.asarray(across, dtype=np.int32)
         if not np.array_equal(np.sort(across), np.arange(int(inputs))):
             raise ValueError("a part has no number of its own from the other side")
     asked = {
-        "parts": np.asarray(parts, dtype=np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32),
-        "glance": np.asarray(glance, dtype=np.float64),
-        "slow": np.asarray(slow, dtype=np.float64),
-        "occasions": np.asarray(occasions),
         "inputs": np.array(int(inputs)),
         "scale": np.array(float(scale)),
         "seed": np.array(int(seed)),
@@ -249,14 +261,16 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
         "threads": np.array(max(1, int(threads))),
         **({} if across is None else {"across": across}),
     }
-    found = _in_a_process_of_its_own(asked)
+    found = _in_a_process_of_its_own(asked, blocks)
     if found is None:
         from core.runtime.state_ownership import RuntimeProfile, runtime_profile
 
         if runtime_profile() is RuntimeProfile.LIVE:
             return None
-        return _learned_here(asked["parts"], glance, slow, occasions, inputs=inputs, scale=scale, seed=seed,
-                             widths=widths, across=across, threads=threads)
+        held = [[np.asarray(column) for column in block] for block in blocks()]
+        together = _put_together([block[0].shape for block in held], lambda n, k: held[n][k], int(inputs))
+        return _learned_here(*together, inputs=inputs, scale=scale, seed=seed, widths=widths, across=across,
+                             threads=threads)
     if not bool(found["learned"]):
         return None
     return LearnedJudgement(first=found["first"], first_bias=found["first_bias"], out=found["out"],
@@ -264,7 +278,45 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
                             held_out_after=float(found["held_out_after"]), out_across=found.get("out_across"))
 
 
-def _in_a_process_of_its_own(asked: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:
+def _number_of_a_part(inputs: int) -> type[np.signedinteger]:
+    return np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32
+
+
+def _put_together(shapes: Sequence[Sequence[int]], column: Callable[[int, int], np.ndarray], inputs: int) -> Block:
+    """Every block as one: ``shapes`` the shape of each one's parts, ``column`` of a block's number and which of its
+    four arrays is wanted. Room for all of them is made once, and each is read into its place and let go."""
+    many, wide = sum(int(shape[0]) for shape in shapes), max((int(shape[1]) for shape in shapes), default=0)
+    parts = np.full((many, wide), -1, dtype=_number_of_a_part(inputs))
+    glance, slow = np.empty(many, dtype=np.float64), np.empty(many, dtype=np.float64)
+    occasions = np.empty(many, dtype=np.int64)
+    at = 0
+    for n, (rows, columns) in enumerate(shapes):
+        parts[at:at + rows, :columns] = column(n, 0)
+        for k, into in enumerate((glance, slow, occasions), start=1):
+            into[at:at + rows] = column(n, k)
+        at += int(rows)
+    return parts, glance, slow, occasions
+
+
+def _asked_for(request: IO[bytes], asked: dict[str, np.ndarray], blocks: Iterable[Block]) -> None:
+    """The request as ``np.savez`` writes one, with each block's arrays added as it comes."""
+    def add(name: str, array: Any) -> None:
+        with written.open(f"{name}.npy", "w", force_zip64=True) as member:
+            np.lib.format.write_array(member, np.asanyarray(array), allow_pickle=False)
+
+    number, shapes = _number_of_a_part(int(asked["inputs"])), []
+    with ZipFile(request, "w", ZIP_STORED) as written:
+        for n, block in enumerate(blocks):
+            for name, column, kind in zip(_BLOCK, block, (number, np.float64, np.float64, np.int64), strict=True):
+                add(f"{name}-{n}", np.asarray(column, dtype=kind))
+            shapes.append(np.shape(block[0]))
+        for name, array in asked.items():
+            add(name, array)
+        add("shapes", np.array(shapes, dtype=np.int64).reshape(-1, 2))
+
+
+def _in_a_process_of_its_own(asked: dict[str, np.ndarray],
+                             blocks: Callable[[], Iterable[Block]]) -> dict[str, np.ndarray] | None:
     """Give the child seekable files so the caller only waits for completion."""
     from core.governance_context import GovernanceViolation
     from core.runtime.errors import record_degradation
@@ -277,7 +329,7 @@ def _in_a_process_of_its_own(asked: dict[str, np.ndarray]) -> dict[str, np.ndarr
         environment[threads] = "1"
     try:
         with tempfile.TemporaryFile() as request, tempfile.TemporaryFile() as result, tempfile.TemporaryFile() as errors:
-            np.savez(request, **asked)
+            _asked_for(request, asked, blocks())
             request.seek(0)
             child = get_subprocess_gateway().spawn(
                 [sys.executable, "-m", "core.cognition.a_quick_judgement_from_slow_ones"],
@@ -354,7 +406,9 @@ def _answer_one() -> int:
     if hasattr(os, "nice"):
         os.nice(10)
     with np.load(sys.stdin.buffer, allow_pickle=False) as asked:
-        learned = _learned_here(asked["parts"], asked["glance"], asked["slow"], asked["occasions"],
+        together = _put_together(asked["shapes"].tolist(), lambda n, k: asked[f"{_BLOCK[k]}-{n}"],
+                                 int(asked["inputs"]))
+        learned = _learned_here(*together,
                                 inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
                                 widths=tuple(int(w) for w in asked["widths"]),
                                 across=asked["across"] if "across" in asked.files else None,

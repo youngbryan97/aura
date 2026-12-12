@@ -7,6 +7,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
+import numpy as np
 import pytest
 
 import core.agency.learning_from_a_better_one_at_a_board as board
@@ -103,6 +104,16 @@ def _judge(practice: _Practice, noise: float):
         return value if place[1] == 0 else -value
 
     return ask
+
+
+def _all_told_by(better: ABetterOne, judge: str, units: float) -> dict[str, np.ndarray]:
+    """Everything ``judge`` told her about, as one: ``told_by`` gives it a sheet at a time."""
+    sheets = list(better.told_by(judge, units))
+    wide = max(pieces.shape[1] for pieces, *_rest in sheets)
+    return {"pieces": np.concatenate([np.pad(pieces, ((0, 0), (0, wide - pieces.shape[1])), constant_values=-1)
+                                      for pieces, *_rest in sheets]),
+            **{name: np.concatenate([sheet[k] for sheet in sheets])
+               for k, name in enumerate(("glance", "slow", "games"), start=1)}}
 
 
 def test_a_judge_her_record_shows_better_teaches_her(practice):
@@ -328,23 +339,24 @@ def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(
     # What each judge said is read on the scale her rounds gave, those of the positions packed among them.
     assert len(better.taught.scales) == 4 and again.taught.scales == pytest.approx(better.taught.scales)
     for judge in ("outside", HER_LONGER_LOOK):
-        told = whole.told_by(judge, 0.5)
+        told = _all_told_by(whole, judge, 0.5)
         for kept in (better, again):
-            read = kept.told_by(judge, 0.5)
+            read = _all_told_by(kept, judge, 0.5)
             assert len(read["games"]) == better.learning.asked
             for name, column in told.items():
                 assert read[name] == pytest.approx(column), (judge, name)
+    # No more than a sheet of them is ever in hand.
+    assert max(len(games) for _pieces, _glance, _slow, games in better.told_by("outside", 0.5)) == 100
     # Packed to the last position, with none left open.
     monkeypatch.setattr(board, "A_SHEET", len(again.taught.parts))
     again.packed_away()
     emptied = ABetterOne.from_bytes(again.as_bytes())
     assert not emptied.taught.parts and emptied.positions() == better.positions()
     assert emptied.taught.kinds == better.taught.kinds and len(emptied.taught.scales) == 4
-    assert emptied.told_by("outside", 0.5)["slow"] == pytest.approx(whole.told_by("outside", 0.5)["slow"])
+    assert _all_told_by(emptied, "outside", 0.5)["slow"] == pytest.approx(_all_told_by(whole, "outside", 0.5)["slow"])
     again = ABetterOne.from_bytes(better.as_bytes())
     # A judge's word for a position is never read as another judge's, nor one it counts settled.
-    assert len(better.told_by("nobody", 1.0)["games"]) == 0
-    assert len(better.told_by("outside", 1e9)["games"]) == 0
+    assert not list(better.told_by("nobody", 1.0)) and not list(better.told_by("outside", 1e9))
     damaged = board.Taught.from_bytes(again.sheets[1].packed)
     damaged.pieces[5, 0] = 2 * len(ORDER) * SQUARES
     again.sheets[1] = board.Sheet(damaged.as_bytes(), 100, 1)
@@ -912,3 +924,17 @@ def test_the_test_s_positions_are_asked_about_a_few_at_a_time_for_no_longer_than
     kept, told = board._taught_by_the_test(practice, CHESS, first_weights(CHESS), better, judges, ["quick"], met,
                                            first_game=0, threads=1, called_away=lambda: True)
     assert kept == 0 and told == {"quick": 0}
+
+
+def test_a_round_says_how_long_each_part_of_it_took(practice, monkeypatch):
+    rehearsal, better = _Rehearsal(), ABetterOne()
+    monkeypatch.setattr(board, "FIT_AT_LEAST", 100)
+    monkeypatch.setattr(board, "_fitted", lambda *_a, **_how: {})
+    said: list[list[str]] = []
+    for seed in range(6):
+        did = a_round(CHESS, rehearsal, better, {"outside": _judge(practice, 0.05)}, seed=seed)
+        said.append(list(did["seconds"]))
+        assert all(seconds >= 0.0 for seconds in did["seconds"].values())
+    assert said[0] == ["her games and what each judge says", "lessons"]
+    # The round that came to a fit says so too.
+    assert ["her games and what each judge says", "lessons", "the fit"] in said
