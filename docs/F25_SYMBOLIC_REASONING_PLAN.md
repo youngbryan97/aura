@@ -2219,3 +2219,11 @@ inspected v15 corpus. The independent first-run receipt remains tied to its
 original sealed revision. General desktop effect planning, ordinary autonomous
 repair success, and cross-faculty transfer beyond these checks still need their
 own live outcome evidence.
+
+The registered binder now returns an established missing address without
+retrying a grammar parser. A different dependency analysis cannot add a file
+path or URL absent from the literal observations. The reviewed v15 regression
+preserved all 42 stage outcomes. Two requests shared this improvement in the
+local replay. The open file request went from 8.67 s to 0.057 s, and the open
+HTTP request returned in 0.115 s after timing out at 12 s in a preceding run.
+An open package request still took 10.78 s with alternate grammars eligible.

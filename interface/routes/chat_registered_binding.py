@@ -16,13 +16,16 @@ from core.cognition.what_each_input_is import (
     InquiryScopeGap,
     _in_plain_words,
     _read_as_asked,
+    _semantic_type,
     _written_in,
     displaced_request_predicate,
+    has_argument_literal,
     pending_argument_clause,
     share_held_observations,
 )
 from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser, fronted_preposition
 from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
+from core.runtime.argument_types import ArgumentType
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
 from core.skills.file_operation import FileOperationSkill
@@ -92,8 +95,11 @@ def _completes_arguments(original: _OperationReading, candidate: _OperationReadi
     )
 
 
+_WRITTEN_LOCATORS = frozenset({ArgumentType.FILESYSTEM_PATH, ArgumentType.WEB_ADDRESS})
+
+
 def _read(said: str) -> _Readings:
-    from core.cognition.invoking_herself import discoverable_skills
+    from core.cognition.invoking_herself import discoverable_skills, form_of
 
     catalog = dict(discoverable_skills())
     with share_held_observations():
@@ -101,6 +107,14 @@ def _read(said: str) -> _Readings:
     prior = _single_argument_reading(readings)
     if any(readings) and (prior is None or prior.pending is None or prior.pending.operation_options):
         return readings
+    if prior is not None and prior.pending is not None and (form := form_of(prior.registration)) is not None:
+        # Reparsing can repair attachment. It cannot supply an address that
+        # no literal reader found. Retain the existing operation and its gap.
+        for name in prior.pending.missing:
+            field = form.model_fields.get(name)
+            kind = _semantic_type(field) if field is not None else None
+            if kind in _WRITTEN_LOCATORS and not has_argument_literal(said, kind):
+                return readings
 
     plain, _ = _in_plain_words(said, _written_in(said))
     document, offset = _read_as_asked(plain)

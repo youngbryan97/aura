@@ -4147,6 +4147,46 @@ def test_file_operand_can_stay_open_with_a_caller_beneficiary():
         assert reading is None or (reading.arguments is None and reading.pending is None)
 
 
+def test_registered_retry_preserves_missing_path_without_loading_another_parser(monkeypatch):
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat_registered_binding as binding
+
+    registration = _registration(FileOperationSkill, "state_mutation")
+    _registry(monkeypatch, registration)
+    original = binding._read_as_asked
+
+    def primary_only(*args, **kwargs):
+        assert "grammar" not in kwargs, "a different attachment cannot supply an absent path"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(binding, "_read_as_asked", primary_only)
+    with _owned_turn():
+        _, reading, _, _ = binding._read("Delete that stale log file for me")
+        assert reading is not None and reading.arguments is None and reading.pending is not None
+        assert reading.pending.observed == {"action": "delete"}
+        assert reading.pending.missing == {"path"}
+
+
+def test_registered_retry_preserves_missing_web_address_without_loading_another_parser(monkeypatch):
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat_registered_binding as binding
+
+    registration = _registration(HttpRequestSkill)
+    _registry(monkeypatch, registration)
+    original = binding._read_as_asked
+
+    def primary_only(*args, **kwargs):
+        assert "grammar" not in kwargs, "a different attachment cannot supply an absent URL"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(binding, "_read_as_asked", primary_only)
+    with _owned_turn():
+        (reading,), _, _, _ = binding._read("Send a HEAD request to inspect the controller")
+        assert reading.arguments is None and reading.pending is not None
+        assert reading.pending.observed == {"method": "HEAD"}
+        assert reading.pending.missing == {"url"}
+
+
 def test_literal_body_role_can_follow_an_addressed_subject():
     from core.cognition.what_each_input_is import bind_exact_literal_action
     from core.skills.email_adapter import EmailInput
