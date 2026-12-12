@@ -7,6 +7,7 @@ of the adapter protocol. World-state verification has its own evidence lane.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import time
 import uuid
@@ -70,7 +71,24 @@ def get_semantic_development() -> SemanticDevelopment:
         _SERVICE_INIT.release()
 
 
+def admitted_chat_usage_context(session_id: str) -> str | None:
+    """Address evidence by the same authorized scope that owns chat recall."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if (scope is None or not session_id or scope.session_id != session_id
+            or not scope.principal_id or not scope.principal_surface):
+        return None
+    key = json.dumps((scope.principal_surface, scope.principal_id, scope.session_id), ensure_ascii=True)
+    return "chat:admitted:" + hashlib.sha256(key.encode()).hexdigest()
+
+
 def _chat_usage_identity(session_id: str, turn_id: str) -> tuple[str, str]:
+    if context_id := admitted_chat_usage_context(session_id):
+        turn = (context_id + "\0" + turn_id).encode("utf-8", errors="surrogatepass")
+        return "chat:admitted:" + hashlib.sha256(turn).hexdigest(), context_id
+    # Standalone lexical exposures retain their earlier identifiers. The
+    # foreground reader requires principal-bound custody for interpretation.
     source_id = "chat:" + hashlib.sha256(
         (session_id + "\0" + turn_id).encode("utf-8", errors="replace")
     ).hexdigest()[:32]
@@ -83,7 +101,7 @@ def _chat_usage_identity(session_id: str, turn_id: str) -> tuple[str, str]:
 def chat_pragmatic_evidence(text: str, *, session_id: str, turn_id: str) -> dict[str, Any] | None:
     """Read scoped pragmatic evidence only for the observed source of this turn."""
     service = _SERVICE
-    if service is None or not session_id or not turn_id:
+    if service is None or not turn_id or admitted_chat_usage_context(session_id) is None:
         return None
     source_id, context_id = _chat_usage_identity(session_id, turn_id)
     return service.observed_pragmatic_evidence(source_id, context_id, source_text_digest(text), as_of=time.time())
@@ -222,7 +240,7 @@ def complete_skill_trial(trial: SkillTrial, returned_ok: bool | None) -> None:
         service.save()
 
 
-__all__ = ["SkillTrial", "assess_indirect_episode", "chat_pragmatic_evidence", "complete_skill_trial",
+__all__ = ["SkillTrial", "admitted_chat_usage_context", "assess_indirect_episode", "chat_pragmatic_evidence", "complete_skill_trial",
            "consult_indirect_episode",
            "get_semantic_development",
            "prepare_skill_trial", "propose_indirect_bridges",

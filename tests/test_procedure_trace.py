@@ -267,3 +267,31 @@ def test_capability_introspection_only_observes_the_admitted_conversation_and_pr
                   SharedPastScope("a", "owner-1", "web")):
         with bind_shared_past_scope(scope):
             assert observed_connections(cards, event_graph=graph) == ()
+
+
+def test_named_capability_reports_observed_provider_before_untried_compatible_ones(monkeypatch):
+    from core.cognition import cognitive_event, procedure
+    from core.cognition.what_she_can_do import _methods, connections
+    from core.conversation.her_operational_self import _current_capability_evidence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    registry, graph = ProcedureRegistry(), EventGraph()
+    monkeypatch.setattr(procedure, "get_procedure_registry", lambda: registry)
+    monkeypatch.setattr(cognitive_event, "get_event_graph", lambda: graph)
+    parties = [_step(registry, f"survey {index}", writes=(Effect("mass", "integer"),)) for index in range(5)]
+    consumer = _step(registry, "calibration", reads=(Precondition("mass", "integer"),))
+    cards = {item.key: item for item in _methods()}
+    last = connections(cards)[-1]
+    producer = next(one for one in parties if one.name == cards[last.producer].name)
+    chain = compose(registry, (producer, consumer))
+
+    def measured(step, state, _context):
+        return BackendResult({"mass": 3}) if step is producer else BackendResult({"answer": state["mass"] * 2})
+
+    with bind_shared_past_scope(SharedPastScope("one", "owner", "owner")):
+        run = execute_procedure(registry, chain.procedure_id, {}, backends={Backend.TOOL: measured}, event_graph=graph)
+        assert run.completed
+        description, first_link, *_ = _current_capability_evidence("What does calibration need?", cards)
+        assert description.startswith("calibration")
+        assert first_link.startswith(f"{producer.name} declares a result")
+        assert "1 input checks and 1 backend executions" in first_link

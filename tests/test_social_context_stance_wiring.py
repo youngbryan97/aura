@@ -7,6 +7,7 @@ import pytest
 from core.cognition import semantic_runtime
 from core.cognition.concept_handle import ConceptRegistry
 from core.cognition.semantic_development import SemanticDevelopment
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 from core.conversation.session_scope import conversation_session_var, conversation_turn_var
 from core.language.contextual_usage import MeaningFeedback, UsageEvent, UsageRelation
 from core.phases.response_generation_unitary import UnitaryResponsePhase
@@ -19,13 +20,14 @@ MESSAGE = "The greenhouse vent is open."
 @pytest.fixture
 def turn(monkeypatch, tmp_path):
     session, identity = "greenhouse", "turn-1"
-    source, context = semantic_runtime._chat_usage_identity(session, identity)
     store = SemanticDevelopment(registry=ConceptRegistry(), state_path=tmp_path / "semantic.json")
     monkeypatch.setattr(semantic_runtime, "_SERVICE", store)
     scope_token = conversation_session_var.set(session)
     turn_token = conversation_turn_var.set(identity)
     try:
-        yield SimpleNamespace(store=store, source=source, context=context)
+        with bind_shared_past_scope(SharedPastScope(session, "owner-1", "owner")):
+            source, context = semantic_runtime._chat_usage_identity(session, identity)
+            yield SimpleNamespace(store=store, source=source, context=context, session=session)
     finally:
         conversation_turn_var.reset(turn_token)
         conversation_session_var.reset(scope_token)
@@ -139,3 +141,20 @@ async def test_a_refuted_interpretation_does_not_become_a_live_reading(turn):
                             mode="joke", stance=stance),
         )
     assert await _read(MESSAGE) == {}
+
+
+@pytest.mark.asyncio
+async def test_retained_evidence_cannot_cross_principal_or_surface_even_if_turn_ids_match(turn):
+    turn.store.observe_usage(_usage(turn))
+    turn.store.observe_meaning_feedback(
+        MeaningFeedback("clarification", turn.source, "open", "vent", "user_correction", observed_at=12, mode="joke"),
+    )
+    original = await _read(MESSAGE)
+    assert _render(original)
+    for scope in (SharedPastScope(turn.session, "owner-2", "owner"),
+                  SharedPastScope(turn.session, "owner-1", "web"),
+                  SharedPastScope("other", "owner-1", "owner")):
+        with bind_shared_past_scope(scope):
+            assert await _read(MESSAGE) == {}
+            assert _render(original) == ""
+    assert await _read(MESSAGE)

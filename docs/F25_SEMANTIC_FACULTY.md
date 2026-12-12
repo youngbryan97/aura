@@ -20,6 +20,11 @@ traced procedure reads with retained writer records. A guard can read a field
 and stop a procedure before execution. A backend can read a field and return
 a result that still needs checking.
 
+Named capability reports give observed connections room ahead of declarations
+that have only passed type compatibility. Retained pragmatic observations also
+require the admitted principal, surface, conversation, and exact turn. Older
+lexical exposures remain in the learning store.
+
 There is currently no defensible percentage for Aura as a whole. The catalogue
 has a denominator for declared connections. The retained event graph has a
 bounded record of some executions, with no corresponding inventory of every

@@ -767,11 +767,14 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
             owners.add(owner)
     if owners:
         declared = [link for link in connections(cards) if link.producer in owners or link.consumer in owners]
-        displayed = declared[:4]
         observed = {
-            item.connection: item for item in observed_connections(cards, declared=displayed) or ()
+            item.connection: item for item in observed_connections(cards, declared=declared) or ()
         }
-        for link in displayed:
+        # The display bound must leave room for measured transfers even when
+        # a capability has many compatible providers.
+        displayed = [link for link in declared if link in observed]
+        displayed.extend(link for link in declared if link not in observed)
+        for link in displayed[:4]:
             producer, consumer = cards[link.producer], cards[link.consumer]
             need = f"absence of {link.field}" if link.absent else f"{link.field} ({link.kind})"
             claim = (f"{producer.name} declares a result that could supply {need} for {consumer.name}. "

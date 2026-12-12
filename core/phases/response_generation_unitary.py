@@ -1237,6 +1237,11 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 or not current_conversation_turn() or reading.get("turn_id") != current_conversation_turn()
                 or reading.get("session_id") != current_conversation_session()):
             return ""
+        from core.cognition.semantic_runtime import admitted_chat_usage_context
+
+        context = admitted_chat_usage_context(current_conversation_session())
+        if context is None or reading.get("context_id") != context:
+            return ""
         lines = []
         modes = reading.get("attributed_modes", ())
         if modes:
