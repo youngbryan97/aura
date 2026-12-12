@@ -1571,3 +1571,16 @@ For a named observation that still needs an address, the clarification keeps
 the request's stated purpose alongside the missing address. A quoted
 announcement addressed to an indefinite audience retains its text and asks
 who should hear it.
+
+### Reviewed Gemini v3 follow-up through the same ingress
+
+The [follow-up receipt](evidence/F25_BINDER_GEMINI_V3_INSPECTED_2026-12-11.json)
+records runtime `98f82aff2` on the original v3 suite. Its SHA-256 is
+`4c6a8506330c3a550faf2648b2f42533a65b3fcac505b4ff7a70afadfb72413e`.
+The added readings reached unified owner ingress with generation receipts
+present and no blocked network attempts. The strict gate remains open. The
+source/topic ambiguity still asks for clarification. The fixture also
+disagrees with the keyword-independent typed reading of “files” as a file-only
+listing and with the lexical operation name on a pending desktop notification.
+This run follows inspection of the fixture. Its sealed first-run receipt is
+unchanged.
