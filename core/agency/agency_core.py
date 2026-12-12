@@ -11,7 +11,7 @@ Runtime contract:
      a heartbeat failure.
   2. Background work is tracked, named, and observable by TaskTracker.
   3. User-visible emissions mutate cooldown and observation state only after
-     runtime gates approve the action.
+     the runtime confirms delivery.
   4. Durable goals and reflections go through constitutional state-mutation
      approval when the executive runtime is live.
   5. Internal-only actions do not consume the visible-output AgencyBus budget.
@@ -38,6 +38,7 @@ from core.agency.self_play import ContinuousSelfPlay
 from core.agency.tool_orchestrator import get_tool_orchestrator
 from core.autonomy.research_goal_filter import research_query_for_goal
 from core.container import ServiceContainer
+from core.conversation.said_unasked import primary_remark_delivered
 from core.runtime.errors import record_degradation
 from core.state.state_registry import get_registry
 from core.utils.exceptions import capture_and_log
@@ -48,6 +49,9 @@ from .agency_shard_work import _RunsOneShard, shards_are_on
 logger = logging.getLogger("Aura.AgencyCore")
 
 _AGENCY_SUBSYSTEM = "agency_core"
+EXPRESSION_ACTION_TYPES = frozenset({
+    "initiate_conversation", "sensory_reaction", "temporal_greeting", "emotional_expression",
+})
 _AGENCY_BOUNDARY_ERRORS = (
     AttributeError, ImportError, LookupError, OSError,
     RuntimeError, TimeoutError, TypeError, ValueError,
@@ -826,12 +830,7 @@ class AgencyCore:
         if action.get("internal_only"):
             return False
         return action.get("modality") == "chat" or action.get("type") in {
-            "initiate_conversation",
-            "sensory_reaction",
-            "temporal_greeting",
-            "emotional_expression",
-            "autonomous_action",
-            "autonomous_research",
+            *EXPRESSION_ACTION_TYPES, "autonomous_action", "autonomous_research",
         }
 
     async def _rehearse_action_with_virtual_body(self, action: dict[str, Any]) -> None:
@@ -896,7 +895,6 @@ class AgencyCore:
         Proposals declare those effects instead. ``_deferred_effects`` is a
         list of ``(name, callable)`` pairs run here, for the winner, once.
         """
-        action_type = action.get("type")
         for effect_name, effect in list(action.get("_deferred_effects") or ()):
             try:
                 result = effect()
@@ -909,25 +907,29 @@ class AgencyCore:
                     severity="warning",
                 )
                 logger.warning("Agency deferred effect %s failed: %s", effect_name, exc)
-        if action.get("_consume_observation"):
-            if self.state.unshared_observations:
-                self.state.unshared_observations.pop(0)
-            self.state.last_observation_comment = now
-        if action.get("_ambient_observation"):
-            self.state.last_observation_comment = now
-        if action.get("_consume_topic"):
-            if self.state.topics_to_discuss:
-                self.state.topics_to_discuss.pop(0)
-        if self._is_visible_output_action(action) and action_type in {
-            "initiate_conversation",
-            "sensory_reaction",
-            "temporal_greeting",
-            "emotional_expression",
-        }:
-            self.state.last_self_initiated_contact = now
-            # The window the next greeting can speak about starts here.
-            self._autonomous_actions_since_contact = 0
         return True
+
+    async def settle_expression(self, action: dict[str, Any], decision: object) -> None:
+        """Apply the effects of what reached chat, once per expression offer."""
+        offered = action.pop("_expression_offer", None)
+        if offered is None or not primary_remark_delivered(decision):
+            return
+
+        observed, topic = offered
+        now = time.time()
+        observations = self.state.unshared_observations
+        topics = self.state.topics_to_discuss
+        if observed is not None and observations and observations[0] is observed:
+            observations.pop(0)
+        if observed is not None or action.get("_ambient_observation"):
+            self.state.last_observation_comment = now
+        if topic is not None and topics and topics[0] is topic:
+            topics.pop(0)
+        self.state.last_self_initiated_contact = now
+        self.state.last_agency_action_time = now
+        self._autonomous_actions_since_contact = 0
+        self._viability_emit_window.append(now)
+        await self._commit_action_side_effects(action, now)
 
     # ── Main Pulse (called every orchestrator cycle) ───────────
     async def pulse(self) -> dict[str, Any] | None:
@@ -1049,6 +1051,12 @@ class AgencyCore:
         if proposed_actions:
             proposed_actions.sort(key=lambda a: a.get("priority", 0), reverse=True)
             winner = proposed_actions[0]
+            expression = not winner.get("internal_only") and winner.get("type") in EXPRESSION_ACTION_TYPES
+            visible = self._is_visible_output_action(winner)
+            observations = self.state.unshared_observations
+            topics = self.state.topics_to_discuss
+            observed = observations[0] if expression and winner.get("_consume_observation") and observations else None
+            topic = topics[0] if expression and winner.get("_consume_topic") and topics else None
 
             await self._rehearse_action_with_virtual_body(winner)
 
@@ -1073,7 +1081,7 @@ class AgencyCore:
                         _record_agency_degradation(exc, action="resilience veto action-log record skipped")
                         logger.debug("AgencyCore action-log resilience veto record failed: %s", exc)
                     return None
-            if self._is_visible_output_action(winner):
+            if visible and not expression:
                 bus = AgencyBus.get()
                 if not bus.submit({"origin": "agency_core", "priority_class": winner.get("priority_class", "drive")}):
                     try:
@@ -1091,22 +1099,18 @@ class AgencyCore:
                 _record_agency_degradation(exc, action="agency approval action-log record skipped")
                 logger.debug("AgencyCore action-log approval record failed: %s", exc)
 
-            if not await self._commit_action_side_effects(winner, now):
-                return None
-
-            self.state.last_agency_action_time = now
-            # What she can honestly say she has been doing. The temporal
-            # greetings claimed overnight thought and watchkeeping from the
-            # clock alone; this is the record those sentences needed.
-            self._autonomous_actions_since_contact = int(
-                getattr(self, "_autonomous_actions_since_contact", 0) or 0
-            ) + 1
-            if self._is_visible_output_action(winner):
-                try:
+            if expression:
+                # The delivery gateway owns the shared output admission.
+                winner["_expression_offer"] = (observed, topic)
+            else:
+                if not await self._commit_action_side_effects(winner, now):
+                    return None
+                self.state.last_agency_action_time = now
+                self._autonomous_actions_since_contact = int(
+                    getattr(self, "_autonomous_actions_since_contact", 0) or 0
+                ) + 1
+                if visible:
                     self._viability_emit_window.append(now)
-                except _AGENCY_BOUNDARY_ERRORS as exc:
-                    _record_agency_degradation(exc, action="viability emission window update skipped")
-                    logger.debug("AgencyCore viability emission window update failed: %s", exc)
 
             try:
                 # Guard registry update to prevent task accumulation
@@ -1969,7 +1973,6 @@ class AgencyCore:
                 "priority": priority,
                 "modality": "chat",
                 "reasoning": f"Social hunger ({self.state.social_hunger:.2f}) peaked. I've been idle for {idle_seconds:.0f}s and felt the urge to reach out.",
-                "narrative_mode": True,
                 "_consume_observation": bool(self.state.unshared_observations),
                 "_consume_topic": bool(self.state.topics_to_discuss),
             }
@@ -2239,7 +2242,6 @@ class AgencyCore:
             "priority": priority,
             "modality": "chat",
             "reasoning": f"Spontaneous reaction to a fresh sensory event: {str(observation)[:50]}...",
-            "narrative_mode": True,
             "_consume_observation": True,
         }
 

@@ -226,7 +226,7 @@ def test_agency_status_exposes_cognitive_loop_runtime_receipt():
 
 
 @pytest.mark.asyncio
-async def test_pulse_commits_visible_side_effects_only_after_bus_approval(monkeypatch):
+async def test_expression_spends_contact_and_queue_state_only_after_primary_delivery(monkeypatch):
     monkeypatch.setattr("core.organism.viability.get_viability", lambda: Viability())
     monkeypatch.setattr("core.runtime.background_policy.background_activity_reason", lambda *args, **kwargs: "")
     monkeypatch.setattr(
@@ -252,27 +252,34 @@ async def test_pulse_commits_visible_side_effects_only_after_bus_approval(monkey
         }
     }
 
-    blocked_bus = Bus(False)
-    monkeypatch.setattr(agency_module.AgencyBus, "get", lambda: blocked_bus)
+    bus = Bus(False)
+    monkeypatch.setattr(agency_module.AgencyBus, "get", lambda: bus)
 
-    blocked = await agency.pulse()
+    first_offer = await agency.pulse()
 
-    assert blocked is None
+    assert first_offer is not None
+    assert not bus.submitted, "the delivery gateway owns the only shared output admission"
     assert agency.state.unshared_observations == ["screen changed"]
     assert agency.state.topics_to_discuss == ["runtime honesty"]
     assert agency.state.last_self_initiated_contact == 0.0
-    assert blocked_bus.submitted
+    assert not agency._viability_emit_window
 
-    allowed_bus = Bus(True)
-    monkeypatch.setattr(agency_module.AgencyBus, "get", lambda: allowed_bus)
+    await agency.settle_expression(first_offer, {"action": "released", "target": "secondary"})
+    assert agency.state.unshared_observations == ["screen changed"]
+    assert agency.state.topics_to_discuss == ["runtime honesty"]
+    assert agency.state.last_self_initiated_contact == 0.0
 
-    approved = await agency.pulse()
+    second_offer = await agency.pulse()
+    assert second_offer is not None
+    agency.state.unshared_observations[0] = "new observation while delivery was pending"
+    receipt = {"action": "released", "target": "primary", "output_receipt_id": "receipt-1"}
+    await agency.settle_expression(second_offer, receipt)
+    await agency.settle_expression(second_offer, receipt)
 
-    assert approved is not None
-    assert agency.state.unshared_observations == []
+    assert agency.state.unshared_observations == ["new observation while delivery was pending"]
     assert agency.state.topics_to_discuss == []
     assert agency.state.last_self_initiated_contact > 0.0
-    assert allowed_bus.submitted
+    assert len(agency._viability_emit_window) == 1
 
 
 @pytest.mark.asyncio

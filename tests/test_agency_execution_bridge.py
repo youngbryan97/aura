@@ -91,6 +91,27 @@ def reset_services():
 
 
 @pytest.mark.asyncio
+async def test_expression_keeps_its_exact_words_and_settles_the_delivery(approve_agency):
+    proposal = {
+        "type": "sensory_reaction",
+        "message": "I heard the door close.",
+        "source": "sensory_reactivity",
+        "modality": "chat",
+    }
+    harness = _AgencyHarness(proposal)
+    receipt = {"action": "released", "target": "primary", "output_receipt_id": "receipt-1"}
+    harness.emit_spontaneous_message = _AsyncRecorder(receipt)
+    harness._agency_core.settle_expression = _AsyncRecorder()
+
+    await harness._pulse_agency_core()
+
+    assert harness.emit_spontaneous_message.calls == [
+        (("I heard the door close.",), {"origin": "agency_core.sensory_reactivity", "modality": "chat"})
+    ]
+    assert harness._agency_core.settle_expression.calls == [((proposal, receipt), {})]
+
+
+@pytest.mark.asyncio
 async def test_structured_embodiment_choice_executes_without_phrase_rerouting(approve_agency):
     harness = _AgencyHarness(
         {

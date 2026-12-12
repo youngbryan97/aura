@@ -413,8 +413,21 @@ class AutonomyMixin:
                 self._emit_thought_stream(f"{action.get('thought', '')}")
                 return
 
-            # User-facing actions — dispatch through the appropriate channel
+            from core.agency.agency_core import EXPRESSION_ACTION_TYPES
+
             message = action.get("message")
+            if action_type in EXPRESSION_ACTION_TYPES:
+                decision = None
+                try:
+                    if message:
+                        source = action.get("source") or "unspecified"
+                        decision = await self.emit_spontaneous_message(
+                            message, origin=f"agency_core.{source}",
+                            modality=action.get("modality", "chat"),
+                        )
+                finally:
+                    await agency.settle_expression(raw_action, decision)
+                return
 
             # Language Center Narration
             if action.get("narrative_mode"):
@@ -433,29 +446,7 @@ class AutonomyMixin:
                 if message:
                     message = f"[Agency:{action.get('source', 'unknown')}] {message}"
 
-            if action_type in (
-                "initiate_conversation",
-                "temporal_greeting",
-                "emotional_expression",
-                "sensory_reaction",
-            ):
-                if message:
-                    # Mark the contact time to prevent spam
-                    agency.state.last_self_initiated_contact = time.time()
-                    if action_type == "sensory_reaction":
-                        agency.state.last_observation_comment = time.time()
-                        if agency.state.unshared_observations:
-                            agency.state.unshared_observations.pop(0)
-
-                    # Emit as spontaneous message through the existing channel
-                    await self.emit_spontaneous_message(
-                        message, modality=action.get("modality", "chat")
-                    )
-                    self._emit_thought_stream(
-                        f"Agency: {action_type} from {action.get('source')}"
-                    )
-
-            elif action_type == "autonomous_research":
+            if action_type == "autonomous_research":
                 # Trigger a web search skill
                 query = action.get("query")
                 if query:
