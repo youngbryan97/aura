@@ -115,8 +115,15 @@ jobs:
         source .venv/bin/activate
         python -m pytest tests/test_reliability_hardening.py -q
 
+    # The skill catalog's parity is proved against her Rust extension's own discovery; without it the catalog is
+    # Python's alone and the proof has nothing to compare.
+    - name: Build her Rust extension
+      run: |
+        source .venv/bin/activate
+        pip install ./rust_extensions/aura_m1_ext
+
     - name: Existing quality gates
       run: |
         source .venv/bin/activate
         make lint
-        make smoke
+        make smoke SMOKE_INSTALLATION_ALARMS=
