@@ -9593,6 +9593,21 @@ needs her 27B free (her app down, or her app's own influence trials).
         a column" (0.027) where its page says "along a rank or file" (0.996), since what a question's alternatives
         differ on is never renamed and the page does not define those words; WordNet is not on CI, where the dictionary
         answers nothing and its tests skip.
+      - She reads the program an app on this Mac carries, and what its key handlers do with each key, by the program's
+        own parse (12 December, F25). Bryan asked that she read the code of an app she shares the machine with. Asked to
+        play in an app, she now reads the pages and scripts it carries, an Electron app's archive among them, as she reads
+        a page's, in the order the app runs them, and what they say of its keys is in her guide to the app before she
+        presses one (core/perception/the_code_an_app_carries.py). Of this Mac's 91 apps, 43 carry a program she can read.
+        A key handler is read by tree-sitter's parse of its script: the key it is given, the tables it looks the key up
+        in, what it tests the key against, and the first thing the statements run for a key do
+        (core/perception/the_keys_a_program_listens_for.py, with how_a_program_tests_a_key.py). On the 1,653 program
+        files of those apps that name a key event it reads 2,185 keys where her reader of words alone read 1,864, and
+        gives a purpose to 251 keys that reader left without one; her app 2048 reads 15 keys where it read 3, its twelve
+        move keys among them. In minified programs it does no better: 153 of its 411 purposes are a name of one or two
+        letters. Her browser now reads a page's program off her event loop, where the reader of words had taken 3.95 s
+        on one 3.5 MB script. Open: an app that shares its name with another is read only while it runs; a handler
+        defined in another file of the app is not followed; keys kept in a set and read each frame are left to her
+        reader of a world's code; and a compiled app's published source is not looked up.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
