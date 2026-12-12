@@ -23,7 +23,8 @@ from tests.test_she_learns_a_game_of_pieces import _learned_by_playing
 
 
 def _a_board(monkeypatch, closed: list[str], root=None):
-    app = BoardApplication(NOBODYS_GAME, seed=5)
+    # The other side leaves the game going: one it had ended, in five runs of thirty, was no game to go on with.
+    app = BoardApplication(NOBODYS_GAME, seed=5, leaves_it_going=True)
     if root is not None:
         # Kept games are written under a root of the test's own, by a window whose process began at a time of its own.
         monkeypatch.setattr(checkpoints, "state_root", lambda: root)
