@@ -108,8 +108,8 @@ def test_what_runs_at_a_lower_priority_than_hers_is_no_strain_on_her():
     assert host is not None and competing is not None and competing < host
 
 
-def _sampled(monkeypatch, cores_yielding, *, every_s: float = 5.0) -> list[float]:
-    """The yielding share of the load after each sample, where the work at a lower priority kept so many cores busy
+def _sampled(monkeypatch, cores_yielding, read, *, busy_percent: float = 60.0, every_s: float = 5.0) -> list[float]:
+    """What ``read`` of the sampler gives after each sample, where work at a lower priority kept so many cores busy
     between one sample and the next."""
     from types import SimpleNamespace
 
@@ -120,15 +120,24 @@ def _sampled(monkeypatch, cores_yielding, *, every_s: float = 5.0) -> list[float
     for name in ("_YIELDING_LOAD", "_YIELDING_SECONDS", "_CPU_LAST_VALUE", "_CPU_COMPETING_LAST_VALUE"):
         monkeypatch.setattr(cpu_sampler, name, 0.0)
     monkeypatch.setattr(cpu_sampler, "_CPU_EVER_MEASURED", False)
+    monkeypatch.setattr(cpu_sampler, "_COMPETING_CORES", None)
+    monkeypatch.setattr(cpu_sampler.os, "cpu_count", lambda: 18)
     monkeypatch.setattr(cpu_sampler, "_CPU_SAMPLED_AT", clock["now"])
-    monkeypatch.setattr(cpu_sampler, "_CPU_TIMES_AT", cpu_sampler.psutil.cpu_times())
+    passing = {"idle": 0.0}
+
+    def counters():
+        passing["idle"] += 18 * every_s
+        return (passing["idle"],)
+
+    monkeypatch.setattr(cpu_sampler, "psutil", SimpleNamespace(cpu_times=counters))
+    monkeypatch.setattr(cpu_sampler, "_CPU_TIMES_AT", counters())
     monkeypatch.setattr(cpu_sampler, "time", SimpleNamespace(monotonic=lambda: clock["now"], sleep=lambda _s: None))
-    monkeypatch.setattr(cpu_sampler, "_busy_percent", lambda _before, _after: 60.0)
+    monkeypatch.setattr(cpu_sampler, "_busy_percent", lambda _before, _after: busy_percent)
     seen = []
     for cores in cores_yielding:
         clock["now"] += every_s
         monkeypatch.setattr(cpu_sampler, "_yielding_seconds_since_last_scan", lambda cores=cores: cores * every_s)
-        seen.append(cpu_sampler.measured_yielding_load())
+        seen.append(getattr(cpu_sampler, read)())
     return seen
 
 
@@ -141,8 +150,16 @@ def test_what_yields_is_averaged_as_the_machine_averages_its_load(monkeypatch):
     for cores in [8.0] * 24 + [0.0] * 24:
         load = load * math.exp(-5.0 / 60.0) + cores * (1.0 - math.exp(-5.0 / 60.0))
         loads.append(load)
-    assert _sampled(monkeypatch, [8.0] * 24 + [0.0] * 24) == pytest.approx(loads)
+    assert _sampled(monkeypatch, [8.0] * 24 + [0.0] * 24, "measured_yielding_load") == pytest.approx(loads)
     assert loads[23] > 6.5 and 2.0 < loads[35] < 3.0
+
+
+def test_the_cores_that_compete_with_her_are_what_is_busy_less_what_yields(monkeypatch):
+    """Eighteen cores half busy, four of the nine with work that yields to her: five compete, from the first reading on.
+    A lesson of hers beside them, on eight more that yield, changes nothing."""
+    assert _sampled(monkeypatch, [4.0] * 12, "measured_competing_cores", busy_percent=50.0) == pytest.approx([5.0] * 12)
+    assert _sampled(monkeypatch, [12.0] * 12, "measured_competing_cores", busy_percent=100.0 * 17 / 18) == pytest.approx(
+        [5.0] * 12)
 
 
 @pytest.mark.parametrize(("yields", "held_up"), [(0.0, True), (12.0, False), (30.0, False)])

@@ -67,6 +67,9 @@ _CPU_COMPETING_LAST_VALUE = 0.0
 #: by the same share each second. What yields is averaged as it is, to be taken out of it.
 LOAD_SPAN_S = 60.0
 _YIELDING_LOAD = 0.0
+#: The cores that work competing with this process keeps busy, its own among it, averaged over the same span: none
+#: until a reading has been taken, and the first is where the average begins.
+_COMPETING_CORES: float | None = None
 
 
 def _yielding_seconds_since_last_scan() -> float:
@@ -131,7 +134,7 @@ _CPU_SAMPLE_LOCK = checked_lock("resource_observation.cpu_sampler", rank=LockRan
 def _read_against_the_snapshot(now: float) -> float | None:
     """A reading over the time since the last snapshot, which then moves here. Called holding the lock."""
     global _CPU_SAMPLED_AT, _CPU_TIMES_AT, _CPU_LAST_VALUE, _CPU_EVER_MEASURED, _CPU_COMPETING_LAST_VALUE
-    global _YIELDING_SECONDS, _YIELDING_LOAD
+    global _COMPETING_CORES, _YIELDING_SECONDS, _YIELDING_LOAD
     times = psutil.cpu_times()
     before = _CPU_TIMES_AT
     reading = _busy_percent(before, times) if before is not None else None
@@ -141,13 +144,17 @@ def _read_against_the_snapshot(now: float) -> float | None:
         return None
     yielded = _yielding_seconds_since_last_scan()
     _YIELDING_SECONDS += yielded
-    if (passed := now - _CPU_SAMPLED_AT) > 0.0:
-        kept = math.exp(-passed / LOAD_SPAN_S)
-        _YIELDING_LOAD = _YIELDING_LOAD * kept + yielded / passed * (1.0 - kept)
+    passed = now - _CPU_SAMPLED_AT
     elapsed = float(sum(times)) - float(sum(before))
     _CPU_TIMES_AT, _CPU_SAMPLED_AT = times, now
     _CPU_LAST_VALUE, _CPU_EVER_MEASURED = reading, True
     _CPU_COMPETING_LAST_VALUE = max(0.0, reading - (100.0 * yielded / elapsed if elapsed > 0.0 else 0.0))
+    if passed > 0.0:
+        kept = math.exp(-passed / LOAD_SPAN_S)
+        _YIELDING_LOAD = _YIELDING_LOAD * kept + yielded / passed * (1.0 - kept)
+        competing = _CPU_COMPETING_LAST_VALUE / 100.0 * (os.cpu_count() or 1)
+        _COMPETING_CORES = (competing if _COMPETING_CORES is None
+                            else _COMPETING_CORES * kept + competing * (1.0 - kept))
     return reading
 
 
@@ -164,6 +171,18 @@ def measured_yielding_load() -> float:
     counts in the load too, so what competes is never read as less than it was."""
     measured_cpu_percent()
     return _YIELDING_LOAD
+
+
+def measured_competing_cores() -> float | None:
+    """How many of the machine's cores are kept busy by work that competes with this process, its own among it, over the
+    last minute or so. None where no reading has been taken yet.
+
+    Read off what the processors did. The load average counts whoever is ready to run at the moment it looks, every five
+    seconds, and a machine with many small things to do has more of those than it has work: MEASURED 12 December 2026
+    over two minutes, the load 22.1 and 15.5 where 14.0 and 9.4 of 18 cores were busy, 5.6 and 5.5 of them with work
+    that yields."""
+    measured_cpu_percent()
+    return _COMPETING_CORES
 
 
 def yielding_cpu_seconds() -> float:

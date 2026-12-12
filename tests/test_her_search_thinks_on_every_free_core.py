@@ -8,19 +8,11 @@ from __future__ import annotations
 
 import os
 
-import pytest
-
 import core.agency.playing_pieces_by_kind as playing
 from core.agency.pieces_by_their_kind import moves
 from core.agency.searching_by_kind import first_weights, search
 from core.runtime import cpu_sampler
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS, from_fen
-
-
-@pytest.fixture(autouse=True)
-def _nothing_yields(monkeypatch):
-    """Whatever this machine runs at a lower priority as the tests run is left out of them."""
-    monkeypatch.setattr(cpu_sampler, "measured_yielding_load", lambda: 0.0)
 
 
 #: A position with something to look at.
@@ -46,9 +38,12 @@ def test_a_move_set_aside_is_set_aside_by_every_searcher() -> None:
 def test_she_thinks_on_the_cores_nothing_else_is_using(monkeypatch) -> None:
     monkeypatch.setattr(playing, "_her_own_cores", lambda: 0.0)
     monkeypatch.setattr(os, "cpu_count", lambda: 18)
-    monkeypatch.setattr(os, "getloadavg", lambda: (5.4, 5.0, 4.0))
+    monkeypatch.setattr(cpu_sampler, "measured_competing_cores", lambda: 5.4)
     assert playing._cores_free() == 12
-    monkeypatch.setattr(os, "getloadavg", lambda: (40.0, 30.0, 20.0))
+    monkeypatch.setattr(cpu_sampler, "measured_competing_cores", lambda: 18.0)
+    assert playing._cores_free() == 1
+    # Before anything has been measured she takes no more than one.
+    monkeypatch.setattr(cpu_sampler, "measured_competing_cores", lambda: None)
     assert playing._cores_free() == 1
 
 
@@ -62,30 +57,19 @@ def test_her_own_searchers_are_not_someone_else_using_the_machine(monkeypatch) -
     monkeypatch.setattr(time, "process_time", lambda: clock["used"])
     monkeypatch.setattr(playing, "_HER_OWN", {"used": None, "at": None, "cores": 0.0})
     monkeypatch.setattr(os, "cpu_count", lambda: 18)
-    monkeypatch.setattr(os, "getloadavg", lambda: (1.0, 1.0, 1.0))
+    monkeypatch.setattr(cpu_sampler, "measured_competing_cores", lambda: 1.0)
     assert playing._cores_free() == 17
-    # A minute of her own searching on fifteen cores, beside someone else's four: the machine's load comes up to it as
-    # its one-minute average does, five seconds at a time.
+    # A minute of her own searching on fifteen cores, beside someone else's two: what is measured comes up to it as a
+    # one-minute average does, five seconds at a time.
     import math
 
-    load = 1.0
+    busy = 1.0
     for _ in range(12):
         clock["wall"] += 5.0
         clock["used"] += 5.0 * 15
-        load = load * math.exp(-5.0 / 60.0) + 19.0 * (1 - math.exp(-5.0 / 60.0))
+        busy = busy * math.exp(-5.0 / 60.0) + 17.0 * (1 - math.exp(-5.0 / 60.0))
         playing._her_own_cores()
-    monkeypatch.setattr(os, "getloadavg", lambda: (load, 12.0, 6.0))
-    # Counted as someone else's, her own load would leave her five cores; it leaves her what the other four do not use.
-    assert int(18 - load) <= 6
-    assert playing._cores_free() >= 14
-
-
-def test_what_yields_to_her_is_not_someone_else_using_the_machine(monkeypatch) -> None:
-    """A lesson of hers is gathered by processes at a lower priority, whose time is not her process's, and a test run at
-    a lower priority beside her is the same: she has those cores whenever she wants them."""
-    monkeypatch.setattr(playing, "_her_own_cores", lambda: 2.0)
-    monkeypatch.setattr(os, "cpu_count", lambda: 18)
-    monkeypatch.setattr(os, "getloadavg", lambda: (14.0, 12.0, 6.0))
-    assert playing._cores_free() == 6
-    monkeypatch.setattr(cpu_sampler, "measured_yielding_load", lambda: 8.0)
-    assert playing._cores_free() == 14
+    monkeypatch.setattr(cpu_sampler, "measured_competing_cores", lambda: busy)
+    # Counted as someone else's, her own work would leave her seven cores; it leaves her what the other two do not use.
+    assert int(18 - busy) <= 7
+    assert playing._cores_free() in (16, 17)

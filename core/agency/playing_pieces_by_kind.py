@@ -2316,20 +2316,18 @@ def _her_own_cores() -> float:
 
 def _cores_free() -> int:
     """How many of the machine's cores nothing else is using now, to think with: its cores less what others keep busy
-    over the last minute (its load less her own use and less what runs at a lower priority and yields to her, as the
-    processes do that gather her lessons), and one at the least. LIVE 21 November 2026 her search ran on one
+    over the last minute (what competes with her for them less her own use: what runs at a lower priority yields to
+    her, as the processes do that gather her lessons), and one at the least. LIVE 21 November 2026 her search ran on one
     of eighteen; in a test world four times the time to think took her from 0.396 to 0.708 against Stockfish held to
     depth 4 (24 games each). LIVE 23 November 2026, game 26, her own searchers' load was taken for someone else's: a
     turn on fifteen threads looked at 9.4 million positions, and three turns later one on a single thread at 0.6
     million."""
     import os
 
-    from core.runtime.cpu_sampler import measured_yielding_load
+    from core.runtime.cpu_sampler import measured_competing_cores
 
-    cores = os.cpu_count() or 1
-    try:
-        busy = os.getloadavg()[0] - measured_yielding_load()
-    except OSError:
+    cores, busy = os.cpu_count() or 1, measured_competing_cores()
+    if busy is None:
         return 1
     return max(1, min(cores, int(cores - max(0.0, busy - _her_own_cores()))))
 
