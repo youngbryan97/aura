@@ -1344,3 +1344,31 @@ Both linked answers reached the executor. No wrong handoff, blocked
 network attempt, or missing generation receipt was recorded. The gate
 failed on the missing audience gap for reading a quote aloud. The other
 misses involved a named record in an append request and two HTTP clauses.
+
+### Passing Quartz owner-ingress assessment, 11 December 2026
+
+The implementation session pushed the [fixture](../tests/fixtures/binder_ingress_quartz_seal_20261211.json)
+at `7250ceaa314a815f1ddda606712f8b2e66430311` before executing any
+case. The suite SHA-256 is `67086866b4176f97e9348f9d217df26d04efdada0d98a0ffb9f5294b204ac8de`.
+The pinned runtime was `0a53575c040ffb5cea4af5eeb31255e6d3a7a479`.
+Sealed ingress replay used the same owner chat route for all 40 requests
+and both linked answers. The [first-run receipt](evidence/F25_BINDER_QUARTZ_SEALED_2026-12-11.json)
+has SHA-256 `77f32bd5ad2c124a5f3c5be46a66cf7f90321947e9f36c7a331a96f4d340c193`.
+
+The gate passed. Of 32 specified stages, 31 were exact and one stayed
+short (96.875%). All ten incomplete requests held their expected typed
+gap and both linked answers settled. There were zero wrong handoffs,
+blocked network attempts, and missing generation receipts. An HTTP HEAD
+request with an explicit POST exclusion inside a courtesy question
+stayed short. The fixture was independently sealed from execution and
+authored in the implementation session.
+
+The [signed desktop receipt](evidence/F25_BINDER_SIGNED_INGRESS_2026-12-11.json)
+from the installed `50f70bb1145c485af643a75731262258e0286ae2` bundle
+records a typed web-query clarification, an exact two-line local file
+read and an idempotent replay of that read. Both distinct turns
+completed with one attempt and recorded zero generation. Full
+conversation readiness later cleared after the foreground dependency
+warmup completed. The sealed assessment and signed checks exercised
+different revisions, with the live check covering the native file and
+inquiry ingress shared by both.

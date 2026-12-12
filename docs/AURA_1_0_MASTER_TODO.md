@@ -10133,6 +10133,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     model generation, or attempted network retrieval. The signed app on the
     measured revision also completed a linked local-library follow-up and an
     exact file-range read without generation. The wider F25 programme remains open.
+  - The [Quartz sealed owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#passing-quartz-owner-ingress-assessment-11-december-2026)
+    passed its first run across ten capability families. It bound 31 of 32 specified stages,
+    preserved every typed gap, and completed both linked answers. The receipt records zero
+    wrong handoffs, blocked network attempts, or missing zero-generation records. The signed
+    desktop verified the shared local file and inquiry path with durable replay. The dedicated
+    assessment records the independent runtime and suite identifiers and the remaining short case.
   - The [outside-author Gemini owner-ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#outside-author-gemini-owner-ingress-assessment-11-december-2026)
     replayed 40 independently authored requests (30 specified, 10 open) against the exact
     Observatory runtime (`ed72640cf`) and failed the blind gate: 14 of 30 specified requests

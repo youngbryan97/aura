@@ -1,0 +1,59 @@
+{
+  "session_id": "binder-live-28843171956e4e8b86bcc336b8d483a9",
+  "turns": [
+    {
+      "turn_id": "05e364e2c28e41d58b928c98bb8502fb",
+      "http": 200,
+      "status": "inquiry_arguments_open",
+      "missing": [
+        "query"
+      ],
+      "capability": "web_search",
+      "operation": "search",
+      "elapsed_s": 5.15
+    },
+    {
+      "turn_id": "2c0dc6f9d8444f99b24ebd9db4259568",
+      "http": 200,
+      "status": "bound_file_observed",
+      "missing": null,
+      "capability": null,
+      "operation": null,
+      "elapsed_s": 8.357
+    },
+    {
+      "turn_id": "2c0dc6f9d8444f99b24ebd9db4259568",
+      "http": 200,
+      "status": "bound_file_observed",
+      "missing": null,
+      "capability": null,
+      "operation": null,
+      "elapsed_s": 0.357
+    }
+  ],
+  "native_receipts": {
+    "05e364e2c28e41d58b928c98bb8502fb": {
+      "response_path": "unresolved",
+      "model_generation": false,
+      "total_s": null
+    },
+    "2c0dc6f9d8444f99b24ebd9db4259568": {
+      "response_path": "bound_file_observed",
+      "model_generation": false,
+      "total_s": null
+    }
+  },
+  "durable_rows": [
+    [
+      "05e364e2c28e41d58b928c98bb8502fb",
+      "completed",
+      1
+    ],
+    [
+      "2c0dc6f9d8444f99b24ebd9db4259568",
+      "completed",
+      1
+    ]
+  ],
+  "reply_content_and_duplicate_verified": true
+}
