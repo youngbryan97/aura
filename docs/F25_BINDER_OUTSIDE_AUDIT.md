@@ -1,8 +1,8 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v13 audit is
-`363e53b26a9eb97a4650884353a41443b2c6c9e8`.
-Start the new outside suite from that revision.
+The runtime for the next fresh outside audit is
+`53f7e4c109fac5e84d73225d2f82f69fdf1d92be`.
+Start with new requests and seal them against that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
 handoff. The audit sends every request to the owner `/api/chat` route in an
@@ -294,3 +294,23 @@ part of the topic when an alternate parse verifies the exact topic, original
 predicate, source, and settings. Coordinated result delivery continues to
 bind separately. An explicit fronted source and a declared phrasal predicate
 can also carry an unquoted nominal topic with a resolved scope.
+
+### Post-repair Gemini v13 regression
+
+The [first independent receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V13_2026-12-12.json)
+records an incomplete local-library topic. The verified exclusion had been
+masked with spaces. The Universal Dependencies adapter now preserves those
+spaces and their offsets. An alternate parse may supply the missing topic
+when it verifies the entire span, governing act, source, and settings.
+
+The [reviewed suite](../tests/fixtures/binder_ingress_gemini_v13_reviewed_20261212.json)
+retains the requests and expectations from that audit. It pins runtime
+`53f7e4c109fac5e84d73225d2f82f69fdf1d92be` and was sealed at
+`204b44bf50ebcaacaac54873bc8a298ee3d3bf49`. The suite SHA-256 is
+`4f3ca6b0a8dd9b3cfb082f095e0e2a36c0af3a212198e4c7400c3dfda5afef73`.
+The [strict regression receipt](evidence/F25_BINDER_GEMINI_V13_REVIEWED_2026-12-12.json)
+has SHA-256 `09b19681478732fae4bda0086aea01b33506320bdf9492ebe10b4f39466db0d8`.
+All 32 specified stages and 10 expected gaps passed through the same owner
+ingress, including both linked replies. The run recorded zero wrong
+dispatches, blocked process or network attempts, and missing zero-generation
+receipts. Fresh independent validation remains open.
