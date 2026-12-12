@@ -168,6 +168,10 @@ WAYS: tuple[Way, ...] = (
         "controls, instructions; nothing that would spoil it",
         "core.skills.sovereign_browser_the_program:read_what_the_page_runs", "core.skills.sovereign_browser_guide",
         "tests/test_a_guide_says_how_a_place_is_worked.py"),
+    Way("read the app's program", "read the program an app on this Mac carries, where it carries one as written, for "
+        "how it is worked, as a page's program is read",
+        "core.skills.screen_pursuit_looking:read_what_the_app_runs_beside", "core.skills.screen_pursuit",
+        "tests/test_the_code_an_app_carries.py"),
     Way("take stock", "read the rules; ask what she knows when stuck, failing, unsure or before she begins",
         "core.cognition.taking_stock:take_stock", "core.skills.sovereign_browser_taking_stock",
         "tests/test_she_takes_stock_when_she_keeps_failing.py"),

@@ -1087,6 +1087,47 @@ def _what_she_has_built(can_do: Any) -> None:
                    + (f", turned {can_do.turned_since_placed} time(s) since" if getattr(can_do, "turned_since_placed", 0) else ""))
 
 
+def read_what_the_app_runs_beside(run: dict[str, Any] | None, app: str, ends_at: float) -> bool:
+    """At the start of a task in an app on this Mac: what its own program says of how it is worked, read from its
+    bundle beside her work (core/perception/the_code_an_app_carries.py), to be taken into the guide when it is in.
+    Read for as long as the task has. Whether it was set going."""
+    import asyncio
+    import time
+
+    if not isinstance(run, dict) or not app or ends_at - time.monotonic() <= 0:
+        return False
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        # not a failure: with no running loop there is nowhere to set it going, and False says it was not.
+        return False
+    from core.perception.the_code_an_app_carries import read_what_the_app_runs
+    from core.runtime.executors import run_heavy_cpu
+    from core.runtime.task_ownership import create_owned_asyncio_task
+
+    task = create_owned_asyncio_task(
+        run_heavy_cpu(read_what_the_app_runs, app, timeout_s=ends_at - time.monotonic(), label="the app's program"),
+        name="reading what the app runs")
+    task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    run["what the app runs"] = task
+    return True
+
+
+def _take_in_what_the_app_runs(guide: Any, run: dict[str, Any] | None) -> bool:
+    """What the app's program was read to say, taken into the guide once it is in, and once only. Whether it was."""
+    task = (run or {}).get("what the app runs")
+    if task is None or not task.done():
+        return False
+    run["what the app runs"] = None
+    if task.cancelled() or task.exception() is not None:
+        return False
+    read = task.result()
+    if not read:
+        return False
+    guide.take_in_program(read)
+    return True
+
+
 def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool, found: Any = (),
                            last_act: str = "") -> Any:
     """The screen taken into the guide to where she is (core/cognition/a_guide_to_a_place.py), what it changed said;
@@ -1103,6 +1144,7 @@ def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool,
 
     run = paced if isinstance(paced, dict) else None
     guide = the_guide(run, place=str((run or {}).get("place") or ""))
+    _take_in_what_the_app_runs(guide, run)
     labels = [what_is_clicked(move) or "" for move in clickable]
     # What the screen asks is read from its words as a whole, not from its labels one by one: the pieces of a lesson
     # laid out around what they point at are one passage (core/cognition/reading_the_rules.py).

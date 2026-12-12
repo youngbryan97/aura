@@ -970,6 +970,12 @@ async def pursue_on_screen(
 
     MOVES_SAID.set({"at": 0.0, "line": "", "goal": goal, "place": target_app or expect_page or open_page,
                     "episode": uuid4().hex})
+    # What the app's own program says of how it is worked, where it carries one that can be read, read beside her work
+    # and taken into the guide when it is in. A page's program is read where the page is (sovereign_browser_guide).
+    if target_app and not (expect_page or open_page):
+        from .screen_pursuit_looking import read_what_the_app_runs_beside
+
+        read_what_the_app_runs_beside(MOVES_SAID.get(), target_app, ends_at)
     # Somewhere to act in. A run that names no application and no page acts in what is in front, and where that is her
     # own window there is nothing to act in: LIVE 8 November 2026, rehearsal 10, a request to pick a cartoon was kept
     # at as a game, 200 key presses into her own window ("brought 'Aura' back to the front"), for 14 minutes.

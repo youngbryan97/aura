@@ -22,10 +22,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["ProgramRead", "key_named", "merged", "read_program", "says_how_it_is_worked"]
+__all__ = ["LANGUAGES", "MOST_TEXT", "ProgramRead", "key_named", "merged", "read_program", "says_how_it_is_worked"]
 
 #: The most of a program's text read, in characters.
 MOST_TEXT = 4_000_000
+#: The languages, as pygments names them, whose text is read here as a program: a page, and the scripts it runs.
+LANGUAGES = frozenset({"HTML", "JavaScript"})
 
 #: Key codes as programs test them, and the names the hands press them by.
 _CODES = {8: "backspace", 9: "tab", 13: "return", 16: "shift", 17: "control", 18: "alt", 27: "escape", 32: "space",
