@@ -7963,10 +7963,19 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         logger.warning("Conscience pre-gate unavailable: %s", _conscience_exc)
         return _pre_gate_unavailable_response("conscience")
 
-    if (_trusted_local_origin and not conversation_only_surface and not is_benchmark
-            and not body.attachments and not body.pasted and _semantic_user_message == _original_user_message):
-        from core.cognition.what_each_input_is import share_held_observations
+    _owner_text_turn = (_trusted_local_origin and not conversation_only_surface and not is_benchmark
+                        and not body.attachments and _semantic_user_message == _original_user_message)
+    if _owner_text_turn and body.binding_reply_to is None:
         from interface.routes.chat_bound_self import run_bound_self_description
+
+        # A complete question about the runtime can use its own records even
+        # when pasted. Only the effect and continuation readers below require
+        # the text to have been typed by the owner.
+        if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
+            return self_description
+
+    if _owner_text_turn and not body.pasted:
+        from core.cognition.what_each_input_is import share_held_observations
         from interface.routes.chat_registered_binding import run_registered_binding
 
         with share_held_observations():
@@ -7977,8 +7986,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     _semantic_user_message, reply_to=body.binding_reply_to,
                     delivery_session=_chat_delivery._chat_turn_session_key(request, body),
                 )
-            if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
-                return self_description
             if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:
                 return registered_result
         try:

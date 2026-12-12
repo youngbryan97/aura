@@ -177,7 +177,8 @@ def test_understanding_procedure_keeps_uncovered_actors_and_events_open(question
 
 
 @pytest.mark.asyncio
-async def test_owner_ingress_can_explain_its_own_reply_procedure_without_drafting(monkeypatch):
+@pytest.mark.parametrize("pasted", [False, True])
+async def test_owner_ingress_can_explain_its_own_reply_procedure_without_drafting(monkeypatch, pasted):
     from core.container import ServiceContainer
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
@@ -200,9 +201,10 @@ async def test_owner_ingress_can_explain_its_own_reply_procedure_without_draftin
     ))
 
     question = "When you understand a request, what does your code do before you answer?"
-    request = SimpleNamespace(headers={"X-Idempotency-Key": "understanding-procedure"},
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"understanding-procedure-{pasted}"},
                               client=SimpleNamespace(host="test"))
-    response = await chat.api_chat(chat.ChatRequest(message=question), request, None, None)
+    body = chat.ChatRequest(message=question, pasted=[(0, len(question))] if pasted else None)
+    response = await chat.api_chat(body, request, None, None)
     answer = json.loads(response.body)
     assert response.status_code == 200, answer
     assert answer["status"] == "operational_identity_observed"

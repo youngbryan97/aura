@@ -2192,3 +2192,30 @@ If the write cannot be confirmed, the source results remain in the reply.
 The isolated `/api/chat` test uses a real local corpus and a memory writer
 stand-in. Replaying the same delivery key performs one lookup and one write
 attempt. Separate public-source tests exercise missing entries and failed writes.
+
+### Signed desktop and evidence custody, 12 December 2026
+
+The signed app reported source revision `36e71cb4c`, with the required
+probes passing and no integrity blockers after warmup. Three requests went
+through the native composer and returned these durable delivery receipts.
+
+| Request | Observed delivery | Turn | Receipt time |
+| --- | --- | --- | ---: |
+| Maximize `d * (14 - d)` on `[0, 14]` | Exact maximum 49 at `d = 7` | `861d013c7cfc454fb544ff9bda23b203` | 1.05 s |
+| Explain how Aura reads a request before replying | Runtime-grounded account of binding, evidence, execution and generation | `5b3c23f826764924a301367036cbe83e` | 1.47 s |
+| Search the local references for tidal channels and remember the result | Attributable library entries and a committed provisional memory record | `541fdb2c39dc4623b2309b8c003c78d9` | 3.14 s |
+
+All three receipts recorded zero foreground model generations. The UI history
+endpoint restored all three answers with their exchange IDs in a 100-exchange
+window. The earlier pasted version of the architecture question fell through to
+generation. The follow-up change admits complete read-only self questions from
+pasted text and preserves the existing effect and continuation admission rules.
+That follow-up and the shared ordering of durable and in-memory recall have
+isolated regression evidence. The signed observations above belong to the
+earlier revision.
+
+The current owner-ingress regression still matches the 42 stages in the now
+inspected v15 corpus. The independent first-run receipt remains tied to its
+original sealed revision. General desktop effect planning, ordinary autonomous
+repair success, and cross-faculty transfer beyond these checks still need their
+own live outcome evidence.
