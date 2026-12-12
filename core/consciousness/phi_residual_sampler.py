@@ -109,6 +109,7 @@ class PhiResidualSampler:
         self.encode_errors = 0
         self.last_error = ""
         self.encoder: Any = None
+        self.encoder_width: int | None = None
         self.sample_every = (
             sample_every_from_environment() if sample_every is None else max(1, int(sample_every))
         )
@@ -201,7 +202,7 @@ class PhiResidualSampler:
                 from core.consciousness.grassmann_phi import GrassmannResidualComplex
                 from core.consciousness.phi_core import _grassmann_anchor_count
 
-                self.encoder = GrassmannResidualComplex(n_anchors=_grassmann_anchor_count())
+                self.encoder = GrassmannResidualComplex(n_anchors=self.encoder_width or _grassmann_anchor_count())
             vector = _materialize_float32_vector(sample)
             state = self.encoder.observe(vector)
             if state is None:

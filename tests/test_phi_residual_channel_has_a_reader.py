@@ -76,6 +76,8 @@ class TestPhiCoreAcceptsThem:
         core = PhiCore()
         core.record_grassmann_state("not an int")  # type: ignore[arg-type]
         core.record_grassmann_state(None)  # type: ignore[arg-type]
+        core.record_grassmann_state(-1)
+        assert core.grassmann_history_depth() == 0
 
 
 def test_the_whole_path_produces_an_activation_grounded_phi(channel):

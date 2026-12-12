@@ -4435,6 +4435,7 @@ def _finish_affective_attachment(
     if substrate_mem is not None and available:
         engine.start_substrate_sync(shared_state=substrate_mem)
     if phi_residual_mem is not None and available:
+        from core.consciousness.phi_core import _grassmann_anchor_count
         from core.consciousness.phi_residual_channel import begin_stream
 
         hooks = [hook for hook in engine._hooks if getattr(hook, "phi", None) is not None]
@@ -4442,7 +4443,9 @@ def _finish_affective_attachment(
             hook.phi.enabled = False
         if hooks:
             hook = max(hooks, key=lambda item: item.phi.layer_idx)
-            begin_stream(phi_residual_mem, hook.phi.layer_idx)
+            width = _grassmann_anchor_count()
+            hook.phi.encoder_width = width
+            begin_stream(phi_residual_mem, hook.phi.layer_idx, encoder_width=width)
             hook.phi.channel = phi_residual_mem
             hook.phi.enabled = True
     active = bool(engine.is_active())

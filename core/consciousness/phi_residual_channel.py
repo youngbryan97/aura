@@ -41,11 +41,12 @@ logger = logging.getLogger("Aura.PhiResidualChannel")
 #: loses nothing.
 RING_SLOTS = 4096
 
-#: Write count, producer epoch, source layer, and the states themselves.
+#: Write count, producer epoch, source layer, encoder width, and states.
 _COUNTER_INDEX = 0
 _STREAM_VERSION_INDEX = 1
 _LAYER_INDEX = 2
-_FIRST_SLOT = 3
+_WIDTH_INDEX = 3
+_FIRST_SLOT = 4
 CHANNEL_LENGTH = RING_SLOTS + _FIRST_SLOT
 
 
@@ -59,23 +60,25 @@ def create_channel(mp_context: Any) -> Any:
 
 
 
-def begin_stream(channel: Any, layer: int) -> None:
+def begin_stream(channel: Any, layer: int, *, encoder_width: int | None = None) -> None:
     """Start a distinct encoder lifetime before publishing its first sample."""
     previous = int(channel[_STREAM_VERSION_INDEX])
     updating = previous + (2 if previous % 2 else 1)
     channel[_STREAM_VERSION_INDEX] = updating
     channel[_COUNTER_INDEX] = 0
     channel[_LAYER_INDEX] = layer
+    channel[_WIDTH_INDEX] = encoder_width or 0
     channel[_STREAM_VERSION_INDEX] = updating + 1
 
 
-def stream_identity(channel: Any) -> tuple[int, int | None] | None:
-    """Return the encoder identity while its counter and layer are stable."""
+def stream_identity(channel: Any) -> tuple[int, int | None, int | None] | None:
+    """Return the encoder identity and width under the same epoch check."""
     version = int(channel[_STREAM_VERSION_INDEX])
     if version % 2:
         return None
     layer = int(channel[_LAYER_INDEX]) if version else None
-    return (version // 2, layer) if int(channel[_STREAM_VERSION_INDEX]) == version else None
+    width = (int(channel[_WIDTH_INDEX]) or None) if version else None
+    return (version // 2, layer, width) if int(channel[_STREAM_VERSION_INDEX]) == version else None
 
 
 def publish_state(channel: Any, state: int) -> bool:

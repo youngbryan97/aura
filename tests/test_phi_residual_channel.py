@@ -172,6 +172,36 @@ class TestPhiCoreConsumesIt:
         assert list(core._grassmann_state_history) == [4]
         assert core.get_status()["grassmann_worker_layer"] == 12
 
+    def test_the_estimate_uses_the_worker_width_and_actual_transition_count(self, channel, monkeypatch):
+        from core.consciousness.phi_core import MIN_HISTORY_FOR_TPM, PhiCore
+
+        monkeypatch.setenv("AURA_GRASSMANN_ANCHORS", "8")
+        core = PhiCore()
+        begin_stream(channel, 12, encoder_width=16)
+        for index in range(MIN_HISTORY_FOR_TPM):
+            publish_state(channel, index * 13 % 256)
+        assert core.drain_worker_residuals(channel) == MIN_HISTORY_FOR_TPM
+        assert core.compute_grassmann_residual_phi() is None
+        assert core._history_shortfall(core._grassmann_state_history, "grassmann") == (
+            f"insufficient_history:{MIN_HISTORY_FOR_TPM - 1}/{MIN_HISTORY_FOR_TPM} grassmann transitions"
+        )
+        publish_state(channel, 113)
+        core.drain_worker_residuals(channel)
+        result = core.compute_grassmann_residual_phi()
+        assert result is not None
+        assert result.tpm_n_samples == MIN_HISTORY_FOR_TPM
+        assert result.encoder_width == result.population_size == 16
+        assert result.encoder_width_selection == "exploratory_post_hoc"
+        assert core.get_status()["grassmann_worker_encoder_width"] == 16
+
+        begin_stream(channel, 12)
+        for index in range(MIN_HISTORY_FOR_TPM + 1):
+            publish_state(channel, index)
+        core.drain_worker_residuals(channel)
+        result = core.compute_grassmann_residual_phi()
+        assert result is not None and result.encoder_width is None
+        assert result.provenance()["encoder_width_selection"] == "unrecorded"
+
     def test_wrap_does_not_pair_the_last_old_state_with_a_later_state(self, channel):
         from core.consciousness.phi_core import PhiCore
 

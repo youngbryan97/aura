@@ -184,6 +184,8 @@ def _fold_modes_to_byte(state: int) -> int:
     a finer partition of the same dynamics rather than a blinded one.
     """
     value = int(state)
+    if value < 0:
+        raise ValueError("A residual mode state must be nonnegative")
     folded = 0
     while value:
         folded ^= value & 0xFF
@@ -627,7 +629,7 @@ class PhiCore:
         #: How many worker-published Grassmann states have been consumed.
         self._worker_residual_cursor: int = 0
         self._worker_residual_channel: Any = None
-        self._worker_residual_stream: tuple[int, int | None] = (0, None)
+        self._worker_residual_stream: tuple[int, int | None, int | None] = (0, None, None)
         self._worker_residual_lock = checked_lock("phi_core.worker_residual")
         #: The sampling null is `surrogates` more exhaustive MIP searches, so
         #: it runs on its own bounded schedule and never on a foreground turn.
@@ -859,7 +861,7 @@ class PhiCore:
         self._grassmann_state_visits[folded] += 1.0
 
     def grassmann_history_depth(self) -> int:
-        """How many transitions the residual complex has to work with."""
+        """How many consecutive encoded states the residual complex has."""
         return len(self._grassmann_state_history)
 
     def compute_grassmann_residual_phi(self) -> PhiResult | None:
@@ -870,17 +872,25 @@ class PhiCore:
         so φ reflects integration of the model's own representational dynamics rather
         than a lossy 8-mean projection.
         """
-        if len(self._grassmann_state_history) < MIN_HISTORY_FOR_TPM:
-            return None
+        with self._worker_residual_lock:
+            if len(self._grassmann_state_history) <= MIN_HISTORY_FOR_TPM:
+                return None
+            channel, stream = self._worker_residual_channel, self._worker_residual_stream
+            width = stream[2] if channel is not None else getattr(self._grassmann_complex, "n_anchors", None)
+            history = self._grassmann_state_history.copy()
+            visits = self._grassmann_state_visits.copy()
         result = self._compute_eight_node_phi_from_history(
-            self._grassmann_state_history,
-            self._grassmann_state_visits,
+            history,
+            visits,
             self._residual_bipartitions,
             self._residual_bit_tables,
             grounding=PhiGrounding.ACTIVATION_GEOMETRY.value,
             # The complex is 8 geometric MODES, drawn from however many the
             # encoder resolves (AURA_GRASSMANN_ANCHORS, default 8).
-            population_size=self._grassmann_population_size(),
+            # Narrow encoders leave some of the byte's bits unused. A
+            # population smaller than this estimator's eight bits has no
+            # meaningful coverage ratio.
+            population_size=width if width is not None and width >= GRASSMANN_ANCHORS_EXACT else 0,
         )
         if result is not None:
             # Stamp the encoder story onto the number, at the one place that
@@ -888,23 +898,23 @@ class PhiCore:
             # registries, artifacts — and by the time it arrives, "measured at
             # a width chosen after seeing the sweep that justifies it" is not
             # recoverable from anywhere else.
-            width = _grassmann_anchor_count()
             result.encoder_width = width
-            result.encoder_width_selection = (
-                "preregistered"
-                if width == GRASSMANN_WIDTH_PREREGISTERED
-                else GRASSMANN_WIDTH_SELECTION
-            )
-            self._grassmann_last_result = result
+            if width is not None:
+                result.encoder_width_selection = (
+                    "preregistered" if width == GRASSMANN_WIDTH_PREREGISTERED else GRASSMANN_WIDTH_SELECTION
+                )
+            with self._worker_residual_lock:
+                if channel is not self._worker_residual_channel or stream != self._worker_residual_stream:
+                    return None
+                self._grassmann_last_result = result
             logger.debug(
                 "PhiCore (grassmann): phi_s=%.5f, complex=%s, n=%d transitions, "
-                "width=%d (%s, fold collisions %.3f)",
+                "width=%s (%s)",
                 result.phi_s,
                 result.is_complex,
                 result.tpm_n_samples,
                 width,
-                result.encoder_width_selection,
-                grassmann_fold_collision_rate(width),
+                result.encoder_width_selection or "unrecorded",
             )
         return result
 
@@ -983,19 +993,12 @@ class PhiCore:
             # and it read zero for the entire life of this system without
             # anything saying so.
             logger.info(
-                "PhiCore drained %d worker residual state(s); grassmann history now %d/%d.",
+                "PhiCore drained %d worker residual state(s); grassmann transitions now %d/%d.",
                 len(states),
-                len(self._grassmann_state_history),
+                max(0, len(self._grassmann_state_history) - 1),
                 MIN_HISTORY_FOR_TPM,
             )
         return len(states)
-
-    def _grassmann_population_size(self) -> int:
-        """Geometric modes the encoder resolves, or 0 if it has not started."""
-        complex_ = self._grassmann_complex
-        if complex_ is None:
-            return 0
-        return int(getattr(complex_, "n_anchors", 0) or 0)
 
     def _record_eight_node_complex(
         self,
@@ -1658,7 +1661,7 @@ class PhiCore:
     def _history_shortfall(self, history: Any, label: str) -> str:
         """Why an estimator could not run, in the form a reader can act on."""
         try:
-            have = len(history)
+            have = max(0, len(history) - 1)
         # not a failure: a history with no length has none to report, and the shortfall
         # line below says so either way.
         except TypeError:
@@ -2700,6 +2703,7 @@ class PhiCore:
             "residual_phi_s": round(self._residual_last_result.phi_s, 6) if self._residual_last_result else None,
             "grassmann_history_length": len(self._grassmann_state_history),
             "grassmann_worker_layer": self._worker_residual_stream[1],
+            "grassmann_worker_encoder_width": self._worker_residual_stream[2],
             "grassmann_phi_s": round(self._grassmann_last_result.phi_s, 6) if self._grassmann_last_result else None,
             "grassmann_status": self._grassmann_complex.status() if self._grassmann_complex is not None else None,
         }
