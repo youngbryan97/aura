@@ -212,6 +212,25 @@ def test_echo_conflict_depends_on_what_an_audience_can_read(
     assert result["speaker_intent"] == "unmeasured"
     assert result["serving_authority"] is False
 
+    focal_text = next(passage.text for passage in episode.passages if passage.source_id == utterance.source_id)
+    earlier = UsageEvent.from_text(
+        "earlier-wording", utterance.context_id, focal_text, observed_at=8.0,
+        relations=(replace(utterance.relations[0], source_id="earlier-wording", observed_at=8.0),),
+    )
+    pilot, council = heard_after_record.audiences
+    with_repetition = replace(
+        heard_after_record,
+        context=(*heard_after_record.context, earlier),
+        passages=(*heard_after_record.passages, SourcePassage(earlier.source_id, focal_text)),
+        audiences=(replace(pilot, exposures=(*pilot.exposures, AudienceExposure(earlier.source_id, 8.5, custody.source_id))),
+                   council),
+    )
+    observed_repeat = assess_indirect_meaning(with_repetition, readings, (), as_of=12)
+    (repeat_contrast,) = observed_repeat["audience_echo_contrasts"][0]["contrasts"]
+    assert repeat_contrast["verbatim_echo_source_ids"] == (earlier.source_id,)
+    assert repeat_contrast["contradicting_observations"] == (record.source_id,)
+    assert not observed_repeat["audience_echo_contrasts"][1]["contrasts"]
+
     contested = replace(heard_after_record, context=(
         prior, with_relation(outside, "observation", predicted), record, custody,
     ))

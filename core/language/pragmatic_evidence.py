@@ -172,6 +172,8 @@ def compare_echoed_claims(
     while a factual contradiction alone is equally compatible with error.
     This exposes that relationship for pragmatic inquiry. A claim being
     echoed says nothing by itself about the speaker's attitude or intent.
+    Verbatim delivery can establish the echo relationship. Copies of the
+    echoed text cannot independently establish the contradiction.
     """
     if not math.isfinite(as_of) or as_of < focal.observed_at:
         raise ValueError("echo comparison cannot precede the focal event")
@@ -183,7 +185,6 @@ def compare_echoed_claims(
     for event, received_at in received_context:
         if (event.source_id == focal.source_id or event.context_id != focal.context_id
                 or not event.source_text_sha256
-                or event.source_text_sha256 == focal.source_text_sha256
                 or not math.isfinite(received_at)
                 or not event.observed_at <= received_at <= as_of):
             continue
@@ -194,7 +195,7 @@ def compare_echoed_claims(
             if (relation.kind == "claim" and event.observed_at < focal.observed_at
                     and relation.observed_at < focal.observed_at):
                 prior_claims.append(relation)
-            elif relation.kind == "observation":
+            elif relation.kind == "observation" and event.source_text_sha256 != focal.source_text_sha256:
                 observations.append(relation)
 
     contrasts = []
@@ -224,6 +225,9 @@ def compare_echoed_claims(
         contrasts.append({
             "claim": claim.to_dict(),
             "echo_source_ids": tuple(sorted(echo_sources)),
+            "verbatim_echo_source_ids": tuple(sorted(
+                source for source in echo_sources if content_digests[source] == focal.source_text_sha256
+            )),
             "contradicting_observations": tuple(sorted(opposed)),
             "corroborating_observations": tuple(sorted(aligned)),
             "status": "disputed" if aligned else "observed_echo_contrast",

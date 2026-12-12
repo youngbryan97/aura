@@ -101,6 +101,30 @@ how often the proposed action leads to the independently observed outcome.
 Use fresh tasks with legitimate ambiguity and replay matched interventions.
 The binder audit and these cross-faculty trials answer different questions.
 
+## Irony, amusement, and play
+
+The pragmatic reader now retains a separately delivered verbatim echo as
+evidence of repetition. An independent observation still has to contradict
+the echoed claim, and the audience must have received the relevant sources.
+The finding exposes a candidate for interpretation. Speaker attitude and
+intent remain open. The same evidence can support other readings, including
+a sincere repetition or a correction. [Wilson and Sperber](https://www.phon.ucl.ac.uk/home/PUB/WPL/02papers/wilson_sperber.pdf).
+
+Keep the audience's evidence, the speaker's stance toward an attributed
+claim, and the consequences of the situation available independently. The
+benign-violation experiments found that amusement can coexist with disgust
+in moral scenarios. An appraisal should retain the evidence for both
+responses. A listener may understand the echo without finding it playful.
+Shared laughter can also convey affiliation, which is a separate observation
+from the meaning of an utterance. [McGraw and Warren](https://journals.sagepub.com/doi/abs/10.1177/0956797610376073), [Bryant et al.](https://pubmed.ncbi.nlm.nih.gov/27071114/).
+
+The [irony faculty](../core/interiority/faculties/f10_irony_humor.py) evaluates
+one proposed account of amusement from recognizing a mistaken assumption.
+The test harness supplies a retracted commitment. In production the input
+still needs a prior commitment, a revision based on a new observation within
+the same scope, and assessed stakes. The theory motivates this connection
+as one path to amusement. [Hurley, Dennett, and Adams](https://mitpress.mit.edu/9780262294812/inside-jokes/).
+
 ## Self-initiated competency development
 
 Expose the semantic faculty as native operations that Aura can invoke on an
