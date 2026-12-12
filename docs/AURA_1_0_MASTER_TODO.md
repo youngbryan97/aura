@@ -10321,7 +10321,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     100% (including `#34` `"marbled endpapers curling"`). The three misses
     returned incomplete source/topic diagnostics. The
     [repaired v12 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v12-regression)
-    passed all 42 original stages on `363e53b26`. The fresh v13 audit is pending.
+    passed all 42 original stages on `363e53b26`.
+  - The [thirteenth outside-author Gemini strict audit (v13)](F25_SYMBOLIC_REASONING_PLAN.md#thirteenth-outside-author-gemini-strict-audit-v13-12-december-2026)
+    ran 40 brand-new unseen horology requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) under `--audit` (`0cd43901b` including `363e53b26`, seal `d9f620740`) and
+    recorded **41 of 42 stages passing** (31/32 specified = 96.875%, 10/10 typed open = 100%,
+    2/2 linked = 100%, **0 wrong** — sixth straight zero-wrong audit, **0 model fallbacks**),
+    sweeping 9 of 10 families at 100% (including `#15`, `#18`, `#19`, `#31`, `#34`). Sole miss:
+    `#17` (`"hairspring breathing"`), where `md`/`lg` tag `-ing` noun `hairspring` as `VBG pcomp`
+    with `breathing` as `dobj`, and `inquiry_sources.py:788` skips `recover_topic(value)` even
+    though `UNIVERSAL` (`stanza`) already parses and holds `hairspring breathing` cleanly.
+    Outside-author 100% strict audit remains open by 1 stage.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

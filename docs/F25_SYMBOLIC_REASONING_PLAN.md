@@ -2048,3 +2048,49 @@ passed all 42 stages with zero wrong dispatches on `363e53b26`. The
 repair preserves source exclusions, retains the count proved by the
 delivery reader, and leaves unresolved conditions and source scopes open.
 The fresh v13 audit is pinned to the repaired runtime.
+
+### Thirteenth outside-author Gemini strict audit (v13), 12 December 2026
+
+The [thirteenth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v13_20261212.json)
+was committed and pushed at `d9f620740605a98eccc4f6da342eb24fe18b905a` before
+its first execution, pinning `0cd43901b852ef00cf4a70cde727bf0d9d5d090c`
+(containing `363e53b26`) and the installed spaCy + Stanza parser assets. The
+suite SHA-256 is
+`bd9da3d86ad38506e5e6c8f1b582a3b4961f68fb3a1be9d2c4a4be51b22d6435`. Gemini
+(Antigravity) authored 40 brand-new unseen horology/watchmaking requests across
+all ten capability families under the frozen `--audit` procedure (30 specified
++ 10 intentionally open with typed `open_binding` contracts + 2 linked
+clarification continuations = 32 specified stages, 10 open stages), without
+reading binder diff `363e53b26`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V13_2026-12-12.json)
+has SHA-256 `4a77c63f1d2a0305e38100ebd311ebf3f621f2ca34b511c5d4bf2c4aef3b7fc6`
+(exit status `1`). The strict 100% `--audit` gate reached **31 of 32 specified
+stages exact (`96.875%`)**, **10 of 10 typed open gaps (`100%`)**, **2 of 2
+linked continuations (`100%`)**, **0 wrong dispatches** (sixth consecutive
+zero-wrong blind audit, `0/252` stages across v8–v13), **0
+`conversation_unavailable` fallbacks** (second consecutive zero-fallback
+audit), 0 blocked network/process attempts, 0 timeouts, and 0 missing
+zero-generation receipts (**41 of 42 stages = `97.6%`**). Nine of ten
+capability families (`file`, `http`, `package`, `search`, `notify`, `speak`,
+`email`, `image`, `terminal`) swept 100%, including `#15` (`"On the web, look
+up the earliest marine chronometer testing at Greenwich"`), `#18` (`"gear tooth
+milling"`), `#19` (`"steel pivot burnishing and show 4 results"`), `#31`
+(`"case springs"`), and `#34` (`"brass balance wheels spinning above an oak
+workbench"`).
+
+The sole miss (`#17`: `"Check your local library, not the web, for hairspring
+breathing"`) returned `inquiry_arguments_open` (`missing: ["query"]`). After
+`mask_apposition` strips `, not the web,`, `en_core_web_md` and `en_core_web_lg`
+both mis-tag the unseen `-ing`-ending noun `hairspring` as `VERB VBG (pcomp)`
+taking `breathing` as `dobj`, whereas `UNIVERSAL` (`stanza`) parses `hairspring`
+(`compound`) + `breathing` (`pobj`) cleanly and already emits
+`Held("hairspring breathing", "words", ...)` in `_held_in`. In
+`core/cognition/inquiry_sources.py:774-789`, `interrogative` is set true on any
+verbal `pcomp` (even a non-wh `VBG`) and `nominal_gerund` rejects `dobj`
+children, causing line 788 (`if (not interrogative or nominal_gerund)`) to skip
+`recover_topic(value)`. Separately, on unmasked comma-preceded PPs in
+`core/language/universal_dependencies.py:178-186`, inverting UD `case` to
+`prep`/`pobj` leaves pre-preposition `punct` children attached to `noun`,
+making `pobj.subtree` non-projective. Outside-author 100% strict `--audit` pass
+remains open by 1 stage.
