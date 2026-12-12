@@ -174,14 +174,49 @@ def check_floor_regime(
 
     Exit ends the regime. The proof has no liveness or post-exit obligation.
     """
-    if any(type(value) is not int or value < 1 for value in (fuel, max_cells, integer_bits)):
-        raise ValueError("invariant proof budgets must be positive integers")
+    verifier = _FloorRegimeVerifier(model, inputs, max_cells=max_cells, integer_bits=integer_bits)
+    return verifier.check(invariant, witness, fuel=fuel)
+
+
+class _FloorRegimeVerifier:
+    """Reuse complete obligations while the model and domains stay fixed."""
+
+    def __init__(
+        self, model: FloorTransitionModel, inputs: Mapping[str, Iterable[int]], *, max_cells: int, integer_bits: int,
+    ) -> None:
+        if any(type(value) is not int or value < 1 for value in (max_cells, integer_bits)):
+            raise ValueError("invariant proof budgets must be positive integers")
+        self.model = model
+        self.span = (*model.state, *model.disturbance)
+        if inputs.keys() != set(self.span):
+            raise ValueError("the domain must describe all state fields and disturbances")
+        self.domain = {name: integer_choices(inputs[name]) for name in self.span}
+        self.max_cells = max_cells
+        self.integer_bits = integer_bits
+        self.entry: FloorPartition | None = None
+        self.invariant: Code | None = None
+        self.invariant_checks: dict[str, FloorPartition] = {}
+        self.state_memberships: tuple[Code, ...] | None = None
+
+    def check(
+        self, invariant: OpenFloorProgram, witness: OpenFloorProgram, *, fuel: int,
+    ) -> FloorRegimeReading:
+        if type(fuel) is not int or fuel < 1:
+            raise ValueError("invariant proof budgets must be positive integers")
+        return _check_floor_regime(self, invariant, witness, fuel=fuel)
+
+
+def _check_floor_regime(
+    verifier: _FloorRegimeVerifier, invariant: OpenFloorProgram, witness: OpenFloorProgram, *, fuel: int,
+) -> FloorRegimeReading:
+    model = verifier.model
     if invariant.scope != model.state or witness.scope != model.state:
         raise ValueError("the invariant and witness must read exactly the declared state")
-    span = (*model.state, *model.disturbance)
-    if inputs.keys() != set(span):
-        raise ValueError("the domain must describe all state fields and disturbances")
-    domain = {name: integer_choices(inputs[name]) for name in span}
+    span = verifier.span
+    domain = verifier.domain
+    if invariant.code is not verifier.invariant:
+        verifier.invariant = invariant.code
+        verifier.invariant_checks.clear()
     initial_fuel = fuel
 
     active = _if(invariant.code, _if(model.exit.code, _FALSE, _TRUE), _FALSE)
@@ -200,29 +235,45 @@ def check_floor_regime(
             return None
         partition = classify_floor_program(
             OpenFloorProgram(code, names), {name: domain[name] for name in names},
-            fuel=fuel, max_cells=max_cells, integer_bits=integer_bits,
+            fuel=fuel, max_cells=verifier.max_cells, integer_bits=verifier.integer_bits,
         )
         fuel -= partition.steps
         return partition
 
+    def read_invariant(name: str, code: Code) -> FloorPartition | None:
+        if name in verifier.invariant_checks:
+            return verifier.invariant_checks[name]
+        partition = read(code, model.state)
+        if partition is not None and partition.complete:
+            verifier.invariant_checks[name] = partition
+        return partition
+
+    entry = verifier.entry
+    if entry is None:
+        entry = read(_if(model.entry.code, _if(model.exit.code, _FALSE, _TRUE), _FALSE), model.state)
+        if entry is not None and entry.complete:
+            verifier.entry = entry
     checks = [
+        InvariantObligation("entry_exists", entry, existential=True),
         InvariantObligation(
-            "entry_exists", read(_if(model.entry.code, _if(model.exit.code, _FALSE, _TRUE), _FALSE), model.state),
-            existential=True,
+            "initiation", read_invariant("initiation", _if(model.entry.code, _if(invariant.code, _TRUE, _FALSE), _TRUE)),
         ),
-        InvariantObligation("initiation", read(_if(model.entry.code, _if(invariant.code, _TRUE, _FALSE), _TRUE), model.state)),
-        InvariantObligation("exclusion", read(_if(active, _if(model.bad.code, _FALSE, _TRUE), _TRUE), model.state)),
+        InvariantObligation("exclusion", read_invariant("exclusion", _if(active, _if(model.bad.code, _FALSE, _TRUE), _TRUE))),
         InvariantObligation("legal_witness", read(_if(active, _if(legal, _TRUE, _FALSE), _TRUE), model.state)),
     ]
     preservation = None
-    domain_terms = sum(_membership_size(domain[name]) for name in model.state)
-    if fuel > domain_terms:
-        fuel -= domain_terms
+    if verifier.state_memberships is None:
+        domain_terms = sum(_membership_size(domain[name]) for name in model.state)
+        if fuel > domain_terms:
+            fuel -= domain_terms
+            verifier.state_memberships = tuple(
+                _membership(build(V(name), model.state), domain[name]) for name in reversed(model.state)
+            )
+    if verifier.state_memberships is not None:
         # Check closure of the declared state space as well as the invariant.
         # The predicates alone cannot validate an out-of-domain successor.
         survives = _if(model.exit.code, _TRUE, invariant.code)
-        for name in reversed(model.state):
-            membership = _membership(build(V(name), model.state), domain[name])
+        for membership in verifier.state_memberships:
             survives = _if(membership, survives, _FALSE)
         next_holds = _call(OpenFloorProgram(survives, model.state), successor)
         legal_here = _call(model.legal, arguments[:len(state_after_action)])
@@ -234,7 +285,7 @@ def check_floor_regime(
         currently_active = _call(OpenFloorProgram(active, model.state), current)
         preservation = read(_if(currently_active, _if(transition, _TRUE, _FALSE), _TRUE), span)
     checks.append(InvariantObligation("preservation", preservation))
-    coverage = read(_if(invariant.code, _TRUE, _FALSE), model.state)
+    coverage = read_invariant("coverage", _if(invariant.code, _TRUE, _FALSE))
     excludes_a_state = None
     if coverage is not None:
         if 0 in dict(coverage.counts):
@@ -277,7 +328,7 @@ def synthesize_floor_policy(
     if not actions or any(type(action) is not int for action in actions):
         raise ValueError("policy synthesis needs a nonempty integer action domain")
     actions = tuple(dict.fromkeys(actions))
-    fixed_domain = {name: integer_choices(values) for name, values in inputs.items()}
+    verifier = _FloorRegimeVerifier(model, inputs, max_cells=max_cells, integer_bits=integer_bits)
     pending = deque(Code("a number", value=action) for action in actions[:max_candidates])
     scheduled = len(pending)
     remaining = fuel
@@ -287,10 +338,7 @@ def synthesize_floor_policy(
 
     while pending and remaining > 0:
         candidate = pending.popleft()
-        last = check_floor_regime(
-            model, invariant, OpenFloorProgram(candidate, model.state), fixed_domain,
-            fuel=remaining, max_cells=max_cells, integer_bits=integer_bits,
-        )
+        last = verifier.check(invariant, OpenFloorProgram(candidate, model.state), fuel=remaining)
         remaining -= last.steps
         attempts += 1
         if last.status == "proved":
@@ -346,15 +394,12 @@ def synthesize_floor_region(
     """Close a state region under a fixed policy by removing proved failures."""
     if any(type(value) is not int or value < 1 for value in (fuel, max_refinements, max_cells, integer_bits)):
         raise ValueError("invariant synthesis budgets must be positive integers")
-    fixed_domain = {name: integer_choices(values) for name, values in inputs.items()}
+    verifier = _FloorRegimeVerifier(model, inputs, max_cells=max_cells, integer_bits=integer_bits)
     candidate = _TRUE
     excluded: list[Domain] = []
     remaining = fuel
     for index in range(max_refinements + 1):
-        reading = check_floor_regime(
-            model, OpenFloorProgram(candidate, model.state), witness, fixed_domain,
-            fuel=remaining, max_cells=max_cells, integer_bits=integer_bits,
-        )
+        reading = verifier.check(OpenFloorProgram(candidate, model.state), witness, fuel=remaining)
         remaining -= reading.steps
         if reading.status == "proved":
             return FloorRegionSearch(reading, reading, tuple(excluded), fuel - remaining)
@@ -475,7 +520,7 @@ def synthesize_floor_regime(
         *(Code("a number", value=action) for action in actions or ()),
         *(witness.code for witness in witnesses),
     ]))
-    fixed_domain = {name: integer_choices(values) for name, values in inputs.items()}
+    verifier = _FloorRegimeVerifier(model, inputs, max_cells=max_cells, integer_bits=integer_bits)
     candidate = _if(model.exit.code, _TRUE, _if(model.bad.code, _FALSE, _TRUE))
     available = fuel
     refinements = 0
@@ -483,9 +528,8 @@ def synthesize_floor_regime(
 
     def checked(policy: Code) -> FloorRegimeReading:
         nonlocal available, last
-        last = check_floor_regime(
-            model, OpenFloorProgram(candidate, model.state), OpenFloorProgram(policy, model.state),
-            fixed_domain, fuel=available, max_cells=max_cells, integer_bits=integer_bits,
+        last = verifier.check(
+            OpenFloorProgram(candidate, model.state), OpenFloorProgram(policy, model.state), fuel=available,
         )
         available -= last.steps
         return last
@@ -527,7 +571,7 @@ def synthesize_floor_regime(
         if actions is None:
             lost = _if(model.entry.code, _FALSE, lost)
         losses = classify_floor_program(
-            OpenFloorProgram(lost, model.state), {name: fixed_domain[name] for name in model.state},
+            OpenFloorProgram(lost, model.state), {name: verifier.domain[name] for name in model.state},
             fuel=available, max_cells=max_cells, integer_bits=integer_bits,
         )
         available -= losses.steps

@@ -17,7 +17,7 @@ from core.cognition.floor_domain_discovery import (
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
-    FloorRegimeReading, FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
+    FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
 )
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork, LinearIntegerFrame
 from core.cognition.integer_possibilities import (
@@ -775,6 +775,7 @@ def _regime(
             # Candidate reuse always runs on the model and action choices
             # in this request, including when the terms have the same shape.
             reuse_budget = available // 2
+            verifier = _FloorRegimeVerifier(current, world, max_cells=request.space, integer_bits=_MAX_BITS)
             for recipes, by_analogy in ((exact, False), (related, True)):
                 for index, recipe in enumerate(recipes):
                     left = reuse_budget - reuse_steps
@@ -794,7 +795,7 @@ def _regime(
                             policy = OpenFloorProgram(_rebind_policy_term(policy.code, substitutions), names)
                     except (ValidationError, ValueError):
                         continue
-                    checked = check_floor_regime(current, invariant, policy, world, fuel=share, max_cells=request.space)
+                    checked = verifier.check(invariant, policy, fuel=share)
                     reuse_attempts += 1
                     reuse_steps += checked.steps
                     if checked.status == "proved":

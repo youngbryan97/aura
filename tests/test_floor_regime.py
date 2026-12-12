@@ -45,9 +45,10 @@ def test_an_inductive_buffer_policy_is_proved_over_a_large_domain():
     restricted = replace(model, legal=OpenFloorProgram.from_expression(
         IF(SAME(quantity, N(0)), BELOW(action, N(2)), SAME(action, N(0))), (*state, "action"),
     ))
-    repaired = synthesize_floor_policy(restricted, invariant, domain, (0, 1), fuel=10_000, max_candidates=8)
+    # The fixed invariant's proofs can serve all candidate witnesses.
+    repaired = synthesize_floor_policy(restricted, invariant, domain, (0, 1), fuel=3000, max_candidates=8)
     assert repaired.proof is not None and repaired.proof.status == "proved"
-    assert repaired.attempts > 2 and repaired.steps <= 10_000
+    assert repaired.attempts > 2 and repaired.steps <= 3000
     policy = repaired.proof.witness
     assert policy.scope == state
     assert run(policy.code, (0,)) == 1
@@ -144,7 +145,8 @@ def test_joint_search_finds_a_region_and_policy_over_a_compact_domain():
         successor=(OpenFloorProgram.from_expression(transition, source),),
     )
     domain = {"stage": range(-2, 10**25), "disturbance": range(2)}
-    options = {"fuel": 16_000, "max_cells": 24}
+    # The budget covers the shared checks and every distinct candidate check.
+    options = {"fuel": 11_000, "max_cells": 24}
 
     search = synthesize_floor_regime(model, domain, (0, 1), **options)
     assert search.status == "proved" and search.proof is not None
