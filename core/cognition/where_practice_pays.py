@@ -4,8 +4,10 @@ without leaving the others untried.
 A learner with several ways to practise (rehearsing, preparing, going over what went wrong, working a small case out
 to the end) and a little time between turns does best to spend it where practice has been changing something, the way
 a player drills the part of their game that is moving. A round pays the chance that what she does next goes otherwise
-for it, and better by its own test: one where a round kept a new way of judging, the chance of meeting what it worked
-out where it worked something out ahead, nothing where it ran and changed nothing.
+for it, and better by its own test: one where a round kept a new way of judging, which bears on all she does; where it
+worked something out ahead, the chance that what she does next is in what it worked out; nothing where it ran and
+changed nothing. Every kind is to be paid by the same measure, the next thing she does: paid by whether a whole game
+would meet it, one answer worked out ahead counts as much as a new way of judging.
 
 A round may only gather for a test that comes later, by itself or by a round of another kind. What it paid is not
 known until then, and it says nothing of its kind until the test is decided (``turned_out``); then every round that
@@ -106,6 +108,12 @@ class WherePracticePays:
         if waited > 0.0:
             self.tried[kind] = self.tried.get(kind, 0.0) + waited
             self.paid[kind] = self.paid.get(kind, 0.0) + waited * min(1.0, max(0.0, float(paid)))
+
+    def forget(self, kinds: Sequence[str]) -> None:
+        """What ``kinds`` have paid, and how long they took, as if none had been tried."""
+        for held in (self.tried, self.paid, self.waiting, self.seconds):
+            for kind in kinds:
+                held.pop(kind, None)
 
     def as_memory(self) -> dict[str, Any]:
         return {"tried": dict(self.tried), "paid": dict(self.paid), "waiting": dict(self.waiting),

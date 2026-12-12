@@ -160,3 +160,34 @@ def test_a_share_paid_counts_for_that_share_and_never_for_more_than_one_round() 
     pays.turned_out("nothing of this kind waits", 1.0)
     assert "nothing of this kind waits" not in pays.tried
     assert WherePracticePays.from_memory("no record").ranked(("b", "a")) == ["b", "a"]
+
+
+@pytest.mark.parametrize(("lengths", "turns"), [([142, 117, 125, 143], 71), ([], practice.PREPARES_TURNS)],
+                         ids=["as long as her games go", "none yet rehearsed to its end"])
+def test_one_turn_worked_out_is_paid_as_one_turn_of_a_game(rounds, monkeypatch, lengths, turns) -> None:
+    """LIVE 12 December 2026 one answer worked out in an opening every game comes to was paid as much as a new way of
+    judging, and preparing took seven rounds in ten."""
+    monkeypatch.setitem(practice._HELD, "rehearsal", SimpleNamespace(lengths=lengths, weights=None))
+    monkeypatch.setattr(practice, "_investigate_some", lambda *_args: 2)
+    monkeypatch.setattr(practice, "_work_out_an_ending", lambda *_args: 1)
+    for kind in ("investigates", "works out an ending"):
+        monkeypatch.setattr(practice, "_ROUNDS", (kind,))
+        practice._one_round(BOARD, (0, 0))
+        assert practice._PAYS[BOARD].paid[kind] == pytest.approx(1.0 / turns, rel=0.03)
+
+
+def test_what_was_paid_by_the_game_is_forgotten_and_what_waits_on_a_test_is_not(rounds) -> None:
+    import json
+
+    by_the_game = {"tried": {"prepares": 28.1, "rehearses": 3.2}, "paid": {"prepares": 25.9, "rehearses": 0.0},
+                   "waiting": {"learns from a better one": 11.5},
+                   "seconds": {"prepares": 3613.6, "rehearses": 427.8, "learns from a better one": 3772.7}}
+    what_she_learned.remember_beside(BOARD, practice._WHERE_IT_PAYS, json.dumps(by_the_game).encode())
+    pays = practice._where_it_pays(BOARD)
+    assert "prepares" not in pays.tried and "prepares" not in pays.seconds
+    assert pays.waiting == {"learns from a better one": 11.5} and pays.tried == {"rehearses": 3.2}
+    # Forgotten once: what is paid from now on is by the turn, and kept as such.
+    pays.came_to("prepares", 0.1, 150.0)
+    practice._keep_where_it_pays(BOARD, pays)
+    practice._PAYS.clear()
+    assert practice._where_it_pays(BOARD).as_memory() == pays.as_memory()

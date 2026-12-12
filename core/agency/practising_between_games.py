@@ -48,6 +48,10 @@ _ROUNDS = ("rehearses", "prepares", "investigates", "looks back", "looks again",
            "learns from a better one")
 #: The kinds whose rounds gather positions for what a rehearsal learns of how the pieces stand together.
 _GATHER_FOR_A_REHEARSAL = ("looks back", "looks again")
+#: What a round's pay is a share of, kept with what practice has paid: pay reckoned another way cannot be added to it.
+_PAID_BY = "her turns in a game"
+#: The kinds whose rounds change what she does at one place of a game, and not how she judges every one.
+_PAY_FOR_A_TURN = ("prepares", "investigates", "works out an ending")
 #: What each kind has paid at each board, as it is in hand; kept beside the board's record under _WHERE_IT_PAYS, so
 #: that she does not begin again at every start of hers with each kind as good as any other.
 _PAYS: dict[str, Any] = {}
@@ -125,8 +129,8 @@ def _the_board_she_last_played() -> tuple[str, tuple[int, int]] | None:
 def _prepare_some(name: str) -> tuple[int, float]:
     """A round of thinking before it comes (core/agency/thinking_before_it_comes.py): the situations she is likeliest
     to meet at the board kept as ``name``, worked out ahead among the choices each offers her, kept beside its
-    record. How many were worked out, and the chance that a game of hers meets one whose answer is new. Blocks; run it
-    in a thread."""
+    record. How many were worked out, and the share of her turns in a game that meet one whose answer is new. Blocks;
+    run it in a thread."""
     from core.agency.pieces_by_their_kind import FIRST, SECOND, Position
     from core.agency.playing_pieces_by_kind import SEEN_TO_BELIEVE, _Rehearsing
     from core.agency.thinking_before_it_comes import Prepared
@@ -185,11 +189,23 @@ def _prepare_some(name: str) -> tuple[int, float]:
         close()
     if done and not _PLAYING:
         remember_beside(name, _PREPARED, prepared.as_bytes())
-    met = min(1.0, sum(reached, 0.0))
-    logger.info("prepared %s between games: %d situation(s) worked out ahead in %.0f s, %d held; one game in %s meets "
-                "a new answer", name, done, time.monotonic() - began, len(prepared.answers),
-                f"{1 / met:.0f}" if met > 0 else "none")
-    return done, met
+    met = sum(reached, 0.0)
+    logger.info("prepared %s between games: %d situation(s) worked out ahead in %.0f s, %d held; a game of hers meets "
+                "%.2f new answer(s)", name, done, time.monotonic() - began, len(prepared.answers), met)
+    return done, min(1.0, met / _her_turns_in_a_game(rehearsing))
+
+
+def _her_turns_in_a_game(rehearsing: Any) -> float:
+    """How many turns of her own a game has, by the games she has rehearsed; as many as she prepares for where she has
+    rehearsed none to its end.
+
+    What a round pays is the share of her turns that go otherwise for it. A judgement kept bears on every turn of every
+    game, and one situation worked out on one turn of the games that come to it. LIVE 12 December 2026 a round of
+    preparing was paid for the share of her *games* that met a new answer: every round of it worked out some turn of
+    an opening nearly every game comes to, so 26 of 28 were paid as much as a round that changed how she judges, and
+    lessons, whose worth is known only from a test many rounds long, got three rounds in ten. By the turn, the same
+    record gives them seven."""
+    return float(rehearsing.moves_left(0) or PREPARES_TURNS)
 
 
 def _conversations_kept() -> Any:
@@ -283,6 +299,9 @@ def _where_it_pays(name: str) -> Any:
         try:
             held = json.loads(recall_beside(name, _WHERE_IT_PAYS) or b"{}")
             _PAYS[name] = WherePracticePays.from_memory(held)
+            if held.get("paid by") != _PAID_BY:
+                # Paid by the game where a turn of it was what went otherwise: what these paid is not known.
+                _PAYS[name].forget(_PAY_FOR_A_TURN)
         except (AttributeError, TypeError, ValueError) as why:
             logger.info("what practice has paid at %s could not be read back (%s): each kind begins untried", name, why)
             _PAYS[name] = WherePracticePays()
@@ -293,7 +312,14 @@ def _keep_where_it_pays(name: str, pays: Any) -> None:
     from core.runtime.what_she_learned import remember_beside
 
     if not _PLAYING:
-        remember_beside(name, _WHERE_IT_PAYS, json.dumps(pays.as_memory()).encode())
+        remember_beside(name, _WHERE_IT_PAYS, json.dumps({**pays.as_memory(), "paid by": _PAID_BY}).encode())
+
+
+def _one_turn() -> float:
+    """The share of her turns in a game that one is."""
+    from core.agency.playing_pieces_by_kind import _Rehearsing
+
+    return 1.0 / _her_turns_in_a_game(_Rehearsing(_HELD.get("rehearsal")))
 
 
 def _prepares(name: str, _written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
@@ -303,7 +329,8 @@ def _prepares(name: str, _written: tuple[int, int]) -> tuple[dict[str, Any], flo
 
 def _investigates(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
     settled = _investigate_some(name, written)
-    return ({"investigated": True, "ruled out": settled == 2}, float(settled == 2)) if settled else None
+    # A move ruled out is one turn of a game, as a situation prepared is.
+    return ({"investigated": True, "ruled out": settled == 2}, float(settled == 2) * _one_turn()) if settled else None
 
 
 def _looks_back(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
@@ -318,7 +345,7 @@ def _looks_again(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], f
 
 
 def _works_out_an_ending(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
-    return ({"worked out an ending": True}, 1.0) if _work_out_an_ending(name, written) else None
+    return ({"worked out an ending": True}, _one_turn()) if _work_out_an_ending(name, written) else None
 
 
 def _learns_from_a_better_one(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
