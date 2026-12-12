@@ -20,6 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import pytest
+
 import core.brain.llm.mlx_client as mc
 from core.brain.llm.mlx_client import MLXLocalClient, scavenge_idle_model_vram
 
@@ -250,3 +252,24 @@ def test_deep_solver_lane_keeps_citizenship_unload(monkeypatch):
     monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=False))
     out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
     assert out["unloaded"] is True, "the 40GB solver must not squat without pressure"
+
+
+@pytest.mark.parametrize(("idle_s", "goes"), [(120.0, True), (30.0, False)], ids=["idle", "used lately"])
+def test_a_background_lane_goes_as_soon_where_her_own_memory_puts_off_her_work(monkeypatch, idle_s, goes):
+    """LIVE 11 December 2026: 12 GB of it, used for a short thought every five to ten minutes, kept her past what she
+    may hold, and her practice waited on that for hours while the machine itself was short of nothing."""
+    c = _make_alive_client(monkeypatch, idle_s=idle_s)
+    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=False))
+    monkeypatch.setattr(mc, "hers_puts_off_what_she_does", lambda: True)
+    out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
+    assert out["unloaded"] is goes and out["under_pressure"] is True
+    assert c._rebooted == (["idle_vram_scavenge"] if goes else [])
+
+
+def test_the_lane_that_answers_people_stays_where_her_own_memory_puts_off_her_work(monkeypatch):
+    monkeypatch.delenv("AURA_VRAM_SCAVENGE_PRIMARY_HARD", raising=False)
+    c = _make_primary_client(monkeypatch, idle_s=10_000.0)
+    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=False))
+    monkeypatch.setattr(mc, "hers_puts_off_what_she_does", lambda: True)
+    out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
+    assert out["unloaded"] is False and out["reason"] == "primary_lane_stays_resident_without_pressure"

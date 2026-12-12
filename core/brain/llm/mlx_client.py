@@ -78,6 +78,7 @@ from core.brain.llm.mlx_client_native_xml import (  # noqa: F401  (re-exported: 
     _strip_native_xml_framing,
     _tool_parameter_properties,
 )
+from core.brain.llm.models_let_go_when_idle import hers_puts_off_what_she_does
 from core.brain.nonparametric_binding import principal_of_the_turn
 from core.conversation.continuation import continuation_state_text
 from core.runtime.atomic_writer import atomic_write_text
@@ -11652,6 +11653,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             under_pressure = bool(getattr(snapshot, "warning", False))
         except (RuntimeError, OSError, ValueError, AttributeError) as exc:
             logger.debug("Idle scavenge pressure probe unavailable: %s", exc)
+        # A lane other than the one that answers people goes as soon where her own memory is what puts off her work.
+        under_pressure = under_pressure or (not self._is_primary_lane() and hers_puts_off_what_she_does())
 
         # The PRIMARY lane stays resident when there is no memory pressure.
         # The 20260708-final soak started against a cortex the citizenship

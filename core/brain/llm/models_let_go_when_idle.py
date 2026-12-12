@@ -8,6 +8,10 @@ for five hours, with 47 GB of the machine's memory free.
 
 Whatever holds a model says so here, and lets it go when it is asked to and has not been used for long enough. That is
 sooner where memory is wanted: where the machine is short of it, or where hers is what puts off what she does.
+
+Her language lanes asked only after the machine. LIVE 11 December 2026 the lane for her background thinking, 12 GB, put
+her at 46 to 47 GB of the 57.2 GB she may have and was used for one short thought every five to ten minutes, so it was
+never idle for the fifteen it would have taken: her practice waited on her own ceiling for 738 minutes of that day.
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.ModelsLetGoWhenIdle")
 
-__all__ = ["holders", "holds_a_model", "memory_is_wanted", "not_idle_yet"]
+__all__ = ["hers_puts_off_what_she_does", "holders", "holds_a_model", "memory_is_wanted", "not_idle_yet"]
 
 _HOLDERS: weakref.WeakSet[Any] = weakref.WeakSet()
 _LOCK = checked_lock("brain.llm.models_let_go_when_idle")
@@ -47,6 +51,12 @@ def memory_is_wanted() -> bool:
             return True
     except (ImportError, AttributeError, OSError, RuntimeError, ValueError) as why:
         logger.debug("whether the machine is short of memory could not be told: %s", type(why).__name__)
+    return hers_puts_off_what_she_does()
+
+
+def hers_puts_off_what_she_does() -> bool:
+    """Whether the memory she holds herself is what puts off all she does in the background. Where it cannot be told,
+    it is not."""
     try:
         from core.organism.welfare import welfare_block_reason
 
