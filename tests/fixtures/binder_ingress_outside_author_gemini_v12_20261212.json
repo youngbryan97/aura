@@ -1,0 +1,461 @@
+{
+  "runtime_revision": "7a6b61c4a9e85082943b0446259ca8b8c535f9b8",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14",
+      "stanza": "1.15.1",
+      "torch": "2.11.0"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    },
+    "universal_dependencies": {
+      "english": "e84720949692cbe417e5ce62ab74eeb4b7931c90b3821607723e68e904da0f54",
+      "resources": "f8eebdb790561144f7bf34b1d61eb1ff33019b7e3dcdd2cf236c6c0a40c574c7"
+    }
+  },
+  "authoring": "Twelfth independent outside-author blind audit written by Gemini (Antigravity) on 12 December 2026 under the frozen strict --audit contract (docs/F25_BINDER_OUTSIDE_AUDIT.md, runtime 7a6b61c4a / feeed80f0). Forty brand-new unseen requests across all ten capability families (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations = 32 specified stages, 10 open stages), stressing past-participle + gerund image scenes ('marbled endpapers curling on a walnut bench'), multi-word gerund before trailing limit ('rag deckle couching and show 3 results'), fronted collection + gerund ('gold leaf tooling'), verb-homograph inbox search ('cover proofs'), gerund compound in open HTTP purpose ('embossing press controller'), unfamiliar packages ('pygments', 'filelock', 'pycparser'), non-MIME open delete ('diagram') + 'for me', verb-homograph HTTP exclusion ('not PATCH'), counted wh-clauses, '3d render style', and detached comma dimensions. Authored without reading binder diff feeed80f0 and sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Finishing irons",
+      "source": "Bookbinding",
+      "text": "Heated brass pallets press gold leaf tooling cleanly into blind-stamped morocco leather."
+    },
+    {
+      "title": "Sewing frames",
+      "source": "Bookbinding",
+      "text": "Beeswaxed linen thread waxing prevents fraying during kettle-stitch kettle sewing."
+    },
+    {
+      "title": "Wet sheet forming",
+      "source": "Papermaking",
+      "text": "Smooth rag deckle couching transfers fragile wet cotton sheets onto wool felts without tearing."
+    },
+    {
+      "title": "Historical inks",
+      "source": "Calligraphy",
+      "text": "Ferrous sulfate reacts with oak-gall tannin to form dark permanent iron gall ink."
+    },
+    {
+      "title": "Paper permanence",
+      "source": "Papermaking",
+      "text": "Long alkaline kozo bast fibers resist embrittlement far longer than groundwood pulp."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/bookbinder/folio.csv, read lines 15 to 30",
+      "given": {
+        "action": "read",
+        "path": "/tmp/bookbinder/folio.csv",
+        "start_line": 15,
+        "end_line": 30
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/bookbinder/archive, copy /tmp/bookbinder/colophon.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/bookbinder/colophon.md",
+        "destination": "/tmp/bookbinder/archive",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/bookbinder/plates",
+      "given": {
+        "action": "list",
+        "path": "/tmp/bookbinder/plates",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that old stitching diagram for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/bookbinder/old_stitching_diagram.txt",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/bookbinder/old_stitching_diagram.txt"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not PATCH, to https://press.bookbinder.example/orders with a 13 second timeout",
+      "given": {
+        "url": "https://press.bookbinder.example/orders",
+        "method": "GET",
+        "timeout_seconds": 13.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://press.bookbinder.example/stock using a HEAD request and a 6 second timeout",
+      "given": {
+        "url": "https://press.bookbinder.example/stock",
+        "method": "HEAD",
+        "timeout_seconds": 6.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://press.bookbinder.example/proofs/11",
+      "given": {
+        "url": "https://press.bookbinder.example/proofs/11",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the embossing press controller",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package pygments",
+      "given": {
+        "package_name": "pygments"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install filelock?",
+      "given": {
+        "package_name": "filelock"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the pycparser Python package",
+      "given": {
+        "package_name": "pycparser"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for generating spine labels",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how Japanese kozo fibers strengthen handmade paper",
+      "given": {
+        "query": "how Japanese kozo fibers strengthen handmade paper"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 4 web results on why acidic wood pulp yellows over decades",
+      "given": {
+        "query": "why acidic wood pulp yellows over decades",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the oldest intact codex binding in Europe",
+      "given": {
+        "query": [
+          "the oldest intact codex binding in Europe",
+          "oldest intact codex binding in Europe"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for linen thread waxing",
+      "given": {
+        "query": "linen thread waxing"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Bookbinding collection, search for gold leaf tooling",
+      "given": {
+        "collection": "Bookbinding",
+        "query": "gold leaf tooling"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for rag deckle couching and show 3 results",
+      "given": {
+        "query": "rag deckle couching",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Calligraphy collection for me",
+      "given": {
+        "collection": "Calligraphy"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "iron gall ink",
+          "given": {
+            "collection": "Calligraphy",
+            "query": "iron gall ink"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Standing press tension verified'",
+      "given": {
+        "message": "Standing press tension verified"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Bindery' and the message 'Glue pot reached sixty degrees'",
+      "given": {
+        "title": "Bindery",
+        "message": "Glue pot reached sixty degrees"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Press' that says 'Board shear blade honed'",
+      "given": {
+        "title": "Press",
+        "message": "Board shear blade honed"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Signatures pressed flat' out loud",
+      "given": {
+        "text": "Signatures pressed flat"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Gilding foil roll running low' aloud in the Victoria voice",
+      "given": {
+        "text": "Gilding foil roll running low",
+        "voice": "Victoria"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Spine lining paste cures in ten minutes' out loud at a rate of 145",
+      "given": {
+        "text": "Spine lining paste cures in ten minutes",
+        "rate": 145
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Paste drying rack ready for folding' out loud to everyone",
+      "given": {
+        "text": "Paste drying rack ready for folding"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email miriam@bookbinder.example with the subject 'Linen boards' saying 'Parcel cleared inspection'",
+      "given": {
+        "mode": "send",
+        "to": "miriam@bookbinder.example",
+        "subject": "Linen boards",
+        "body": "Parcel cleared inspection"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 5",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 5
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for cover proofs",
+      "given": {
+        "mode": "search",
+        "query": "cover proofs",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email julian@bookbinder.example saying 'Endpaper samples attached'",
+      "given": {
+        "mode": "send",
+        "to": "julian@bookbinder.example",
+        "body": "Endpaper samples attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a bone folder resting beside stitched signatures",
+      "given": {
+        "prompt": [
+          "a bone folder resting beside stitched signatures",
+          "bone folder resting beside stitched signatures"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a 3d render style image of marbled endpapers curling on a walnut bench",
+      "given": {
+        "prompt": [
+          "marbled endpapers curling on a walnut bench"
+        ],
+        "style": "3d_render"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of leather bound folios stacked in lamplight, 768 pixels wide and 512 pixels high",
+      "given": {
+        "prompt": [
+          "leather bound folios stacked in lamplight"
+        ],
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `uname -m` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "uname -m"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -lh` in /tmp/bookbinder/logs with a timeout of 17 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -lh",
+        "cwd": "/tmp/bookbinder/logs",
+        "timeout": 17
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/bookbinder/index.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/bookbinder/index.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
