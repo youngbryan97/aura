@@ -726,20 +726,35 @@ def _read_embedded_source_inquiry(
         if any(start < hi and lo < end for _, _, lo, hi in written):
             continue
         topic = request[start:end]
-        projection = parse(frame + topic)
-        if projection is None or len(tuple(projection.sents)) != 1:
-            continue
-        embedded = [word for word in projection if word.dep_ == "ccomp" and word.head.idx < len(frame)
-                    and word.left_edge.idx == len(frame) and word.right_edge.idx + len(word.right_edge.text) == len(frame + topic)]
-        # A clause-level adjunct can qualify the lookup. Leave its attachment
-        # open when the question cannot be separated without interpreting it.
-        if (len(embedded) != 1 or directed_predicates(projection) or denied_predicates(projection)
-                or any(term.dep_ in {"prep", "advcl", "parataxis"} for term in embedded[0].children)):
-            continue
         observed = Held(topic, "words", _A_QUESTION, "what was said", (start, end), asks=True)
-        args, _ = _read_direct_source(owner, form, field, contract, request, scope, question=observed)
-        if args is None:
-            args, _ = _read_counted_source_inquiry(owner, form, field, contract, request, scope, question=observed)
+        args = None
+        for grammar in (PARSER, LARGE):
+            projection = parse(frame + topic, grammar)
+            if (projection is None or len(tuple(projection.sents)) != 1
+                    or directed_predicates(projection) or denied_predicates(projection)):
+                continue
+            embedded = [word for word in projection if word.dep_ == "ccomp" and word.head.idx < len(frame)
+                        and word.pos_ in {"VERB", "AUX"} and word.left_edge.idx == len(frame)
+                        and word.right_edge.idx + len(word.right_edge.text) == len(frame + topic)]
+            if len(embedded) != 1:
+                continue
+            [clause] = embedded
+            adjuncts = [term for term in clause.children if term.dep_ in {"prep", "advcl", "parataxis"}]
+            if not adjuncts:
+                args, _ = _read_direct_source(owner, form, field, contract, request, scope, question=observed)
+            # Keep an adjunct only if the original parse also owns the
+            # same full complement. The counted reader must still prove
+            # the topic marker, count and source.
+            elif not (all(term.dep_ == "prep" for term in adjuncts) and any(
+                head.dep_ == "pcomp" and head.left_edge == marker and _back(
+                    written, head.right_edge.idx + len(head.right_edge.text),
+                ) == end for head in document[marker.i - 1].children
+            )):
+                continue
+            if args is None:
+                args, _ = _read_counted_source_inquiry(owner, form, field, contract, request, scope, question=observed)
+            if args is not None:
+                break
         if args is not None and args not in readings:
             readings.append(args)
     return (readings[0], "") if len(readings) == 1 else (None, "")

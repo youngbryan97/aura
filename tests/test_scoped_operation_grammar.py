@@ -433,3 +433,17 @@ def test_http_budget_can_precede_its_named_operation_and_keep_the_locus():
 def test_nominal_operation_cannot_discard_a_conflicting_or_unproved_exclusion(denial):
     request = f"Send a HEAD request, not {denial}, to https://example.org/notes."
     assert bind_exact_operation_request(HttpRequestInput, request, eligible={"head", "get"})[0] is None
+
+
+def test_resource_name_survives_a_compound_under_the_declared_environment():
+    from core.cognition.what_each_input_is import bind_named_command
+    from core.skills.install_package import InstallPackageParams
+
+    def resolve(_kind, value):
+        return value if value == "sympy" else None
+
+    def read(text):
+        return bind_named_command(InstallPackageParams, text, resolve)[0]
+
+    assert read("Please install the sympy Python package") == {"package_name": "sympy"}
+    assert read("Please install the alternative sympy Python package") is None

@@ -549,3 +549,19 @@ def test_a_source_exclusion_cannot_change_or_widen_the_catalog(tmp_path, monkeyp
         else:
             assert bound is None and detail
         assert bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, request, scope=scope)[0] is None
+
+
+def test_interrogative_reattachment_keeps_the_count_source_and_question_span():
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    topic = "why bioluminescent plankton glow at night"
+    arguments, detail = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, f"Find 6 web results on {topic}", scope=scope,
+    )
+    assert not detail and arguments == {"query": topic, "num_results": 6}
+    arguments, _ = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, f"Find 6 web results on {topic} and then email them", scope=scope,
+    )
+    assert arguments is None

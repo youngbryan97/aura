@@ -3087,15 +3087,18 @@ def _prenominal_resource_name(
     *, qualified: Collection[int] = (),
 ) -> tuple[Held, set[int]] | None:
     """Read a complete literal name in the identifying constituent of a typed resource."""
-    modifiers = [word for word in noun.children
-                 if word.dep_ in {"compound", "amod"} and word.i < noun.i and word.i not in qualified]
+    modifiers = [
+        word for word in noun.subtree if word.i < noun.i and word.i not in qualified
+        and word.dep_ in {"compound", "amod", "nmod"}
+        and all(parent.dep_ in {"compound", "amod", "nmod"}
+                for parent in word.ancestors if noun in parent.ancestors)
+    ]
     if not modifiers or kind is None:
         return None
-    first = min(word.left_edge.i for word in modifiers)
-    last = max(word.right_edge.i for word in modifiers)
+    first, last = min(word.i for word in modifiers), max(word.i for word in modifiers)
     phrase = tuple(noun.doc[first:last + 1])
     owned = {word.i for modifier in modifiers for word in modifier.subtree}
-    if {word.i for word in phrase} != owned or any(
+    if {word.i for word in phrase} != owned or owned & set(qualified) or any(
         word.pos_ not in {"NOUN", "PROPN", "ADJ", "NUM", "PUNCT"} for word in phrase
     ):
         return None
