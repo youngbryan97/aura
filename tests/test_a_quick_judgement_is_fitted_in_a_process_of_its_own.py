@@ -49,12 +49,13 @@ def test_the_child_answers_and_the_thread_that_asked_does_not_do_the_fit(monkeyp
         return said
 
     monkeypatch.setattr(quick, "_in_a_process_of_its_own", watched)
-    spent_here = time.thread_time()
+    # The whole process's time: the compiled fit is done by threads of its own.
+    spent_here = time.process_time()
     quick._learned_here(parts, glance, slow, game, inputs=inputs, scale=200.0)
-    spent_here = time.thread_time() - spent_here
-    spent_asking = time.thread_time()
+    spent_here = time.process_time() - spent_here
+    spent_asking = time.process_time()
     quick.learned_from_slow_ones(parts, glance, slow, game, inputs=inputs, scale=200.0)
-    spent_asking = time.thread_time() - spent_asking
+    spent_asking = time.process_time() - spent_asking
     assert answered == [True], "no child answered, so the fit ran on the thread that asked"
     assert spent_asking < spent_here / 2, (spent_asking, spent_here)
 

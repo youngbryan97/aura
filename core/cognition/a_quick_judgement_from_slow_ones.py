@@ -12,6 +12,19 @@ the scale her own outcomes showed, so a large difference between two judgements 
 little. How wide the layer is, and how long it is fitted, are chosen by how well it foretells what it was not fitted
 on: things from separate occasions are held back, and the narrowest layer that foretells them best is kept.
 
+A thing may have another side: a position is also what the other player sees. Where the number each part has from there
+is given, the same rows of weights read the thing from both sides, and the output weighs what each side sees apart. So
+every thing teaches the rows twice over. MEASURED 12 December 2026 on positions of her practice and of her games against
+Stockfish, judged by Stockfish looking at 1,500 positions each, 128 hidden units, the error on games held back: with
+0.49 million of them 0.01455 seen from the mover's side alone and 0.01298 seen from both; with 0.98 million, 0.01263
+and 0.01130. Her search with the layer from both sides, at 30,000 positions a move against the judgement she kept that
+day, won 0.549 +- 0.024 a game taught 0.49 million, 0.641 +- 0.023 taught 1.7 million and 0.674 +- 0.022 taught 2.9
+million: what such a layer is worth goes on growing with how much it is taught.
+
+The fit itself is compiled where the compiled search is built with it (rust_extensions/aura_board_search, a_layer_fitted),
+which reads only the rows of the parts present and shares a step among threads; here it is the same fit in numpy, for
+where it is not.
+
 The fit runs in a process of its own. LIVE 4 December 2026, 15:08, between games: fitted on a thread of her runtime it
 held a core for minutes, and her event loop waited 12.4 seconds on 3% of a core while it did ("Ran meanwhile:
 Aura_Cognition_5 92% of a core at a_quick_judgement_from_slow_ones.py:61 _dense").
@@ -23,24 +36,33 @@ import os
 import subprocess
 import sys
 import tempfile
-from zipfile import BadZipFile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+from zipfile import BadZipFile
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["LearnedJudgement", "learned_from_slow_ones"]
+__all__ = ["LearnedJudgement", "chance_of", "held_back", "learned_from_slow_ones"]
 
 #: Of the occasions the things came from, the share held back to judge a fit by.
 HELD_BACK_SHARE = 0.1
 #: Widths of the hidden layer tried, narrowest first: each twice the last.
 WIDTHS = (8, 16, 32, 64)
-#: Passes over what it is fitted on without the held-back loss improving, before a fit stops.
-PATIENCE = 2
-#: Passes at most.
-PASSES_AT_MOST = 40
+#: Passes over what it is fitted on without the held-back loss improving, before its steps are made smaller or it stops.
+#: MEASURED 12 December 2026, waiting one, two and four passes: 0.01511, 0.01479 and 0.01463 held back on 200,000
+#: positions, 0.01060, 0.01052 and 0.01051 on 980,000; and on a small problem whose answer only pairs of parts give,
+#: waiting one or two stopped it at half the error it was to take away, and four went on to a twelfth.
+PATIENCE = 4
+#: How many times smaller the steps are made then, and how often, each time from the best weights so far. MEASURED 12
+#: December 2026 on 0.49 million positions: 0.01443 held back with steps of one size, 0.01351 with them made smaller twice.
+SMALLER = 3.0
+MADE_SMALLER = 2
+#: Passes at most: more than any fit measured here asked for before what was held back said to stop, 5 to 22 passes on
+#: 20,000 to 2.9 million positions, and as many as a few thousand things take, whose passes are a few steps each.
+PASSES_AT_MOST = 200
 #: The fit's learning rate and its pull toward nothing (Adam, with its usual moments).
 RATE = 1e-3
 PULL = 1e-5
@@ -55,7 +77,8 @@ FIT_WORKER_BUDGET_S = 1800.0
 @dataclass
 class LearnedJudgement:
     """One hidden layer: a row of weights into it for each part, its biases, and its output's weights and bias; the
-    output is in the judgement's own units."""
+    output is in the judgement's own units. ``out_across`` weighs the layer as the thing's other side sees it, where it
+    was learned from both."""
 
     first: np.ndarray
     first_bias: np.ndarray
@@ -63,11 +86,50 @@ class LearnedJudgement:
     out_bias: float
     held_out_before: float
     held_out_after: float
+    out_across: np.ndarray | None = None
 
-    def of(self, parts: list[np.ndarray]) -> np.ndarray:
-        """What the layer adds to the first look, for each thing given as the indices of its parts."""
-        hidden = np.stack([self.first_bias + self.first[p[p >= 0]].sum(axis=0) for p in parts])
-        return np.maximum(hidden, 0.0) @ self.out + self.out_bias
+    def of(self, parts: Any, across: np.ndarray | None = None) -> np.ndarray:
+        """What the layer adds to the first look, for each thing given as the indices of its parts, with ``across`` the
+        number each part has from its other side where the layer was learned from both."""
+        if not isinstance(parts, np.ndarray):
+            wide = max((len(p) for p in parts), default=0)
+            parts = np.array([[*p, *[-1] * (wide - len(p))] for p in parts], dtype=np.int64).reshape(len(parts), wide)
+        # The number -1 of no part reads the row past the last, which adds nothing.
+        rows = np.concatenate([self.first, np.zeros((1, self.first.shape[1]), dtype=self.first.dtype)])
+        views = [(self.out, np.arange(len(self.first)))]
+        if self.out_across is not None:
+            views.append((self.out_across, np.asarray(across)))
+        added = np.full(len(parts), self.out_bias, dtype=np.float64)
+        for start in range(0, len(parts), 1024):
+            some = parts[start:start + 1024]
+            for out, numbered in views:
+                seen = np.append(numbered, -1)[some]
+                added[start:start + 1024] += np.maximum(self.first_bias + rows[seen].sum(axis=1), 0.0) @ out
+        return added
+
+
+def chance_of(judgement: np.ndarray, scale: float) -> np.ndarray:
+    """The chance a judgement implies, on the scale where ``scale`` reads as about three chances in four."""
+    return 1 / (1 + np.exp(-np.clip(np.asarray(judgement, dtype=np.float64), -30 * scale, 30 * scale) / scale))
+
+
+def held_back(occasions: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Which things are held back to judge a fit by: all those of about HELD_BACK_SHARE of the occasions, one at the
+    least and never all. An occasion is drawn by its own number and ``seed``, whatever others there are, so fits on
+    different things from the same occasions hold back the same ones and can be judged side by side. Nothing where
+    there are fewer than two occasions."""
+    distinct, which = np.unique(np.asarray(occasions, dtype=np.int64), return_inverse=True)
+    if len(distinct) < 2:
+        return np.zeros(len(which), dtype=bool)
+    # Each number well stirred (the last steps of splitmix64), so that occasions numbered in a row are drawn apart.
+    drawn = distinct.astype(np.uint64) + np.uint64((int(seed) * 0x9E3779B97F4A7C15 + 0x9E3779B97F4A7C15) & (2 ** 64 - 1))
+    drawn = (drawn ^ (drawn >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    drawn = (drawn ^ (drawn >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    drawn = (drawn ^ (drawn >> np.uint64(31))) / 2.0 ** 64
+    back = drawn < HELD_BACK_SHARE
+    if not back.any() or back.all():
+        back = drawn == drawn.min()
+    return back[which.reshape(-1)]
 
 
 def _dense(parts: np.ndarray, width: int) -> np.ndarray:
@@ -77,16 +139,44 @@ def _dense(parts: np.ndarray, width: int) -> np.ndarray:
     return present
 
 
+def _compiled_fit() -> Any | None:
+    """The same fit compiled, where the compiled search is built with it."""
+    try:
+        import aura_board_search
+    # not a failure: without a build of it the fit is done in numpy.
+    except ImportError:
+        return None
+    return getattr(aura_board_search, "a_layer_fitted", None)
+
+
+def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float,
+                  fitted_on: np.ndarray, held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator,
+                  across: np.ndarray | None, threads: int) -> tuple[float, list[np.ndarray]]:
+    _before, best, flat, _came = compiled(
+        parts, parts.shape[1], glance.astype(np.float32), target.astype(np.float32), fitted_on.astype(np.int64),
+        held.astype(np.int64), inputs=inputs, hidden=hidden, scale=scale, unit=UNIT, batch=BATCH, rate=RATE, pull=PULL,
+        passes=PASSES_AT_MOST, patience=PATIENCE, seed=int(rng.integers(1 << 62)), threads=threads, smaller=SMALLER,
+        times=MADE_SMALLER, **({} if across is None else {"across": across.astype(np.int32)}))
+    w = np.frombuffer(flat, dtype=np.float32)
+    rows = inputs * hidden
+    return best, [w[:rows].reshape(inputs, hidden), w[rows:rows + hidden], w[rows + hidden:-1], w[-1:]]
+
+
 def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float, fitted_on: np.ndarray,
-         held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator) -> tuple[float, list[np.ndarray]]:
+         held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator,
+         across: np.ndarray | None = None) -> tuple[float, list[np.ndarray]]:
+    # Column c of what the other side sees is the part that has the number c from there.
+    from_there = None if across is None else np.argsort(across)
+    sides = 1 if across is None else 2
     weights = [rng.normal(0, 0.05, (inputs, hidden)).astype(np.float32), np.zeros(hidden, dtype=np.float32),
-               rng.normal(0, 0.05, hidden).astype(np.float32), np.zeros(1, dtype=np.float32)]
+               rng.normal(0, 0.05, sides * hidden).astype(np.float32), np.zeros(1, dtype=np.float32)]
     first_moment = [np.zeros_like(w) for w in weights]
     second_moment = [np.zeros_like(w) for w in weights]
 
-    def chance(index: np.ndarray, w: list[np.ndarray]) -> tuple[np.ndarray, ...]:
-        present = _dense(parts[index], inputs)
-        inner = present @ w[0] + w[1]
+    def chance(index: np.ndarray, w: list[np.ndarray]) -> tuple[Any, ...]:
+        mine = _dense(parts[index], inputs)
+        present = [mine] if from_there is None else [mine, mine[:, from_there]]
+        inner = np.concatenate([seen @ w[0] + w[1] for seen in present], axis=1)
         hidden_out = np.maximum(inner, 0)
         added = (hidden_out @ w[2] + w[3][0]) * UNIT
         return present, inner, hidden_out, 1 / (1 + np.exp(-(glance[index] + added) / scale))
@@ -98,7 +188,8 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
             total += float(np.sum((chance(part, w)[3] - target[part]) ** 2))
         return total / max(1, len(index))
 
-    best, best_weights, waited, step = loss(held, weights), [w.copy() for w in weights], 0, 0
+    best, best_weights = loss(held, weights), [w.copy() for w in weights]
+    waited, step, rate, made_smaller = 0, 0, RATE, 0
     for _ in range(PASSES_AT_MOST):
         order = rng.permutation(fitted_on)
         for start in range(0, len(order), BATCH):
@@ -106,37 +197,48 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
             present, inner, hidden_out, p = chance(index, weights)
             g = (2 * (p - target[index]) * p * (1 - p) / scale * UNIT / len(index)).astype(np.float32)
             into_hidden = (g[:, None] * weights[2][None, :]) * (inner > 0)
-            grads = [present.T @ into_hidden, into_hidden.sum(axis=0), hidden_out.T @ g, np.array([g.sum()])]
+            by_side = [into_hidden[:, n * hidden:(n + 1) * hidden] for n in range(sides)]
+            grads = [sum(seen.T @ into for seen, into in zip(present, by_side, strict=True)),
+                     sum(into.sum(axis=0) for into in by_side), hidden_out.T @ g, np.array([g.sum()])]
             step += 1
-            for k, (w, grad) in enumerate(zip(weights, grads)):
+            for k, (w, grad) in enumerate(zip(weights, grads, strict=True)):
                 grad = grad + PULL * w
                 first_moment[k] = 0.9 * first_moment[k] + 0.1 * grad
                 second_moment[k] = 0.999 * second_moment[k] + 0.001 * grad * grad
-                w -= (RATE * (first_moment[k] / (1 - 0.9 ** step))
+                w -= (rate * (first_moment[k] / (1 - 0.9 ** step))
                       / (np.sqrt(second_moment[k] / (1 - 0.999 ** step)) + 1e-8)).astype(np.float32)
         now = loss(held, weights)
         if now < best:
             best, best_weights, waited = now, [w.copy() for w in weights], 0
-        else:
-            waited += 1
-            if waited >= PATIENCE:
-                break
+            continue
+        waited += 1
+        if waited < PATIENCE:
+            continue
+        if made_smaller >= MADE_SMALLER:
+            break
+        made_smaller, waited, rate = made_smaller + 1, 0, rate / SMALLER
+        weights = [w.copy() for w in best_weights]
     return best, best_weights
 
 
 def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
-                           inputs: int, scale: float, seed: int = 0,
-                           widths: tuple[int, ...] = WIDTHS) -> LearnedJudgement | None:
+                           inputs: int, scale: float, seed: int = 0, widths: tuple[int, ...] = WIDTHS,
+                           across: np.ndarray | None = None, threads: int = 1) -> LearnedJudgement | None:
     """What a glance misses, learned: ``parts`` holds each thing's present parts as indices below ``inputs`` (padded
     with -1), ``glance`` and ``slow`` its two judgements in one unit, ``occasions`` which occasion it came from, and
     ``scale`` the judgement that reads as about three chances in four; ``widths`` are the layer's widths tried,
-    narrowest first. None where too few occasions to hold any back, or where no layer foretells what it was not fitted
-    on better than the glance alone.
+    narrowest first; ``across``, where things are seen from their other side too, the number each part has from there, a
+    part for each number; ``threads`` how many the compiled fit is shared among. None where too few occasions to hold
+    any back, or where no layer foretells what it was not fitted on better than the glance alone.
 
     Fitted in a child process. A live runtime can keep its existing judgement
     if that fit is unavailable; offline callers may complete the fit locally."""
+    if across is not None:
+        across = np.asarray(across, dtype=np.int32)
+        if not np.array_equal(np.sort(across), np.arange(int(inputs))):
+            raise ValueError("a part has no number of its own from the other side")
     asked = {
-        "parts": np.asarray(parts, dtype=np.int32),
+        "parts": np.asarray(parts, dtype=np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32),
         "glance": np.asarray(glance, dtype=np.float64),
         "slow": np.asarray(slow, dtype=np.float64),
         "occasions": np.asarray(occasions),
@@ -144,6 +246,8 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
         "scale": np.array(float(scale)),
         "seed": np.array(int(seed)),
         "widths": np.asarray(widths, dtype=np.int64),
+        "threads": np.array(max(1, int(threads))),
+        **({} if across is None else {"across": across}),
     }
     found = _in_a_process_of_its_own(asked)
     if found is None:
@@ -151,12 +255,13 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
 
         if runtime_profile() is RuntimeProfile.LIVE:
             return None
-        return _learned_here(parts, glance, slow, occasions, inputs=inputs, scale=scale, seed=seed, widths=widths)
+        return _learned_here(asked["parts"], glance, slow, occasions, inputs=inputs, scale=scale, seed=seed,
+                             widths=widths, across=across, threads=threads)
     if not bool(found["learned"]):
         return None
     return LearnedJudgement(first=found["first"], first_bias=found["first_bias"], out=found["out"],
                             out_bias=float(found["out_bias"]), held_out_before=float(found["held_out_before"]),
-                            held_out_after=float(found["held_out_after"]))
+                            held_out_after=float(found["held_out_after"]), out_across=found.get("out_across"))
 
 
 def _in_a_process_of_its_own(asked: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:
@@ -203,35 +308,45 @@ def _in_a_process_of_its_own(asked: dict[str, np.ndarray]) -> dict[str, np.ndarr
 
 
 def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
-                  inputs: int, scale: float, seed: int = 0,
-                  widths: tuple[int, ...] = WIDTHS) -> LearnedJudgement | None:
+                  inputs: int, scale: float, seed: int = 0, widths: tuple[int, ...] = WIDTHS,
+                  across: np.ndarray | None = None, threads: int = 1) -> LearnedJudgement | None:
     """``learned_from_slow_ones``, fitted in this process."""
-    occasions = np.asarray(occasions)
-    distinct = np.unique(occasions)
-    if len(distinct) < 2 or len(parts) < 2:
+    if len(parts) < 2:
+        return None
+    is_held = held_back(occasions, seed)
+    held, fitted_on = np.where(is_held)[0], np.where(~is_held)[0]
+    if not len(held) or not len(fitted_on):
         return None
     rng = np.random.default_rng(seed)
-    held_occasions = set(rng.choice(distinct, size=max(1, int(len(distinct) * HELD_BACK_SHARE)), replace=False).tolist())
-    is_held = np.array([o in held_occasions for o in occasions.tolist()])
-    held, fitted_on = np.where(is_held)[0], np.where(~is_held)[0]
-    if not len(fitted_on):
-        return None
+    parts = np.ascontiguousarray(parts, dtype=np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32)
     glance = np.asarray(glance, dtype=np.float64)
-    target = 1 / (1 + np.exp(-np.clip(np.asarray(slow, dtype=np.float64), -30 * scale, 30 * scale) / scale))
-    before = float(np.mean((1 / (1 + np.exp(-glance[held] / scale)) - target[held]) ** 2))
+    target = chance_of(slow, scale)
+    before = float(np.mean((chance_of(glance[held], scale) - target[held]) ** 2))
+    compiled = _compiled_fit()
     best: tuple[float, list[np.ndarray]] | None = None
     for hidden in widths:
-        tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng)
+        if compiled is not None:
+            tried = _fit_compiled(compiled, parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across,
+                                  threads)
+        else:
+            tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across)
         if best is not None and tried[0] >= best[0]:
-            # A wider layer that foretells no better is not kept, and no wider one is tried.
-            break
+            # A wider layer that foretells no better is not kept. It may be chance, so the compiled fit, seconds a width,
+            # goes on to them all: on 325,480 of her positions (12 December 2026) layers 8 to 128 wide missed 0.0230,
+            # 0.0229, 0.0224, 0.0223 and 0.0214, and from another start the one 16 wide missed 0.0221, after which 32 did
+            # no better. In numpy a width more is minutes, and the first that does no better is the last.
+            if compiled is None:
+                break
+            continue
         best = tried
     if best is None or not best[0] < before:
         return None
     w = best[1]
+    hidden = w[0].shape[1]
     # Kept in the judgement's units: the first layer and its bias scaled up, so the layer's output needs no scaling.
-    return LearnedJudgement(first=w[0] * UNIT, first_bias=w[1] * UNIT, out=w[2].copy(), out_bias=float(w[3][0] * UNIT),
-                            held_out_before=before, held_out_after=float(best[0]))
+    return LearnedJudgement(first=w[0] * UNIT, first_bias=w[1] * UNIT, out=w[2][:hidden].copy(),
+                            out_bias=float(w[3][0] * UNIT), held_out_before=before, held_out_after=float(best[0]),
+                            out_across=None if across is None else w[2][hidden:].copy())
 
 
 def _answer_one() -> int:
@@ -239,9 +354,11 @@ def _answer_one() -> int:
     if hasattr(os, "nice"):
         os.nice(10)
     with np.load(sys.stdin.buffer, allow_pickle=False) as asked:
-        learned = _learned_here(asked["parts"].astype(np.int64), asked["glance"], asked["slow"], asked["occasions"],
+        learned = _learned_here(asked["parts"], asked["glance"], asked["slow"], asked["occasions"],
                                 inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
-                                widths=tuple(int(w) for w in asked["widths"]))
+                                widths=tuple(int(w) for w in asked["widths"]),
+                                across=asked["across"] if "across" in asked.files else None,
+                                threads=int(asked["threads"]))
     if learned is None:
         np.savez(sys.stdout.buffer, learned=np.array(False))
     else:
@@ -249,6 +366,7 @@ def _answer_one() -> int:
             sys.stdout.buffer, learned=np.array(True), first=learned.first, first_bias=learned.first_bias,
             out=learned.out, out_bias=np.array(learned.out_bias),
             held_out_before=np.array(learned.held_out_before), held_out_after=np.array(learned.held_out_after),
+            **({} if learned.out_across is None else {"out_across": learned.out_across}),
         )
     sys.stdout.buffer.flush()
     return 0

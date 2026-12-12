@@ -264,13 +264,11 @@ def test_a_judge_no_better_than_her_teaches_her_nothing_and_with_no_examiner_not
     assert set(better.taught.slow) <= set(practice.longer_said)
 
 
-def test_every_judge_better_than_her_is_fitted_and_tested_on_the_same_positions(practice, monkeypatch):
-    """Two judges better than her first look: one judgement learned from each on the same positions, and both put to
-    the same test, every position judged for both."""
-    from types import SimpleNamespace
-
-    from core.agency.pieces_by_their_kind import moves
-
+def test_every_judge_better_than_her_is_fitted_and_the_one_whose_teaching_came_to_the_most_is_tested(practice,
+                                                                                                       monkeypatch):
+    """Three judges better than her first look, one of them told of by far the most: a judgement is learned from each,
+    each held against what every judge said, and the one that foretells them best goes on test and teaches from then
+    on."""
     monkeypatch.setattr(board, "FIT_AT_LEAST", 200)
     monkeypatch.setattr(board, "WIDTHS_TAUGHT", (8,))
     judges = {"outside": _judge(practice, 0.05),
@@ -283,24 +281,80 @@ def test_every_judge_better_than_her_is_fitted_and_tested_on_the_same_positions(
         if did.get("fitted"):
             break
     assert {"outside", "another"} <= set(did["fitted"]) and set(did["fitted"]) == set(did["teachers"])
-    on_test = set(better.learning.testing)
-    assert {"outside", "another"} <= on_test
-    # Her search stood in for: each judgement learned picks a move of its own, and hers the first.
-    order = {judge: n for n, judge in enumerate(sorted(on_test), start=1)}
-    learned_by = {id(fit): judge for judge, fit in better.learning.candidates.items()}
+    foretold = did["foretells the judges"]
+    best = min(foretold, key=foretold.__getitem__)
+    assert set(better.learning.testing) == set(better.learning.candidates) == {did["to be tested"]} == {best}
+    assert better.learning.best_taught == best and better.learning.lessons_from() == [best]
+    again = type(better.learning).from_dict(better.learning.as_dict())
+    assert again.lessons_from() == [best]
+    # Where it teaches no more, every teacher there is gives lessons again.
+    again.teachers = [teacher for teacher in again.teachers if teacher != best]
+    assert again.lessons_from() == again.teachers
 
-    def stand_in(_f, position, *, weights, **_o):
-        judge = learned_by.get(id(weights.learned))
-        return SimpleNamespace(move=moves(CHESS, position)[order[judge] if judge else 0])
 
-    def level_where_unsampled(ask):
-        # A position no game sampled, as after a choice under test, is level to it.
-        return lambda place: ask(place) if repr(place) in practice.standing else 0.0
+def test_lessons_last_as_long_as_they_are_given(practice, monkeypatch):
+    """A round's own positions take a judge a moment, and lessons no longer than that teach her little. Given forty
+    seconds, two teachers have twenty each, and the one whose teaching came to the most has them all."""
+    now = _clocked(practice, monkeypatch, a_game_s=0.1, a_game_looked_at_longer_s=0.0)
+    judges = {name: _taking(_judge(practice, 0.05), now, 0.001) for name in ("one", "other")}
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(6):
+        a_round(CHESS, rehearsal, better, judges, seed=seed)
+    a_batch = 12 * board.GAMES_A_ROUND
+    # A batch of eight games takes 0.8 seconds and its 96 answers 0.096.
+    batches = math.ceil((20.0 - a_batch * 0.001) / 0.896)
+    did = a_round(CHESS, rehearsal, better, judges, seed=6, lessons_s=40.0)
+    assert did["lessons"] == {"one": batches * a_batch, "other": batches * a_batch}
+    better.learning.best_taught = "other"
+    did = a_round(CHESS, rehearsal, better, judges, seed=7, lessons_s=40.0)
+    assert did["lessons"] == {"other": math.ceil((40.0 - a_batch * 0.001) / 0.896) * a_batch}
 
-    monkeypatch.setattr(board, "search", stand_in)
-    a_round(CHESS, rehearsal, better, {name: level_where_unsampled(ask) for name, ask in judges.items()}, seed=20)
-    lengths = {len(choices.differences) for choices in (better.learning.testing or {}).values()}
-    assert len(lengths) == 1 and lengths.pop() > 0
+
+def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(practice, monkeypatch):
+    monkeypatch.setattr(board, "A_SHEET", 100)
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    whole, other = ABetterOne(), _Rehearsal()
+    for seed in range(4):
+        a_round(CHESS, rehearsal, better, {"outside": _judge(practice, 0.05)}, seed=seed)
+    practice.rng, practice.standing, practice.sampled = random.Random(3), {}, 0
+    monkeypatch.setattr(board, "A_SHEET", 10 ** 9)
+    for seed in range(4):
+        a_round(CHESS, other, whole, {"outside": _judge(practice, 0.05)}, seed=seed)
+    assert len(better.sheets) == 3 and not whole.sheets
+    assert len(better.taught.parts) < 100 and better.positions() == whole.positions() == better.learning.asked
+    again = ABetterOne.from_bytes(better.as_bytes())
+    assert [sheet.packed for sheet in again.sheets] == [sheet.packed for sheet in better.sheets]
+    assert again.what_does_not_hold() == [] == better.what_does_not_hold()
+    # What each judge said is read on the scale her rounds gave, those of the positions packed among them.
+    assert len(better.taught.scales) == 4 and again.taught.scales == pytest.approx(better.taught.scales)
+    for judge in ("outside", HER_LONGER_LOOK):
+        told = whole.told_by(judge, 0.5)
+        for kept in (better, again):
+            read = kept.told_by(judge, 0.5)
+            assert len(read["games"]) == better.learning.asked
+            for name, column in told.items():
+                assert read[name] == pytest.approx(column), (judge, name)
+    # Packed to the last position, with none left open.
+    monkeypatch.setattr(board, "A_SHEET", len(again.taught.parts))
+    again.packed_away()
+    emptied = ABetterOne.from_bytes(again.as_bytes())
+    assert not emptied.taught.parts and emptied.positions() == better.positions()
+    assert emptied.taught.kinds == better.taught.kinds and len(emptied.taught.scales) == 4
+    assert emptied.told_by("outside", 0.5)["slow"] == pytest.approx(whole.told_by("outside", 0.5)["slow"])
+    again = ABetterOne.from_bytes(better.as_bytes())
+    # A judge's word for a position is never read as another judge's, nor one it counts settled.
+    assert len(better.told_by("nobody", 1.0)["games"]) == 0
+    assert len(better.told_by("outside", 1e9)["games"]) == 0
+    damaged = board.Taught.from_bytes(again.sheets[1].packed)
+    damaged.pieces[5, 0] = 2 * len(ORDER) * SQUARES
+    again.sheets[1] = board.Sheet(damaged.as_bytes(), 100, 1)
+    assert again.what_does_not_hold() == ["a position a better one judged names a part outside its kinds and squares"]
+    # More than may be held: the oldest sheets go, and the latest positions stay.
+    monkeypatch.setattr(board, "TAUGHT_HELD_AT_MOST_BYTES", len(better.sheets[-1].packed) + 1)
+    latest, open_still = better.sheets[-1].packed, len(better.taught.parts)
+    monkeypatch.setattr(board, "A_SHEET", 100)
+    board._held_within(better)
+    assert [sheet.packed for sheet in better.sheets] == [latest] and len(better.taught.parts) == open_still
 
 
 def test_every_judge_said_is_kept_row_for_row_and_a_judge_asked_later_said_nothing_before(practice):
@@ -510,6 +564,26 @@ def test_a_test_judged_by_another_examiner_begins_again(monkeypatch):
                      lambda _place: 0.0, threads=1, seconds=60.0)
     testing = better.learning.testing[HER_LONGER_LOOK]
     assert testing.differences == [] and testing.by == "outside"
+
+
+def test_a_test_is_finished_by_the_examiner_it_began_with_while_that_one_is_still_better_than_her():
+    from core.cognition.learning_from_a_better_one import ChoicesJudged
+
+    better = ABetterOne()
+    record, rng = better.learning.record, random.Random(5)
+    for u in range(400):
+        standing = rng.gauss(0.0, 1.0)
+        record.heard(u, {"clear": 100.0 * standing, "less clear": 100.0 * (standing + rng.gauss(0.0, 0.4)),
+                         "blind": 100.0 * rng.gauss(0.0, 1.0), HER_FIRST_LOOK: 100.0 * (standing + rng.gauss(0.0, 2.0))})
+        record.came_to(u, 1.0 if rng.random() < 1.0 / (1.0 + math.exp(-2.0 * standing)) else 0.0)
+    judges = ("blind", "clear", "less clear")
+    assert board._the_examiner(record, judges) == "clear"
+    for by in ("less clear", "less clear, in games"):
+        assert board._the_examiner(record, judges, {"a teacher": ChoicesJudged([0.5], by=by)}) == "less clear"
+    # One that cannot be asked now, or that her record does not show better than her first look, finishes nothing.
+    assert board._the_examiner(record, ("clear",), {"a teacher": ChoicesJudged([0.5], by="less clear")}) == "clear"
+    assert board._the_examiner(record, judges, {"a teacher": ChoicesJudged([0.5], by="blind, in games")}) == "clear"
+    assert board._the_examiner(record, judges, {"a teacher": ChoicesJudged()}) == "clear"
 
 
 def test_what_the_test_keeps_is_the_judgement_she_plays_by(practice, monkeypatch):

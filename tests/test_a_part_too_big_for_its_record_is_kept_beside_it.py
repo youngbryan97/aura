@@ -152,3 +152,30 @@ def test_what_was_kept_beside_before_packing_reads_unchanged(kept_in) -> None:
 
 def test_the_registered_invariant() -> None:
     assert what_she_learned._a_record_too_big_loses_no_part() == ()
+
+
+def test_what_is_kept_already_is_not_written_again(kept_in) -> None:
+    """Every round of practice keeps all she has of a board, and what a better one taught her there runs to tens of
+    megabytes, which most rounds change nothing of."""
+    data = b"what a better one said of each position " * 400
+    path = kept_in / f"{what_she_learned.named(WORLD)}.taught"
+    for how in ({}, {"packed_already": True}):
+        assert what_she_learned.remember_beside(WORLD, "taught", data, **how)
+        written = path.stat()
+        assert what_she_learned.remember_beside(WORLD, "taught", data, **how)
+        assert (path.stat().st_ino, path.stat().st_mtime_ns) == (written.st_ino, written.st_mtime_ns)
+        assert what_she_learned.recall_beside(WORLD, "taught") == data
+        # Something else of the same length is written.
+        assert what_she_learned.remember_beside(WORLD, "taught", data[::-1], **how)
+        assert what_she_learned.recall_beside(WORLD, "taught") == data[::-1]
+
+
+def test_what_its_caller_packed_is_kept_as_it_is(kept_in) -> None:
+    data = bytes(range(256)) * 300
+    path = kept_in / f"{what_she_learned.named(WORLD)}.taught"
+    assert what_she_learned.remember_beside(WORLD, "taught", data, packed_already=True)
+    assert path.read_bytes() == data and what_she_learned.recall_beside(WORLD, "taught") == data
+    # What begins as something kept smaller here does would be read back as that: it is packed after all.
+    packed = kept_smaller.smaller(b"a" * 5000)
+    assert what_she_learned.remember_beside(WORLD, "taught", packed, packed_already=True)
+    assert what_she_learned.recall_beside(WORLD, "taught") == packed

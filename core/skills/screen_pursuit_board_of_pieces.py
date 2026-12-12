@@ -1249,15 +1249,7 @@ def _what_no_longer_holds_of_what_a_better_one_taught(world: str) -> list[str]:
     record = better.learning.record
     if set(record.judged) - set(record.ended):
         wrong.append("judges were heard of undertakings whose ending is not kept")
-    taught = better.taught
-    if not (len(taught.parts) == len(taught.glance) == len(taught.slow) == len(taught.game)):
-        wrong.append("the positions a better one judged, their first looks, its judgements and their games are not as "
-                     "many as each other")
-    if any(len(labels) != len(taught.parts) for labels in better.said.values()):
-        wrong.append("what a judge said is kept for more or fewer positions than were taught")
-    span = 2 * len(taught.kinds) * taught.squares
-    if any(int(part.max(initial=0)) >= span or int(part.min(initial=0)) < 0 for part in taught.parts):
-        wrong.append("a position a better one judged names a part outside its kinds and squares")
+    wrong.extend(better.what_does_not_hold())
     return wrong
 
 
@@ -1423,7 +1415,7 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
             remember_beside(_her_record(target_app), _CAME_TO, came_to.as_bytes())
         better = getattr(rehearsal, "better_one", None)
         if better is not None:
-            remember_beside(_her_record(target_app), _BETTER_ONE, better.as_bytes())
+            remember_beside(_her_record(target_app), _BETTER_ONE, better.as_bytes(), packed_already=True)
         record["worth"] = {"weights": weights, "earned": list(rehearsal.earned),
                            "royal": rehearsal.royal, "tries": dict(rehearsal.tries),
                            "lengths": list(rehearsal.lengths)[-400:],

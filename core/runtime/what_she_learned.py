@@ -823,10 +823,12 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     return json.loads(encoded)
 
 
-def remember_beside(world: str, what: str, payload: bytes) -> bool:
+def remember_beside(world: str, what: str, payload: bytes, *, packed_already: bool = False) -> bool:
     """Keep beside a thing's record what a record cannot hold: numbers gathered about it, as one file of bytes named
-    ``what``, packed as small as it goes and given back exactly (``kept_smaller``). What a record may hold (_MOST_KEPT)
-    does not bound it, so its caller does. A name the record's own parts are kept under is not a caller's to use."""
+    ``what``, packed as small as it goes and given back exactly (``kept_smaller``), or as it is where its caller has
+    ``packed_already``. What a record may hold (_MOST_KEPT) does not bound it, so its caller does. A name the record's
+    own parts are kept under is not a caller's to use. What is kept there already is not written again: every round of
+    practice keeps all she has of a board, and most rounds change little of it."""
     if not payload or not re.fullmatch(r"[a-z0-9-]+", what or "") or what == "json" or what.startswith(_PART):
         return False
     try:
@@ -834,11 +836,12 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
         from core.runtime.file_write_gateway import get_file_write_gateway
 
         ancestry = retained_ancestry(payload)
+        packed = payload if packed_already and as_it_was(payload) == payload else smaller(payload)
         if ancestry is not None or payload.startswith(_BINARY_ANCESTRY):
             header = json.dumps(ancestry, separators=(",", ":")).encode()
-            payload = b"".join((_BINARY_ANCESTRY, header, b"\n", smaller(payload)))
-        else:
-            payload = smaller(payload)
+            packed = b"".join((_BINARY_ANCESTRY, header, b"\n", packed))
+        if _holds(_kept_in() / f"{named(world)}.{what}", packed):
+            return True
         with _mutating_records(), local_internal_governed_scope(
             "what_she_learned.remember_beside",
             domain="state_mutation",
@@ -846,11 +849,20 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
         ):
             get_file_write_gateway().ensure_directory(_kept_in(), source="what_she_learned")
             get_file_write_gateway().write_bytes(
-                _kept_in() / f"{named(world)}.{what}", payload, source="what_she_learned"
+                _kept_in() / f"{named(world)}.{what}", packed, source="what_she_learned"
             )
         return True
     except Exception as exc:  # noqa: BLE001 - remembering is never the task
         logger.info("what she gathered about %r was not kept (%s: %s)", world, type(exc).__name__, exc)
+        return False
+
+
+def _holds(path: Path, data: bytes) -> bool:
+    """Whether the file at ``path`` is exactly ``data``."""
+    try:
+        return path.stat().st_size == len(data) and path.read_bytes() == data
+    # not a failure: a file not there holds nothing.
+    except OSError:
         return False
 
 

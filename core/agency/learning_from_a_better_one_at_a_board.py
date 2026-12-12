@@ -11,7 +11,8 @@ any other does.
 The quiet positions sampled are kept with what every judge said of them, each in its own units, and her own fitting
 learns one quick judgement from each teacher's judgements each time the positions she has been told about have
 doubled, with what it said put on her scale as her record shows it then: the scale settles as the record grows, and
-every position is read at the latest. Her rehearsal also learns from her longer look, but from a hundred thousand
+every position is read at the latest. The one that best foretells the judges goes on test, and its teacher gives the
+lessons until the next fit (see _fitted). Her rehearsal also learns from her longer look, but from a hundred thousand
 positions at most and four widths of layer; measured 2 December 2026, most of what a teacher gave her came from more
 positions and a wider layer (see WIDTHS_TAUGHT).
 
@@ -34,7 +35,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -56,8 +57,11 @@ from core.agency.what_a_kind_is_worth import (
     _engine,
     _pace,
     calibrated_scale,
+    learned_together,
+    side_by_side,
 )
 from core.agency.where_her_results_vary import LOWEST, Ladder
+from core.cognition.a_quick_judgement_from_slow_ones import chance_of, held_back
 from core.cognition.learning_from_a_better_one import (
     CHOICES_LOOKED_AT,
     ChoicesJudged,
@@ -74,18 +78,24 @@ __all__ = ["A_FORCED_END", "ABetterOne", "HER_FIRST_LOOK", "JUDGES_LOOK_AT", "a_
 HER_FIRST_LOOK = "her first look"
 #: What a judge says of a position whose end is forced: her own search says so with 999,999.
 A_FORCED_END = 1_000_000.0
-#: The positions a better one judged, kept at most, by size, as her practice's own positions are: a quarter of a
-#: gigabyte. Measured 2 December 2026, what was learned from a stronger judge's scores went on improving to 698,071
-#: positions, about this many.
-TAUGHT_HELD_AT_MOST_BYTES = 256 * 2 ** 20
+#: The positions a better one judged, kept at most, by size once packed: at about nine bytes a position (12 December
+#: 2026) some seven million. What is learned from them goes on improving as far as it has been measured, in matches at
+#: 30,000 positions a move: from 4.6 million it won 0.531 +- 0.020 a game against what was learned from 2.9 million.
+TAUGHT_HELD_AT_MOST_BYTES = 64 * 2 ** 20
+#: Positions packed into a sheet together. Kept open, a position takes some three hundred bytes of Python's, and half a
+#: million of them were as much as a sheet of them all takes packed at six million.
+A_SHEET = 50_000
 #: Positions told about before the first fit: the fewest at which what was learned from the outside judge's scores
 #: foretold positions it had not seen better than her first look, measured 2 December 2026 (18,700).
 FIT_AT_LEAST = 18_700
-#: The widths of layer her fitting tries on what a better one judged: up to the widest her compiled search holds. On
-#: 698,071 positions it chose 256 (2 December 2026). Fitted the same way, her longer look's own scores made her lose
-#: -2.7 +- 1.0 a move less as the outside judge measured it, and the outside judge's -3.8 +- 1.1: paired, +1.27 +- 1.03,
-#: not told apart.
-WIDTHS_TAUGHT = (8, 16, 32, 64, 128, 256)
+#: The widths of layer her fitting tries on what a better one judged. MEASURED 12 December 2026 on 2.9 million
+#: positions: a layer of 256 foretold them a thirtieth better than one of 128 and won no more of her matches at the same
+#: number of positions (0.681 +- 0.020 and 0.674 +- 0.022 a game against the judgement she kept); at the same time a
+#: move, where the wider one sees fewer, it gained no more against the examiner (0.113 +- 0.046 and 0.135 +- 0.048).
+WIDTHS_TAUGHT = (8, 16, 32, 64, 128)
+#: How many held-back positions of each judge's the layers learned are held against, to say which of them foretells the
+#: judges best: the mean of as many errors is known to about a hundredth of itself.
+HELD_AGAINST_AT_MOST = 40_000
 #: Her time for one move in the test of what she learned: half a second, the time the gain of 2 December 2026 was
 #: measured at.
 A_MOVE_S = 0.5
@@ -135,10 +145,48 @@ _GAMES_NUMBERED_A_ROUND = 10_000
 
 
 @dataclass
+class Taught:
+    """Positions taught, as arrays: each one's pieces as the side to move sees them (a row each, padded with -1), her
+    first look, what each judge said of it for the side to move, nothing where it said nothing, the game it came from,
+    and the round it was kept in. The kinds its pieces are numbered by are the store's (``ABetterOne.taught``), which
+    only adds to them."""
+
+    pieces: np.ndarray
+    glance: np.ndarray
+    said: dict[str, np.ndarray]
+    game: np.ndarray
+    labelled: np.ndarray
+
+    def as_bytes(self) -> bytes:
+        names = sorted(self.said)
+        return arrays_as_bytes(once=True, pieces=self.pieces.astype(np.int16), glance=self.glance.astype(np.float32),
+                               said_by=np.array(json.dumps(names)),
+                               said=np.array([self.said[name] for name in names], dtype=np.float32).reshape(
+                                   len(names), len(self.pieces)),
+                               game=self.game.astype(np.int64), labelled=self.labelled.astype(np.int32))
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> Taught:
+        held = np.load(io.BytesIO(data), allow_pickle=False)
+        return cls(pieces=held["pieces"], glance=held["glance"], game=held["game"], labelled=held["labelled"],
+                   said=dict(zip(json.loads(str(held["said_by"])), held["said"], strict=True)))
+
+
+@dataclass
+class Sheet:
+    """Positions taught earlier, packed (``Taught.as_bytes``), with how many they are and from how many rounds."""
+
+    packed: bytes
+    positions: int
+    rounds: int
+
+
+@dataclass
 class ABetterOne:
     """Her learning from better ones at one board: her record and its test, the positions taught with what each judge
     said of them, and how many of her games the record holds. ``taught.slow`` holds what her longer look said, and
-    ``said`` what each judge outside her said, row for row; nothing where a judge said nothing or was not yet asked."""
+    ``said`` what each judge outside her said, row for row; nothing where a judge said nothing or was not yet asked.
+    Those are the latest positions; the earlier ones are in ``sheets``, oldest first (``every_position``)."""
 
     learning: LearningFromABetterOne = field(default_factory=LearningFromABetterOne)
     taught: LookedAtLonger = field(default_factory=LookedAtLonger)
@@ -148,6 +196,69 @@ class ABetterOne:
     #: Her games with the judgement she keeps in tests by games, as (the examiner's setting, her points), the latest
     #: of as many openings as a whole test plays: where her results against it vary is read off them.
     against: list[tuple[float, float]] = field(default_factory=list)
+    sheets: list[Sheet] = field(default_factory=list)
+
+    def _latest(self, at_most: int | None = None) -> Taught:
+        """The positions kept open, the oldest ``at_most`` of them where given."""
+        store = self.taught
+        said = {HER_LONGER_LOOK: store.slow, **self.said}
+        return Taught(pieces=side_by_side(store.parts[:at_most]), glance=np.array(store.glance[:at_most], np.float32),
+                      said={judge: np.array(labels[:at_most], np.float32) for judge, labels in said.items()},
+                      game=np.array(store.game[:at_most], np.int64),
+                      labelled=np.array(store.rounds_labelled()[:at_most], np.int32))
+
+    def every_position(self) -> Iterator[Taught]:
+        """Every position taught, oldest first, a sheet of them at a time."""
+        for sheet in self.sheets:
+            yield Taught.from_bytes(sheet.packed)
+        if self.taught.parts:
+            yield self._latest()
+
+    def positions(self) -> int:
+        return sum(sheet.positions for sheet in self.sheets) + len(self.taught.parts)
+
+    def packed_away(self) -> None:
+        """The positions kept open put into sheets, as many as fill one, oldest first."""
+        store = self.taught
+        while len(store.parts) >= A_SHEET:
+            oldest = self._latest(A_SHEET)
+            self.sheets.append(Sheet(oldest.as_bytes(), A_SHEET, _rounds_of(oldest.game)))
+            del store.parts[:A_SHEET], store.glance[:A_SHEET], store.slow[:A_SHEET], store.game[:A_SHEET]
+            del store.labelled[:A_SHEET]
+            for labels in self.said.values():
+                del labels[:A_SHEET]
+
+    def told_by(self, judge: str, units: float) -> dict[str, np.ndarray]:
+        """The positions ``judge`` said something of, those it counts settled left out: their pieces, her first look,
+        what it said in ``units`` of hers, and the game each came from."""
+        kept: dict[str, list[np.ndarray]] = {"pieces": [], "glance": [], "slow": [], "games": []}
+        for some in self.every_position():
+            if judge not in some.said:
+                continue
+            slow = some.said[judge].astype(np.float64) * units
+            spoke = np.isfinite(slow) & (np.abs(np.nan_to_num(slow)) < SETTLED_AT)
+            for name, column in (("pieces", some.pieces), ("glance", some.glance), ("slow", slow), ("games", some.game)):
+                kept[name].append(column[spoke])
+        wide = max((rows.shape[1] for rows in kept["pieces"]), default=0)
+        kept["pieces"] = [np.pad(rows, ((0, 0), (0, wide - rows.shape[1])), constant_values=-1) for rows in kept["pieces"]]
+        return {name: np.concatenate(columns) if columns else np.zeros((0, 0) if name == "pieces" else 0)
+                for name, columns in kept.items()}
+
+    def what_does_not_hold(self) -> list[str]:
+        """What is wrong with the positions taught as they are kept: a judge's judgements, first looks or games not as
+        many as the positions, or a piece of no kind she keeps or off the board."""
+        wrong, span = [], 2 * len(self.taught.kinds) * self.taught.squares
+        store = self.taught
+        if not (len(store.parts) == len(store.glance) == len(store.slow) == len(store.game)
+                and all(len(labels) == len(store.parts) for labels in self.said.values())):
+            return ["the positions a better one judged, their first looks, what each judge said and their games are not "
+                    "as many as each other"]
+        for some in self.every_position():
+            if not all(len(column) == len(some.pieces) for column in (some.glance, some.game, *some.said.values())):
+                wrong.append("a sheet of the positions taught holds more or fewer judgements than positions")
+            if len(some.pieces) and (int(some.pieces.max()) >= span or int(some.pieces.min()) < -1):
+                wrong.append("a position a better one judged names a part outside its kinds and squares")
+        return wrong
 
     def as_bytes(self) -> bytes:
         names = sorted(self.said)
@@ -157,7 +268,11 @@ class ABetterOne:
                                said=np.array([self.said[name] for name in names], dtype=np.float32).reshape(
                                    len(names), len(self.taught.parts)),
                                games=np.array(self.games), rounds=np.array(self.rounds),
-                               against=np.array(self.against, dtype=np.float64).reshape(-1, 2))
+                               against=np.array(self.against, dtype=np.float64).reshape(-1, 2),
+                               sheets=np.frombuffer(b"".join(sheet.packed for sheet in self.sheets), dtype=np.uint8),
+                               sheets_hold=np.array([(len(sheet.packed), sheet.positions, sheet.rounds)
+                                                     for sheet in self.sheets], dtype=np.int64).reshape(-1, 3),
+                               scales=np.array(self.taught.scales, dtype=np.float32), packed_already=("sheets",))
 
     @classmethod
     def from_bytes(cls, data: bytes | None) -> ABetterOne:
@@ -180,12 +295,21 @@ class ABetterOne:
             elif not taught_by:
                 taught = LookedAtLonger()
         against = [(float(s), float(p)) for s, p in held["against"]] if "against" in held.files else []
+        sheets, at = [], 0
+        if "sheets" in held.files:
+            packed = held["sheets"].tobytes()
+            for size, positions, rounds in held["sheets_hold"].tolist():
+                sheets.append(Sheet(packed[at:at + size], positions, rounds))
+                at += size
+            # ``taught`` read by itself keeps the scales of its own positions' rounds alone.
+            taught.scales = [float(x) for x in held["scales"]]
         return cls(learning=LearningFromABetterOne.from_dict(json.loads(str(held["learning"]))), taught=taught,
-                   said=said, games=int(held["games"]), rounds=int(held["rounds"]), against=against)
+                   said=said, games=int(held["games"]), rounds=int(held["rounds"]), against=against, sheets=sheets)
 
-    def labels(self, judge: str) -> list[float]:
-        """What ``judge`` said of each position taught, for the side to move; nothing where it said nothing."""
-        return list(self.taught.slow) if judge == HER_LONGER_LOOK else list(self.said.get(judge, []))
+
+def _rounds_of(games: Any) -> int:
+    """From how many rounds the positions of these games came."""
+    return len(np.unique(np.asarray(games, dtype=np.int64) // _GAMES_NUMBERED_A_ROUND))
 
 
 def _first_sides(value: float | None, turn: int) -> float | None:
@@ -223,21 +347,21 @@ def _kept_from(better: ABetterOne, played: dict, index: int, said: Mapping[str, 
 
 
 def _held_within(better: ABetterOne) -> None:
-    store = better.taught
-    if not store.parts:
-        return
-    row_bytes = int(store.parts[-1].nbytes) + 128 + 4 * len(better.said)
-    extra = len(store.parts) - max(1, TAUGHT_HELD_AT_MOST_BYTES // row_bytes)
-    if extra > 0:
-        del store.parts[:extra], store.glance[:extra], store.slow[:extra], store.game[:extra]
-        del store.labelled[:extra]
-        for labels in better.said.values():
-            del labels[:extra]
-    rounds = len({int(g) // _GAMES_NUMBERED_A_ROUND for g in store.game})
-    del store.scales[:-max(1, rounds)]
+    """The positions taught packed into sheets as they fill one, the oldest sheets let go where they hold more than
+    TAUGHT_HELD_AT_MOST_BYTES, and the scales of no more rounds than positions are kept of."""
+    better.packed_away()
+    while better.sheets and sum(len(sheet.packed) for sheet in better.sheets) > TAUGHT_HELD_AT_MOST_BYTES:
+        del better.sheets[0]
+    rounds = _rounds_of(better.taught.game) + sum(sheet.rounds for sheet in better.sheets)
+    del better.taught.scales[:-max(1, rounds)]
 
 
-def _the_examiner(record: WhoJudgesBetter, outside: Collection[str]) -> str | None:
+#: How what a test was judged by is written down where its examiner played games.
+_IN_GAMES = ", in games"
+
+
+def _the_examiner(record: WhoJudgesBetter, outside: Collection[str],
+                  testing: Mapping[str, ChoicesJudged] | None = None) -> str | None:
     """Who judges her choices in the test of what she learned: of the judges ``outside`` her, the one her record shows
     foretells her games best of those better than her first look. None where none is: then nothing is tested.
 
@@ -250,8 +374,15 @@ def _the_examiner(record: WhoJudgesBetter, outside: Collection[str]) -> str | No
     With the learned judgement in it, her longer look judged that one better (8.3 and 2.0). Her search rates how far a
     choice agrees with the judgement it searches with, and an examiner made of it refuses every change. LIVE 26-27
     November 2026 the same held of her practice against herself, which preferred weights a stronger player beat more
-    easily."""
-    return next((judge for judge, _ in record.better_than(HER_FIRST_LOOK) if judge in outside), None)
+    easily.
+
+    A test under way (``testing``) is finished by the examiner it began with while that one is still among them, since
+    what another examiner says cannot be added to it. Two judges as good as each other change places in her record with
+    a few games' results: on a copy of it (12 December 2026) one round did that, and 65 openings were to be played
+    again."""
+    good = [judge for judge, _ in record.better_than(HER_FIRST_LOOK) if judge in outside]
+    began_with = {(choices.by or "").removesuffix(_IN_GAMES) for choices in (testing or {}).values()}
+    return next((judge for judge in good if judge in began_with), next(iter(good), None))
 
 
 def _worth_to_the_mover(family: Family, ask: Callable[[Any], float | None], chance: Callable[[float], float | None],
@@ -302,7 +433,7 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
     learning = better.learning
     if learning.testing is None:
         return None
-    by = f"{examiner}, in games"
+    by = examiner + _IN_GAMES
     if any(choices.by not in (None, by) for choices in learning.testing.values()):
         # Judged another way or by another examiner, what was judged so far counts for nothing: the test begins again.
         learning.testing = {judge: ChoicesJudged() for judge in learning.testing}
@@ -447,13 +578,14 @@ def _parts(games: int, threads: int) -> int:
 
 
 def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int, threads: int,
-            longer_look: bool = True, first_part: int = 0) -> dict[str, Any]:
+            longer_look: bool = True, first_part: int = 0, sample_every: int = 2) -> dict[str, Any]:
     """A round's practice games, shared among ``threads`` and played at once, as one round's: the compiled games hold
     no lock of Python's. MEASURED 3 December 2026, a round's games took 9.4 seconds one after another and 3.9 shared
     among four threads. Each part has a seed of its own, which no part of a round with another seed has, whatever the
     threads of either (PARTS_AT_MOST), so that no two play the same games; its games are numbered after the parts before
     it. Parts are numbered from ``first_part``, so that a round's lessons play games its record did not. Without
-    ``longer_look`` no position is looked at longer, and none has her longer look's score."""
+    ``longer_look`` no position is looked at longer, and none has her longer look's score. A position is sampled every
+    ``sample_every`` moves."""
     parts = _parts(games, threads)
     counts = [games // parts + (1 if n < games % parts else 0) for n in range(parts)]
 
@@ -461,6 +593,7 @@ def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int,
         return engine.self_play(described(family), placed(family.the_start()), weights.as_json(), weights.as_json(),
                                 counts[n], NODES_A_MOVE, random_plies=RANDOM_PLIES,
                                 seed=seed * PARTS_AT_MOST + first_part + n, max_plies=GAME_PLIES_AT_MOST,
+                                sample_every=sample_every,
                                 deep_nodes=LONGER_LOOK_NODES if longer_look else 0)
 
     if parts == 1:
@@ -599,7 +732,7 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
              judges: Mapping[str, Callable[[Any], float | None]], teachers: Collection[str], took: Mapping[str, float],
              *, seed: int, threads: int, called_away: Callable[[], bool] | None = None,
              player: Callable[[], Any] | None = None, setting: float | None = None,
-             first_batch: int = 1) -> dict[str, int]:
+             first_batch: int = 1, at_least_s: float = 0.0) -> dict[str, int]:
     """Lessons from each teacher outside her: every judge of a round is given as long as the slowest of them took, her
     longer look's positions counted as its time, and a teacher that took less is asked about the positions of more
     games, played with no longer look, for the rest of that time. A judge that answers in a tenth of the time is told
@@ -613,8 +746,14 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
     judged; her record of judges is kept of the round's own positions only, where every judge was asked of the same
     ones. A lesson stops where ``called_away`` says she is wanted elsewhere, and before its seeds or the numbers of its
     games would run into another round's (PARTS_AT_MOST, _GAMES_NUMBERED_A_ROUND). Its games are numbered from
-    ``first_batch``, after those of the round that came before it."""
-    given = max(took.values(), default=0.0)
+    ``first_batch``, after those of the round that came before it.
+
+    Where more time is given for lessons, ``at_least_s``, the teachers share it alike. What a round was told before was
+    what its own few positions took the slowest judge, some seconds of it: MEASURED 9 to 12 December 2026 over
+    fourteen of her rounds, 1,240 to 3,566 positions a round from the quick judge, where its teaching was still growing
+    at 2.9 million. Every position of a lesson's practice games is asked about, one a move: most of what one costs is
+    the game that led to it."""
+    given = max(max(took.values(), default=0.0), at_least_s / max(1, sum(1 for t in teachers if judges.get(t))))
     squares, columns = family.rows * family.columns, family.columns
     parts = _parts(GAMES_A_ROUND, threads)
     batch, told = max(1, int(first_batch)), {}
@@ -633,7 +772,7 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
                                       threads=threads, seconds=max(1.0, given), called_away=called_away)
             else:
                 played = _played(engine, family, weights, GAMES_A_ROUND, seed=seed, threads=threads,
-                                 longer_look=False, first_part=batch * parts)
+                                 longer_look=False, first_part=batch * parts, sample_every=1)
             places = list(played.get("sample_places") or [])
             quiet = list(played.get("sample_quiet") or [])
             games_of = list(played.get("sample_games") or [])
@@ -654,12 +793,13 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
 def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[str, Callable[[Any], float | None]],
             *, seed: int = 1, threads: int = 1, seconds: float = 120.0, games: int = GAMES_A_ROUND,
             players: Mapping[str, Callable[[], Any]] | None = None,
-            called_away: Callable[[], bool] | None = None) -> dict[str, Any]:
+            called_away: Callable[[], bool] | None = None, lessons_s: float = 0.0) -> dict[str, Any]:
     """One round: her practice games with every sampled position judged by her first look, her longer look and each
     of ``judges``; her record of judges; and, from each of them better than her first look, what it judged taught to
     her quick judgement, fitted as it doubles and tested on the next rounds. ``players`` holds the judges that can also
     be played, by the same names: where the examiner is one, what she learned is tested by games against it, stopped
-    where ``called_away`` says she is wanted elsewhere. What the round did, for the trace. Blocks; the compiled games
+    where ``called_away`` says she is wanted elsewhere. Her lessons are given ``lessons_s`` seconds, or as long as the
+    slowest judge took over the round's positions where that is more. What the round did, for the trace. Blocks; the compiled games
     and searches hold no lock of Python's, so it runs beside her in a thread."""
     engine = _engine()
     if engine is None:
@@ -702,7 +842,9 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         learning.record.came_to(first_game + game, result)
     better.games += games
     teachers = learning.choose(HER_FIRST_LOOK, {HER_LONGER_LOOK, *judges})
-    examiner = _the_examiner(learning.record, judges)
+    examiner = _the_examiner(learning.record, judges, learning.testing)
+    # Asked for lessons and about the positions of the test's games: whose teaching came to the most, where it can be.
+    asking = [teacher for teacher in learning.lessons_from() if teacher in judges] or teachers
     did: dict[str, Any] = {"games": games, "positions": len(places), "teachers": teachers, "judges": sorted(judges),
                            "examiner": examiner}
     # What is on test was fitted on half of what she has been told or less: its test gives way, and this round's end
@@ -759,7 +901,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         # against it are: each is taught too, where before only the games' points were kept, for no longer than the
         # test's games took.
         kept, by_the_test = _taught_by_the_test(
-            engine, family, weights, better, judges, teachers, met_in_the_test,
+            engine, family, weights, better, judges, asking, met_in_the_test,
             first_game=(better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + GAMES_A_ROUND, threads=threads,
             for_at_most=test_took, called_away=called_away)
         if kept:
@@ -771,9 +913,10 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         ladder = Ladder()
         for setting, points in better.against:
             ladder.came(setting, points)
-        lessons = _lessons(engine, family, weights, better, judges, teachers, took, seed=seed, threads=threads,
+        lessons = _lessons(engine, family, weights, better, judges, asking, took, seed=seed, threads=threads,
                            called_away=called_away, player=(players or {}).get(examiner) if examiner else None,
-                           setting=ladder.next_setting(LOWEST), first_batch=1 + -(-test_games // GAMES_A_ROUND))
+                           setting=ladder.next_setting(LOWEST), first_batch=1 + -(-test_games // GAMES_A_ROUND),
+                           at_least_s=lessons_s)
         if lessons:
             did["lessons"] = lessons
             told += sum(lessons.values())
@@ -785,23 +928,53 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     did["told"] = told
     # With no examiner what each teacher said is kept and her record goes on, and the fit waits for one.
     if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST):
-        fitted_by: dict[str, Any] = {}
-        did["fitted"] = {}
-        for teacher in learning.teachers:
-            units = float(learning.units[teacher])
-            labels = better.labels(teacher)
-            on_her_scale = [i for i, said in enumerate(labels)
-                            if math.isfinite(said) and abs(said * units) < SETTLED_AT]
-            fitted = LookedAtLonger(kinds=list(store.kinds), squares=store.squares, columns=store.columns,
-                                    parts=[store.parts[i] for i in on_her_scale],
-                                    glance=[store.glance[i] for i in on_her_scale],
-                                    slow=[labels[i] * units for i in on_her_scale],
-                                    game=[store.game[i] for i in on_her_scale], scales=list(store.scales),
-                                    ).judgement(seed=seed, widths=WIDTHS_TAUGHT)
-            did["fitted"][teacher] = None if fitted is None else {
-                "positions": len(on_her_scale), "hidden": fitted.get("hidden"), "held_out": fitted.get("held_out")}
-            if fitted is not None:
-                fitted_by[teacher] = fitted
-        learning.to_be_tested(fitted_by)
+        learning.to_be_tested(_fitted(better, seed=seed, threads=threads, did=did))
     better.rounds += 1
     return did
+
+
+def _fitted(better: ABetterOne, *, seed: int, threads: int, did: dict[str, Any]) -> dict[str, Any]:
+    """A judgement learned from what each teacher said, and of them the one to be tested: the one that best foretells
+    what the judges outside her said of positions none of them was fitted on. Its teacher gives her lessons until the
+    next fit (``LearningFromABetterOne.best_taught``).
+
+    Every teacher is given as much of her time, so a quick one has judged many more positions than a slow one, and what
+    each is worth to her is what came of its teaching, not how well it judges. Each layer is held against every judge's
+    word in turn and the errors averaged, so that no teacher's is favoured for speaking as it was taught. MEASURED 12
+    December 2026, the error on positions held back put five layers in the order their matches against the judgement
+    she kept did, from 0.01298 and 0.549 a game to 0.00929 and 0.681. And a layer more on test makes the test longer:
+    a game more with it from every opening, and a higher bound to pass."""
+    store, learning = better.taught, better.learning
+    scale = float(np.median(store.scales)) if store.scales else 0.0
+    fitted, told, did["fitted"] = {}, {}, {}
+    for teacher in learning.teachers:
+        told[teacher] = by = better.told_by(teacher, float(learning.units[teacher]))
+        found = None
+        if scale > 0.0 and len(by["pieces"]):
+            found = learned_together(by["pieces"], by["glance"], by["slow"], by["games"], kinds=store.kinds,
+                                     squares=store.squares, columns=store.columns, scale=scale, seed=seed,
+                                     widths=WIDTHS_TAUGHT, threads=threads)
+        did["fitted"][teacher] = None if found is None else {
+            "positions": len(by["pieces"]), "hidden": int(found.layer.first.shape[1]),
+            "held_out": [round(found.layer.held_out_before, 6), round(found.layer.held_out_after, 6)]}
+        if found is not None:
+            fitted[teacher] = found
+    if not fitted:
+        return {}
+    misses: dict[str, list[float]] = {teacher: [] for teacher in fitted}
+    for judge, by in told.items():
+        if judge == HER_LONGER_LOOK and len(told) > 1:
+            continue
+        back = np.flatnonzero(held_back(by["games"], seed))[:HELD_AGAINST_AT_MOST]
+        if not len(back):
+            continue
+        said = chance_of(by["slow"][back], scale)
+        for teacher, found in fitted.items():
+            seen = chance_of(by["glance"][back] + found.added(by["pieces"][back]), scale)
+            misses[teacher].append(float(np.mean((seen - said) ** 2)))
+    missed = {teacher: sum(each) / len(each) for teacher, each in misses.items() if each}
+    best = min(missed, key=missed.__getitem__) if missed else next(iter(fitted))
+    learning.best_taught = best
+    did["foretells the judges"] = {teacher: round(error, 6) for teacher, error in missed.items()}
+    did["to be tested"] = best
+    return {best: fitted[best].as_weights()}

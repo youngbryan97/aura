@@ -67,9 +67,15 @@ class Weights:
     #: because each was measured with the other.
     habits: dict[str, float] = field(default_factory=dict)
 
-    def as_json(self) -> str:
+    def as_json(self, *, held_by: Any = None) -> str:
+        """These weights as the compiled search reads them; with ``held_by``, that search, their learned judgement is
+        handed over to it once and given by its key from then on (_layer_held)."""
         # Let the encoder walk the existing tables without a recursive copy.
-        return json.dumps({item.name: getattr(self, item.name) for item in fields(self)}, default=asdict)
+        given = {item.name: getattr(self, item.name) for item in fields(self)}
+        key = _layer_held(held_by, self.learned) if held_by is not None and self.learned else ""
+        if key:
+            given["learned"] = {"held": key}
+        return json.dumps(given, default=asdict)
 
     def under_other_names(self, names: dict[str, str], *, turned_round: bool = False) -> Weights:
         """These weights for a board that begins as theirs does with each kind called what ``names`` maps it to, seen
@@ -300,7 +306,8 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         spends = thought.kept().as_habits()
         if spends:
             weights = replace(weights, habits={**spends, **weights.habits})
-        asked = (described(family), placed(position, earlier, wary, expected), weights.as_json(), float(seconds))
+        asked = (described(family), placed(position, earlier, wary, expected), weights.as_json(held_by=engine),
+                 float(seconds))
         excluded = [(m.start[0], m.start[1], m.end[0], m.end[1], m.becomes) for m in aside]
         threaded = {"threads": int(threads)} if threads > 1 else {}
         known = _endings_held(engine, family, endings)
@@ -336,6 +343,33 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
 
 
 _MATE = 1_000_000
+
+#: The learned judgements the compiled search holds, in this process: by the identity of each one handed over, itself,
+#: kept so that its identity stays its own, and its key.
+_HELD_LAYERS: dict[int, tuple[dict[str, Any], str]] = {}
+
+
+def _layer_held(engine: Any, learned: dict[str, Any]) -> str:
+    """The key the compiled search holds ``learned`` under, handing it over the first time; "" where the build cannot
+    hold one. A learned judgement is never changed once made: what is learned next is another. MEASURED 12 December
+    2026, a layer 256 wide took 25 thousandths of a second to write out and 4 to read, at every call of a search that
+    takes 3 in a practice game."""
+    if not hasattr(engine, "hold_layer"):
+        return ""
+    held = _HELD_LAYERS.get(id(learned))
+    if held is not None:
+        return held[1]
+    import hashlib
+
+    text = json.dumps(learned)
+    key = hashlib.sha1(text.encode()).hexdigest()
+    still = set(engine.hold_layer(key, text))
+    for one, (_learned, its_key) in list(_HELD_LAYERS.items()):
+        if its_key not in still:
+            _HELD_LAYERS.pop(one, None)
+    _HELD_LAYERS[id(learned)] = (learned, key)
+    return key
+
 
 #: The keys of the endings the compiled search already holds, in this process.
 _HELD_ENDINGS: set[str] = set()

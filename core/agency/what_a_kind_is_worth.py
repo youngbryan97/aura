@@ -131,6 +131,124 @@ def _named(parts: list[np.ndarray], slots: np.ndarray, games: list[int], span: i
     return [(row[:k].tobytes(), int(g)) for row, k, g in zip(grid, lengths, games, strict=True)]
 
 
+def side_by_side(parts: Sequence[np.ndarray]) -> np.ndarray:
+    """Positions' pieces, a row for each, padded with -1 past its last."""
+    lengths = np.fromiter(map(len, parts), dtype=np.int64, count=len(parts))
+    rows = np.full((len(parts), int(lengths.max(initial=0))), -1, dtype=np.int16)
+    if len(parts):
+        rows[np.arange(rows.shape[1]) < lengths[:, None]] = np.concatenate(parts)
+    return rows
+
+
+@dataclass
+class Together:
+    """How the pieces stand together, as it was learned: the layer, the kinds and the board it was learned on, and how
+    many steps the board spans where it also weighs how far each piece stands from the royal ones."""
+
+    layer: Any
+    kinds: list[str]
+    squares: int
+    columns: int
+    around: int | None
+    across: np.ndarray
+
+    def as_weights(self) -> dict[str, Any]:
+        """As her compiled search reads it, and as she keeps it."""
+        learned, rows, counted_at = self.layer, self.layer.first, len(self.kinds) * 2 * self.squares
+
+        def by_kind(theirs: int) -> dict[str, list[list[float]]]:
+            return {letter: _to_three_places(rows[(k * 2 + theirs) * self.squares:(k * 2 + theirs + 1) * self.squares])
+                    for k, letter in enumerate(self.kinds)}
+
+        out = {"hidden": int(rows.shape[1]), "columns": self.columns, "own": by_kind(0), "theirs": by_kind(1),
+               "count": _to_three_places(rows[counted_at:counted_at + self.squares + 1]),
+               "first_bias": _to_three_places(learned.first_bias),
+               "out": [round(float(x), 5) for x in learned.out], "out_bias": round(float(learned.out_bias), 3),
+               "held_out": [round(learned.held_out_before, 6), round(learned.held_out_after, 6)]}
+        if learned.out_across is not None:
+            out["across"] = [round(float(x), 5) for x in learned.out_across]
+        if self.around:
+            # Per kind, its pieces' rows by (theirs, whose royal, steps away): 4 * span rows each.
+            at, each = counted_at + self.squares + 1, 4 * self.around
+            out["around"] = {letter: _to_three_places(rows[at + k * each:at + (k + 1) * each])
+                             for k, letter in enumerate(self.kinds)}
+        return out
+
+    def added(self, pieces: np.ndarray) -> np.ndarray:
+        """What it adds to the first look of each position given by its pieces (``side_by_side``), where the layer
+        weighs no more than which pieces stand where and how many."""
+        counted = np.minimum((pieces >= 0).sum(axis=1), self.squares) + len(self.kinds) * 2 * self.squares
+        return self.layer.of(np.concatenate([pieces.astype(np.int32), counted[:, None].astype(np.int32)], axis=1),
+                             self.across)
+
+
+def _to_three_places(rows: np.ndarray) -> list[Any]:
+    return np.round(np.asarray(rows, dtype=np.float64), 3).tolist()
+
+
+def _from_the_other_side(kinds: int, squares: int, columns: int, around: int | None) -> np.ndarray:
+    """For each part a position can have, the number it has as the side not to move sees it: each piece is the other
+    side's, on the square that lies as far from that side's back row; how many stand is the same; and a piece as far
+    from a royal piece is as far, each of them the other side's."""
+    place = np.arange(kinds * 2 * squares)
+    whose, square = np.divmod(place, squares)
+    row, column = np.divmod(square, columns)
+    seen = [(whose ^ 1) * squares + (squares // columns - 1 - row) * columns + column,
+            kinds * 2 * squares + np.arange(squares + 1)]
+    if around:
+        which, steps = np.divmod(np.arange(kinds * 4 * around), around)
+        seen.append(kinds * 2 * squares + squares + 1 + (which ^ 3) * around + steps)
+    return np.concatenate(seen).astype(np.int32)
+
+
+def learned_together(pieces: np.ndarray, glance: np.ndarray, slow: np.ndarray, games: np.ndarray, *,
+                     kinds: Sequence[str], squares: int, columns: int, scale: float, seed: int = 0,
+                     royal: Sequence[str] = (), widths: tuple[int, ...] | None = None,
+                     threads: int = 1) -> Together | None:
+    """How the pieces stand together, learned from what a first look (``glance``) missed of what a slower judgement
+    (``slow``) found of each position: ``pieces`` its pieces as the side to move sees them (``side_by_side``), ``games``
+    the game it came from. None where nothing learned foretells positions it was not fitted on better than the first
+    look. Every position is read from both its sides (core/cognition/a_quick_judgement_from_slow_ones.py). Where her
+    rules hold some kinds ``royal``, a layer that also weighs how far each piece stands from each side's royal pieces
+    (core/agency/standing_to_what_is_kept_safe.py) is learned beside it, on the same positions with the same held back,
+    and kept where it foretells those better. ``widths`` are the widths of layer tried, where not the usual ones."""
+    from core.agency.standing_to_what_is_kept_safe import span, with_standing_parts
+    from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_from_slow_ones
+
+    widths, kinds = widths or WIDTHS, list(kinds)
+    # How many pieces stand is one more input, after every kind's: the same pieces in the same places stand
+    # differently on a board that has emptied. Measured 23 November 2026 on her 74,454 positions: what her layer
+    # leaves of her first look's error on positions held back, 0.700 without it and 0.687 with it.
+    counted_at = len(kinds) * 2 * squares
+    piece_counts = (pieces >= 0).sum(axis=1)
+    around_at = counted_at + squares + 1
+    parts = np.full((len(pieces), pieces.shape[1] + 1), -1, dtype=np.int16 if around_at < 1 << 15 else np.int32)
+    parts[:, :-1] = pieces
+    parts[np.arange(len(pieces)), piece_counts] = counted_at + np.minimum(piece_counts, squares)
+    across = _from_the_other_side(len(kinds), squares, columns, None)
+    learned = learned_from_slow_ones(parts, glance, slow, games, inputs=around_at, scale=scale, seed=seed,
+                                     widths=widths, across=across, threads=threads)
+    found = None if learned is None else Together(learned, kinds, squares, columns, None, across)
+    slots = [k for k, letter in enumerate(kinds) if letter in set(royal)]
+    if not slots or not columns:
+        return found
+    each = span(squares // columns, columns)
+    wider = with_standing_parts(parts.astype(np.int64), piece_counts, squares=squares, columns=columns, royal=slots,
+                                at=around_at)
+    across = _from_the_other_side(len(kinds), squares, columns, each)
+    with_royal = learned_from_slow_ones(wider, glance, slow, games, inputs=len(across), scale=scale, seed=seed,
+                                        widths=widths, across=across, threads=threads)
+    if with_royal is not None and (learned is None or with_royal.held_out_after < learned.held_out_after):
+        logger.info("how far each piece stands from the royal pieces foretells her longer look better: %.6f "
+                    "against %s held back", with_royal.held_out_after,
+                    "nothing" if learned is None else f"{learned.held_out_after:.6f}")
+        return Together(with_royal, kinds, squares, columns, each, across)
+    if with_royal is not None:
+        logger.info("how far each piece stands from the royal pieces foretells her longer look no better: %.6f "
+                    "against %.6f held back", with_royal.held_out_after, learned.held_out_after)
+    return found
+
+
 @dataclass
 class LookedAtLonger:
     """The quiet positions her longer look searched: each one's pieces as the side to move sees them, her first
@@ -239,83 +357,23 @@ class LookedAtLonger:
             return list(self.labelled)
         return [max(0, int(g) // 10_000) for g in self.game]
 
-    def judgement(self, *, seed: int = 0, royal: Sequence[str] = (),
-                  widths: tuple[int, ...] | None = None) -> dict[str, Any] | None:
+    def judgement(self, *, seed: int = 0, royal: Sequence[str] = (), widths: tuple[int, ...] | None = None,
+                  threads: int = 1) -> dict[str, Any] | None:
         """How the pieces stand together, learned from what her first look missed of what her longer look found, as
         weights her compiled search reads; None where nothing learned yet foretells positions it was not fitted on
-        better than her first look. Where her rules hold some kinds ``royal``, a layer that also weighs how far each
-        piece stands from each side's royal pieces (core/agency/standing_to_what_is_kept_safe.py) is learned beside
-        it, on the same positions with the same held back, and kept where it foretells those better. ``widths`` are
-        the widths of layer tried, where not the usual ones."""
-        from core.agency.standing_to_what_is_kept_safe import span, with_standing_parts
-        from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_from_slow_ones
-
-        widths = widths or WIDTHS
-
+        better than her first look (``learned_together``)."""
         if not self.parts or not self.scales or not self.squares:
             return None
-        # How many pieces stand is one more input, after every kind's: the same pieces in the same places stand
-        # differently on a board that has emptied. Measured 23 November 2026 on her 74,454 positions: what her layer
-        # leaves of her first look's error on positions held back, 0.700 without it and 0.687 with it.
-        counted_at = len(self.kinds) * 2 * self.squares
-        piece_counts = np.fromiter(map(len, self.parts), dtype=np.int64, count=len(self.parts))
-        width = int(piece_counts.max()) + 1
-        parts = np.full((len(self.parts), width), -1, dtype=np.int64)
-        for n, p in enumerate(self.parts):
-            parts[n, :len(p)] = p
-            parts[n, len(p)] = counted_at + min(len(p), self.squares)
-        scale = float(np.median(self.scales))
-        glance, slow, games = np.array(self.glance), np.array(self.slow), np.array(self.game)
-        learned = learned_from_slow_ones(parts, glance, slow, games,
-                                         inputs=counted_at + self.squares + 1, scale=scale, seed=seed, widths=widths)
-        slots = [k for k, letter in enumerate(self.kinds) if letter in set(royal)]
-        around_at, around = counted_at + self.squares + 1, None
-        if slots and self.columns:
-            rows_of_board = self.squares // self.columns
-            each = span(rows_of_board, self.columns)
-            wider = with_standing_parts(
-                parts, piece_counts, squares=self.squares, columns=self.columns, royal=slots, at=around_at
-            )
-            with_royal = learned_from_slow_ones(wider, glance, slow, games,
-                                                inputs=around_at + len(self.kinds) * 4 * each, scale=scale, seed=seed,
-                                                widths=widths)
-            if with_royal is not None and (learned is None or with_royal.held_out_after < learned.held_out_after):
-                logger.info("how far each piece stands from the royal pieces foretells her longer look better: %.6f "
-                            "against %s held back", with_royal.held_out_after,
-                            "nothing" if learned is None else f"{learned.held_out_after:.6f}")
-                learned, around = with_royal, each
-            elif with_royal is not None:
-                logger.info("how far each piece stands from the royal pieces foretells her longer look no better: %.6f "
-                            "against %.6f held back", with_royal.held_out_after, learned.held_out_after)
-        if learned is None:
-            return None
-        rows = learned.first
-
-        def by_kind(theirs: int) -> dict[str, list[list[float]]]:
-            return {letter: [[round(float(x), 3) for x in row]
-                             for row in rows[(k * 2 + theirs) * self.squares:(k * 2 + theirs + 1) * self.squares]]
-                    for k, letter in enumerate(self.kinds)}
-
-        out = {"hidden": int(rows.shape[1]), "columns": self.columns, "own": by_kind(0), "theirs": by_kind(1),
-               "count": [[round(float(x), 3) for x in row] for row in rows[counted_at:counted_at + self.squares + 1]],
-               "first_bias": [round(float(x), 3) for x in learned.first_bias],
-               "out": [round(float(x), 5) for x in learned.out], "out_bias": round(float(learned.out_bias), 3),
-               "held_out": [round(learned.held_out_before, 6), round(learned.held_out_after, 6)]}
-        if around:
-            # Per kind, its pieces' rows by (theirs, whose royal, steps away): 4 * span rows each.
-            out["around"] = {letter: [[round(float(x), 3) for x in row]
-                                      for row in rows[around_at + k * 4 * around:around_at + (k + 1) * 4 * around]]
-                             for k, letter in enumerate(self.kinds)}
-        return out
+        learned = learned_together(side_by_side(self.parts), np.array(self.glance), np.array(self.slow),
+                                   np.array(self.game), kinds=self.kinds, squares=self.squares, columns=self.columns,
+                                   scale=float(np.median(self.scales)), seed=seed, royal=royal, widths=widths,
+                                   threads=threads)
+        return None if learned is None else learned.as_weights()
 
     def as_bytes(self) -> bytes:
         """Kept on disk as one compressed file of arrays."""
-        width = max((len(p) for p in self.parts), default=0)
-        parts = np.full((len(self.parts), width), -1, dtype=np.int16)
-        for n, p in enumerate(self.parts):
-            parts[n, :len(p)] = p
         return arrays_as_bytes(kinds=np.array(self.kinds), squares=np.array(self.squares),
-                               columns=np.array(self.columns), parts=parts,
+                               columns=np.array(self.columns), parts=side_by_side(self.parts),
                                glance=np.array(self.glance, dtype=np.float32),
                                slow=np.array(self.slow, dtype=np.float32), game=np.array(self.game, dtype=np.int64),
                                scales=np.array(self.scales, dtype=np.float32),

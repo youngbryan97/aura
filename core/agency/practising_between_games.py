@@ -332,7 +332,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     try:
         did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(rehearsal.better_one.rounds),
                       threads=cores, seconds=float(_HELD.get("round_s") or 120.0), players=players,
-                      called_away=_called_away)
+                      called_away=_called_away, lessons_s=float(_HELD.get("round_s") or 120.0))
     finally:
         close()
         close_players()

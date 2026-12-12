@@ -138,6 +138,8 @@ class LearningFromABetterOne:
     testing: dict[str, ChoicesJudged] | None = None
     #: The judgement the test kept and the teacher it was learned from, until it is handed over.
     chosen: tuple[str, Any] | None = None
+    #: The teacher whose teaching came to the most at the last fit; none before one.
+    best_taught: str | None = None
 
     def choose(self, hers: str, askable: Collection[str]) -> list[str]:
         """The teachers her record shows now, each put on her scale. A judge no longer better than ``hers`` teaches no
@@ -157,6 +159,12 @@ class LearningFromABetterOne:
         self.units = {judge: self.units[judge] for judge in teachers}
         self.teachers = teachers
         return list(teachers)
+
+    def lessons_from(self) -> list[str]:
+        """The teachers to ask for lessons: the one whose teaching came to the most at the last fit while it still
+        teaches, every one before there is such. What the rest say of the situations she is asked about with them goes
+        on being kept, and they are fitted beside it each time: one whose teaching comes to more takes its place."""
+        return [self.best_taught] if self.best_taught in self.teachers else list(self.teachers)
 
     def told(self, situations: int) -> None:
         self.asked += int(situations)
@@ -251,7 +259,7 @@ class LearningFromABetterOne:
                 "asked": self.asked, "fitted_at": self.fitted_at, "tried": list(self.tried),
                 "candidates": dict(self.candidates),
                 "testing": None if self.testing is None else {j: c.as_dict() for j, c in self.testing.items()},
-                "chosen": None if self.chosen is None else list(self.chosen)}
+                "chosen": None if self.chosen is None else list(self.chosen), "best_taught": self.best_taught}
 
     @classmethod
     def from_dict(cls, held: Any) -> LearningFromABetterOne:
@@ -277,4 +285,5 @@ class LearningFromABetterOne:
                    candidates=dict(held.get("candidates") or {}),
                    testing=None if not isinstance(testing, dict) else {
                        str(j): ChoicesJudged.from_dict(c) for j, c in testing.items()},
-                   chosen=None if not chosen else (str(chosen[0]), chosen[1]))
+                   chosen=None if not chosen else (str(chosen[0]), chosen[1]),
+                   best_taught=None if held.get("best_taught") is None else str(held["best_taught"]))
