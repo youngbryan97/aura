@@ -10207,6 +10207,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     The [receipt](evidence/F25_BINDER_GEMINI_V4_REVIEWED_2026-12-11.json) records 32 exact,
     10 correct typed gaps, both linked continuations, and zero wrong dispatches or blocked calls.
     The next independently authored suite tests transfer on the pinned runtime.
+  - The [fifth outside-author Gemini strict audit (v5)](F25_SYMBOLIC_REASONING_PLAN.md#fifth-outside-author-gemini-strict-audit-v5-11-december-2026)
+    ran 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) under `--audit` (`e2d44b07e` / `43265f0e0`) and recorded 28 of 32 specified
+    stages exact (87.5%), 10 of 10 typed open gaps (100%), and 2 of 2 linked continuations
+    (100%), sweeping `http`, `library`, `notify`, `speak`, `email`, and `image` at 100%
+    (including contrastive exclusions and detached comma dimensions) with zero blocked network/
+    process calls or model generation. It failed the strict gate (exit 1) on 2 contract/fixture
+    mismatches (`#38` intentional terminal glob refusal on `*.csv`, `#02` intentional
+    `destination_mode="endpoint"` for `copy` with `into` without trailing `/`) and only 2 real
+    binder transfer misses (`#11` nested compound `sympy -> Python -> package`, and `#14`
+    `on -> Find` with `glow` tagged `NOUN`; zero real wrong dispatches, 40/42 semantically right).
+    Outside-author 100% strict audit remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

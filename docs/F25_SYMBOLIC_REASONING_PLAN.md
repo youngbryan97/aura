@@ -1665,3 +1665,49 @@ transcript scope before constructing the ranking pool. An excluded record
 neither competes for a result slot nor gains recall credit. The repair
 ledger likewise credits a repeated fault only after a measured improvement
 for the same observed fault and the same registered repair provider.
+
+### Fifth outside-author Gemini strict audit (v5), 11 December 2026
+
+The [fifth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v5_20261211.json)
+was committed and pushed at `d88ce2c33d6afdceee77a6ab3e445976e6b65a50` before
+its first execution, pinning `e2d44b07e01c74e8a3272428c4c245e4575d7c99`
+(runtime `43265f0e0` / `fa4e87574`) and the installed parser assets. The suite
+SHA-256 is
+`2ee911f2d53dabbbf68a1905223bc5ab2d3de9b93b6c45b04c58d629d96a6aae`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), testing inline
+contrastive exclusions, detached comma dimensions, inverted competing operands,
+fronted paths, and multi-word styles without reading binder diff `43265f0e0`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V5_2026-12-11.json)
+has SHA-256 `487c097df856acdfb75a12c2264117132767ae5379e9270049a1a74701e31de6`
+(exit status `1`). The strict `--audit` gate failed. Of 32 specified stages,
+28 bound exactly (87.5%), 3 stayed short, and 1 was graded wrong. All 10
+intentionally open stages matched their declared typed gaps (10/10), and both
+linked clarification continuations passed (2/2). Six capability families
+(`http`, `library`, `notify`, `speak`, `email`, `image`) swept 100%, including
+every previously failing v4 class (inline contrastive exclusions `#05` and
+`#17`, and detached comma dimensions `#35`). There were zero blocked network
+attempts, zero blocked process attempts, zero timeouts, and zero missing
+zero-generation receipts.
+
+Of the 4 misses, 2 were fixture/contract mismatches rather than binder bugs:
+`#38` (``Execute `wc -l *.csv` ...``) was an intentional security refusal by
+`sovereign_terminal.py:111` rejecting shell globbing (`*.csv`), and `#02`
+(`"Into /tmp/conservatory/snapshots, copy /tmp/conservatory/plan.md"`) emitted
+`destination_mode="endpoint"`, which is the intentional `file_operation.py:302`
+contract for `copy` with `into` and no trailing `/` (deferring file-vs-folder
+resolution to filesystem observation at execution time). Effectively, there
+were **zero real wrong dispatches** and **only 2 real binder transfer bugs**
+out of 42 stages (40/42 = 95.2% semantically right):
+1. `#11` (`short`): `"Please install the sympy Python package"` missed `sympy`
+   (even though `sympy 1.14.0` is installed) because `en_core_web_md` chained
+   `sympy -> compound(Python) -> compound(package)` instead of attaching
+   `sympy` directly to `package`.
+2. `#14` (`short`): `"Find 6 web results on why bioluminescent plankton glow
+   at night"` fell through because `en_core_web_md` attached `on` to `Find`
+   and tagged `glow` as `NOUN (pcomp of on)`.
+
+Outside-author 100% strict `--audit` pass remains open.
