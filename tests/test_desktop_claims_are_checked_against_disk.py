@@ -110,6 +110,21 @@ def test_a_non_critical_step_may_still_fail() -> None:
     assert ok is True and reason == "verified"
 
 
+@pytest.mark.parametrize(("receipts", "completed", "reason"), [
+    ([{"index": 1}, {"index": 1}], 2, "step_2_receipt_position_mismatch"),
+    ([{}, {}, {}], 2, "unexpected_step_receipts"),
+    ([{}, {"ok": False, "critical": False}], 2, "completed_steps_do_not_match_receipts"),
+    ([{}, {"ok": False, "critical": 0}], 1, "step_2_not_ok"),
+    ([{}, {"result": {"manual_reconciliation_required": True}}], 2, "effect_requires_reconciliation"),
+])
+def test_desktop_counts_and_positions_reconcile_with_effect_evidence(receipts, completed, reason):
+    effect = {"ok": True, "effect_verified": True, "effect_evidence": "Observed effect"}
+    assert _verified_desktop_task_result({
+        "ok": True, "steps_requested": 2, "steps_completed": completed,
+        "receipts": [effect | receipt for receipt in receipts],
+    }) == (False, reason)
+
+
 def test_a_non_file_effect_is_still_accepted_on_its_receipt() -> None:
     """The disk check applies to claims that name a path, and only those."""
     ok, reason = _verified_desktop_task_result(

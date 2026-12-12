@@ -306,6 +306,15 @@ def _blocks_consequential_desktop_execution(user_message: str) -> bool:
     )
 
 
+def _desktop_action_needs_reconciliation(result: dict[str, Any]) -> bool:
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    receipts = result.get("receipts")
+    return tool_requires_reconciliation(result) or (
+        isinstance(receipts, list) and any(tool_requires_reconciliation(receipt) for receipt in receipts)
+    )
+
+
 def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     """Require step-level effect proof before a desktop result can be claimed.
 
@@ -314,9 +323,7 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     or future OS actions, but the invariant is the same: every requested step
     needs a verified receipt with observable effect evidence.
     """
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
-
-    if tool_requires_reconciliation(result):
+    if _desktop_action_needs_reconciliation(result):
         return False, "effect_requires_reconciliation"
     if result.get("ok") is not True:
         return False, "desktop_task_result_not_ok"
@@ -342,12 +349,24 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     receipts = result.get("receipts")
     if not isinstance(receipts, list) or len(receipts) < requested:
         return False, "missing_step_receipts"
+    if len(receipts) > requested:
+        return False, "unexpected_step_receipts"
 
-    for index, receipt in enumerate(receipts[:requested], start=1):
+    # Browser pursuit uses zero-based positions. Primitive desktop plans
+    # use one-based positions. Legacy receipts without an explicit index
+    # retain their position in the ordered result.
+    first_index = receipts[0].get("index") if isinstance(receipts[0], dict) else None
+    origin = 0 if type(first_index) is int and first_index == 0 else 1
+    verified_steps = 0
+    for index, receipt in enumerate(receipts, start=1):
         if not isinstance(receipt, dict):
             return False, f"step_{index}_receipt_not_structured"
+        if "index" in receipt and (
+            type(receipt["index"]) is not int or receipt["index"] != index - 1 + origin
+        ):
+            return False, f"step_{index}_receipt_position_mismatch"
         if receipt.get("ok") is not True:
-            if bool(receipt.get("critical", True)):
+            if receipt.get("critical") is not False:
                 return False, f"step_{index}_not_ok"
             continue
         if receipt.get("effect_verified") is not True:
@@ -360,6 +379,9 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
         missing = _effect_claim_contradicted_by_disk(evidence)
         if missing:
             return False, f"step_{index}_{missing}"
+        verified_steps += 1
+    if verified_steps != completed:
+        return False, "completed_steps_do_not_match_receipts"
     return True, "verified"
 
 
@@ -528,6 +550,16 @@ async def _execute_desktop_objective_from_chat(
         work_somebody_asked_for.ended(asked_for)
     if not isinstance(result, dict):
         return {"ok": bool(result), "result": result, "status": "desktop_objective_unknown"}
+
+    if _desktop_action_needs_reconciliation(result):
+        result = {
+            **result, "ok": False, "status": "awaiting_reconciliation",
+            "manual_reconciliation_required": True, "retryable": False, "retry_safe": False,
+        }
+        return {
+            "ok": False, "status": "desktop_objective_awaiting_reconciliation", "result": result,
+            "response": "I couldn't verify what changed. Check the desktop before retrying this action.",
+        }
 
     if result.get("ok"):
         verified, verification_reason = _verified_desktop_task_result(result)
