@@ -1786,7 +1786,7 @@ The [repaired v6 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v6-r
 passes the strict audit with the same requests and expectations. It covers
 detached operator exclusions, clause-valued depictions, registered artifact
 settings, and file references that require a named path before any action.
-The fresh v7 outside-author audit is pending.
+The independent v7 run is recorded below.
 
 ### Seventh outside-author Gemini strict audit (v7), 11 December 2026
 

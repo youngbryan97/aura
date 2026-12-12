@@ -10250,6 +10250,9 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The [self-initiated development proposal](F25_SEMANTIC_FACULTY.md#self-initiated-competency-development)
     tracks competency gaps, bounded prerequisite acquisition, independent promotion, and task resumption.
     Closure needs an autonomous acquisition, transfer after restart, and the matched held-out trial.
+  - The [repaired v7 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v7-regression)
+    passed strict owner ingress with the unchanged cases and expectations. The v8 handoff pins
+    the repaired runtime for a fresh independent test.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

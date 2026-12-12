@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v7 audit is
-`b9af672584ed22ccb6a1ab6e6ff874a3057678cc`.
+The runtime for the fresh Gemini v8 audit is
+`4c2e055beb86143aaf9923fe9acb3f7acefbec8f`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -132,3 +132,34 @@ wrong dispatches, blocked network or process attempts, or missing
 zero-generation receipts. This run exercises dispatch in the isolated
 owner HTTP ingress and intercepts effects. Fresh v7 cases will test transfer
 after the repairs.
+
+### Post-repair Gemini v7 regression
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V7_2026-12-11.json)
+retains the independent verdict. The [resealed regression](../tests/fixtures/binder_ingress_gemini_v7_reviewed_20261211.json)
+keeps every request, collection, expected argument, and continuation. Its
+runtime is `4c2e055beb86143aaf9923fe9acb3f7acefbec8f`, seal is
+`ecfe37c9bc4c23aed23bf2c9f64cfc2db20e81d9`, and suite SHA-256 is
+`096c5206c090a65040159ff548785c5301252b0838493d6fceb44f9ad989957e`.
+The [strict replay receipt](evidence/F25_BINDER_GEMINI_V7_REVIEWED_2026-12-11.json)
+has SHA-256 `c6d5480db40b203e8e0316e47b3442f55a8f4f2186c05af9adb866b739388df5`.
+
+The strict replay exited 0 with 32 exact stages, 10 expected open stages,
+both continuations reached, and zero wrong dispatches. No blocked network
+or process attempts or missing zero-generation receipts were recorded.
+
+An independently parsed delivery clause reserves its result setting before
+the inquiry binds the topic. If the source and setting cannot both bind,
+the request stays unresolved. The depiction and inquiry readers share the
+prepositional complement rule, and a literal gerund topic can keep its exact
+span. A package's declared type and environment delimit its candidate name.
+The installed distribution inventory still establishes identity. An unknown
+deictic operand can supply a conditional path question, with its identity
+left open for an explicit reply. The binder no longer infers an operand's
+kind by treating its noun as a file extension.
+
+To measure transfer, vary literals and clause position under the same
+contract. Pair each supported request with an unsupported or quoted control.
+Fresh v8 cases should keep both the literal span and each separate setting
+in the expected arguments. Record abstentions and wrong dispatches as well
+as exact results.
