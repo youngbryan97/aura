@@ -36,7 +36,7 @@ from core.cognition.what_each_input_is import (
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
-from core.language.english_grammar import LARGE, PARSER, parse, prepositional_complements
+from core.language.english_grammar import LARGE, PARSER, fronted_preposition, parse, prepositional_complements
 from core.runtime.argument_types import (
     ArgumentType,
     InquiryContent,
@@ -95,28 +95,16 @@ class _OwnedSourceDescription:
     speaker_owned: bool
 
 
-def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
+def _owned_source_description(head: Any, terms: tuple[Any, ...]) -> _OwnedSourceDescription | None:
     """Read a source described as held by a participant in this turn."""
-    # The source originally filled a nominal slot in the clause. Keep that
-    # constraint when reading the detached span, where a noun like “books”
-    # can otherwise be read as a finite verb.
-    phrase = parse("in " + mention)
-    spans = tuple(phrase.sents) if phrase is not None else ()
-    if len(spans) != 1:
-        return None
-    locator = spans[0].root
-    nominal = [word for word in locator.children if word.dep_ == "pobj" and word.pos_ in {"NOUN", "PROPN"}]
-    if len(nominal) != 1 or nominal[0].left_edge.i != locator.i + 1 or nominal[0].right_edge.i != spans[0].end - 1:
-        return None
-    head, = nominal
-    possessors = [word for word in head.children if word.dep_ == "poss"]
+    possessors = [word for word in terms if word.head == head and word.dep_ == "poss"]
     if (head.pos_ not in {"NOUN", "PROPN"} or len(possessors) != 1
             or not {"1", "2"}.intersection(possessors[0].morph.get("Person"))
             or any(word.dep_ == "conj" or (word.pos_ in {"VERB", "AUX"}
                    and not (word.dep_ == "amod" and word.head == head and "Part" in word.morph.get("VerbForm")))
-                   for word in head.subtree)):
+                   for word in terms)):
         return None
-    name_words = [word for word in head.subtree if word not in possessors]
+    name_words = [word for word in terms if word not in possessors]
     name = " ".join(word.text for word in name_words)
     expressed = frozenset(word.lemma_.casefold() for word in name_words if word != head)
     return _OwnedSourceDescription(name, head.lemma_.casefold(), expressed, "1" in possessors[0].morph.get("Person"))
@@ -150,29 +138,45 @@ def _source_name_matches(
     return scope_only or owned.modifiers <= observed
 
 
-def _source_parameter(mention: str) -> tuple[str, str] | None:
-    phrase = parse("in " + mention)
-    if phrase is None:
+def _source_parameter(kind: Any, terms: tuple[Any, ...]) -> tuple[str, str] | None:
+    if not terms or terms[-1] != kind:
         return None
-    arguments = [word for word in phrase[0].children if word.dep_ == "pobj"]
-    if len(arguments) != 1:
-        return None
-    kind, = arguments
-    if kind.i != len(phrase) - 1:
-        return None
-    name = " ".join(word.text for word in kind.subtree if word != kind and word.dep_ != "det"
+    name = " ".join(word.text for word in terms if word != kind and word.dep_ != "det"
                     and not (word.dep_ == "poss" and {"1", "2"}.intersection(word.morph.get("Person"))))
     return kind.lemma_, name_key(name)
 
 
-def _matching_sources(mention: str, sources: Iterable[InquirySource], *, scope_only: bool = False) -> set[InquirySource]:
+def _source_nominal(mention: str) -> tuple[Any, tuple[Any, ...]] | None:
+    """Read a detached source name using a nominal frame."""
+    phrase = parse("in " + mention, PARSER)
+    sentences = tuple(phrase.sents) if phrase is not None else ()
+    if len(sentences) != 1:
+        return None
+    sentence, = sentences
+    head = sentence.root
+    objects = [word for word in head.children if word.dep_ == "pobj" and word.pos_ in {"NOUN", "PROPN"}]
+    if len(objects) != 1:
+        return None
+    noun, = objects
+    if noun.left_edge.i != head.i + 1 or noun.right_edge.i != sentence.end - 1:
+        return None
+    return noun, tuple(noun.subtree)
+
+
+def _matching_sources(
+    mention: str, sources: Iterable[InquirySource], *, scope_only: bool = False,
+    observed_nominal: tuple[Any, tuple[Any, ...]] | None = None,
+) -> set[InquirySource]:
     """Read the reference once before comparing it to the current holdings."""
     candidates = tuple(sources)
     if not candidates:
         return set()
     key = name_key(mention)
-    owned = _owned_source_description(mention)
-    parameter = _source_parameter(mention) if any(source.parameters for source in candidates) else None
+    nominal = observed_nominal or _source_nominal(mention)
+    owned = _owned_source_description(*nominal) if nominal is not None else None
+    parameter = _source_parameter(*nominal) if nominal is not None and any(
+        source.parameters for source in candidates
+    ) else None
     return {
         source for source in candidates
         if any(_source_name_matches(key, owned, source, label, scope_only=scope_only)
@@ -366,18 +370,6 @@ def _source_exclusion(topic: Any, source: InquirySource) -> tuple[Any, ...] | No
     return ()
 
 
-def _fronted_inquiry_source(root: Any) -> Any | None:
-    """Find a complete comma-delimited source ahead of the requested act."""
-    sentence = root.sent
-    if root.i <= sentence.start + 1 or root.doc[root.i - 1].text != ",":
-        return None
-    prefix = set(root.doc[sentence.start:root.i - 1])
-    delimiter = root.doc[root.i - 1]
-    candidates = [edge for edge in root.children
-                  if edge.dep_ == "prep" and set(edge.subtree) - {delimiter} == prefix]
-    return candidates[0] if len(candidates) == 1 else None
-
-
 def _inquiry_selection_purposes(owner: Any, contract: InquiryContent, governor: Any) -> tuple[tuple[Any, Any], ...]:
     """Find complete purpose phrases naming the declared inquiry event."""
     operation = getattr(owner, "inquiry_object_operation", None)
@@ -424,18 +416,17 @@ def _read_direct_source(
         return None, ""
     acts = the_verbs_asked_of_her(document.text)
     requested = requested_predicates(document)
-    fronted = None
     sentences = tuple(document.sents)
-    if not requested and len(sentences) == 1:
+    fronted = fronted_preposition(sentences[0].root) if len(sentences) == 1 else None
+    directive_behind_source = not requested and fronted is not None
+    if directive_behind_source:
         root = sentences[0].root
-        fronted = _fronted_inquiry_source(root)
-        if fronted is not None:
-            suffix = document[root.i:sentences[0].end].text
-            suffix = suffix[:1].upper() + suffix[1:]
-            directed, _ = _read_as_asked(suffix, grammar=grammar)
-            acts = [directed[i].lemma_.casefold() for i in sorted(directed_predicates(directed))] if directed is not None else []
-            if acts == [root.lemma_.casefold()]:
-                requested = {root.i}
+        suffix = document[root.i:sentences[0].end].text
+        suffix = suffix[:1].upper() + suffix[1:]
+        directed, _ = _read_as_asked(suffix, grammar=grammar)
+        acts = [directed[i].lemma_.casefold() for i in sorted(directed_predicates(directed))] if directed is not None else []
+        if acts == [root.lemma_.casefold()]:
+            requested = {root.i}
     carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
     selections = {position for position in requested if _source_selection_act(owner, contract, document[position])}
     location_acts = getattr(owner, "inquiry_locator_predicates", frozenset())
@@ -535,14 +526,19 @@ def _read_direct_source(
                 excluded = {word for edge in purposes for word in edge.subtree}
                 if locator is not None:
                     excluded.update(locator.subtree)
-                mention = " ".join(text(*span(word, word)) for word in noun.subtree
-                                   if word not in excluded and word not in mode_tokens and not word.is_space
-                                   and (word.dep_ != "det" or word.head != noun)
-                                   and (not nominal or word != noun))
-                matches = _matching_sources(mention, sources)
+                if fronted is not None and source_locator == fronted:
+                    excluded.add(document[predicate.i - 1])
+                terms = tuple(word for word in noun.subtree
+                              if word not in excluded and word not in mode_tokens and not word.is_space
+                              and (word.dep_ != "det" or word.head != noun) and (not nominal or word != noun))
+                mention = " ".join(text(*span(word, word)) for word in terms)
+                observed = None if nominal else (noun, terms)
+                matches = _matching_sources(mention, sources, observed_nominal=observed)
                 if matches:
                     readings.append((predicate, noun, source_locator, locator, matches, chosen_modes, topics_for_noun))
-                elif contract.source_identity and _matching_sources(mention, sources, scope_only=True):
+                elif contract.source_identity and _matching_sources(
+                    mention, sources, scope_only=True, observed_nominal=observed,
+                ):
                     possible_scope = True
             unresolved_source |= possible_scope and len(readings) == before
     if unresolved_source:
@@ -550,7 +546,7 @@ def _read_direct_source(
     if not readings:
         return None, ""
     if (any(len(reading[4]) != 1 for reading in readings)
-            or (fronted is not None and not any(reading[2] == fronted for reading in readings))):
+            or (directive_behind_source and not any(reading[2] == fronted for reading in readings))):
         return None, "Which registered source should Aura search?"
     reading = readings[0]
     additional_scope_tokens = set()
@@ -1358,7 +1354,7 @@ def _read_counted_source_inquiry(
     sentence, = sentences
     root = sentence.root
     acts = requested_predicates(doc)
-    fronted = _fronted_inquiry_source(root)
+    fronted = fronted_preposition(root)
     if acts == {root.i}:
         directive = doc.text
     elif not acts and fronted is not None:
@@ -1454,7 +1450,8 @@ def _read_counted_source_inquiry(
         # A collection introduced by its registered parameter can be
         # separated even if parsing attached it to the topic noun.
         if locator.head == topic:
-            selected = _source_parameter(mention)
+            nominal = _source_nominal(mention)
+            selected = _source_parameter(*nominal) if nominal is not None else None
             ambiguous_attachment = selected is None or not any(
                 key == selected[0] and name_key(value) == selected[1] for key, value in source.parameters
             )
@@ -1687,7 +1684,8 @@ def _bind_inquiry_source_or_topic(
         return None, ""
     mention, predicate, preposition = relation
 
-    owned = _owned_source_description(mention)
+    nominal = _source_nominal(mention)
+    owned = _owned_source_description(*nominal) if nominal is not None else None
     sources = registered_inquiry_sources(owner)
     matched = _matching_sources(mention, sources)
     if not matched:

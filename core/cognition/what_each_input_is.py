@@ -62,7 +62,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 import numpy as np
 
 from core.engineering.units import QuantityInput, UnitMagnitude
-from core.language.english_grammar import LARGE, PARSER, held as grammar_is_loaded, parse
+from core.language.english_grammar import LARGE, PARSER, fronted_preposition, held as grammar_is_loaded, parse
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     denied_predicates,
@@ -849,18 +849,26 @@ def _read_as_asked(plain: str, *, grammar: str = PARSER) -> tuple[Any | None, in
 
 
 def displaced_request_predicate(document: Any) -> Any | None:
-    """Recover the location of a bare act parsed as the subject of its operand."""
+    """Recover the location of a possible act parsed as the subject of its operand."""
     if document is None or len(tuple(document.sents)) != 1 or requested_predicates(document):
         return None
     root = next(document.sents).root
     if root.pos_ != "VERB":
         return None
-    children = [word for word in root.children if not (word.is_punct or word.is_space)]
-    if len(children) != 1:
+    children = {word for word in root.children if not (word.is_punct or word.is_space)}
+    subjects = [word for word in children if word.dep_ in {"csubj", "nsubj"}]
+    if len(subjects) != 1:
         return None
-    act, = children
-    if (act.dep_ not in {"csubj", "nsubj"} or act.tag_ != "VB" or act.right_edge.i >= root.i
-            or any(word.dep_ in {"nsubj", "nsubjpass", "neg", "mark", "auxpass"} for word in act.children)
+    act, = subjects
+    act_children = tuple(act.children)
+    qualifier = fronted_preposition(act, governor=root)
+    if children - {act, qualifier} or act.right_edge.i >= root.i:
+        return None
+    nominal_act = (qualifier is not None and act.dep_ == "nsubj" and act.tag_ == "NN" and root.tag_ == "VBG"
+                   and act.left_edge == act and len(act_children) == 1 and act_children[0].dep_ == "prep")
+    if act.tag_ != "VB" and not nominal_act:
+        return None
+    if (any(word.dep_ in {"nsubj", "nsubjpass", "neg", "mark", "auxpass"} for word in act_children)
             or any(word.dep_ in {"advcl", "parataxis"} or (word.dep_ == "conj" and word.pos_ in {"VERB", "AUX"})
                    for word in act.subtree)):
         return None

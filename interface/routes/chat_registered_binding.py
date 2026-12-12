@@ -21,7 +21,7 @@ from core.cognition.what_each_input_is import (
     pending_argument_clause,
     share_held_observations,
 )
-from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser
+from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser, fronted_preposition
 from core.language.what_she_is_asked_to_do import directed_predicates
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
@@ -68,6 +68,7 @@ def _read(said: str) -> _Readings:
     if displaced is None or displaced.idx < offset:
         return readings
     predicate_at = displaced.idx - offset
+    fronted = fronted_preposition(displaced, governor=displaced.head)
     for grammar in (LARGE, UNIVERSAL):
         alternative, offset = _read_as_asked(plain, grammar=grammar)
         if alternative is None or len(tuple(alternative.sents)) != 1:
@@ -76,20 +77,23 @@ def _read(said: str) -> _Readings:
         if (root.idx - offset != predicate_at or root.lemma_ != displaced.lemma_
                 or directed_predicates(alternative) != {root.i}):
             continue
+        if fronted is not None and fronted_preposition(root) is None:
+            continue
         # Run discovery and the existing contracts again on the entire input.
         # A typed gap or refusal from that pass ends recovery as well.
         with binding_parser(grammar), share_held_observations():
-            recovered = _read_once(said, catalog, allow_excerpt=False)
+            recovered = _read_once(said, catalog, allow_excerpt=False, include_default_source=fronted is None)
         if any(recovered):
             return recovered
     return readings
 
 
-def _read_once(said: str, catalog: Mapping[str, Any], *, allow_excerpt: bool = True) -> _Readings:
+def _read_once(said: str, catalog: Mapping[str, Any], *, allow_excerpt: bool = True,
+               include_default_source: bool = True) -> _Readings:
     file_registration = catalog.get(FileOperationSkill.name)
     operations = _read_operations(said, catalog)
     file = read_file_operation(said, file_registration) if file_registration is not None else None
-    inquiries = _bound_inquiries(said, catalog=catalog)
+    inquiries = _bound_inquiries(said, catalog=catalog, include_default_source=include_default_source)
     clarifications = binding_clarifications(said, catalog=catalog)
     if (not allow_excerpt or clarifications or any(item.arguments is not None or item.pending is not None for item in operations)
             or (file is not None and (file.arguments is not None or file.pending is not None))

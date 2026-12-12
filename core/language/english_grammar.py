@@ -45,6 +45,18 @@ def prepositional_complements(relation: Any) -> tuple[Any, ...]:
     return tuple(word for word in relation.children if word.dep_ in {"pobj", "pcomp"})
 
 
+def fronted_preposition(act: Any, *, governor: Any | None = None) -> Any | None:
+    """Read the complete prepositional phrase before a comma and an act."""
+    if act.i <= act.sent.start + 1 or act.doc[act.i - 1].text != ",":
+        return None
+    delimiter = act.doc[act.i - 1]
+    prefix = set(act.doc[act.sent.start:delimiter.i])
+    head = act if governor is None else governor
+    phrases = [child for child in head.children
+               if child.dep_ == "prep" and set(child.subtree) - {delimiter} == prefix]
+    return phrases[0] if len(phrases) == 1 else None
+
+
 @contextmanager
 def binding_parser(name: str) -> Iterator[None]:
     """Run one synchronous binding pass with an alternate default parser."""

@@ -3260,9 +3260,9 @@ def test_registered_parse_retry_preserves_proved_bindings_and_ignores_conditiona
     attempts = []
     read_once = chat_registered_binding._read_once
 
-    def observe_pass(said, catalog, *, allow_excerpt=True):
+    def observe_pass(said, catalog, *, allow_excerpt=True, **settings):
         attempts.append((said, allow_excerpt))
-        return read_once(said, catalog, allow_excerpt=allow_excerpt)
+        return read_once(said, catalog, allow_excerpt=allow_excerpt, **settings)
 
     monkeypatch.setattr(chat_registered_binding, "_read_once", observe_pass)
     install = "Install the Python package anyio"
@@ -3301,6 +3301,40 @@ def test_third_parser_recovers_an_owned_query_with_original_offsets(monkeypatch)
     assert reading.registration is email and reading.effect_scope == "read_only"
     assert reading.arguments["mode"] == "search" and reading.arguments["query"] == "calendar invites"
     assert file is None and not inquiries and not clarifications
+
+
+@pytest.mark.parametrize(("collection", "topic"), (
+    ("Apiculture", "winter cluster fanning"),
+    ("Engineering", "cold start priming"),
+))
+def test_recovered_fronted_inquiry_keeps_its_source(monkeypatch, tmp_path, collection, topic):
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.language.english_grammar import UNIVERSAL, parse
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes.chat_registered_binding import _read
+
+    request = f"In your {collection} collection, search for {topic}"
+    if parse(request, UNIVERSAL) is None:
+        pytest.skip("Optional local Universal Dependencies parser is unavailable")
+    local = _registration(LocalReferenceSearchSkill)
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, local, web)
+    corpus = LocalCorpusStore(tmp_path / "catalog.sqlite3")
+    corpus.add_documents([("Field note", f"Notes on {topic}.", collection)])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: corpus)
+
+    with _owned_turn():
+        operations, file, inquiries, clarifications = _read(request)
+        assert not operations and file is None and not clarifications
+        assert inquiries == [(local.name, local, "local_corpus", {"query": topic, "collection": collection}, "")]
+        for said in (
+            request + " if I ask",
+            request.replace(", search", ", do not search"),
+            request.replace(", search", ", my search") + " worked",
+            request.replace(collection, "Missing Collection"),
+        ):
+            _, _, unresolved, _ = _read(said)
+            assert all(arguments is None for _, _, _, arguments, _ in unresolved), said
 
 
 def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):
