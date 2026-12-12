@@ -10344,6 +10344,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     `VBG`/`VBN`) to skip `recover_topic()` even though `UNIVERSAL` (`stanza`) already parses
     and holds `maple neck arching` cleanly. Outside-author 100% strict audit remains open by 1
     stage.
+  - **PASSED (`42/42`, `exit 0`):** The [fifteenth outside-author Gemini strict audit (v15)](F25_SYMBOLIC_REASONING_PLAN.md#fifteenth-outside-author-gemini-strict-audit-v15--100-pass-12-december-2026)
+    ran 40 brand-new unseen glassblowing/hotshop requests (32 specified stages + 10 typed open
+    gaps, 2 linked continuations) under strict `--audit` (`0132895dd` including `5274697f6`,
+    pre-run seal `decc52ac2`) and achieved **100.0% on the first blind run** (`blind_gate.passed:
+    true`, **32/32 specified exact = 100%**, **10/10 typed open = 100%**, **2/2 linked = 100%**,
+    **10/10 capability families = 100%**, **0 wrong** — eighth consecutive zero-wrong blind
+    audit across `336` stages, **0 model fallbacks**, `0` blocked network/process calls, `0`
+    missing zero-generation receipts, `19.6s` total). Verbatim receipt SHA-256
+    `9b7cffe746e12e55637c7f6a80718728faa2ed83951570cf35be5ca858952621`.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

@@ -2146,3 +2146,38 @@ model generation. The receipt SHA-256 is
 `2bfff9c706bd1f54ab4fa7c0e5a8427d97ed7f871d0565f39b877490cf1856f3`.
 The [v15 instructions](F25_BINDER_OUTSIDE_AUDIT.md) pin the new runtime and
 describe the independent coverage and desktop checks required for release.
+
+### Fifteenth outside-author Gemini strict audit (v15) — 100% PASS, 12 December 2026
+
+The [fifteenth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v15_20261212.json)
+was committed and pushed at `decc52ac2614df35786c20cfd4bdbf723d96dc1e` before
+its first execution, pinning `0132895dd6658a6100089cd1e1deb8fc87323af1`
+(containing `5274697f6`) and the installed spaCy + Stanza parser assets. The
+suite SHA-256 is
+`08f5280815760aa712310a6f050181004e78576023304cd9e5d38f83c8eccffa`. Gemini
+(Antigravity) authored 40 brand-new unseen glassblowing/hotshop requests across
+all ten capability families under the frozen `--audit` procedure (30 specified
++ 10 intentionally open with typed `open_binding` contracts + 2 linked
+clarification continuations = 32 specified stages, 10 open stages), without
+reading binder diff `5274697f6`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V15_2026-12-12.json)
+has SHA-256 `9b7cffe746e12e55637c7f6a80718728faa2ed83951570cf35be5ca858952621`
+(**exit status `0`**, **`blind_gate.passed: true`**). The strict 100% `--audit`
+gate passed completely on the first blind run: **32 of 32 specified stages
+exact (`100.0%`)**, **10 of 10 typed open gaps (`100.0%`)**, **2 of 2 linked
+clarification continuations (`100.0%`)**, **42 of 42 total stages passing
+(`100.0%`)**, **10 of 10 capability families at 100%**, **0 wrong dispatches**
+(eighth consecutive zero-wrong blind audit, `0/336` stages across v8–v15), **0
+`conversation_unavailable` model fallbacks** (fourth consecutive zero-fallback
+audit), 0 blocked network/process attempts, 0 timeouts, and 0 missing
+zero-generation receipts (`19.6s` total across all 42 stages). Every
+out-of-domain construction passed cleanly, including `#15` (`"On the web, look
+up the earliest Murano filigree cane twisting in Venice"`), `#17` (`"Check your
+local library, not the web, for blowpipe marvering"`), `#18` (`"In your
+Annealing collection, search for lehr soak cooling"`), `#19` (`"Look in your
+local references for cobalt frit flashing and show 3 results"`), `#31`
+(`"Search my inbox for pipe racks"`), `#34` (`"Create a sketch style image of
+blown glass flasks cooling across a steel marver"`), and `#09`–`#11`
+(`aiofiles`, `backoff`, `dacite`). The independent outside-author blind
+`--audit` gate is **PASSED (`42/42`, `exit 0`)**.
