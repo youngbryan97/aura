@@ -183,6 +183,8 @@ def test_a_boundary_address_alone_does_not_authorize_an_append():
     ("HEAD https://example.org/notes with a 2-second timeout.", {"method": "HEAD", "timeout_seconds": 2.0}),
     ("Use HEAD, not GET, on https://example.org/notes.", {"method": "HEAD"}),
     ("GET https://example.org/notes, but do not POST to it.", {"method": "GET"}),
+    ("Send a HEAD request, not DELETE, to https://example.org/notes with a 6 second timeout.",
+     {"method": "HEAD", "timeout_seconds": 6.0}),
 ])
 def test_named_http_method_covers_its_endpoint_and_attached_options(said, want):
     result, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"head", "get"})
@@ -425,3 +427,9 @@ def test_http_budget_can_precede_its_named_operation_and_keep_the_locus():
         "Do not request DELETE at https://sample.example/staging.",
     ):
         assert read(request) is None
+
+
+@pytest.mark.parametrize("denial", ["HEAD", "UNKNOWN", "DELETE or POST"])
+def test_nominal_operation_cannot_discard_a_conflicting_or_unproved_exclusion(denial):
+    request = f"Send a HEAD request, not {denial}, to https://example.org/notes."
+    assert bind_exact_operation_request(HttpRequestInput, request, eligible={"head", "get"})[0] is None

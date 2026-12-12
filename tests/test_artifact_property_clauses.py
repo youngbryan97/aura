@@ -142,3 +142,25 @@ def test_coordinated_property_values_retain_their_exact_original_spans():
     assert {name: said[slice(*observation.at)] for name, observation in bound.items()} == {
         "title": "“Map, east”", "message": "“Revised visibility”",
     }
+
+
+def test_delimited_coordinates_stay_outside_the_artifact_subject():
+    request = "Generate an image of a paper boat beneath a bridge in mist, 640 pixels wide and 832 pixels high"
+    assert bind_exact_literal_action(ImageGenInput, request) == (
+        {"prompt": "a paper boat beneath a bridge in mist", "width": 640, "height": 832}, "draw", "",
+    )
+    literal = 'Create an image of "a poster that says, 640 pixels wide and 832 pixels high"'
+    assert bind_exact_literal_action(ImageGenInput, literal) == (
+        {"prompt": "a poster that says, 640 pixels wide and 832 pixels high"}, "draw", "",
+    )
+
+
+@pytest.mark.parametrize("suffix", [
+    "640 pixels wide",
+    "640 pixels across and 832 pixels high",
+    "640 metres wide and 832 metres high",
+    "640 pixels wide and 832 pixels wide",
+])
+def test_unproved_coordinates_cannot_be_absorbed_into_the_artifact_subject(suffix):
+    request = f"Create an image of a paper boat in mist, {suffix}"
+    assert bind_exact_literal_action(ImageGenInput, request)[0] is None

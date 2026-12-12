@@ -4623,8 +4623,26 @@ def _independent_operation_denial(
         end = _back(written, first.end_char - ahead)
         return said[start:end], positive, start
 
-    # A parenthetical exclusion can sit between the declared operator and
-    # its operand. Replace it with spaces so every positive span stays put.
+    from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
+
+    for anchor in root.children:
+        if anchor.dep_ not in {"obj", "dobj"} or not (apposition := contrastive_apposition(anchor)):
+            continue
+        opening, closing, alternative = apposition
+        denied_name = declared.get(alternative[0].text.casefold()) if len(alternative) == 1 else None
+        if denied_name is None:
+            continue
+        projected = mask_apposition(said, opening, closing, lambda index: _back(written, index - ahead))
+        nominal = _nominal_operation(form, selector, operations, projected)
+        if nominal is None:
+            continue
+        start, end, _ = nominal
+        positive_name = declared.get(said[start:end].casefold())
+        if positive_name is not None and excludes(positive_name, denied_name):
+            return projected, positive_name, 0
+
+    # An operator can also be the direct object and its denied counterpart
+    # parsed as a verbal complement, e.g. an uppercase operation acronym.
     for operator in root.children:
         positive_name = declared.get(operator.text.casefold())
         if (operator.dep_ not in {"obj", "dobj"} or not operator.text.isupper()
@@ -4632,15 +4650,12 @@ def _independent_operation_denial(
             continue
         opening, negation, alternative, closing = doc[operator.i + 1:operator.i + 5]
         denied_name = declared.get(alternative.text.casefold())
-        nominal_negation = alternative.dep_ == "appos" and alternative.head == operator and negation.head == operator
-        clause_negation = alternative.dep_ == "xcomp" and alternative.head == root and negation.head == alternative
         if (opening.text != "," or closing.text != "," or negation.dep_ != "neg"
                 or denied_name is None or not excludes(positive_name, denied_name)
-                or not (nominal_negation or clause_negation)
+                or alternative.dep_ != "xcomp" or alternative.head != root or negation.head != alternative
                 or any(word not in (alternative, negation) and not word.is_punct for word in alternative.subtree)):
             continue
-        start, stop = (_back(written, opening.idx - ahead), _back(written, closing.idx + len(closing.text) - ahead))
-        projected = said[:start] + " " * (stop - start) + said[stop:]
+        projected = mask_apposition(said, opening, closing, lambda index: _back(written, index - ahead))
         if _nominal_operation(form, selector, operations, projected) is not None:
             return projected, positive_name, 0
 

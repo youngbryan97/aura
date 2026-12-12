@@ -27,7 +27,6 @@ from core.cognition.what_each_input_is import (
     _written_in,
     denied_predicates,
     directed_predicates,
-    directed_predicates,
     held_in,
     requested_predicates,
     the_verbs_asked_of_her,
@@ -35,6 +34,7 @@ from core.cognition.what_each_input_is import (
 )
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
 from core.language.english_grammar import LARGE, PARSER, parse
 from core.runtime.argument_types import (
     ArgumentType,
@@ -337,7 +337,16 @@ def _other_source_named(mention: str, chosen: InquirySource) -> bool:
     for registration in discoverable_skills().values():
         if getattr(registration, "enabled", True):
             candidates.update(_matching_sources(mention, registered_inquiry_sources(resolve_skill_target(registration))))
-    return len(candidates) == 1 and next(iter(candidates)) != chosen
+    if len(candidates) != 1:
+        return False
+    denied, = candidates
+    if denied.identity != chosen.identity:
+        return denied.root != chosen.root
+    # A collection does not exclude its enclosing library. The same
+    # selector with incompatible parameters proves disjoint collections.
+    denied_parameters = dict(denied.parameters)
+    return any(field in denied_parameters and name_key(denied_parameters[field]) != name_key(value)
+               for field, value in chosen.parameters)
 
 
 def _source_exclusion(topic: Any, source: InquirySource) -> tuple[Any, ...] | None:
@@ -398,6 +407,7 @@ def _source_selection_act(owner: Any, contract: InquiryContent, predicate: Any) 
 def _read_direct_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None, *, grammar: str = PARSER, question: Held | None = None,
+    expected_source: InquirySource | None = None,
 ) -> tuple[dict[str, Any] | None, str | PendingArguments]:
     """Bind a direct source object or a source location with a separate topic."""
     operation = getattr(owner, "inquiry_object_operation", None)
@@ -494,6 +504,26 @@ def _read_direct_source(
                 return None, "The requested inquiry settings are ambiguous."
             purposes = ({edge for edge, _ in _inquiry_selection_purposes(owner, contract, noun)}
                         if position in selections else set())
+            if expected_source is None and (apposition := contrastive_apposition(noun)):
+                opening, closing, alternative = apposition
+                head = next(word for word in alternative if word.head == noun)
+                denied = " ".join(text(*span(word, word)) for word in alternative
+                                  if word.dep_ != "det" or word.head != head)
+                affirmative = " ".join(text(*span(word, word)) for word in noun.subtree
+                                       if word.i < opening.i and not (word.is_punct or word.is_space)
+                                       and word not in mode_tokens
+                                       and (word.dep_ != "det" or word.head != noun)
+                                       and (not nominal or word != noun))
+                chosen = _matching_sources(affirmative, sources)
+                if len(chosen) == 1:
+                    source, = chosen
+                    if not _other_source_named(denied, source):
+                        return None, "The source exclusion conflicts with the requested source or could not be verified."
+                    projected = mask_apposition(request, opening, closing, lambda index: _back(written, index - ahead))
+                    direct, problem = _read_direct_source(owner, form, field, contract, projected, scope,
+                                                          grammar=grammar, question=question, expected_source=source)
+                    return direct, problem or ("" if direct is not None else
+                                               "The remaining source request could not be verified.")
             attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ in topics_for_noun
                              and edge not in purposes)
             if len(attached) > 1:
@@ -505,7 +535,7 @@ def _read_direct_source(
                 if locator is not None:
                     excluded.update(locator.subtree)
                 mention = " ".join(text(*span(word, word)) for word in noun.subtree
-                                   if word not in excluded and word not in mode_tokens
+                                   if word not in excluded and word not in mode_tokens and not word.is_space
                                    and (word.dep_ != "det" or word.head != noun)
                                    and (not nominal or word != noun))
                 matches = _matching_sources(mention, sources)
@@ -541,6 +571,8 @@ def _read_direct_source(
         additional_scope_tokens = {word.i for _, _, locator, *_ in readings for word in locator.subtree}
     predicate, noun, source_locator, attached_locator, matched, chosen_modes, topic_markers = reading
     source, = matched
+    if expected_source is not None and source != expected_source:
+        return None, "The remaining clauses do not identify the same source."
     if not source.available:
         return None, "The named inquiry source is currently unavailable."
     scope = scope if scope is not None else _active_scope()
@@ -706,6 +738,8 @@ def _read_embedded_source_inquiry(
             continue
         observed = Held(topic, "words", _A_QUESTION, "what was said", (start, end), asks=True)
         args, _ = _read_direct_source(owner, form, field, contract, request, scope, question=observed)
+        if args is None:
+            args, _ = _read_counted_source_inquiry(owner, form, field, contract, request, scope, question=observed)
         if args is not None and args not in readings:
             readings.append(args)
     return (readings[0], "") if len(readings) == 1 else (None, "")
@@ -1249,10 +1283,13 @@ def _inquiry_with_separate_source(
 
 def _read_counted_source_inquiry(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
-    scope: SharedPastScope | None,
+    scope: SharedPastScope | None, *, question: Held | None = None,
 ) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
     """Bind a typed query result and preserve its independently named collection."""
     written = _written_in(request)
+    if question is not None and question.at is not None:
+        written.append(("inquiry question", question.value, *question.at))
+        written.sort(key=lambda literal: literal[2])
     plain, positions = _in_plain_words(request, written)
     doc, ahead = _read_as_asked(plain)
     sentences = tuple(doc.sents) if doc is not None else ()
@@ -1349,7 +1386,7 @@ def _read_counted_source_inquiry(
     locator_terms = {word.i for word in locator.subtree if word not in nested_topic_terms}
     ambiguous_attachment = False
     literal = positions.get(topic.idx - ahead)
-    if literal is not None and written[literal][0] == "quoted words":
+    if literal is not None and written[literal][0] in {"quoted words", "inquiry question"}:
         sort, value, first, last = written[literal]
         topic_terms = {word.i for word in topic.subtree if word.idx - ahead >= 0
                        and first <= _back(written, word.idx - ahead) < last}
@@ -1395,9 +1432,14 @@ def _read_counted_source_inquiry(
     if settings.keys() & {field, name, *conditions}:
         return None, "The inquiry conflicts with the selected source's scope."
     clause_topic = topic.dep_ == "pcomp" and topic.pos_ in {"VERB", "AUX"} and topic.i not in acts
-    observation = next((item for item in held_in(request) if item.at == (first, last) and item.value == value
-                        and (not item.asks or clause_topic) and not (item.reference or item.outside)), None)
-    if observation is None and not clause_topic:
+    if question is not None:
+        if question.at != (first, last) or question.value != value or sort != "inquiry question":
+            return None, ""
+        sort, clause_topic = question.sort, True
+    if not clause_topic and not any(
+        item.at == (first, last) and item.value == value and not (item.asks or item.reference or item.outside)
+        for item in held_in(request)
+    ):
         return None, ""
     observation = Held(value, sort, "scoped topic", "what was said", (first, last))
     valid, query = _could_be(observation, form.model_fields[field])

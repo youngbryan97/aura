@@ -508,3 +508,44 @@ def test_result_acquisition_conditions_are_outside_the_inquiry_topic(said, query
     )
     assert not problem and arguments is not None
     assert arguments == {"query": query, **({"require_uncached": True} if require_uncached else {})}
+
+
+def test_counted_inquiry_keeps_the_full_predicate_complement():
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput,
+        "Find 5 web results on why salt crystals grow large", scope=scope,
+    )
+    assert not problem and bound == {"query": "why salt crystals grow large", "num_results": 5}
+    bound, _ = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput,
+        "Find 5 web results on why salt crystals grow large and then email them", scope=scope,
+    )
+    assert bound is None
+
+
+def test_a_source_exclusion_cannot_change_or_widen_the_catalog(tmp_path, monkeypatch):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Shale", "Shale is a sedimentary rock.", "Geology Survey")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    web = SimpleNamespace(name=EnhancedWebSearchSkill.name, enabled=True, skill_class=EnhancedWebSearchSkill,
+                          input_model=WebSearchInput)
+    local = _registration()
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills",
+                        lambda: {web.name: web, local.name: local})
+    scope = SharedPastScope("reading", "person", "owner")
+    for alternative in ("the internet", "the local library", "the archive"):
+        request = f"Check your local library, not {alternative}, for sedimentary strata."
+        bound, detail = bind_registered_inquiry_arguments(LocalReferenceSearchSkill, LocalReferenceInput,
+                                                          request, scope=scope)
+        if alternative == "the internet":
+            assert not detail and bound == {"query": "sedimentary strata"}
+        else:
+            assert bound is None and detail
+        assert bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, request, scope=scope)[0] is None

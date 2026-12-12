@@ -142,16 +142,19 @@ def trailing_named_sequence(
         return None
     units = {group: unit for group, unit, _ in getattr(form, "literal_product_units", ())}
     for delimiter in root.sent:
-        if delimiter.text != "," or delimiter.i <= artifact.i or delimiter.head not in (root, artifact):
+        if delimiter.text not in {",", ";", "—", "–"} or delimiter.i <= artifact.i:
             continue
         words = list(root.doc[delimiter.i + 1:root.sent.end])
         if words and words[-1].is_sent_end and words[-1].is_punct:
             words.pop()
         if len(words) < 2 or not words[0].like_num:
             continue
-        measured = len(words) >= 3 and words[1].pos_ == "NOUN" and words[2].lemma_ in axes
+        # Determine whether this is an addressed property before trying
+        # to bind its full value. An incomplete or ill-typed coordinate
+        # cannot become part of an unquoted scene and leave defaults active.
+        measured = len(words) >= 3 and (words[2].lemma_ in axes or words[1].lemma_ in units.values())
         stride = 4 if measured else 3
-        if not measured and words[1].lemma_ not in axes:
+        if not measured and words[1].lemma_ not in axes and words[1].lemma_ not in units.values():
             continue
         terms = {word.i for word in words}
         components = list(zip(words[::stride], words[stride - 2::stride], strict=False))
