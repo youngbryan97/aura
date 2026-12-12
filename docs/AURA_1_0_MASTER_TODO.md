@@ -8065,6 +8065,19 @@ needs her 27B free (her app down, or her app's own influence trials).
   into the process that had raised it ("Loaded into her running process:
   core.self_modification.loop_drill.nth"), with no restart. Left: a fault
   of her own running, not a drill, carried end to end.
+  - A browser that lost its driver ended her autonomy conductor, and no restart
+    could bring it back (12 December). At 04:04 UTC the browser of a job she
+    was running on her own time lost its driver, while her memory guard was
+    warning of pressure. Closing it raised Playwright's Error, a type the
+    conductor's list of survivable failures did not name, so the sweep and
+    the conductor ended with it. A restart stops the conductor first, and the
+    stop raised the same error: self-healing failed 26 times in an hour and a
+    half, and the incident climbed to emergency. A job's failure of any type
+    is now that job's, the stop reads what a finished conductor failed with
+    instead of raising it, and a browser whose driver is gone is recorded and
+    left (core/runtime/autonomy_conductor.py,
+    core/understanding/carriers/building.py). Open: what took the driver is
+    not known.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she
