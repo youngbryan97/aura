@@ -706,7 +706,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 logger.debug("Vector collection metadata query failed: %s", e)
 
         candidate_limit = self.candidate_pool(limit) if admits is not None else limit
-        if hasattr(self.vector, "search_similar"):
+        search_admitted = getattr(self.vector, "search_admitted", None)
+        if not filter_key and callable(search_admitted):
+            results = search_admitted(query, limit, admits=admits)
+        elif hasattr(self.vector, "search_similar"):
             results = self.vector.search_similar(query or filter_value or "", limit=candidate_limit)
         elif hasattr(self.vector, "search"):
             results = self.vector.search(query or filter_value or "", limit=candidate_limit)
@@ -1356,10 +1359,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         """Search memory systems with the caller's personal-recall boundary."""
         limit = self._normalize_search_limit(limit, top_k=top_k)
         scoped = shared_only or bool(principal_id and principal_surface) or bool(conversation_session_id)
-        # Backends rank before the principal boundary can discard foreign
-        # personal records. Overfetch within a fixed cap so another principal's
-        # high-scoring history cannot starve the caller's own lower-ranked
-        # memories after authorization.
+        # Legacy backends without a scoped read contract still need a
+        # bounded candidate pool before the final custody filter.
         backend_limit = self.candidate_pool(limit) if scoped else limit
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -1399,23 +1400,18 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         # 1. Vector stores
         if self.vector:
             try:
-                search_method = None
-                if hasattr(self.vector, "search_memories"):
-                    search_method = self.vector.search_memories
-                elif hasattr(self.vector, "search_similar"):
-                    search_method = self.vector.search_similar
-                elif hasattr(self.vector, "search"):
-                    search_method = self.vector.search
-
-                if search_method is not None:
-                    for item in list(
-                        await self._call_maybe_async(
-                            search_method,
-                            query,
-                            limit=backend_limit,
+                search_admitted = getattr(self.vector, "search_admitted", None)
+                search_method = (search_admitted or getattr(self.vector, "search_memories", None)
+                                 or getattr(self.vector, "search_similar", None) or getattr(self.vector, "search", None))
+                if callable(search_method):
+                    def admitted_vector(content: str, metadata: Mapping[str, Any]) -> bool:
+                        return (metadata.get("type") != "episode" or not metadata.get("episode_id")) and admitted(
+                            content, metadata,
                         )
-                        or []
-                    ):
+
+                    options = ({"limit": limit, "admits": admitted_vector} if callable(search_admitted)
+                               else {"limit": backend_limit})
+                    for item in await self._call_maybe_async(search_method, query, **options) or ():
                         # Episodes are retrieved through their owner below.
                         # A vector is only a candidate and may outlive a revision.
                         metadata = self._safe_metadata(item.get("metadata")) if isinstance(item, dict) else {}

@@ -7,8 +7,10 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from copy import deepcopy
+from types import MappingProxyType
 from typing import Any, Dict, List, Optional
 
 from core.governance_context import local_internal_governed_scope
@@ -403,10 +405,36 @@ class BlackHoleVault(_LetsMemoriesGo):
             reverse=True,
         )[: max(0, keep_count)]
         
-    def search_similar(self, query: str, limit: int = 5, **kwargs) -> List[Dict[str, Any]]:
-        """Rank a snapshot, then admit and credit only results that still exist."""
+    def search_similar(
+        self, query: str, limit: int = 5, *, k: int | None = None,
+        filter_metadata: Mapping[str, Any] | None = None, **kwargs: Any,
+    ) -> List[Dict[str, Any]]:
+        """Honor the requested limit and exact metadata constraints before ranking."""
+        constraints = dict(filter_metadata or {})
+
+        def matches(_content: str, metadata: Mapping[str, Any]) -> bool:
+            return all(field in metadata and metadata[field] == value for field, value in constraints.items())
+
+        return self.search_admitted(query, limit if k is None else k, admits=matches if constraints else None)
+
+    def search_admitted(
+        self, query: str, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool] | None,
+    ) -> List[Dict[str, Any]]:
+        """Rank and rehearse only records admitted by the current reader."""
+        if limit <= 0:
+            return []
         self._ensure_ready()
         snapshot = self._snapshot()
+        if admits is not None:
+            eligible = []
+            for record in snapshot:
+                metadata = record.get("metadata", {})
+                content = record.get("text")
+                if isinstance(content, str) and isinstance(metadata, Mapping) and admits(
+                    content, MappingProxyType(metadata),
+                ):
+                    eligible.append(record)
+            snapshot = eligible
         if not snapshot:
             return []
         results = retrieve_memories(query, snapshot, top_k=limit, threshold=0.01)
@@ -465,7 +493,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         return await asyncio.to_thread(self.add_memory, content, metadata)
         
     def search(self, query: str, limit: int = 5, **kwargs):
-        return self.search_similar(query, limit)
+        return self.search_similar(query, limit, **kwargs)
         
     def get(self, ids: Optional[List[str]] = None, limit: Optional[int] = None, include: Optional[List[str]] = None, **kwargs) -> Any:
         """Bulk retrieval for ChromaDB compatibility and SemanticDefragmenter support."""

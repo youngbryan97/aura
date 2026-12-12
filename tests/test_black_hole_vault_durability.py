@@ -189,3 +189,58 @@ def test_timed_out_snapshot_remains_the_only_writer_and_failed_work_stays_dirty(
     next_snapshot.set_result(None)
     vault._save_vault()
     assert len(jobs) == 2 and vault._dirty is False
+
+
+def test_episode_recall_filters_vault_candidates_before_budget_and_rehearsal(monkeypatch):
+    vault = _vault(monkeypatch)
+    vault.memories = [
+        {"id": str(number), "text": "storm records", "metadata": {"type": kind}, "created": 1}
+        for number, kind in enumerate(("knowledge", "knowledge", "episode", "episode", "episode"))
+    ]
+    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
+
+    def rank(_query, memories, *, top_k, threshold):
+        assert top_k == 2
+        assert [row["id"] for row in memories] == ["2", "3", "4"]
+        return [{**row, "score": 1.0} for row in memories[:top_k]]
+
+    monkeypatch.setattr(black_hole_vault, "retrieve_memories", rank)
+    assert len(vault.search("storm records", k=2, filter_metadata={"type": "episode"})) == 2
+    assert [row.get("access_count", 0) for row in vault.memories] == [0, 0, 1, 1, 0]
+
+
+@pytest.mark.asyncio
+async def test_facade_gives_vault_the_custody_boundary_before_scoring(monkeypatch):
+    from core.memory.memory_facade import MemoryFacade
+
+    vault = _vault(monkeypatch)
+    own = {"principal_id": "device:a", "principal_surface": "paired_device", "session_id": "project"}
+    rows = [
+        {"id": "other-person", "text": "Private walk through the project",
+         "metadata": {**own, "principal_id": "device:b"}, "created": 1},
+        {"id": "other-session", "text": "Another project",
+         "metadata": {**own, "session_id": "other"}, "created": 1},
+        {"id": "mine", "text": "Requested project", "metadata": own, "created": 1},
+    ]
+    vault.memories = rows.copy()
+    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
+
+    def rank(_query, memories, *, top_k, threshold):
+        assert top_k == 1
+        assert memories == rows[-1:]
+        return [{**memories[0], "score": 1.0}]
+
+    monkeypatch.setattr(black_hole_vault, "retrieve_memories", rank)
+
+    async def no_gateway(*_args, **_kwargs):
+        return []
+
+    facade = MemoryFacade()
+    facade._vector = vault
+    monkeypatch.setattr(facade, "_search_gateway_records", no_gateway)
+    results = await facade.search(
+        "project", limit=1, principal_id="device:a", principal_surface="paired_device",
+        conversation_session_id="project",
+    )
+    assert [result["content"] for result in results] == ["Requested project"]
+    assert [row.get("access_count", 0) for row in vault.memories] == [0, 0, 1]
