@@ -10332,6 +10332,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     with `breathing` as `dobj`, and `inquiry_sources.py:788` skips `recover_topic(value)` even
     though `UNIVERSAL` (`stanza`) already parses and holds `hairspring breathing` cleanly.
     Outside-author 100% strict audit remains open by 1 stage.
+  - The [fourteenth outside-author Gemini strict audit (v14)](F25_SYMBOLIC_REASONING_PLAN.md#fourteenth-outside-author-gemini-strict-audit-v14-12-december-2026)
+    ran 40 brand-new unseen luthier/violinmaking requests (32 specified stages + 10 typed open
+    gaps, 2 linked continuations) under `--audit` (`b9bd80124` including `53f7e4c10` and
+    `ee9df990d`, seal `e5fa9d23a`) and recorded **41 of 42 stages passing** (31/32 specified =
+    96.875%, 10/10 typed open = 100%, 2/2 linked = 100%, **0 wrong** — seventh straight
+    zero-wrong audit, **0 model fallbacks**), sweeping 9 of 10 families at 100% (including `#17`
+    `"purfling routing"`, `#15`, `#18`, `#31`, `#34`). Sole miss: `#19` (`"maple neck arching"`
+    after stripping `"and show 2 results"`), where `en_core_web_md` gives `arching` `tag=NN` +
+    `dep=advcl`, causing `_displaced_topic_terms` (`inquiry_sources.py:406`, requiring
+    `VBG`/`VBN`) to skip `recover_topic()` even though `UNIVERSAL` (`stanza`) already parses
+    and holds `maple neck arching` cleanly. Outside-author 100% strict audit remains open by 1
+    stage.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

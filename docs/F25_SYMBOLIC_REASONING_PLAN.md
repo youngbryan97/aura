@@ -2094,3 +2094,45 @@ children, causing line 788 (`if (not interrogative or nominal_gerund)`) to skip
 `prep`/`pobj` leaves pre-preposition `punct` children attached to `noun`,
 making `pobj.subtree` non-projective. Outside-author 100% strict `--audit` pass
 remains open by 1 stage.
+
+### Fourteenth outside-author Gemini strict audit (v14), 12 December 2026
+
+The [fourteenth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v14_20261212.json)
+was committed and pushed at `e5fa9d23a53d88d6538f126a57458766f7d0bf6c` before
+its first execution, pinning `b9bd80124ded624d8a2d263f8b8f64c942383d13`
+(containing `53f7e4c10` and `ee9df990d`) and the installed spaCy + Stanza
+parser assets. The suite SHA-256 is
+`d24d1546f9e51cd6e380f2db956c982a589f9a9a09f90b77826f6b2a68d9cf00`. Gemini
+(Antigravity) authored 40 brand-new unseen luthier/violinmaking requests across
+all ten capability families under the frozen `--audit` procedure (30 specified
++ 10 intentionally open with typed `open_binding` contracts + 2 linked
+clarification continuations = 32 specified stages, 10 open stages), without
+reading binder diffs `53f7e4c10` or `ee9df990d`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V14_2026-12-12.json)
+has SHA-256 `6b18c682729cb15e5e97e88cac624118cab3e6c4f449225cb40542fd8c1dffa2`
+(exit status `1`). The strict 100% `--audit` gate reached **31 of 32 specified
+stages exact (`96.875%`)**, **10 of 10 typed open gaps (`100%`)**, **2 of 2
+linked continuations (`100%`)**, **0 wrong dispatches** (seventh consecutive
+zero-wrong blind audit, `0/294` stages across v8–v14), **0
+`conversation_unavailable` fallbacks** (third consecutive zero-fallback audit),
+0 blocked network/process attempts, 0 timeouts, and 0 missing zero-generation
+receipts (**41 of 42 stages = `97.6%`**). Nine of ten capability families
+(`file`, `http`, `package`, `search`, `notify`, `speak`, `email`, `image`,
+`terminal`) swept 100%, including `#17` (`"Check your local library, not the
+web, for purfling routing"`), `#15` (`"Cremonese varnish curing in sunlight"`),
+`#18` (`"spruce soundboard tap tuning"`), `#31` (`"bridge blanks"`), and `#34`
+(`"carved violin scrolls drying along a sunlit rack"`).
+
+The sole miss (`#19`: `"Look in your local references for maple neck arching
+and show 2 results"`) returned `inquiry_arguments_open` (`"The named source
+owns this search, but part of the requested effect is still open."`). After
+stripping the delivery clause `"and show 2 results"`, `en_core_web_md` parses
+`"Look in your local references for maple neck arching"` with a contradictory
+tag/dependency pair on `arching` (`pos=NOUN, tag=NN, dep=advcl, head=Look`),
+whereas `UNIVERSAL` (`stanza`) parses `maple neck arching` cleanly as `pobj` of
+`for` and emits `Held("maple neck arching", "words", ...)`. In
+`core/cognition/inquiry_sources.py:400-418`, `_displaced_topic_terms` checks
+`if adjunct.tag_ not in {"VBG", "VBN"}:`, which skips `recover_topic()` on the
+`NN` + `advcl` misparse. Outside-author 100% strict `--audit` pass remains open
+by 1 stage.
