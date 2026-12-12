@@ -1652,3 +1652,16 @@ The [strict post-repair receipt](evidence/F25_BINDER_GEMINI_V4_REVIEWED_2026-12-
 records a complete pass on the unchanged reviewed v4 requests and expectations.
 The [audit handoff](F25_BINDER_OUTSIDE_AUDIT.md) pins the repair and the new seal.
 The original sealed outside receipt remains the independent first run.
+
+### Foreground action and memory evidence
+
+An explicit foreground capability now keeps its execution status when the
+turn also carries a source reading. An unavailable definition or an effect
+outside the turn's authority produces a runtime-owned receipt. Discovery
+without a proved action can still leave the conversation open.
+
+Vault recall applies exact metadata constraints and the caller's admitted
+transcript scope before constructing the ranking pool. An excluded record
+neither competes for a result slot nor gains recall credit. The repair
+ledger likewise credits a repeated fault only after a measured improvement
+for the same observed fault and the same registered repair provider.

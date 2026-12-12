@@ -248,3 +248,31 @@ async def test_foreground_preparation_times_out_without_blocking_chat_or_dispatc
             tool_map.assert_not_called()
         finally:
             release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("definition", "reason"), [
+    ({}, "capability_definition_unavailable"),
+    ({"local_reference_search": {}}, "capability_effect_not_admitted"),
+])
+async def test_required_action_keeps_its_status_when_incidental_evidence_is_available(monkeypatch, definition, reason):
+    from core.brain.inference_gate import InferenceGate
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    tool = "local_reference_search"
+    monkeypatch.setattr("core.brain.inference_gate_living_context._foreground_capabilities",
+                        lambda *_: ([tool], ()))
+    monkeypatch.setattr("core.conversation.turn_evidence_custody.turn_world_evidence", lambda: (object(),))
+    monkeypatch.setattr("core.phases.response_contract.requested_effect_ceiling",
+                        lambda _: ("status", frozenset({"status"})))
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", lambda *_, **__: definition)
+    monkeypatch.setattr("core.brain.inference_gate._tools_within_reach", lambda *_: ({}, [tool]))
+    dispatch = AsyncMock()
+    monkeypatch.setattr(InferenceGate, "_tool_grounded_answer_part_1", dispatch)
+    with bind_turn(TurnOutcome()) as turn:
+        outcome = await InferenceGate.dispatch_foreground_capability(
+            None, visible="Look this up in your library.", timeout_s=5, required_skill=tool,
+        )
+        assert is_the_runtimes_notice(outcome.notice) and not outcome.calls
+        assert turn.receipts()[-1]["payload"]["reason"] == reason
+    dispatch.assert_not_awaited()

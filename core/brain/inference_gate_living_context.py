@@ -456,7 +456,9 @@ class _BuildsTheLivingContext:
             # five lookup tools again and spent 45 seconds on them.
             from core.conversation.turn_evidence_custody import turn_world_evidence
 
-            already_read = not native_reads and bool(turn_world_evidence())
+            # Incidental evidence can trim speculative discovery. Completion
+            # of an explicit obligation requires its own capability receipt.
+            already_read = not action_required and not native_reads and bool(turn_world_evidence())
 
             def prepare() -> tuple[str, frozenset[str], list[str], dict[str, Any] | None]:
                 # Authority reads can touch the filesystem. Keep them and
@@ -488,7 +490,10 @@ class _BuildsTheLivingContext:
                     "Tool handoff: skill=%s offered=NONE (no tool definition)",
                     ",".join(required),
                 )
-                return ForegroundDispatch()
+                return cls._foreground_not_dispatched({
+                    "reason": "capability_definition_unavailable", "candidates": sorted(required),
+                    "detail": "The requested capability is unavailable in the current runtime.",
+                }, action_required=action_required)
             # The ceiling above was computed and then discarded, so the rule
             # the comment states was never enforced.
             #
@@ -513,7 +518,10 @@ class _BuildsTheLivingContext:
                     ",".join(required),
                     ceiling,
                 )
-                return ForegroundDispatch()
+                return cls._foreground_not_dispatched({
+                    "reason": "capability_effect_not_admitted", "candidates": sorted(withheld),
+                    "detail": "The requested action is outside this turn's authority.",
+                }, action_required=action_required)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("foreground capability budget ended during capability resolution")
@@ -592,7 +600,6 @@ class _BuildsTheLivingContext:
     ) -> ForegroundDispatch:
         """Keep an open action's actual evidence without claiming a tool ran."""
         from core.conversation.runtime_notice import the_runtimes_notice
-        from core.conversation.turn_evidence_custody import turn_world_evidence
         from core.runtime.turn_outcome import AlreadyFinalized, current_turn
 
         turn = current_turn()
@@ -601,9 +608,9 @@ class _BuildsTheLivingContext:
                 turn.record_receipt("capability_not_dispatched", unbound)
             except AlreadyFinalized:
                 pass
-        # A turn that already read its requested sources can proceed to answer
-        # from that evidence when it has no independently resolved next action.
-        if not action_required or (unbound.get("reason") == "unresolved_capability" and turn_world_evidence()):
+        # Discovery can leave diagnostics without interrupting a conversation.
+        # A proved obligation remains explicit until its outcome is known.
+        if not action_required:
             return ForegroundDispatch()
         detail = str(unbound["detail"]).strip()
         return ForegroundDispatch(notice=the_runtimes_notice(why=detail if detail.endswith((".", "?", "!")) else detail + "."))
