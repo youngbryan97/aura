@@ -989,6 +989,16 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
         HttpRequestInput, "Check the document proxy with a HEAD request.", eligible={"head"},
     )
     assert pending is not None and pending.operation == "head" and pending.observed == {"method": "HEAD"}
+    purpose = "to verify the document service"
+    pending = unresolved_named_endpoint_request(
+        HttpRequestInput, f"Send a HEAD request {purpose}.", eligible={"head"},
+    )
+    assert pending is not None and pending.operation == "head"
+    assert pending.missing == {"url"} and pending.observed == {"method": "HEAD"}
+    assert purpose in pending.question
+    assert unresolved_named_endpoint_request(
+        HttpRequestInput, f"Send a DELETE request {purpose}.", eligible={"delete"},
+    ) is None
     body = '{"radii":[10,20]}'
     request = f"Use PATCH on {endpoint} with JSON body {body}."
     proof, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"patch"})
@@ -1037,6 +1047,35 @@ def test_fronted_source_of_an_interval_retains_literal_coordinates():
                     f"From {source}, read lines 3 to 11 of /tmp/aura/other.log",
                     f"Delete from {source}"):
         assert bind_exact_operation_request(FileOpInput, request, eligible={"read", "delete"})[0] is None
+
+
+def test_checked_operation_keeps_its_address_instrument_and_allowance():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.http_request import HttpRequestInput
+
+    endpoint = "https://example.org/report"
+    for instrument, method, measure, duration in (
+        ("using a HEAD request and a 5 second timeout", "HEAD", "5 second", 5),
+        ("with a HEAD request and a 5-second timeout", "HEAD", "5-second", 5),
+        ("using a GET request and a timeout of 6 seconds", "GET", "6 seconds", 6),
+    ):
+        request = f"Check {endpoint} {instrument}"
+        result, gap = bind_exact_operation_request(HttpRequestInput, request, eligible={"head", "get"}, action_selector="method")
+        assert not gap and result.given == {"method": method, "url": endpoint, "timeout_seconds": duration}
+        assert {name: request[slice(*item.at)] for name, item in result.came_from.items()} == {
+            "method": method, "url": endpoint, "timeout_seconds": measure,
+        }
+    for request in (
+        f"Check {endpoint} using a DELETE request and a 5 second timeout",
+        f"Don't check {endpoint} using a HEAD request and a 5 second timeout",
+        f"Check {endpoint} using a HEAD request and send me a note",
+        f"Check {endpoint} using a HEAD request or a 5 second timeout",
+        f"Check {endpoint} using a HEAD request and a 5 second timeout if it exists",
+    ):
+        result, _ = bind_exact_operation_request(
+            HttpRequestInput, request, eligible={"head", "get", "delete"}, action_selector="method",
+        )
+        assert result is None
 
 
 def test_file_observations_express_range_existence_placement_and_open_identity():
@@ -2273,6 +2312,15 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     assert spoken_reading.pending is not None and spoken_reading.pending.operation == "speak"
     assert spoken_reading.pending.observed == {"text": "Use the low shelf"}
     assert spoken_reading.pending.missing == {"audience"}
+    for manner in ("out loud", "aloud"):
+        (announcement,) = _read_operations(f"Announce ‘The hall is open’ {manner} to everyone.", catalog)
+        assert announcement.arguments is None and announcement.pending is not None
+        assert announcement.pending.operation == "speak"
+        assert announcement.pending.observed == {"text": "The hall is open"}
+        assert announcement.pending.missing == {"audience"}
+        assert not any(item.arguments or item.pending for item in _read_operations(
+            f"Don't announce ‘The hall is open’ {manner} to everyone.", catalog,
+        ))
     assert not any(item.pending for item in _read_operations("Read ‘Use the low shelf’ to somebody.", catalog))
     assert bind_exact_literal_action(
         speech.input_model, "Say ‘Station four, not five’ to me. Use Samantha as the voice.",

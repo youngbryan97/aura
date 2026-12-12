@@ -416,18 +416,23 @@ class DeliveryAudience:
     delivery: str
     address: str
     operation: str = ""
+    manners: tuple[tuple[str, ...], ...] = ()
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold() for term in (self.delivery, self.address)):
             raise ValueError("an audience contract needs canonical grammatical terms")
         if self.operation and not self.operation.isidentifier():
             raise ValueError("an audience contract needs a named operation")
+        if any(not manner or any(not word.isalpha() or word != word.casefold() for word in manner)
+               for manner in self.manners):
+            raise ValueError("audience delivery manners must contain canonical grammatical terms")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         result = handler(schema)
         return {**result, "auraDeliveryAudience": [
             *result.get("auraDeliveryAudience", []),
-            {"delivery": self.delivery, "address": self.address, "operation": self.operation or self.delivery},
+            {"delivery": self.delivery, "address": self.address, "operation": self.operation or self.delivery,
+             **({"manners": [list(manner) for manner in self.manners]} if self.manners else {})},
         ]}
 
 

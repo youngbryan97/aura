@@ -89,6 +89,7 @@ from core.runtime.argument_types import (
     IntervalSource,
     LiteralAction,
     OperationField,
+    OperationObservation,
     OperationPayload,
     OptionArguments,
     PrepositionalOperand,
@@ -4826,11 +4827,14 @@ def bind_exact_operation_request(
         structured = bind_written_payload(form, said, selector=selector, operations=operations, eligible=eligible)
         if structured is not None:
             return structured
-    from core.cognition.operation_observations import read_nominal_operation_budget
+    from core.cognition.operation_observations import read_addressed_operation_instrument, read_nominal_operation_budget
 
     budgeted = read_nominal_operation_budget(form, said, selector=selector, operations=operations, eligible=eligible)
     if budgeted is not None:
         return budgeted, ""
+    instrumented = read_addressed_operation_instrument(form, said, selector=selector, operations=operations, eligible=eligible)
+    if instrumented is not None:
+        return instrumented, ""
     denial = _independent_operation_denial(form, said, operations, selector=selector)
     if denial is not None:
         clause, positive, offset = denial
@@ -5868,14 +5872,14 @@ def unresolved_named_endpoint_request(
     if relations:
         prep, entity = relations[0]
         covered.update((prep.i, *(word.i for word in entity.subtree)))
-    endpoint_instrument = getattr(form, "operation_endpoint_instrument", None)
-    if not relations and endpoint_instrument is not None:
+    purpose = ""
+    if not relations and any(isinstance(rule, OperationObservation) and rule.operation == operation
+                             for rule in _argument_metadata(form.model_fields[field])):
         # The named operation remains open when its stated purpose describes
         # what to check but gives no address to use.
-        endpoint_predicate, _ = endpoint_instrument
         purposes = [
             (act, marker, target) for head in (root, noun) for act in head.children
-            if act.dep_ in {"acl", "advcl"} and act.lemma_ == endpoint_predicate
+            if act.dep_ in {"acl", "advcl"} and act.tag_ == "VB"
             for marker in act.children if marker.tag_ == "TO" and marker.i + 1 == act.i
             for target in act.children if target.dep_ in {"dobj", "obj"} and target.pos_ in {"NOUN", "PROPN"}
             and all(word == target or (word.dep_ in {"det", "amod", "compound"}
@@ -5884,10 +5888,13 @@ def unresolved_named_endpoint_request(
         if len(purposes) == 1:
             act, marker, target = purposes[0]
             covered.update((act.i, marker.i, *(word.i for word in target.subtree)))
+            purpose = said[marker.idx - ahead:target.right_edge.idx + len(target.right_edge.text) - ahead]
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None
     question = f"Which {field.upper()} should Aura use for the {operation} request?"
+    if purpose:
+        question = f"{question} The stated purpose was ‘{purpose}’."
     return PendingArguments(operation.casefold(), {selector: operation}, frozenset({field}), question)
 
 

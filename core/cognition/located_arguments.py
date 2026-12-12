@@ -803,6 +803,7 @@ def _quoted_audience_gap(
     actions = [spec for spec in _argument_metadata(info) if isinstance(spec, LiteralAction)
                and spec.predicate == root.lemma_]
     manners = {((spec.particle,) if spec.particle else ()) + spec.manner for spec in actions}
+    manners.update(rule.manners)
     patterns = []
     for declared in manners - {()}:
         words = tuple(root.doc[operand.i + 1:operand.i + 1 + len(declared)])

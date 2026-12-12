@@ -63,6 +63,7 @@ class SpeakInput(BaseModel):
         str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
         LiteralAction("say", to_caller=True, requires_option=("voice", "rate")),
         LiteralAction("announce", requires_option=("voice", "rate")),
+        DeliveryAudience("announce", "tell", operation="speak", manners=(("out", "loud"), ("aloud",))),
         LiteralAction("say", to_caller=True, manner=("out", "loud")),
         LiteralAction("say", to_caller=True, manner=("aloud",)),
         LiteralAction("read", "out", to_caller=True), LiteralAction("read", "aloud", to_caller=True),

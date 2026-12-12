@@ -1554,3 +1554,20 @@ The action carrier now saves its Work record before acting, under an
 identity derived from the milestone and its planned inputs. A restart
 between the action and the objective write reopens that Work record.
 Ordinary chat history turnover preserves its identity and completed result.
+
+### Signed file binding and declared transport instruments
+
+The signed desktop running `ed1039cac` returned lines 8–10 of its README
+after a chat request placed the source before the read verb. The displayed
+runtime reading included the blank line at its original position. The
+governed file operation completed and conversation health returned ready.
+
+An explicit observation instrument can now bind directly to an addressed
+operand. Coordinated settings use the declared property's typed reader.
+The method, address, and measured allowance keep their own source spans.
+Denial, competing acts, alternatives, and unobserved write methods leave
+this reading unresolved.
+For a named observation that still needs an address, the clarification keeps
+the request's stated purpose alongside the missing address. A quoted
+announcement addressed to an indefinite audience retains its text and asks
+who should hear it.

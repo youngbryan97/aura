@@ -34,6 +34,101 @@ from core.runtime.argument_types import (
 from core.runtime.pending_arguments import PendingArguments
 
 
+def read_addressed_operation_instrument(
+    form: type, said: str, *, selector: str, operations: Mapping[str, OptionArguments], eligible: Collection[str],
+) -> Inputs | None:
+    """Bind an observed operand and an explicit observation instrument."""
+    instrument = getattr(form, "operation_endpoint_instrument", None)
+    if not instrument:
+        return None
+    carriers = getattr(form, "operation_carriers", ())
+    written = _written_in(said)
+    plain, positions = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    if root.lemma_ != instrument[0] or requested_predicates(doc) != {root.i}:
+        return None
+    operands = [word for word in root.children
+                if word.dep_ in {"obj", "dobj"} and word.idx - ahead in positions]
+    carriers_of_method = [(head, noun) for head in root.children for noun in head.children
+                          if ((head.dep_ == "prep" and head.lemma_ == instrument[1] and noun.dep_ == "pobj")
+                              or (head.dep_ == "advcl" and head.tag_ == "VBG" and head.lemma_ in carriers
+                                  and noun.dep_ in {"obj", "dobj"}))]
+    if len(operands) != 1 or len(carriers_of_method) != 1:
+        return None
+    operand, = operands
+    (carrier, event), = carriers_of_method
+    labels = {rule.label for rule in _argument_metadata(form.model_fields[selector]) if isinstance(rule, ArgumentRole)}
+    declared = {name.casefold(): name for name in operations if name.casefold() in eligible}
+    operators = [word for word in event.children
+                 if word.dep_ in {"compound", "amod"} and word.text.casefold() in declared]
+    if event.lemma_ not in labels or len(operators) != 1:
+        return None
+    operator, = operators
+    selected = declared[operator.text.casefold()]
+    conjunctions = [word for word in event.children if word.dep_ == "cc" and word.lemma_ == "and" and word.i > event.i]
+    if len(conjunctions) > 1:
+        return None
+    setting_start = None
+    settings = {}
+    if conjunctions:
+        from core.cognition.artifact_property_clauses import read_property_clause
+
+        conjunction, = conjunctions
+        setting_start = _back(written, conjunction.idx + len(conjunction.text) - ahead)
+        suffix = said[setting_start:]
+        setting_start += len(suffix) - len(suffix.lstrip())
+        permitted = operations[selected].optional & getattr(form, "operation_property_fields", frozenset())
+        carrier_text = "Use "
+        settings = read_property_clause(form, carrier_text + said[setting_start:], allowed_fields=permitted)
+        if not settings or any(item.at is None for item in settings.values()):
+            return None
+    covered = {root, operand, carrier, event, operator}
+    covered.update(word for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
+    covered.update(word for owner in (operand, event) for word in owner.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    boundary = conjunctions[0].i if conjunctions else len(doc)
+    if (max(word.i for word in covered) >= boundary
+            or any(word not in covered and word.idx >= ahead and not (word.is_punct or word.is_space)
+                   for word in doc[:boundary])):
+        return None
+
+    sort, value, start, stop = written[positions[operand.idx - ahead]]
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    observed = Held(value, sort, "operation operand", "what was said", (start, stop), utterance_digest=digest)
+    projected = []
+    for name, info in form.model_fields.items():
+        metadata = _argument_metadata(info)
+        if (ClauseContent.DIRECT_OPERAND not in metadata
+                or not any(isinstance(rule, OperationObservation) and rule.operation == selected for rule in metadata)
+                or not operations[selected].accepts_supplied({name}) or operations[selected].required - {name}):
+            continue
+        valid, typed = _could_be(observed, info, _semantic_type(info))
+        if valid:
+            projected.append((name, typed))
+    if len(projected) != 1:
+        return None
+    (name, typed), = projected
+    if not operations[selected].accepts_supplied({name, *settings}):
+        return None
+    left = _back(written, operator.idx - ahead)
+    right = _back(written, operator.idx + len(operator.text) - ahead)
+    readings = {
+        selector: Held(selected, "operation", "instrument named by the request", "what was said",
+                       (left, right), utterance_digest=digest),
+        name: replace(observed, value=typed),
+    }
+    if setting_start is not None:
+        for field, item in settings.items():
+            low, high = item.at
+            offset = setting_start - len(carrier_text)
+            readings[field] = replace(item, at=(low + offset, high + offset),
+                                      construction_span=(setting_start, len(said)), utterance_digest=digest)
+    return Inputs({field: item.value for field, item in readings.items()}, readings)
+
+
 def read_nominal_operation_budget(
     form: type, said: str, *, selector: str, operations: Mapping[str, OptionArguments], eligible: Collection[str],
 ) -> Inputs | None:
