@@ -1452,13 +1452,16 @@ class _Maker:
             return []
         kept = get_kept() if record is None else None
         if kept is not None:
-            record = Record.as_counted(kept.counted)
+            record = await asyncio.to_thread(Record.as_counted, kept.counted)
         assert record is not None
         shape = kit.shaped() if kit.shaped else kit.shape
         began = time.monotonic()
+        changes = await asyncio.to_thread(
+            variants_of, shape, design.course, others, most=most,
+            chance=chance or random.Random(_sha(self.asked)), record=record,
+        )
         out: list[tuple[Change, Trial]] = []
-        for change in variants_of(shape, design.course, others, most=most, chance=chance or random.Random(_sha(self.asked)),
-                                  record=record):
+        for change in changes:
             if out and ((within_s is not None and time.monotonic() - began >= within_s) or (stop is not None and stop())):
                 break
             parts = self.parts.copy()
@@ -1467,7 +1470,7 @@ class _Maker:
             held = all(r.ok for r in trial.generic)
             record.came_of(change.kind, held)
             if kept is not None:
-                kept.tried(KEPT_AS.format(change.kind), kept=held)
+                await asyncio.to_thread(kept.tried, KEPT_AS.format(change.kind), kept=held)
             out.append((change, trial))
         if kept is not None and out:
             await asyncio.to_thread(kept.keep)

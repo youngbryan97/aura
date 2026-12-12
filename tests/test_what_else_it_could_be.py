@@ -96,3 +96,52 @@ def test_the_same_seed_gives_the_same_changes():
     one = variants_of(GameCourse, RACE, [LINE], most=10, chance=random.Random(7))
     two = variants_of(GameCourse, RACE, [LINE], most=10, chance=random.Random(7))
     assert [c.course for c in one] == [c.course for c in two]
+
+
+def test_maker_prepares_and_records_trials_off_the_event_loop(monkeypatch):
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from core.making import kits, maker, what_else_it_could_be
+
+    loop_thread = threading.get_ident()
+    steps = []
+
+    def off_loop(name):
+        assert threading.get_ident() != loop_thread
+        steps.append(name)
+
+    def counted(_kind):
+        off_loop("read")
+        return 0, 0
+
+    def variants(*_args, **_kwargs):
+        off_loop("prepare")
+        return [SimpleNamespace(course={"size": 2}, kind="a number moved", said=lambda: "resize")]
+
+    def record(_kind, *, kept):
+        off_loop("record")
+        assert kept
+
+    async def trial(parts, _description, *, quiet):
+        assert threading.get_ident() == loop_thread
+        assert quiet and parts.functions == {"course": "2"}
+        steps.append("trial")
+        return SimpleNamespace(generic=[SimpleNamespace(ok=True)])
+
+    kit = SimpleNamespace(shaped=None, shape=Made, written=lambda course: {"course": str(course["size"])})
+    ledger = SimpleNamespace(counted=counted, tried=record, keep=lambda: off_loop("persist"))
+    program = SimpleNamespace(
+        asked="change the scale", design=SimpleNamespace(course={"size": 3}, pieces=["kit"]),
+        parts=SimpleNamespace(copy=lambda: SimpleNamespace(functions={})), tried=trial,
+    )
+    monkeypatch.setattr(maker, "kit_named", lambda _name: kit)
+    monkeypatch.setattr(kits, "made_of_function", lambda *_args: "course")
+    monkeypatch.setattr(maker, "get_kept", lambda: ledger)
+    monkeypatch.setattr(what_else_it_could_be, "variants_of", variants)
+
+    results = asyncio.run(maker._Maker.what_else_it_could_be(program, most=1))
+
+    assert len(results) == 1
+    assert steps == ["read"] * len(KINDS_OF_CHANGE) + ["prepare", "trial", "record", "persist"]
