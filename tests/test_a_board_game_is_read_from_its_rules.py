@@ -332,3 +332,48 @@ def test_only_what_speaks_of_a_thing_as_a_thing_says_it_is_a_piece(follows, monk
     assert rules.likely(taking, about="taking") == [0.0]
     assert rules.likely([board_game.PIECE_SAID.format("camel")], about="camel") == [0.9]
     assert board_game._speaks_of("Hostage-taking occurs near a trap.", "taking")
+
+
+def test_a_row_is_solved_square_by_square_from_what_stands_next_to_what():
+    """Xiangqi's article says where its pieces begin by what stands next to what: "the two advisors start on each side of the
+    general", "horses begin the game next to the elephants". Anchored kinds are placed first, then each kind said to stand
+    next to one placed takes the free squares beside it, a round at a time; a square two kinds would take at once is left to
+    neither."""
+    got = board_game._placed(9, {"general": frozenset({4}), "chariot": frozenset({0, 8})},
+                             {"advisor": {"general"}, "elephant": {"advisor"}, "horse": {"elephant", "chariot"}})
+    assert got == {"general": {4}, "chariot": {0, 8}, "advisor": {3, 5}, "elephant": {2, 6}, "horse": {1, 7}}, got
+    assert board_game._placed(9, {"king": frozenset({4}), "queen": frozenset({4})}, {}) == {}
+    assert board_game._placed(5, {"king": frozenset({2})}, {"rook": {"king"}, "bishop": {"king"}}) == {"king": {2}}
+
+
+def test_a_row_listed_end_to_end_by_its_pieces_is_read_by_its_grammar(follows, monkeypatch):
+    """Chess's article lists its first row: "in the following order, from left to right: rook, knight, bishop, queen, king,
+    bishop, knight, rook". A run of as many names of kinds as the board has columns is that row, read by the parse; which
+    row it is, is read from its sentence."""
+    import numpy as np
+
+    from core.language import learned_matcher
+
+    monkeypatch.setattr(learned_matcher, "embed_sentences", lambda texts: np.ones((len(texts), 2)))
+    follows += [("first rank", "on its first row")]
+    page = ("To start the game, White's pieces are placed on the first rank in the following order, from left to right: rook, "
+            "knight, bishop, queen, king, bishop, knight, rook. Pawns are placed on each square of the second rank.")
+    got = board_game._listed(board_game._Rules("Make me a game", [page]), ["rook", "knight", "bishop", "queen", "king", "pawn"], 8)
+    assert {n: (r, set(f)) for n, (r, f, _p) in got.items()} == {
+        "rook": (0, {0, 7}), "knight": (0, {1, 6}), "bishop": (0, {2, 5}), "queen": (0, {3}), "king": (0, {4})}, got
+    assert board_game._listed(board_game._Rules("Make me a game", [page]), ["rook", "knight", "bishop"], 8) == {}
+
+
+def test_a_kind_the_page_counts_begins_on_as_many_squares_as_it_counts(monkeypatch):
+    """LIVE 11 December 2026 Shogi's "in the second rank, each player places their bishop ..." was read as bishops filling the
+    row, nine of them. How many of a kind a side has is read by grammar, a number on its name, where the page gives one
+    number for it."""
+    import numpy as np
+
+    from core.language import learned_matcher
+
+    monkeypatch.setattr(learned_matcher, "embed_sentences", lambda texts: np.ones((len(texts), 2)))
+    page = ("Each player has one king, one bishop, two knights and nine pawns. The pawns stand on the third rank. "
+            "A variant gives each player two bishops and one king.")
+    got = board_game._counts(board_game._Rules("Make me a game", [page]), ["king", "bishop", "knight", "pawn", "rook"])
+    assert got == {"king": 1, "knight": 2, "pawn": 9}, got

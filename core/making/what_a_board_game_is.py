@@ -103,6 +103,19 @@ DARK_START_SAID = ("Each side has {} on the dark squares of the {} nearest it at
                    "Each side's {} stand on the dark squares of its back {}.")
 _ROWS_SAID = {1: "row", 2: "two rows", 3: "three rows", 4: "four rows"}
 
+#: Which row a kind begins on, counted from its own side; and where in that row: filling it, at both its ends, in its middle, on
+#: every other square of it, or next to another kind on the same row. What a page says of a row is solved square by square
+#: (``_placed``), the kinds said to stand next to one already placed taking the free squares beside it.
+ROW_SAID = "Each side's {} begin on its {} row."
+_ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}
+IN_ROW_SAID: dict[str, str] = {
+    "fill": "Each side's {} fill its {} row.",
+    "ends": "Each side's {} begin at both ends of its {} row.",
+    "middle": "Each side's {} begins in the middle of its {} row.",
+    "every other": "Each side's {} begin on every other square of its {} row.",
+}
+BESIDE_SAID = "Each side's {} begin next to its {}."
+
 #: Where the pieces begin where the board does not begin empty or with rows of them.
 START_SAID: dict[str, str] = {
     "centre": "The game begins with four pieces in the centre of the board, two of each player's, placed diagonally.",
@@ -457,10 +470,11 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
     kinds: list[dict[str, Any]] = [{"name": "piece"}] if adds else []
     start: list[dict[str, Any]] = []
     moving: list[str] = []
+    nearest: dict[str, float] = {}
     for name in _named(rules):
         if name in OWN_WORDS and moving:
             continue
-        kind, how, begins = _moves_of(rules, name, two)
+        kind, how, begins, nearest[name] = _moves_of(rules, name, two)
         if not kind["moves"]:
             continue
         kinds.append(kind)
@@ -478,6 +492,11 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
                 said.append(f"a {kind['name']} reaching the far side becomes a {kind['becomes']}")
     if not adds and not moving:
         gaps.append("any way to play: nothing is put on the board and no piece is read as moving")
+    # Where in its row each kind begins, where that is likelier than its filling the rows nearest its side.
+    for name, (row, files, chance) in (_rows_of(rules, moving, columns) if moving and columns else {}).items():
+        if chance > nearest.get(name, 0.0):
+            start = [s for s in start if s.get("kind") != name] + [{"kind": name, "side": "both", "at": [[f, row] for f in sorted(files)]}]
+            said.append(f"each side's {_plural(name)} begin on its {_ORDINALS[row + 1]} row")
 
     # How the board begins is one of its ways, the board empty and rows of pieces before each player among them: the likeliest,
     # where it more likely follows than not.
@@ -523,8 +542,9 @@ def read(asked: str, pages: Sequence[str] = ()) -> Reading:
     return Reading(course, said, gaps)
 
 
-def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
-    """A kind of piece: how it moves and takes, and where it begins, read from the rules in one reading; and that said."""
+def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str, dict[str, Any] | None, float]:
+    """A kind of piece: how it moves and takes, and where it begins, read from the rules in one reading; and that said, and how
+    likely it begins there."""
     # What it does is read a clause at a time: whether the clause is of how it takes, and then which way of moving or of taking it
     # says, the one it most likely says, where that more likely follows than not. A sentence read whole is read as every way
     # whose words it shares: "steps forward and captures diagonally forward" reads as moving diagonally.
@@ -543,7 +563,7 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
         # doing.
         typed = rules.likely([PIECE_SAID.format(name)], about=name)
         if not own or not typed or typed[0] <= 0.5:
-            return {"name": name, "moves": []}, "", None
+            return {"name": name, "moves": []}, "", None, 0.0
     by_own = False
     for clause in _clauses(rules, name):
         taking = rules.given(clause, [TAKING_SAID.format(name)])
@@ -563,7 +583,7 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
     # What is said to do nothing that moves or takes is no kind of piece, and nothing more is read of it; nor is what only a
     # piece in general is said to do.
     if (not read_moves and not read_takes) or not by_own:
-        return {"name": name, "moves": []}, "", None
+        return {"name": name, "moves": []}, "", None, 0.0
     many = _plural(name)
     starts = {(n, dark, i): said.format(many, rows) for n, rows in _ROWS_SAID.items() for dark in (False, True)
               for i, said in enumerate(DARK_START_SAID if dark else ROWS_START_SAID)}
@@ -601,7 +621,7 @@ def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str
     best = max((k for k in p if k[0] == "start"), key=p.get)
     dark = p[("start", best[1], True)] > 0.5
     begins = {"kind": name, "side": "both", "rows": best[1], "squares": "dark" if dark else "all"} if p[best] > 0.5 else None
-    return kind, how, begins
+    return kind, how, begins, p[best]
 
 
 def _clauses(rules: _Rules, name: str, *, own: bool = False) -> list[str]:
@@ -685,6 +705,137 @@ def _whole_start(how: str, kind: str, columns: int, rows: int) -> list[dict[str,
     if how == "alternating":
         return [{"kind": kind, "side": 0, "rows": rows, "squares": "dark"}, {"kind": kind, "side": 1, "rows": rows, "squares": "light"}]
     return []
+
+
+def _rows_of(rules: _Rules, names: Sequence[str], columns: int) -> dict[str, tuple[int, frozenset[int], float]]:
+    """Where each kind begins in its row: {name: (row counted from its side's own back row, from 0; its squares along the row;
+    how likely)}, for each kind whose row and squares are read.
+
+    A row the page lists end to end by the names of its pieces ("in the following order, from left to right: rook, knight,
+    bishop, ...") is read by its grammar (``_listed``). For the rest, which row each kind begins on is read, and then where in
+    it: filling it, at both its ends, in its middle, on every other square, or next to another kind on the same row, as
+    "horses begin the game next to the elephants" says. Those are solved square by square (``_placed``). A middle of a row
+    with no one middle square is not read."""
+    rows: dict[str, tuple[int, float]] = {}
+    for name in names:
+        got = rules.likely([ROW_SAID.format(_plural(name), _ORDINALS[r]) for r in _ORDINALS], about=name) or []
+        best = max(range(len(got)), key=got.__getitem__) if got else None
+        if best is not None and got[best] > 0.5:
+            rows[name] = (best, got[best])
+    out: dict[str, tuple[int, frozenset[int], float]] = {}
+    for row in sorted({r for r, _p in rows.values()}):
+        here = [n for n, (r, _p) in rows.items() if r == row]
+        anchored: dict[str, frozenset[int]] = {}
+        beside: dict[str, set[str]] = {}
+        chance: dict[str, float] = {}
+        for name in here:
+            many, ordinal = _plural(name), _ORDINALS[row + 1]
+            asked: dict[Any, str] = {how: said.format(name if how == "middle" else many, ordinal) for how, said in IN_ROW_SAID.items()}
+            asked.update({("beside", o): BESIDE_SAID.format(many, _plural(o)) for o in here if o != name})
+            got = rules.likely(list(asked.values()), about=name) or []
+            p = dict(zip(asked, got, strict=False))
+            how = max(IN_ROW_SAID, key=lambda h: p.get(h, 0.0))
+            files = {"fill": range(columns), "ends": {0, columns - 1}, "every other": range(0, columns, 2),
+                     "middle": {columns // 2} if columns % 2 else set()}[how]
+            if p.get(how, 0.0) > 0.5 and files:
+                anchored[name], chance[name] = frozenset(files), min(rows[name][1], p[how])
+            else:
+                beside[name] = {o for o in here if o != name and p.get(("beside", o), 0.0) > 0.5}
+                chance[name] = min([rows[name][1], *(p[("beside", o)] for o in beside[name])])
+        for name, files in _placed(columns, anchored, beside).items():
+            out[name] = (row, files, chance[name])
+    for name, (row, files, p) in _listed(rules, names, columns).items():
+        out[name] = (row, files, p)
+    # A kind the page counts begins on as many squares as it counts: LIVE 11 December 2026 Shogi's "in the second rank, each
+    # player places their bishop ..." was read as bishops filling the row, nine of them.
+    counted = _counts(rules, list(out))
+    return {name: got for name, got in out.items() if counted.get(name, len(got[1])) == len(got[1])}
+
+
+def _counts(rules: _Rules, names: Sequence[str]) -> dict[str, int]:
+    """How many of each kind a side has, where the page says so by its grammar, a number on the kind's name ("eight pawns",
+    "one bishop"), and says one number for it wherever it does."""
+    from core.language.english_grammar import LARGE, parse
+
+    kinds = set(names)
+    words = rules._by_words()
+    said: dict[str, set[int]] = {}
+    for i, window in enumerate(rules.windows):
+        if not any(words.has(i, name) for name in kinds):
+            continue
+        doc = parse(window, LARGE)
+        for token in (doc if doc is not None else []):
+            if token.lemma_.lower() not in kinds or token.pos_ not in {"NOUN", "PROPN"}:
+                continue
+            for number in (c for c in token.children if c.dep_ == "nummod"):
+                n = int(number.text) if number.text.isdigit() else _NUMBER_WORDS.get(number.lower_)
+                if n:
+                    said.setdefault(token.lemma_.lower(), set()).add(n)
+    return {name: next(iter(ns)) for name, ns in said.items() if len(ns) == 1}
+
+
+def _placed(columns: int, anchored: dict[str, frozenset[int]], beside: dict[str, set[str]]) -> dict[str, frozenset[int]]:
+    """The squares of one row each kind begins on: those anchored, and then, round by round, each kind said to stand next to
+    one already placed on the free squares beside it. A square two kinds would take in the same round, or one already taken
+    when anchored, is left to neither, for the page has not said whose it is."""
+    claims: dict[int, list[str]] = {}
+    for name, files in anchored.items():
+        for f in files:
+            claims.setdefault(f, []).append(name)
+    placed = {n: frozenset(f for f in files if len(claims[f]) == 1) for n, files in anchored.items()}
+    placed = {n: f for n, f in placed.items() if f}
+    taken = set().union(*placed.values()) if placed else set()
+    while True:
+        wanted: dict[str, set[int]] = {}
+        for name, others in beside.items():
+            if name in placed:
+                continue
+            near = {f + d for o in others if o in placed for f in placed[o] for d in (-1, 1)}
+            near = {f for f in near if 0 <= f < columns and f not in taken}
+            if near:
+                wanted[name] = near
+        counts: dict[int, int] = {}
+        for near in wanted.values():
+            for f in near:
+                counts[f] = counts.get(f, 0) + 1
+        got = {n: frozenset(f for f in near if counts[f] == 1) for n, near in wanted.items()}
+        got = {n: f for n, f in got.items() if f}
+        if not got:
+            return placed
+        placed.update(got)
+        taken |= set().union(*got.values())
+
+
+def _listed(rules: _Rules, names: Sequence[str], columns: int) -> dict[str, tuple[int, frozenset[int], float]]:
+    """A row a page lists end to end by the names of its pieces, read by its grammar: a run of as many names of kinds as the
+    board has columns, with nothing between them but commas, "and" and "the". Which row it is, is read from that sentence.
+    {name: (row, squares, how likely that row is the one)}."""
+    from core.language.english_grammar import LARGE, parse
+
+    kinds = set(names)
+    words = rules._by_words()
+    out: dict[str, tuple[int, frozenset[int], float]] = {}
+    for i, window in enumerate(rules.windows):
+        if sum(1 for name in kinds if words.has(i, name)) < 2:
+            continue
+        doc = parse(window, LARGE)
+        for sentence in (doc.sents if doc is not None else []):
+            runs: list[list[str]] = [[]]
+            for token in sentence:
+                if token.lemma_.lower() in kinds and token.pos_ in {"NOUN", "PROPN"}:
+                    runs[-1].append(token.lemma_.lower())
+                elif token.pos_ not in {"PUNCT", "CCONJ", "DET"}:
+                    runs.append([])
+            for run in runs:
+                if len(run) != columns:
+                    continue
+                got = rules.given(sentence.text, [ROW_SAID.format("pieces", _ORDINALS[r]) for r in _ORDINALS]) or []
+                best = max(range(len(got)), key=got.__getitem__) if got else None
+                if best is None or got[best] <= 0.5:
+                    continue
+                for name in dict.fromkeys(run):
+                    out[name] = (best, frozenset(f for f, n in enumerate(run) if n == name), got[best])
+    return out
 
 
 #: What a page found must be, to be read for a game's rules.
