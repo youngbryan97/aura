@@ -6,6 +6,8 @@ was recorded as a failed repair, her resilience took every one as a new loss, an
 """
 from __future__ import annotations
 
+import pytest
+
 from core.cognitive.autopoiesis import _ESCALATION_ORDER, AutopoiesisEngine, RepairStrategy
 
 
@@ -68,20 +70,81 @@ def test_health_is_sampled_from_more_than_one_event_loop():
         assert all(isinstance(reading, ComponentHealth) for reading in readings), readings
 
 
-def test_a_historically_successful_repair_must_still_exist_and_can_be_replaced():
-    engine = AutopoiesisEngine()
-    component = "store"
-    engine._record_local_error(component, "OSError")
-    engine._mark_signatures_resolved(component, RepairStrategy.CLEAR_CACHE)
+@pytest.mark.asyncio
+async def test_a_successful_repair_is_reused_for_the_same_fault_and_owner(monkeypatch):
+    import time
+    from types import SimpleNamespace
 
-    def clear():
+    from core.cognitive import autopoiesis
+
+    engine = AutopoiesisEngine()
+    clock = time.time()
+    monkeypatch.setattr(autopoiesis, "time", SimpleNamespace(time=lambda: clock, monotonic=time.monotonic))
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    component = "store"
+    readings = iter((0.2, 0.8))
+    engine.register_component(component, lambda: next(readings))
+    engine.register_repair_handler(RepairStrategy.HEAL, component, lambda: True)
+    engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, component, lambda: True)
+    engine._record_local_error(component, "OSError")
+    assert (await engine.request_repair(component, RepairStrategy.RESTART_COMPONENT)).success
+    engine._last_repair_time.clear()
+
+    assert engine._choose_strategy(component) is RepairStrategy.HEAL
+    engine._record_local_error(component, "ValueError")
+    assert engine._choose_strategy(component) is RepairStrategy.HEAL
+    clock += engine._tick_interval + 1
+    engine._record_local_error(component, "OSError")
+    assert engine._choose_strategy(component) is RepairStrategy.RESTART_COMPONENT
+    engine._record_local_error(component, "ValueError")
+    assert engine._choose_strategy(component) is RepairStrategy.HEAL
+    clock += engine._tick_interval + 1
+    engine._record_local_error(component, "OSError")
+    assert engine._choose_strategy(component) is RepairStrategy.RESTART_COMPONENT
+    engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, component, lambda: True)
+    assert engine._choose_strategy(component) is RepairStrategy.HEAL
+
+
+@pytest.mark.asyncio
+async def test_health_improvement_does_not_resolve_a_fault_reported_during_the_repair(monkeypatch):
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    readings = iter((0.2, 0.8))
+    engine.register_component("store", lambda: next(readings))
+    engine._record_local_error("store", "OSError")
+
+    async def repair():
+        engine._record_local_error("store", "OSError")
         return True
 
-    engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, component, lambda: True)
-    assert engine._choose_strategy(component) is RepairStrategy.RESTART_COMPONENT
-    engine.register_repair_handler(RepairStrategy.CLEAR_CACHE, component, clear)
-    assert engine._choose_strategy(component) is RepairStrategy.CLEAR_CACHE
-    engine._repair_attempts[component] = engine._ESCALATION_THRESHOLD * _ESCALATION_ORDER.index(
-        RepairStrategy.REDUCE_LOAD
-    )
-    assert engine._choose_strategy(component) is RepairStrategy.RESTART_COMPONENT
+    engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, "store", repair)
+    result = await engine.request_repair("store", RepairStrategy.RESTART_COMPONENT)
+    assert result.success
+    (signature,) = engine.get_immune_memory().values()
+    assert not signature.resolved and signature.resolution_strategy is None and signature.occurrence_count == 2
+
+
+@pytest.mark.asyncio
+async def test_temporally_close_faults_remain_diagnostic_until_a_component_measures_degradation(monkeypatch):
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    health = 0.8
+    repaired = []
+
+    def repair():
+        nonlocal health
+        repaired.append(True)
+        health = 0.8
+        return True
+
+    engine.register_component("store", lambda: health)
+    engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, "store", repair)
+    engine._record_local_error("store", "OSError")
+    engine._record_local_error("renderer", "ValueError")
+    for _ in range(engine._DEGRADATION_TICKS):
+        await engine.tick()
+    assert engine.get_status()["recent_cascades"] and not repaired
+
+    health = 0.1
+    await engine.tick()
+    assert repaired == [True]

@@ -40,13 +40,14 @@ import inspect
 import logging
 import math
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from core.runtime.component_health import ComponentHealth, HealthProbe
 from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.lockdep import checked_lock
 from core.runtime.recovery_effect import RecoveryEffect, RepairDisposition, RepairStrategy
 from core.runtime.shared_read import SharedRead, SharedReadBusy
 from core.utils.concurrency import cancel_and_join
@@ -185,6 +186,14 @@ class _RepairBinding:
     """The retry evidence for one registration of an action and its observer."""
 
     latest: RepairResult | None = None
+    recovered_signatures: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True, slots=True)
+class _FaultObservation:
+    fingerprint: str
+    latest_occurrence: tuple[str, str, float]
+    prior_strategy: RepairStrategy | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,6 +304,7 @@ class AutopoiesisEngine:
         )
 
         # -- Error tracking --
+        self._fault_lock = checked_lock("autopoiesis.fault_history")
         self._error_buffer: deque[tuple[str, str, float]] = deque(maxlen=500)
         # (component, exception_type, timestamp)
         self._immune_memory: dict[str, ErrorSignature] = {}
@@ -535,23 +545,41 @@ class AutopoiesisEngine:
 
     def _record_local_error(self, component: str, exception_type: str) -> None:
         now = time.time()
-        self._error_buffer.append((component, exception_type, now))
-
-        # Update immune memory.
         fp = ErrorSignature.make_fingerprint(exception_type, component)
-        if fp in self._immune_memory:
-            sig = self._immune_memory[fp]
-            sig.last_seen = now
-            sig.occurrence_count += 1
-        else:
-            self._immune_memory[fp] = ErrorSignature(
-                exception_type=exception_type,
-                component=component,
-                fingerprint=fp,
-                first_seen=now,
-                last_seen=now,
-                occurrence_count=1,
-            )
+        with self._fault_lock:
+            self._error_buffer.append((component, exception_type, now))
+            if fp in self._immune_memory:
+                sig = self._immune_memory[fp]
+                sig.last_seen = now
+                sig.occurrence_count += 1
+                sig.resolved = False
+            else:
+                self._immune_memory[fp] = ErrorSignature(
+                    exception_type=exception_type,
+                    component=component,
+                    fingerprint=fp,
+                    first_seen=now,
+                    last_seen=now,
+                    occurrence_count=1,
+                )
+
+    def _observed_fault(self, component: str, *, now: float) -> _FaultObservation | None:
+        """Identify one current fault without guessing among co-occurring errors."""
+        cutoff = now - self._tick_interval
+        with self._fault_lock:
+            seen = [event for event in self._error_buffer if event[0] == component and cutoff <= event[2] <= now]
+            open_faults = {
+                fingerprint for _, error, _ in seen
+                if not self._immune_memory[fingerprint := ErrorSignature.make_fingerprint(error, component)].resolved
+            }
+            if len(open_faults) != 1:
+                return None
+            fingerprint, = open_faults
+            return _FaultObservation(fingerprint, seen[-1], self._immune_memory[fingerprint].resolution_strategy)
+
+    def _recent_faults(self, now: float, window_s: float) -> tuple[tuple[str, str, float], ...]:
+        with self._fault_lock:
+            return tuple(event for event in self._error_buffer if now - window_s <= event[2] <= now)
 
     @staticmethod
     def _feed_adaptive_immunity(component: str, exception_type: str) -> None:
@@ -726,7 +754,8 @@ class AutopoiesisEngine:
 
     def get_immune_memory(self) -> dict[str, ErrorSignature]:
         """Return the full immune memory (all error signatures ever seen)."""
-        return dict(self._immune_memory)
+        with self._fault_lock:
+            return {name: replace(signature) for name, signature in self._immune_memory.items()}
 
     def get_status(self) -> dict[str, Any]:
         """Return a comprehensive status snapshot for dashboards or logging."""
@@ -822,19 +851,13 @@ class AutopoiesisEngine:
 
             # 4. Detect degradation and trigger repairs.
             degraded = self._detect_degradation(snapshots)
-            cascades = self._detect_cascades()
+            self._detect_cascades()
 
             # 5. For each degraded component, attempt repair.
             for component in degraded:
                 strategy = self._choose_strategy(component)
                 if strategy is not None:
                     await self._execute_repair(component, strategy)
-
-            # For cascade clusters, target the root.
-            for cluster in cascades:
-                strategy = self._choose_strategy(cluster.root_component)
-                if strategy is not None:
-                    await self._execute_repair(cluster.root_component, strategy)
 
             # 6. Manage metabolism (hibernate / awaken).
             self._manage_metabolism()
@@ -865,6 +888,7 @@ class AutopoiesisEngine:
         if readings is None:
             providers = self._health_fns.copy()
             readings = {name: _read_sync_health(probe) for name, probe in providers.items()}
+        error_counts = Counter(component for component, _, _ in self._recent_faults(now, self._tick_interval))
 
         for name in readings:
             provider = self._health_fns.get(name)
@@ -902,17 +926,10 @@ class AutopoiesisEngine:
                     and observation.sampled_at <= history[-1].sampled_at):
                 continue
 
-            # Count recent errors for this component.
-            cutoff = now - self._tick_interval
-            error_count = sum(
-                1 for comp, _, ts in self._error_buffer
-                if comp == name and ts >= cutoff
-            )
-
             snap = ComponentSnapshot(
                 component=name,
                 health=health,
-                error_count=error_count,
+                error_count=error_counts[name],
                 timestamp=now,
                 sampled_at=observation.sampled_at,
             )
@@ -974,21 +991,8 @@ class AutopoiesisEngine:
     # ------------------------------------------------------------------
 
     def _detect_cascades(self) -> list[_CascadeCluster]:
-        """Identify cascade failures: errors in multiple components within a short window.
-
-        If component A errors at time T and components B and C error within
-        CASCADE_WINDOW seconds, they form a cascade cluster with A as the
-        suspected root cause (because it failed first).
-        """
-        if len(self._error_buffer) < 2:
-            return []
-
-        now = time.time()
-        # Only look at errors from the last tick interval.
-        cutoff = now - self._tick_interval
-        recent_errors = [
-            (comp, exc, ts) for comp, exc, ts in self._error_buffer if ts >= cutoff
-        ]
+        """Report fault clusters. Their order gives a starting point for diagnosis."""
+        recent_errors = list(self._recent_faults(time.time(), self._tick_interval))
 
         if len(recent_errors) < 2:
             return []
@@ -1025,7 +1029,7 @@ class AutopoiesisEngine:
                 )
                 clusters.append(cluster)
                 logger.warning(
-                    "Cascade detected: root=%s, affected=%s",
+                    "Fault cluster: first reported by %s, also reported by %s",
                     comp_a,
                     sorted(cluster.affected_components),
                 )
@@ -1047,7 +1051,7 @@ class AutopoiesisEngine:
                              counts as recurring.
         """
         return [
-            sig for sig in self._immune_memory.values()
+            sig for sig in self.get_immune_memory().values()
             if sig.occurrence_count >= min_occurrences and not sig.resolved
         ]
 
@@ -1074,11 +1078,11 @@ class AutopoiesisEngine:
             return None
 
         attempts = self._repair_attempts.get(component, 0)
-        if not attempts:
-            for sig in self._immune_memory.values():
-                if (sig.component == component and sig.resolved and sig.resolution_strategy is not None
-                        and self.repair_handler(sig.resolution_strategy, component) is not None):
-                    return sig.resolution_strategy
+        if not attempts and (fault := self._observed_fault(component, now=now)) is not None:
+            if fault.prior_strategy is not None:
+                binding = self._repair_bindings.get((fault.prior_strategy, component))
+                if binding is not None and fault.fingerprint in binding.recovered_signatures:
+                    return fault.prior_strategy
 
         # Failed attempts need access to other strategies despite past successes.
         escalation_index = attempts // self._ESCALATION_THRESHOLD
@@ -1247,6 +1251,7 @@ class AutopoiesisEngine:
             )
 
         # -- Execute the handler --
+        fault = self._observed_fault(component, now=time.time())
         error_msg = ""
         execution: bool | RecoveryEffect = False
         try:
@@ -1347,7 +1352,8 @@ class AutopoiesisEngine:
                 logger.info("Repair measured progress: %s on %s (%s %s, %s)",
                             strategy.value, component, effect.change, effect.unit, effect.target)
             else:
-                self._mark_signatures_resolved(component, strategy)
+                if fault is not None:
+                    self._record_fault_recovery(component, strategy, fault, binding)
                 logger.info("Repair SUCCEEDED: %s on %s (%.3f -> %.3f, +%.3f)",
                             strategy.value, component, health_before, health_after, result.health_delta)
         else:
@@ -1416,23 +1422,19 @@ class AutopoiesisEngine:
             )
             return False
 
-    def _mark_signatures_resolved(
-        self, component: str, strategy: RepairStrategy
+    def _record_fault_recovery(
+        self, component: str, strategy: RepairStrategy, fault: _FaultObservation, binding: _RepairBinding,
     ) -> None:
-        """When a repair succeeds, mark the matching error signatures as resolved.
-
-        This is the "immune memory" learning: next time this error shows up,
-        the engine will skip straight to the strategy that worked.
-        """
-        for sig in self._immune_memory.values():
-            if sig.component == component and not sig.resolved:
-                sig.resolved = True
-                sig.resolution_strategy = strategy
-                logger.info(
-                    "Immune memory updated: %s resolved via %s",
-                    sig.fingerprint,
-                    strategy.value,
-                )
+        """Keep the observed recovery only for the exact fault seen before the action."""
+        with self._fault_lock:
+            latest = next((event for event in reversed(self._error_buffer) if event[0] == component), None)
+            if latest is not fault.latest_occurrence:
+                return
+            signature = self._immune_memory[fault.fingerprint]
+            signature.resolved = True
+            signature.resolution_strategy = strategy
+            binding.recovered_signatures.add(fault.fingerprint)
+        logger.info("Immune memory updated: %s recovered after %s", fault.fingerprint, strategy.value)
 
     def _escalate_to_human(self, component: str) -> None:
         """All automated repair strategies have been exhausted.  Alert the operator.
@@ -1592,12 +1594,7 @@ class AutopoiesisEngine:
 
     def _error_rate(self, component: str, window_seconds: float = 60.0) -> float:
         """Compute the error rate (errors per minute) for a component."""
-        now = time.time()
-        cutoff = now - window_seconds
-        count = sum(
-            1 for comp, _, ts in self._error_buffer
-            if comp == component and ts >= cutoff
-        )
+        count = sum(1 for comp, _, _ in self._recent_faults(time.time(), window_seconds) if comp == component)
         minutes = window_seconds / 60.0
         return count / minutes if minutes > 0 else 0.0
 
