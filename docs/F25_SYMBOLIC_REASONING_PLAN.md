@@ -1389,3 +1389,9 @@ Turn `0fee6ec2426246cc98e7e2d0dd5c5195` returned
 described input binding, permission checks, conversation scope, and
 execution receipts. The installed process reached healthy conversation
 and proof readiness after startup.
+
+The [original 52-case unified regression](evidence/F25_BINDER_ORIGINAL_UNIFIED_REGRESSION_2026-12-11.json)
+also passed at `4ea741e99`. It returned exact handoffs for 41 specified
+cases and preserved 11 intentionally open cases. Every case went through
+the same owner HTTP ingress. The receipt SHA-256 is
+`deecb5d5c1e3331c86a66273797d1e5408dcd658c34074e0ab69e3a1a5b6418b`.
