@@ -10275,8 +10275,7 @@ needs her 27B free (her app down, or her app's own influence trials).
     or ignoring `compound` tokens as competing verbs) show why parser fallback belongs at the
     top of `chat_registered_binding.py`. Outside-author 100% strict audit remains open.
   - The [repaired v9 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v9-regression)
-    passed all 42 stages through strict owner ingress. The fresh v10 audit uses the pinned
-    runtime and updated parser fingerprint.
+    passed all 42 stages through strict owner ingress with the updated parser fingerprint.
   - The [tenth outside-author Gemini strict audit (v10)](F25_SYMBOLIC_REASONING_PLAN.md#tenth-outside-author-gemini-strict-audit-v10-12-december-2026)
     ran 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
     continuations) under `--audit` (`789b11ca2` / `ee5fecf12`) and recorded **41 of 42 stages
@@ -10286,6 +10285,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     fanning"`) is parsed cleanly by local `stanza` (`UNIVERSAL`), but `chat_registered_binding.py:67`
     skipped `UNIVERSAL` because `displaced_request_predicate` did not fire when spaCy tagged
     `search` as `NOUN (nsubj of fanning)`. Outside-author 100% strict audit remains open by 1 stage.
+  - The [repaired v10 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v10-regression)
+    passed all 42 stages with the original expectations. The fresh v11 audit is pinned to the repaired runtime.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

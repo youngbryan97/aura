@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v10 audit is
-`ee5fecf1278a3974a5aa8e8063cd982110c2ae33`.
+The runtime for the fresh Gemini v11 audit is
+`66fc7ffbe23a294592eb1e30781566fc732532d7`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -215,3 +215,27 @@ The third parser supplies a reading only when its projection preserves the
 original text and offsets. The endpoint reader uses nominal dependency
 roles to retain participial modifiers within the stated purpose. It asks
 for the URL before any request can run.
+
+### Post-repair Gemini v10 regression
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V10_2026-12-12.json)
+records one incomplete inquiry in a named collection. The
+[resealed regression](../tests/fixtures/binder_ingress_gemini_v10_reviewed_20261212.json)
+keeps the original cases, expected arguments, collections, linked replies,
+and parser fingerprint. Its runtime is `66fc7ffbe23a294592eb1e30781566fc732532d7`,
+seal is `89f697538a673ddf0cd5a708372bc1f102d1b6f6`, and suite SHA-256 is
+`3527120128c0c61f13d4a882c4bac9627107b6c520ac37e72c77daa7ca3ee00c`.
+The [strict receipt](evidence/F25_BINDER_GEMINI_V10_REVIEWED_2026-12-12.json)
+has SHA-256 `5beb9d2fa04bc50bd5201ff2806adbdb336b790015e5d11565015f44bf9c1c1f`.
+
+The replay exited 0. All 32 specified stages and 10 typed gaps matched, and
+both linked replies reached their expected operations. There were zero wrong
+dispatches, blocked network or process attempts, and missing generation receipts.
+
+Recovery can begin when a complete fronted phrase precedes an act that the
+primary parser treated as a noun. The alternate reading must retain that
+phrase and establish the same action position. Source matching uses the noun
+and possessive terms observed in the full request and resolves the collection
+against the registered catalog. A fronted qualifier keeps recovery on explicit
+source contracts. Focused tests cover two collections, denials, conditional
+requests, and a collection absent from the catalog.
