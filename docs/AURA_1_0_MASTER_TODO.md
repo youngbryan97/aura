@@ -10200,6 +10200,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     `#17`; PP-attachment `#14`) and 1 real wrong dispatch (`#35`: comma attached to `fog` caused
     `512 pixels wide and 768 pixels high` to be swallowed into `prompt` at default `1024x1024`).
     Outside-author 100% strict audit remains open.
+  - The [strict v4 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v4-regression)
+    corrected all four failures on unchanged, inspected requests through owner ingress.
+    The runtime is `43265f0e027ad21db9d004f219302a9550b2a506`. The suite SHA-256 is
+    `e09072cbebf6e02cf5007d40b8fc6a2031d57fcaf1c7926aae1b838abc823815`.
+    The [receipt](evidence/F25_BINDER_GEMINI_V4_REVIEWED_2026-12-11.json) records 32 exact,
+    10 correct typed gaps, both linked continuations, and zero wrong dispatches or blocked calls.
+    The next independently authored suite tests transfer on the pinned runtime.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,
