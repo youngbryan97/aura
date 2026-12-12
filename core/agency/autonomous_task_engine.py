@@ -42,12 +42,6 @@ from core.skills.action_scope import within_scope
 
 logger = logging.getLogger("Aura.TaskEngine")
 
-#: The opening of the scaffold written when the reasoning lane returns nothing.
-#: A method for working, not a result — carried in the text so any reader can
-#: tell the two apart, including the summariser that once called it a finding.
-_NOT_AN_ANSWER = "No answer came back; the method for:"
-
-
 # ── Data structures ──────────────────────────────────────────────────────────
 
 
@@ -1478,7 +1472,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         return f"{prefix}{compacted}" if prefix else compacted
 
     @staticmethod
-    def _deterministic_think_fallback(prompt: str) -> str:
+    def _deterministic_think_fallback(prompt: str) -> dict[str, Any]:
         """How to go about it, written down because the lane said nothing.
 
         This is a method, not a result. It says restate the objective, inspect
@@ -1498,16 +1492,21 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             objective = objective[:217].rstrip() + "..."
         if not objective:
             objective = "the requested objective"
-        return (
-            f"{_NOT_AN_ANSWER} {objective}\n"
-            "1. Restate the objective and define observable success criteria.\n"
-            "2. Inspect the current runtime, files, logs, receipts, or tool outputs before acting.\n"
-            "3. Reproduce the failure or uncertainty with the smallest safe check available.\n"
-            "4. Identify the owning subsystem and fix the root cause, not just the symptom.\n"
-            "5. Add or update regression coverage that would catch the issue if it returns.\n"
-            "6. Run focused validation first, then the relevant integrated gate.\n"
-            "7. Report only verified outcomes and preserve artifacts for replay."
-        )
+        return {
+            "ok": False,
+            "status": SkillStatus.FAILED_RECOVERABLE,
+            "error": "The reasoning lane returned no answer.",
+            "objective": objective,
+            "method": (
+                "1. Restate the objective and define observable success criteria.\n"
+                "2. Inspect the current runtime, files, logs, receipts, or tool outputs before acting.\n"
+                "3. Reproduce the failure or uncertainty with the smallest safe check available.\n"
+                "4. Identify the owning subsystem and fix the root cause.\n"
+                "5. Add or update regression coverage that would catch the issue if it returns.\n"
+                "6. Run focused validation first, then the relevant integrated gate.\n"
+                "7. Report verified outcomes and preserve artifacts for replay."
+            ),
+        }
 
     @staticmethod
     async def _report_progress_event(
@@ -1769,7 +1768,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 if source.status != StepStatus.SUCCEEDED or not source.verified:
                     raise ValueError(f"Step input {field!r} needs a verified dependency")
                 observed = self._step_result_text(source)
-                if not observed or observed.startswith(_NOT_AN_ANSWER):
+                if not observed:
                     raise ValueError(f"Step input {field!r} needs a result from its dependency")
                 return observed
 
@@ -2169,8 +2168,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """Check the result against the execution evidence for this step."""
         if not result or tool_requires_reconciliation(result):
             return False
-        if isinstance(result, str) and result.startswith(_NOT_AN_ANSWER):
-            return False
 
         # A tool result that ANNOUNCES its own failure (even as a plain
         # string like "Search failed") never satisfies a success criterion,
@@ -2307,7 +2304,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         verified_steps: list[TaskStep] = []
         lost_dependency = ""
         for step in plan.succeeded_steps:
-            if not step.raw_result or _NOT_AN_ANSWER in str(step.raw_result):
+            if not step.raw_result or (isinstance(step.raw_result, dict) and self._tool_result_is_failure(step.raw_result)):
                 continue
             try:
                 self._check_retained_step_inputs(plan, step)
@@ -2331,16 +2328,18 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
             summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"
         plan.final_result = summary
+        succeeded = plan.status == "succeeded"
         return TaskResult(
             plan_id=plan.plan_id,
             goal=plan.goal,
-            succeeded=plan.status == "succeeded",
+            succeeded=succeeded,
             summary=summary,
             trace_id=plan.trace_id,
             steps_completed=completed,
             steps_total=total,
             evidence=evidence[:6],
             duration_s=duration,
+            completion_status=SkillStatus.SUCCESS_VERIFIED if succeeded else None,
         )
 
     # ── State integration ─────────────────────────────────────────────────────
@@ -2416,7 +2415,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     def _register_default_tools(self) -> None:
         """Register the core tool set that the engine can always use."""
 
-        async def _think(prompt: str, **kwargs) -> str:
+        async def _think(prompt: str, **kwargs) -> str | dict[str, Any]:
             """Use Aura's LLM to reason about something."""
             llm = self.kernel.organs["llm"].get_instance()
             raw = await llm.think(

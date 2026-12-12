@@ -12,6 +12,7 @@ from core.agency.autonomous_task_engine import (
     TaskStep,
 )
 from core.agency.task_result_bindings import ResultBinding, ResultPort
+from core.runtime.skill_contract import SkillStatus
 
 
 class AsyncCallRecorder:
@@ -731,6 +732,7 @@ async def test_task_engine_reports_the_recorded_completion():
     result = await AutonomousTaskEngine._synthesize_result(engine, plan, duration=0.0)
 
     assert result.succeeded is True
+    assert result.completion_status is SkillStatus.SUCCESS_VERIFIED
     assert result.summary.startswith("Verified 1/1 steps toward")
     assert "Remembered" in result.summary
     llm.think.assert_not_awaited()
@@ -1002,13 +1004,9 @@ async def test_task_engine_think_tool_has_deterministic_empty_llm_fallback():
         "Formulate a self-debug plan for a failed runtime gate."
     )
 
-    # Marked as a method rather than a result, so the summariser cannot
-    # report it as something she found out.
-    from core.agency.autonomous_task_engine import _NOT_AN_ANSWER
-
-    assert _NOT_AN_ANSWER in result
-    assert "observable success criteria" in result
-    assert "root cause" in result
+    assert result["ok"] is False and result["status"] is SkillStatus.FAILED_RECOVERABLE
+    assert "observable success criteria" in result["method"]
+    assert "root cause" in result["method"]
     llm.think.assert_awaited()
 
 
@@ -1844,13 +1842,22 @@ async def test_the_scaffold_is_never_reported_as_a_finding():
     1. Restate the objective ..." — a template presented as a discovery.
     """
 
-    from core.agency.autonomous_task_engine import _NOT_AN_ANSWER, AutonomousTaskEngine
+    from core.agency.task_commitment_verifier import TaskCommitmentVerifier
 
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     scaffold = AutonomousTaskEngine._deterministic_think_fallback("find an obscure fact")
-    assert _NOT_AN_ANSWER in scaffold
-    assert "Restate the objective" in scaffold, "still says how to go about it"
-    # The marker travels in the text, so any reader can tell the two apart.
-    assert _NOT_AN_ANSWER not in "Paxos was published in 1998 after an eight-year wait."
+    step = TaskStep(step_id="record", description="Read the exact archived output", tool="read",
+                    args={}, success_criterion="any result", status=StepStatus.SUCCEEDED,
+                    verified=True, raw_result=scaffold)
+    plan = TaskPlan(plan_id="archive", goal="Read an archived record", steps=[step], trace_id="trace")
+    assert not await engine._verify_step(step, scaffold)
+    assert not (await engine._synthesize_result(plan, duration=0)).succeeded
+
+    step.raw_result = "No answer came back; the method for: handling research that was attempted."
+    assert await engine._verify_step(step, step.raw_result)
+    plan.status = "pending"
+    observed = await engine._synthesize_result(plan, duration=0)
+    assert TaskCommitmentVerifier._result_counts_as_success(observed)
 
 
 @pytest.mark.asyncio
