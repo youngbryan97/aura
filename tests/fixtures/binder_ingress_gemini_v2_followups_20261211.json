@@ -1,0 +1,459 @@
+{
+  "authoring": "Second independent outside-author blind assessment written by Gemini (Antigravity) on 11 December 2026 at Bryan's request, after Meridian passed 32/32. Matches Meridian's structure: 40 fresh requests across all ten capability families (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations = 32 specified stages and 10 open stages). Before authoring, the author read only the replay harness (tools/replay_binder_ingress.py), the grader (tools/measure_what_each_input_is.py), the ten Pydantic skill schemas and literal_option_inventory, and the stripped open_binding operation vocabulary. The author did not read the binder implementation or Meridian's request prompts. Sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Bellows repair",
+      "source": "Woodworking",
+      "text": "Leather gussets on forge bellows should be conditioned with tallow before sealing."
+    },
+    {
+      "title": "Dovetail spacing",
+      "source": "Woodworking",
+      "text": "Half-blind dovetails transfer drawer pull loads across multiple tapered pins."
+    },
+    {
+      "title": "Glass annealing",
+      "source": "Glasswork",
+      "text": "Controlled cooling through the annealing point relieves internal thermal stress."
+    },
+    {
+      "title": "Barometer drift",
+      "source": "Meteorology",
+      "text": "A rapid drop of six millibars in three hours warns of an approaching squall line."
+    },
+    {
+      "title": "Saffron bulbs",
+      "source": "Horticulture",
+      "text": "Autumn crocus corms need well-drained sandy loam and dry summer dormancy."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Read lines 8 to 19 of /tmp/studio/budget.csv",
+      "given": {
+        "action": "read",
+        "path": "/tmp/studio/budget.csv",
+        "start_line": 8,
+        "end_line": 19
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Write 'ready for review' to /tmp/studio/status.txt",
+      "given": {
+        "action": "write",
+        "path": "/tmp/studio/status.txt",
+        "content": "ready for review"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move /tmp/studio/draft.md to /tmp/studio/final/draft.md",
+      "given": {
+        "action": "move",
+        "path": "/tmp/studio/draft.md",
+        "destination": "/tmp/studio/final/draft.md",
+        "destination_mode": [
+          "endpoint",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that stale log file",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/studio/stale.log",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/studio/stale.log"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://data.meadow.example/sensors/42 with a 15 second timeout",
+      "given": {
+        "url": "https://data.meadow.example/sensors/42",
+        "timeout_seconds": 15.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a PUT request to https://data.meadow.example/schedules/9",
+      "given": {
+        "url": "https://data.meadow.example/schedules/9",
+        "method": "PUT"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a PATCH request to https://data.meadow.example/tasks/17 with a 25 second timeout",
+      "given": {
+        "url": "https://data.meadow.example/tasks/17",
+        "method": "PATCH",
+        "timeout_seconds": 25.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to check the sensor service",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package requests",
+      "given": {
+        "package_name": "requests"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please pip install uvicorn",
+      "given": {
+        "package_name": "uvicorn"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Can you install the click Python package?",
+      "given": {
+        "package_name": "click"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python package for reading parquet files",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how stained glass windows are leaded",
+      "given": {
+        "query": "how stained glass windows are leaded"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 4 web results about growing saffron crocus corms",
+      "given": {
+        "query": "growing saffron crocus corms",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look up the average lifespan of bristlecone pines on the internet",
+      "given": {
+        "query": [
+          "the average lifespan of bristlecone pines",
+          "average lifespan of bristlecone pines"
+        ]
+      },
+      "follow_up": "On the internet, look up `the average lifespan of bristlecone pines`"
+    },
+    {
+      "ability": "search",
+      "said": "Look something up on the web for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local library for glass annealing thermal stress",
+      "given": {
+        "query": "glass annealing thermal stress"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Woodworking collection, search for half-blind dovetails",
+      "given": {
+        "collection": "Woodworking",
+        "query": "half-blind dovetails"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your local references for barometer drift and return 2 results",
+      "given": {
+        "query": "barometer drift",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look something up in your Woodworking collection",
+      "given": {
+        "collection": "Woodworking"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "bellows repair",
+          "given": {
+            "collection": "Woodworking",
+            "query": "bellows repair"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification that says 'Kiln cooled down'",
+      "given": {
+        "message": "Kiln cooled down"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Build' and the message 'All checks passed'",
+      "given": {
+        "title": "Build",
+        "message": "All checks passed"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification titled 'Delivery' saying 'Package at front door'",
+      "given": {
+        "title": "Delivery",
+        "message": "Package at front door"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Timer complete' out loud",
+      "given": {
+        "text": "Timer complete"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Please close the greenhouse vents' aloud in the Victoria voice",
+      "given": {
+        "text": "Please close the greenhouse vents",
+        "voice": "Victoria"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Next ferry leaves in ten minutes' out loud at a rate of 150",
+      "given": {
+        "text": "Next ferry leaves in ten minutes",
+        "rate": 150
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Dinner is on the table' aloud to everyone",
+      "given": {
+        "text": "Dinner is on the table"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to clara@meadow.example with the subject 'Workshop hours' saying 'We open at nine'",
+      "given": {
+        "mode": "send",
+        "to": "clara@meadow.example",
+        "subject": "Workshop hours",
+        "body": "We open at nine"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 4",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for timber quotes",
+      "given": {
+        "mode": "search",
+        "query": "timber quotes",
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to devon@meadow.example saying 'Blueprints attached'",
+      "given": {
+        "mode": "send",
+        "to": "devon@meadow.example",
+        "body": "Blueprints attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an old stone footbridge over a mossy creek",
+      "given": {
+        "prompt": [
+          "an old stone footbridge over a mossy creek",
+          "old stone footbridge over a mossy creek"
+        ]
+      },
+      "follow_up": "Draw an image of `an old stone footbridge over a mossy creek`"
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a glass lantern in snowfall, 640 pixels wide and 480 pixels high",
+      "given": {
+        "prompt": [
+          "a glass lantern in snowfall",
+          "glass lantern in snowfall"
+        ],
+        "width": 640,
+        "height": 480
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a sketch style illustration of a carpenter workbench with hand planes",
+      "given": {
+        "prompt": [
+          "a carpenter workbench with hand planes",
+          "carpenter workbench with hand planes"
+        ],
+        "style": "sketch"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me an image",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "pwd"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -lh` in /tmp/studio/logs with a timeout of 20 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -lh",
+        "cwd": "/tmp/studio/logs",
+        "timeout": 20
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/studio/notes.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/studio/notes.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute a command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "assembly": "Inspected Gemini v2 regression with two explicit user choices and the declared inbox text scope.",
+  "runtime_revision": "d8a3b71150bcb7dfbf43d36094b625765a52d9f6",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  }
+}
