@@ -37,9 +37,10 @@ def window(monkeypatch):
     return shown
 
 
-def _read(by_rules: str = "", first_is_hers: bool = True, before: str = BEFORE) -> tuple[str, str]:
+def _read(by_rules: str = "", first_is_hers: bool = True, before: str = BEFORE,
+          as_it_went: tuple[str, ...] = ()) -> tuple[str, str]:
     return asyncio.run(board_of_pieces.what_the_window_says_of_the_end(
-        "en-croissant", before=before, by_rules=by_rules, first_is_hers=first_is_hers))
+        "en-croissant", before=before, as_it_went=as_it_went, by_rules=by_rules, first_is_hers=first_is_hers))
 
 
 def test_words_never_seen_at_a_settled_ending_say_nothing_and_her_model_is_not_asked(window) -> None:
@@ -66,6 +67,19 @@ def test_what_the_window_showed_at_endings_her_rules_settled_says_how_one_ended_
     assert result == "lost" and words in ("0-1", "Black wins")
     # The same words, where she moved second: the side that moved second won, and that was her.
     assert _read(first_is_hers=False)[0] == "won"
+
+
+def test_what_the_window_showed_while_the_game_went_on_says_nothing_of_its_end(window) -> None:
+    """LIVE 12 December 2026 a castling in the window's list of moves was read as a score with nobody ahead."""
+    for _ in range(2):
+        _read(by_rules="won:1", first_is_hers=True)
+    window[:] = ["Aura vs. Stockfish", "WHITE", "Aura", "BLACK", "Stockfish", "12.", "0-0", "e5"]
+    assert _read() == ("drawn", "0-0"), "what it is that has to be told apart from an ending"
+    assert _read(as_it_went=("12.", "0-0")) == ("", "")
+    # The end of that game, when it comes, is read as it would have been without the castling.
+    window += ["0-1", "Black wins"]
+    result, words = _read(as_it_went=("12.", "0-0"))
+    assert result == "lost" and words in ("0-1", "Black wins")
 
 
 def test_endings_of_one_kind_alone_leave_words_that_name_no_side_unread(window) -> None:

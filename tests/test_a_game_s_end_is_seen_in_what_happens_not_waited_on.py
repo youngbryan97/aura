@@ -83,6 +83,43 @@ def test_a_silence_the_window_says_nothing_of_is_looked_at_less_often_and_the_ga
     assert 2 <= app.asked <= 12
 
 
+@pytest.mark.parametrize("while_away", [("lost", "0-1"), ("", "")])
+def test_a_game_that_ended_while_she_was_away_from_it_is_over_when_she_is_back(monkeypatch, while_away) -> None:
+    """LIVE 12 December 2026 the words the window gave for an ending were taken for the ending itself, and each of the
+    four times she came back to her practice game it broke off with nothing kept."""
+    monkeypatch.setattr(playing, "STILL_S", 0.02)
+    monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
+    monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 1.0)
+    monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
+    app = _ABoardThatFallsSilent(NOBODYS_GAME, seed=5, says=None)
+    asked: list[bool] = []
+
+    async def read_end(_by_rules, _first_is_hers, *, since_she_left: bool = False) -> tuple[str, str]:
+        asked.append(since_she_left)
+        return while_away if since_she_left else ("", "")
+
+    async def run() -> tuple[dict, dict]:
+        seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+        session, stop = playing.BoardSession(), asyncio.Event()
+        answering = asyncio.create_task(app.answers(stop))
+        try:
+            how = {"thinks_s": 0.1, "read_end": read_end, "session": session}
+            left = await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=12.0, **how)
+            asked.clear()
+            return left, await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=3.0, **how)
+        finally:
+            stop.set()
+            await answering
+
+    left, back = asyncio.run(run())
+    assert left["ended"] == "out of time" and left["moves"] >= 2
+    assert asked[0] is True and not any(asked[1:]), "only the first look when she is back is at what came meanwhile"
+    if while_away[0]:
+        assert back["ended"] == "lost" and back["read_from_the_window"] == "0-1" and len(asked) == 1
+    else:
+        assert back["ended"] == "out of time"
+
+
 def test_a_game_that_offers_her_no_move_with_her_kept_piece_attacked_is_lost(monkeypatch) -> None:
     """LIVE 29 November 2026 the other player mated her in En Croissant; her rules gave her moves the game did not, and
     the game was told as "result unconfirmed"."""

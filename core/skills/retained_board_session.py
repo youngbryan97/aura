@@ -31,6 +31,8 @@ from core.state.where_checkpoints_are_kept import (
     WhatCameBackIsNotWhatWentIn,
 )
 
+from .the_words_shown_while_a_game_goes_on import TheWordsShownWhileItGoesOn
+
 logger = logging.getLogger("Aura.ScreenPursuit.RetainedBoardSession")
 _SCHEMA = "retained_board_session"
 _VERSION = 1
@@ -47,6 +49,8 @@ class WindowGame:
     #: practice, and the settings set for it. A practice game kept at the end of its time goes on in her next one, and
     #: what it comes to counts at the settings it was begun at.
     kept_for: dict[str, Any] = field(default_factory=dict)
+    #: What the window has shown while the game went on, which is no word of how it ended.
+    words: TheWordsShownWhileItGoesOn = field(default_factory=TheWordsShownWhileItGoesOn)
 
 
 def _path(app_key: str) -> Path:
@@ -75,6 +79,7 @@ def _record(playing: WindowGame) -> dict[str, Any]:
     shown = game.learned.shown
     return {
         "opening_words": playing.opening_words,
+        "words": playing.words.as_memory(),
         "turn_weights": getattr(playing, "turn_weights", []),
         "kept_for": dict(getattr(playing, "kept_for", {}) or {}),
         "lattice": asdict(seat.lattice),
@@ -149,7 +154,7 @@ def _restore(data: dict[str, Any], owner: tuple[int, int]) -> WindowGame | None:
             return None
         session.pending = (move, act)
     return WindowGame(owner, seat, session, data["opening_words"], list(data.get("turn_weights", [])),
-                      dict(data.get("kept_for") or {}))
+                      dict(data.get("kept_for") or {}), TheWordsShownWhileItGoesOn.from_memory(data.get("words")))
 
 
 def load(app_key: str, owner: tuple[int, int], process_started: float) -> WindowGame | None:

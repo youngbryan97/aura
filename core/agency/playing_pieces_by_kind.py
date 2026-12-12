@@ -1250,9 +1250,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             return_to_the_undertaking(PLAYING, game.instance, session.undertaking)
             session.undertaking = {}
         if read_end is not None:
-            ended, observed = await read_end("", game.first_is_hers)
-            if ended:
-                return _the_end(ended, game, tell, observed=observed)
+            # It can have ended while she was away: given up, or a time run out, which the board does not show.
+            observed = await read_end("", game.first_is_hers, since_she_left=True)
+            if observed[0] in ENDINGS and observed[1]:
+                return _the_end("result unconfirmed", game, tell, observed=observed)
         await session.save()
         tell(f"I found the same board. I'll pick up after my {game.made} confirmed moves.")
         game.waiting_since = monotonic_time()

@@ -16,7 +16,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from core.runtime.what_she_learned_still_holds import replays
@@ -653,9 +653,24 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                      compose=composed_after(her_call))
     other = f"the other side in {target_app}"
 
+    reading: asyncio.Task[None] | None = None
+
+    async def read_as_it_goes() -> None:
+        at = time.monotonic()
+        try:
+            playing.words.read((await the_words_in(target_app)).split(" / "), began=at, ended=time.monotonic())
+        except (OSError, RuntimeError, ValueError, TypeError) as why:
+            logger.info("the window was not read as the game went on (%s)", why)
+
     def goes(**turn: Any) -> None:
+        nonlocal reading
         going.took(ATurnOfIt(doing=going.doing, other=other, shown_at_the_start=playing.opening_words[:WORDS_KEPT],
                              **turn))
+        # Another turn of hers: the game has gone on since the window was last read.
+        if "ended" not in turn and (reading is None or reading.done()):
+            playing.words.went_on()
+            if time.monotonic() >= playing.words.again_at:
+                reading = asyncio.get_running_loop().create_task(read_as_it_goes())
 
     def borrow(start: dict, first_is_hers: bool) -> Any:
         return _borrowed_from_a_board_like_it(target_app, start, seat.rows, seat.columns, first_is_hers)
@@ -685,9 +700,13 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             known = set(named) | {seat.start[square][1] for square in seat.opening_labels}
             visual_names = asyncio.create_task(_names_for_her_kinds(target_app, seat, picture, known, learned))
 
-    async def read_end(by_rules: str = "", first_is_hers: bool = True) -> tuple[str, str]:
-        return await what_the_window_says_of_the_end(target_app, before=await began, by_rules=by_rules,
-                                                     first_is_hers=first_is_hers)
+    async def read_end(by_rules: str = "", first_is_hers: bool = True, *,
+                       since_she_left: bool = False) -> tuple[str, str]:
+        went = playing.words.before_she_left() if since_she_left else playing.words.as_it_went
+        if went is None:
+            return "", ""
+        return await what_the_window_says_of_the_end(target_app, before=await began, as_it_went=went,
+                                                     by_rules=by_rules, first_is_hers=first_is_hers)
 
 
     came: dict[str, Any] = {}
@@ -714,6 +733,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         came["the_window_when_it_began"] = (await began)[:WORDS_KEPT]
     finally:
         began.cancel()
+        if reading is not None and not reading.done():
+            reading.cancel()
         if visual_names is not None and not visual_names.done():
             visual_names.cancel()
         playing.session.checkpoint = None
@@ -728,6 +749,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                 if len(_SUSPENDED_GAMES) > MAX_SUSPENDED_GAMES:
                     del _SUSPENDED_GAMES[next(iter(_SUSPENDED_GAMES))]
                 if came.get("ended") != "resume unavailable":
+                    if came:
+                        # She leaves it as it stands: what its window shows then is what it is held against when she
+                        # is back, to see what came of it meanwhile.
+                        await read_as_it_goes()
                     await save(playing)
         finally:
             _ACTIVE_GAMES.discard(app_key)
@@ -933,10 +958,11 @@ async def the_words_in(target_app: str) -> str:
                       for region in (reading or {}).get("layout") or [] if str(region.get("text") or "").strip())
 
 
-async def what_the_window_says_of_the_end(target_app: str, *, before: str = "", by_rules: str = "",
-                                          first_is_hers: bool = True) -> tuple[str, str]:
+async def what_the_window_says_of_the_end(target_app: str, *, before: str = "", as_it_went: Iterable[str] = (),
+                                          by_rules: str = "", first_is_hers: bool = True) -> tuple[str, str]:
     """How a game ended, as the words newly shown in its window say it: "won", "lost", "drawn", or "" where they do
-    not say; with the words that say it. Which words say what is learned from the games whose ending her own rules
+    not say; with the words that say it. New are those shown neither ``before``, as it began, nor ``as_it_went`` on
+    (the_words_shown_while_a_game_goes_on.py). Which words say what is learned from the games whose ending her own rules
     settled (core/skills/screen_pursuit_what_a_window_says_at_an_end.py): ``by_rules`` is that ending where her rules
     settled this one ("won:" and the side, "drawn:" and why), and the words newly shown are kept with it. Her model
     is not asked who won."""
@@ -949,7 +975,7 @@ async def what_the_window_says_of_the_end(target_app: str, *, before: str = "", 
     except (OSError, RuntimeError, ValueError, TypeError) as why:
         logger.info("the window was not read for how the game ended (%s)", why)
         return "", ""
-    initial = {span.casefold() for span in before.split(" / ")}
+    initial = {span.casefold() for span in (*before.split(" / "), *as_it_went)}
     new = list(dict.fromkeys(span for span in words.split(" / ") if span and span.casefold() not in initial))
     if not new:
         return "", ""

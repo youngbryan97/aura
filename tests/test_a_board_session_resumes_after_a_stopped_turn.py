@@ -50,9 +50,12 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
         return None
 
     async def words(_app):
-        return "Fixture board"
+        return "Fixture board / 0-0"
 
-    async def no_result(*_args, **_kwargs):
+    held_against: list[list[str]] = []
+
+    async def no_result(*_args, as_it_went=(), **_kwargs):
+        held_against.append(list(as_it_went))
         return "", ""
 
     monkeypatch.setattr("core.perception.what_the_pixels_show._the_pixels_of", pixels)
@@ -155,6 +158,8 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     assert resumed.made == 3 and resumed.theirs == 2
     assert len(resumed.played) == len(app.made) == 5
     assert resumed.did.as_record()["done"] == 3
+    # Back at the game, what the window says of its end is held against what it showed up to when she left.
+    assert held_against[0] == ["Fixture board", "0-0"]
 
 
 @pytest.mark.asyncio
@@ -182,6 +187,9 @@ async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_c
     window_game = checkpoints.WindowGame((1, 2), seat, playing.BoardSession(game=game, pending=(move, act),
                                                                             undertaking=undertaking),
                                          turn_weights=[0.1, 0.4])
+    window_game.words.read(["12.", "0-0", "0-0"], began=4.0, ended=4.5)
+    window_game.words.went_on()
+    window_game.words.read(["12.", "0-0", "13."], began=90.0, ended=90.5)
     monkeypatch.setattr(checkpoints, "state_root", lambda: tmp_path)
     await checkpoints.save("fixture board", window_game.owner, 1000.0, window_game)
     assert checkpoints.load("fixture board", window_game.owner, 1001.0) is None
@@ -189,6 +197,7 @@ async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_c
     assert held.session.game.judgement.read(5, 1).fell == 3
     assert held.session.undertaking == undertaking
     assert held.turn_weights == [0.1, 0.4]
+    assert (held.words.as_it_went, held.words.last_read) == (["12.", "0-0"], ["12.", "0-0", "13."])
     return_to_the_undertaking(playing.PLAYING, game.instance, held.session.undertaking)
     assert how_she_goes_about_it.plan_of(playing.PLAYING, game.instance).after == undertaking["plan"]["after"]
     how_she_goes_about_it.over(playing.PLAYING, game.instance)
