@@ -1074,6 +1074,10 @@ def test_negative_apposition_uses_the_registered_effect_contract():
         HttpRequestInput, f"Make a HEAD request against {url} instead of PUT.", eligible={"head", "put"},
     )
     assert split is not None and split.given == {"method": "HEAD", "url": url}
+    courteous, _ = bind_exact_operation_request(
+        HttpRequestInput, f"Could you make a HEAD request to {url} instead of POST?", eligible={"head", "post"},
+    )
+    assert courteous is not None and courteous.given == {"method": "HEAD", "url": url}
     for ending in ("instead of HEAD?", "instead of GET or POST?", "instead of GET if the site is ready?"):
         assert bind_exact_operation_request(HttpRequestInput, f"{carrier} {ending}", eligible={"head", "get"})[0] is None
 

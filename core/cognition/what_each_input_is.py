@@ -4665,7 +4665,8 @@ def _independent_operation_denial(
         elif relation.dep_ == "cc" and relation.head in locators and relation.i + 1 < first.end:
             alternative = doc[relation.i + 1]
             by_operand = alternative.head == relation.head and alternative.dep_ == "conj" and not tuple(alternative.children)
-            misattached = (alternative.head == root and alternative.dep_ == "ccomp" and alternative.pos_ == "PROPN"
+            misattached = (alternative.head == root and alternative.dep_ in {"ccomp", "obj", "dobj"}
+                           and alternative.pos_ == "PROPN"
                            and all(word.i < relation.i for word in alternative.children))
             if not (by_operand or misattached):
                 continue
