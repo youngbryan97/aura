@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
+from typing import Any
 
 from core.cognition.what_each_input_is import (
     _ITSELF,
@@ -140,7 +141,8 @@ def read_nominal_operation_budget(
 
 def _allocate_to_infinitive(
     form: type, said: str, selector: str, operations: Mapping[str, OptionArguments], eligible: Collection[str],
-    root, ahead: int, written, objects, budget_name: str, budget_info, spec: OperationBudget,
+    root: Any, ahead: int, written: Sequence[tuple[str, str, int, int]], objects: Sequence[Any], budget_name: str,
+    budget_info: Any, spec: OperationBudget,
 ) -> Inputs | None:
     """Allocate a closed measured allowance to an infinitival operation."""
     from core.cognition.what_each_input_is import bind_exact_operation_request
