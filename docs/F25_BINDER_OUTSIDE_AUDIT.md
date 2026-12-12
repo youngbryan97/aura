@@ -1,8 +1,8 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v14 audit is
-`ee9df990ddf8937a4cfe2b4cce1fb87e046313a5`.
-Start with new requests and seal them against that revision.
+The runtime for the fresh Gemini v15 audit is
+`5274697f612cced142ed8c7cd6d4988268efc7f2`.
+Author and seal a new suite against that exact revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
 handoff. The audit sends every request to the owner `/api/chat` route in an
@@ -33,6 +33,18 @@ generation for each credited stage.
    runtime commit and set `grammar` to the fingerprint from the interpreter
    that will run the audit. Keep these fields in the JSON. The validator
    checks types and required coverage without submitting requests.
+
+For v15, use all 60 initial requests. Give each family four specified
+requests and two expected open outcomes. Mix ordinary and specialist
+language within each family. Change the wording, action placement, and
+relationship between clauses as well as the topic. Include minimal pairs
+that differ in a source, qualifier, ownership, or negation and require
+different handoffs. Include linked continuations in several families.
+Keep the complete request set with the outside author until the first run.
+Review the expected values against the registered input and effect contracts
+before sealing, including file endpoint semantics, exact field types, and
+terminal literal invocation boundaries. Allow alternative gold values only
+when they have the same effect under the contract.
 
 ```bash
 python -c 'import json; from tools.replay_binder_transfer import _grammar_fingerprint; print(json.dumps(_grammar_fingerprint(), indent=2))'
@@ -65,6 +77,14 @@ start a process fails the audit. Missing zero-generation receipts also
 fail the audit. The receipt gives the pinned revision, seal commit, suite
 hash and all verdicts. Share the receipt with its exit status, including
 when it fails.
+
+A single clean first run satisfies the outside-transfer acceptance test
+for this release. Preserve any failed first run. Further tuning uses a
+reviewed regression. Recheck the signed desktop separately on the same
+binder code with harmless representative requests and match the displayed
+answers or typed questions to their turn receipts. The isolated audit
+measures the real ingress up to dispatch, with side effects intercepted.
+Report the result for the declared contract scope and the tested cases.
 
 ## Verified rehearsal
 
@@ -320,3 +340,22 @@ Universal Dependencies attaches a preceding delimiter to the object. It
 reparents the delimiter to the original governor while preserving the
 request and character offsets. The complete reviewed v13 suite also passed
 as a unified regression on this revision.
+
+### Post-repair Gemini v14 regression
+
+The [first independent receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V14_2026-12-12.json)
+records one incomplete library inquiry. The first parser detached a noun
+from its topic after the delivery clause was read separately. Recovery now
+checks the full contiguous operand against the same source, governing act,
+and settings. A nominal grammar check can verify a bounded query when
+parsers disagree about its attachment. The independently delimited
+dimension group on an artifact is also checked against the registered
+quantities and units.
+
+The [reviewed suite](../tests/fixtures/binder_ingress_gemini_v14_reviewed_20261212.json)
+keeps every original request, expectation, linked reply, and document. Its
+seal is `aeb3deac4d3e7a3c4b5484b76b1f2ae09ff51533`. The
+[strict receipt](evidence/F25_BINDER_GEMINI_V14_REVIEWED_2026-12-12.json)
+records 32 exact specified stages and 10 correct typed gaps, including
+both linked replies. It records zero wrong handoffs, attempted network
+or process calls, or missing zero-generation receipts.

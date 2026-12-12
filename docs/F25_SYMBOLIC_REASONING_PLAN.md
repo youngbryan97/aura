@@ -2136,3 +2136,13 @@ whereas `UNIVERSAL` (`stanza`) parses `maple neck arching` cleanly as `pobj` of
 `if adjunct.tag_ not in {"VBG", "VBN"}:`, which skips `recover_topic()` on the
 `NN` + `advcl` misparse. Outside-author 100% strict `--audit` pass remains open
 by 1 stage.
+
+On the repaired runtime `5274697f612cced142ed8c7cd6d4988268efc7f2`, the
+[strict reviewed v14 replay](evidence/F25_BINDER_GEMINI_V14_REVIEWED_2026-12-12.json)
+exited 0. The original v14 cases and expected effects were unchanged.
+All 32 specified stages and 10 typed gaps matched, including both linked
+replies, with zero wrong handoffs and zero attempted network, process, or
+model generation. The receipt SHA-256 is
+`2bfff9c706bd1f54ab4fa7c0e5a8427d97ed7f871d0565f39b877490cf1856f3`.
+The [v15 instructions](F25_BINDER_OUTSIDE_AUDIT.md) pin the new runtime and
+describe the independent coverage and desktop checks required for release.
