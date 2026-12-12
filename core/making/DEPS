@@ -30,6 +30,9 @@ include_rules = [
     "+core.knowledge.local_corpus",
     # Her search's rankings (passage_index.py): a rule is read from the sentences nearest it in meaning and in words, fused.
     "+core.knowledge.passage_index",
+    # A rule asked in a page's own words (asked_in_its_words.py): what a board reading asks of its page is asked in
+    # the words the page uses for it, read from the page's own parse (what_a_board_game_is.py).
+    "+core.language.asked_in_its_words",
     # The grammar of English (english_grammar.py): what a request, a rule or a picture's words say is done, and to what, read
     # by its parse (inquiry.py, pictures.py), and never by her model.
     "+core.language.english_grammar",
@@ -39,6 +42,9 @@ include_rules = [
     # Stanza's parse of English (universal_dependencies.py), labelled as the grammar above labels it: a game asked for
     # is read from the parse that reads a doing said after where it happens as a doing (what_a_game_is_made_of.py).
     "+core.language.universal_dependencies",
+    # Her dictionary (what_a_word_names.py): whether a noun names a thing at all, read from WordNet where it is
+    # ambiguous, so a kind of piece is never a word that names none (what_a_board_game_is.py).
+    "+core.language.what_a_word_names",
     # Her reader of what she is asked to do (what_she_is_asked_to_do.py): which verb of a request asks something of her,
     # and so what a program asked for is, said back to whoever asked it (what_it_is.py), and never in her model's words.
     "+core.language.what_she_is_asked_to_do",
