@@ -203,6 +203,10 @@ class MorphGraph:
         self.max_edges = int(max_edges)
         self._nodes: set[str] = set()
         self._edges: dict[tuple[str, str, str, str], MorphEdge] = {}
+        self._ordered_nodes: tuple[str, ...] = ()
+        self._ordered_edges: tuple[MorphEdge, ...] = ()
+        self._outgoing: dict[str, tuple[MorphEdge, ...]] = {}
+        self._incoming: dict[str, tuple[MorphEdge, ...]] = {}
         self._version = 0
         # A checked lock rather than a raw RLock: lockdep only finds ABBA
         # ordering bugs among locks it wraps, and this one is taken while the
@@ -233,40 +237,33 @@ class MorphGraph:
 
     def nodes(self) -> tuple[str, ...]:
         with self._lock:
-            return tuple(sorted(self._nodes))
+            return self._ordered_nodes
 
-    # Sorting is not what the lock is for.
-    #
-    # These three sorted every edge in the graph while holding it, and the
-    # sort is the expensive half: a filter by one node still paid O(E log E)
-    # under the lock, on whatever thread asked.
-    #
-    # LIVE, 2026-09-07: `blocking lock 'morphogenesis.graph' taken at
-    # graph.py:239 was held 78ms on the event loop thread (limit 50ms)`. The
-    # lock exists to keep the dict from changing under a reader; a snapshot
-    # does that, and the ordering can be settled outside.
+    def _index_topology(self) -> None:
+        """Publish immutable, deterministically ordered views with the graph revision."""
+        self._ordered_nodes = tuple(sorted(self._nodes))
+        self._ordered_edges = tuple(self._edges[key] for key in sorted(self._edges))
+        outgoing: dict[str, list[MorphEdge]] = {}
+        incoming: dict[str, list[MorphEdge]] = {}
+        for edge in self._ordered_edges:
+            outgoing.setdefault(edge.source, []).append(edge)
+            incoming.setdefault(edge.target, []).append(edge)
+        self._outgoing = {node: tuple(edges) for node, edges in outgoing.items()}
+        self._incoming = {node: tuple(edges) for node, edges in incoming.items()}
+
     def edges(self) -> tuple[MorphEdge, ...]:
         with self._lock:
-            held = dict(self._edges)
-        return tuple(held[key] for key in sorted(held))
+            return self._ordered_edges
 
     def out_edges(self, node: str, *, edge_type: EdgeType | None = None) -> tuple[MorphEdge, ...]:
-        node = str(node)
         with self._lock:
-            held = [(key, edge) for key, edge in self._edges.items() if key[0] == node]
-        found = [edge for _key, edge in sorted(held, key=lambda item: item[0])]
-        if edge_type is not None:
-            found = [e for e in found if e.edge_type == edge_type]
-        return tuple(found)
+            edges = self._outgoing.get(str(node), ())
+        return edges if edge_type is None else tuple(edge for edge in edges if edge.edge_type == edge_type)
 
     def in_edges(self, node: str, *, edge_type: EdgeType | None = None) -> tuple[MorphEdge, ...]:
-        node = str(node)
         with self._lock:
-            held = [(key, edge) for key, edge in self._edges.items() if key[1] == node]
-        found = [edge for _key, edge in sorted(held, key=lambda item: item[0])]
-        if edge_type is not None:
-            found = [e for e in found if e.edge_type == edge_type]
-        return tuple(found)
+            edges = self._incoming.get(str(node), ())
+        return edges if edge_type is None else tuple(edge for edge in edges if edge.edge_type == edge_type)
 
     def neighbours(self, node: str, *, radius: int = 1) -> set[str]:
         """Cells reachable within ``radius`` hops, ignoring direction.
@@ -369,8 +366,8 @@ class MorphGraph:
         with self._lock:
             return GraphSnapshot(
                 version=self._version,
-                nodes=tuple(sorted(self._nodes)),
-                edges=tuple(self._edges[k] for k in sorted(self._edges)),
+                nodes=self._ordered_nodes,
+                edges=self._ordered_edges,
             )
 
     @staticmethod
@@ -458,8 +455,9 @@ class MorphGraph:
                 key: (edge if edge.created_at_version else _restamp(edge, new_version))
                 for key, edge in scratch.edges.items()
             }
-            self._nodes = scratch.nodes
+            self._nodes = set(scratch.nodes)
             self._edges = stamped
+            self._index_topology()
             self._version = new_version
             self._history.append((new_version, cause or "unspecified"))
             if len(self._history) > 512:
@@ -528,6 +526,8 @@ class MorphGraph:
             twin._nodes = set(self._nodes)
             twin._edges = dict(self._edges)
             twin._version = self._version
+            twin._ordered_nodes, twin._ordered_edges = self._ordered_nodes, self._ordered_edges
+            twin._outgoing, twin._incoming = self._outgoing, self._incoming
         return twin
 
     def restore(self, snapshot: GraphSnapshot, *, cause: str = "rollback") -> GraphDiff:
@@ -540,6 +540,7 @@ class MorphGraph:
             before = self.snapshot()
             self._nodes = set(snapshot.nodes)
             self._edges = {e.key: e for e in snapshot.edges}
+            self._index_topology()
             self._version += 1
             self._history.append((self._version, cause))
             after = self.snapshot()
@@ -575,6 +576,7 @@ class MorphGraph:
             (int(h.get("version", 0)), str(h.get("cause", "")))
             for h in payload.get("history", [])
         ]
+        graph._index_topology()
         return graph
 
 

@@ -122,6 +122,25 @@ def test_components_and_reachability_track_the_edges():
     assert not graph.path_exists("a", "c")
 
 
+def test_indexed_neighbors_follow_commits_restore_and_serialization():
+    graph = _seeded_graph()
+    earlier = graph.snapshot()
+    copies = (graph, graph.copy(), MorphGraph.from_dict(graph.to_dict()))
+    for current in copies:
+        for node in ("a", "b", "c", "missing"):
+            for kind in (None, *EdgeType):
+                matching = tuple(edge for edge in earlier.edges if kind is None or edge.edge_type == kind)
+                assert current.out_edges(node, edge_type=kind) == tuple(edge for edge in matching if edge.source == node)
+                assert current.in_edges(node, edge_type=kind) == tuple(edge for edge in matching if edge.target == node)
+
+    before = graph.out_edges("b")
+    graph.transaction(lambda scratch: scratch.remove_node("b"))
+    assert not graph.out_edges("b") and not graph.in_edges("b")
+    assert copies[1].out_edges("b") == before
+    graph.restore(earlier)
+    assert graph.out_edges("b") == before and graph.snapshot().digest() == earlier.digest()
+
+
 # ── topology is causal ──────────────────────────────────────────────────
 
 def _routed(edges):
