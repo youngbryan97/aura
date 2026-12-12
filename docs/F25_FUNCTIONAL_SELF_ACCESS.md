@@ -51,6 +51,11 @@ Workspace receipts now carry the processor writes reported for each
 completed event. When a processor gives no receipt, the full breadth stays
 unknown. A write to a processor's destination establishes delivery.
 Subsequent use of that information still needs testing at the consumer.
+The recurrent consumer now obtains its write result from the substrate's
+actual activation update. A blocked injection or a zero-effect update
+leaves its write receipt empty. File and inquiry observations need their
+typed payload to reach recurrence. This is tested at the workspace and
+substrate boundary.
 Allostasis now records intervention credit only when reclamation reports
 released bytes and a matched host reading shows relief on the affected
 vital. That receipt says the forecast's conditions changed during the

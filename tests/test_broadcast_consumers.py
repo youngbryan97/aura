@@ -39,8 +39,9 @@ class _Substrate:
     def encode_text_to_stimulus(self, text: str) -> np.ndarray:
         return np.ones(8) * (len(text) / 100.0)
 
-    async def inject_stimulus(self, vector, weight: float = 1.0) -> None:
+    async def inject_stimulus(self, vector, weight: float = 1.0) -> bool:
         self.injected.append((len(vector), float(weight)))
+        return True
 
 
 def _winner(source: str = "memory", priority: float = 0.7):
@@ -65,6 +66,52 @@ def test_the_winner_reaches_the_substrate_with_its_own_priority_as_the_weight():
     register_broadcast_consumers(workspace, substrate=substrate)
     asyncio.run(workspace.broadcast(_winner(priority=0.42)))
     assert substrate.injected == [(8, pytest.approx(0.42))]
+
+
+@pytest.mark.asyncio
+async def test_recurrent_receipt_requires_an_admitted_change(monkeypatch, tmp_path):
+    from core.consciousness.broadcast_consumers import consumer_activity, reset_consumer_activity
+    from core.consciousness.liquid_substrate import LiquidSubstrate, SubstrateConfig
+    from core.consciousness.substrate_authority import AuthorizationDecision
+    from core.container import ServiceContainer
+
+    decision = AuthorizationDecision.BLOCK
+    authority = SimpleNamespace(authorize=lambda **_: SimpleNamespace(decision=decision))
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: (
+        authority if name == "substrate_authority" else default
+    ))
+    workspace = _Workspace()
+    substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / "state.npz"))
+    register_broadcast_consumers(workspace, substrate=substrate)
+    initial = substrate.x.copy()
+    reset_consumer_activity()
+    try:
+        await workspace.broadcast(_winner(priority=0.5))
+        decision = AuthorizationDecision.ALLOW
+        await workspace.broadcast(_winner(priority=0.0))
+        assert np.array_equal(initial, substrate.x)
+        assert consumer_activity()["wrote"].get("recurrent_cognition", 0) == 0
+
+        await workspace.broadcast(_winner(priority=0.5))
+        assert not np.array_equal(initial, substrate.x)
+        assert consumer_activity()["wrote"]["recurrent_cognition"] == 1
+        assert consumer_activity()["ran_without_writing"]["recurrent_cognition"] == 2
+    finally:
+        reset_consumer_activity()
+
+
+@pytest.mark.asyncio
+async def test_rejected_specialist_payload_cannot_stimulate_recurrence_as_prose():
+    from core.consciousness.broadcast_consumers import FILE_OBSERVATION_SOURCE, INQUIRY_OBSERVATION_SOURCE
+
+    workspace = _Workspace()
+    substrate = _Substrate()
+    register_broadcast_consumers(workspace, substrate=substrate)
+    for source in (FILE_OBSERVATION_SOURCE, INQUIRY_OBSERVATION_SOURCE):
+        winner = _winner(source)
+        winner.metadata = {"payload": {"schema": "incomplete"}}
+        await workspace.broadcast(winner)
+    assert substrate.injected == []
 
 
 @pytest.mark.asyncio

@@ -118,6 +118,8 @@ def _recurrent_stimulus_content(winner: Any) -> str | None:
         if (winner.source == "invoking_herself" and payload.get("schema") == "aura.invoked_herself.v1"
                 and payload.get("verified") is True and payload.get("outcome") in ("proved", "refuted")):
             return f"The checked specialist result {payload['outcome']} the claim."
+    if getattr(winner, "source", None) in {FILE_OBSERVATION_SOURCE, INQUIRY_OBSERVATION_SOURCE}:
+        return None
     return str(winner.content)[:512]
 
 
@@ -327,10 +329,11 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
             # each other and nothing connected them. The weight is the winner's
             # own effective priority, so a broadcast that barely won barely
             # moves the substrate.
-            await substrate.inject_stimulus(
+            changed = await substrate.inject_stimulus(
                 stimulus, weight=min(1.0, max(0.0, float(winner.effective_priority)))
             )
-            _wrote()
+            if changed is True:
+                _wrote()
         except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "broadcast_consumers",

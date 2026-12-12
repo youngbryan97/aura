@@ -1165,8 +1165,8 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 self.x[self.idx_focus], self.x[self.idx_curiosity]
             )
 
-    async def inject_stimulus(self, vector: np.ndarray | list[float], weight: float = 1.0) -> None:
-        """Inject an external stimulus vector into the substrate activations."""
+    async def inject_stimulus(self, vector: np.ndarray | list[float], weight: float = 1.0) -> bool:
+        """Apply a stimulus and report whether the activations changed."""
         # Substrate authority gate: stimulus injections are state mutations
         try:
             from core.container import ServiceContainer
@@ -1187,7 +1187,7 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 )
                 if _sv.decision == AuthorizationDecision.BLOCK:
                     logger.debug("Stimulus injection BLOCKED by authority (weight=%.2f)", weight)
-                    return
+                    return False
                 if _sv.decision == AuthorizationDecision.CONSTRAIN:
                     original_weight = weight
                     weight = min(weight, 0.2)
@@ -1218,7 +1218,7 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
             except (ImportError, AttributeError, RuntimeError) as scar_exc:
                 record_degradation("liquid_substrate", scar_exc)
                 logger.debug("Scar formation skipped after stimulus gate failure: %s", scar_exc)
-            return  # FAIL-CLOSED: gate exception → block the injection
+            return False
 
         # Convert to numpy array if list passed (Phase XVI hardening)
         if isinstance(vector, list):
@@ -1242,7 +1242,7 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 subsystem="liquid_substrate",
                 action="refused the stimulus; substrate state left unchanged",
             )
-            return
+            return False
 
         if len(vector) != self.config.neuron_count:
             new_vec = np.zeros(self.config.neuron_count)
@@ -1251,11 +1251,12 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
             vector = new_vec
 
         with self.sync_lock:
-            self.x = np.clip(self.x + vector * weight * 0.1, -1.0, 1.0)
+            updated = np.clip(self.x + vector * weight * 0.1, -1.0, 1.0)
+            if np.array_equal(updated, self.x):
+                return False
+            self.x = updated
             self.mark_state_mutated_locked("stimulus_injection")
-
-        # Track tasks if needed (e.g. if we were launching something here)
-        # For now, this is just to ensure Issue 73 logic has a place to live
+        return True
 
     #: Where the perceptual frame's telemetry band starts. Not zero: dims 0-6
     #: are the named psychological state — valence, arousal, dominance,
