@@ -269,6 +269,33 @@ def test_capability_introspection_only_observes_the_admitted_conversation_and_pr
             assert observed_connections(cards, event_graph=graph) == ()
 
 
+def test_read_of_an_output_that_stopped_a_procedure_remains_visible_to_self_knowledge(monkeypatch):
+    from core.cognition import procedure
+    from core.cognition.what_she_can_do import _methods, observed_connections
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    registry, graph = ProcedureRegistry(), EventGraph()
+    monkeypatch.setattr(procedure, "get_procedure_registry", lambda: registry)
+    sample = _step(registry, "sample", writes=(Effect("reading", "integer"),))
+    use = _step(registry, "use", reads=(Precondition("reading", "integer", 7),))
+    chain = compose(registry, (sample, use))
+    cards = {card.key: card for card in _methods()}
+    invoked = []
+
+    def backend(p, state, context):
+        invoked.append(p.procedure_id)
+        return BackendResult({"reading": 6})
+
+    with bind_shared_past_scope(SharedPastScope("conversation", "owner", "owner")):
+        result = execute_procedure(registry, chain.procedure_id, {}, event_graph=graph,
+                                   backends={Backend.TOOL: backend})
+        assert not result.completed and invoked == [sample.procedure_id]
+        assert not graph.get(result.steps[-1].event_id).produced
+        [observed] = observed_connections(cards, event_graph=graph)
+        assert observed.connection.field == "reading"
+        assert (observed.guard_reads, observed.backend_reads) == (1, 0)
+
+
 def test_named_capability_reports_observed_provider_before_untried_compatible_ones(monkeypatch):
     from core.cognition import cognitive_event, procedure
     from core.cognition.what_she_can_do import _methods, connections

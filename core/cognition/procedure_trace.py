@@ -230,6 +230,7 @@ def retained_procedure_reads(
     A link needs both ends in the same retained snapshot. No values, digests,
     execution identifiers, or historical contracts are returned. No authorized
     conversation scope gives None. Empty evidence gives an empty tuple.
+    A failed consumer may have read a valid output before stopping.
     """
     from core.cognition.cognitive_event import get_event_graph
 
@@ -239,13 +240,14 @@ def retained_procedure_reads(
         return ()
     timeline = get_event_graph() if graph is None else graph
     events = {event.seq: event for event in timeline.organ_events("procedure_execution")
-              if event.outcome == "executed" and event.detail.get("scope") == scope}
+              if event.outcome in {"executed", "failed"} and event.detail.get("scope") == scope}
     guard_reads: Counter[tuple[str, str, str]] = Counter()
     backend_reads: Counter[tuple[str, str, str]] = Counter()
     for consumer in events.values():
         for key, writer, guard, backend in consumer.detail.get("value_reads", ()):
             producer = events.get(writer)
-            if producer is None or writer not in consumer.parents or _STATE_PREFIX + key not in producer.produced:
+            if (producer is None or producer.outcome != "executed" or writer not in consumer.parents
+                    or _STATE_PREFIX + key not in producer.produced):
                 continue
             link = (producer.label, consumer.label, key)
             if link in allowed:
