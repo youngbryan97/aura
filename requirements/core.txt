@@ -27,7 +27,8 @@ cryptography>=48.0.1
 
 # Config / serialisation
 PyYAML>=6.0
-orjson>=3.9
+# orjson is not listed: no code of Aura's imports it. It comes with chromadb and stanza (requirements/ml.txt), and its
+# releases up to 3.13.0 carry PYSEC-2026-4403 to -4406; third_party/orjson/ builds it with those fixed.
 
 # Local AI inference
 ollama>=0.3

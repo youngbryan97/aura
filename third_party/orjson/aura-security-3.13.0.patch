@@ -1,0 +1,732 @@
+From d7d43cd2ba48c9073f05440c52121a901f5b77ad Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 20:07:59 -0800
+Subject: [PATCH 1/2] Fix PYSEC-2026-4403, -4404, -4405 and -4406
+
+- A cached object key is used only when its bytes equal the key's, not only its 64-bit hash.
+- Every write the serializer makes is first given its own room; nothing relies on room reserved
+  earlier by a container.
+- A bytearray or memoryview input is read through an export of its buffer, held until it has been
+  read; a released memoryview is refused.
+---
+ src/deserialize/cache.rs                 | 23 +++++-
+ src/deserialize/deserializer.rs          |  1 -
+ src/deserialize/input.rs                 | 95 ++++++++++++++++++++----
+ src/deserialize/pyobject.rs              | 16 ++--
+ src/ffi/buffer.rs                        | 31 --------
+ src/ffi/mod.rs                           | 12 +--
+ src/ffi/pybytearrayref.rs                | 30 +-------
+ src/ffi/pymemoryview.rs                  | 49 +-----------
+ src/serialize/uuid.rs                    |  2 +-
+ src/serialize/writer/byteswriter.rs      | 28 ++-----
+ src/serialize/writer/num.rs              |  4 +-
+ src/serialize/writer/smallfixedbuffer.rs | 12 +--
+ 12 files changed, 131 insertions(+), 172 deletions(-)
+ delete mode 100644 src/ffi/buffer.rs
+
+diff --git a/src/deserialize/cache.rs b/src/deserialize/cache.rs
+index ce20b0c..b3418be 100644
+--- a/src/deserialize/cache.rs
++++ b/src/deserialize/cache.rs
+@@ -5,17 +5,34 @@ use crate::ffi::{Py_DECREF, Py_INCREF, PyStrRef};
+ use associative_cache::{AssociativeCache, Capacity2048, HashDirectMapped, RoundRobinReplacement};
+ use core::cell::OnceCell;
+ 
+-#[repr(transparent)]
++/// The longest key the cache holds. Longer keys are made afresh each time.
++pub(crate) const CACHED_KEY_LENGTH: usize = 64;
++
++/// A key string kept for reuse, with the bytes it was made from. The cache is found by a 64-bit hash of the key, and two
++/// different keys can share one: a hash is no proof of identity (PYSEC-2026-4403, where `{"group:tkim2bobgfja6gmln7n":
++/// true}` decoded as `{"admin": true}` after `"admin"` had been cached). A cached key is used only for the same bytes.
+ pub(crate) struct CachedKey {
+     ptr: PyStrRef,
++    len: usize,
++    bytes: [u8; CACHED_KEY_LENGTH],
+ }
+ 
+ unsafe impl Send for CachedKey {}
+ unsafe impl Sync for CachedKey {}
+ 
+ impl CachedKey {
+-    pub const fn new(ptr: PyStrRef) -> CachedKey {
+-        CachedKey { ptr: ptr }
++    pub fn new(ptr: PyStrRef, key: &str) -> CachedKey {
++        let len = key.len();
++        assert!(len <= CACHED_KEY_LENGTH);
++        let mut bytes = [0u8; CACHED_KEY_LENGTH];
++        bytes[..len].copy_from_slice(key.as_bytes());
++        CachedKey { ptr, len, bytes }
++    }
++
++    /// Whether this is the key that was cached for these bytes, and not another key whose hash is the same.
++    #[inline(always)]
++    pub fn is(&self, key: &str) -> bool {
++        self.len == key.len() && self.bytes[..self.len] == *key.as_bytes()
+     }
+     pub fn get(&mut self) -> PyStrRef {
+         let ptr = self.ptr.as_ptr();
+diff --git a/src/deserialize/deserializer.rs b/src/deserialize/deserializer.rs
+index 6b06fd0..d8bd43c 100644
+--- a/src/deserialize/deserializer.rs
++++ b/src/deserialize/deserializer.rs
+@@ -6,7 +6,6 @@ use super::input::Utf8Buffer;
+ use crate::ffi::{PyDictRef, PyListRef, PyStrRef};
+ use core::ptr::NonNull;
+ 
+-#[repr(transparent)]
+ pub struct Deserializer {
+     buffer: Utf8Buffer,
+ }
+diff --git a/src/deserialize/input.rs b/src/deserialize/input.rs
+index 8e281e2..6a4ae2b 100644
+--- a/src/deserialize/input.rs
++++ b/src/deserialize/input.rs
+@@ -18,24 +18,84 @@ const INPUT_TYPE_MESSAGE: &str = "Input must be bytes or str";
+ #[cfg(not(CPython))]
+ const INPUT_TYPE_MESSAGE: &str = "Input must be bytes, bytearray, or str";
+ 
+-#[cfg_attr(not(Py_GIL_DISABLED), repr(transparent))]
++/// The buffer of a mutable input, held through the buffer protocol for as long as it is read.
++///
++/// A bytearray can be resized and a memoryview released while their bytes are read, and a released memoryview's address
++/// and length are stale (PYSEC-2026-4405). Holding an export of the buffer refuses both, as CPython refuses them to every
++/// holder of a buffer, and getting it refuses a memoryview already released. It is let go when the input has been read.
++#[cfg(all(CPython, not(Py_GIL_DISABLED)))]
++struct HeldBuffer {
++    view: Box<pyo3_ffi::Py_buffer>,
++}
++
++#[cfg(all(CPython, not(Py_GIL_DISABLED)))]
++impl HeldBuffer {
++    fn of(ptr: *mut crate::ffi::PyObject) -> Option<Self> {
++        unsafe {
++            let mut view: Box<core::mem::MaybeUninit<pyo3_ffi::Py_buffer>> = Box::new_uninit();
++            if pyo3_ffi::PyObject_GetBuffer(ptr, view.as_mut_ptr(), pyo3_ffi::PyBUF_SIMPLE) != 0 {
++                cold_path!();
++                crate::ffi::PyErr_Clear();
++                return None;
++            }
++            Some(Self {
++                view: view.assume_init(),
++            })
++        }
++    }
++
++    fn as_str(&self) -> Option<&'static str> {
++        let buffer: &'static [u8] = if self.view.len == 0 {
++            &[]
++        } else {
++            unsafe {
++                core::slice::from_raw_parts(
++                    self.view.buf.cast::<u8>().cast_const(),
++                    crate::util::isize_to_usize(self.view.len),
++                )
++            }
++        };
++        if !crate::ffi::utf8::is_valid_utf8(buffer) {
++            cold_path!();
++            None
++        } else {
++            unsafe { Some(core::str::from_utf8_unchecked(buffer)) }
++        }
++    }
++}
++
++#[cfg(all(CPython, not(Py_GIL_DISABLED)))]
++impl Drop for HeldBuffer {
++    fn drop(&mut self) {
++        unsafe { pyo3_ffi::PyBuffer_Release(&raw mut *self.view) }
++    }
++}
++
+ pub struct Utf8Buffer {
+     buffer: &'static str,
++    #[cfg(all(CPython, not(Py_GIL_DISABLED)))]
++    #[allow(dead_code)]
++    held: Option<HeldBuffer>,
+ }
+ 
++#[cfg(all(CPython, not(Py_GIL_DISABLED)))]
++const RELEASED_MESSAGE: &str =
++    "Input buffer is not readable: a released memoryview, or one not C-contiguous";
++
+ impl Utf8Buffer {
+     #[cfg(all(CPython, not(Py_GIL_DISABLED)))]
+     fn buffer_from_ptr(
+         ptr: *mut crate::ffi::PyObject,
+-    ) -> Result<Option<&'static str>, DeserializeError<'static>> {
++    ) -> Result<(Option<&'static str>, Option<HeldBuffer>), DeserializeError<'static>> {
+         if let Ok(ob) = PyBytesRef::from_ptr(ptr) {
+-            Ok(ob.as_str())
++            Ok((ob.as_str(), None))
+         } else if let Ok(ob) = PyStrRef::from_ptr(ptr) {
+-            Ok(ob.as_str())
+-        } else if let Ok(ob) = PyByteArrayRef::from_ptr(ptr) {
+-            Ok(ob.as_str())
+-        } else if let Ok(ob) = PyMemoryViewRef::from_ptr(ptr) {
+-            Ok(ob.as_str())
++            Ok((ob.as_str(), None))
++        } else if PyByteArrayRef::from_ptr(ptr).is_ok() || PyMemoryViewRef::is_type(ptr) {
++            match HeldBuffer::of(ptr) {
++                Some(held) => Ok((held.as_str(), Some(held))),
++                None => Err(DeserializeError::invalid(Cow::Borrowed(RELEASED_MESSAGE))),
++            }
+         } else {
+             Err(DeserializeError::invalid(Cow::Borrowed(INPUT_TYPE_MESSAGE)))
+         }
+@@ -44,11 +104,11 @@ impl Utf8Buffer {
+     #[cfg(any(not(CPython), Py_GIL_DISABLED))]
+     fn buffer_from_ptr(
+         ptr: *mut crate::ffi::PyObject,
+-    ) -> Result<Option<&'static str>, DeserializeError<'static>> {
++    ) -> Result<(Option<&'static str>, Option<()>), DeserializeError<'static>> {
+         if let Ok(ob) = PyBytesRef::from_ptr(ptr) {
+-            Ok(ob.as_str())
++            Ok((ob.as_str(), None))
+         } else if let Ok(ob) = PyStrRef::from_ptr(ptr) {
+-            Ok(ob.as_str())
++            Ok((ob.as_str(), None))
+         } else {
+             Err(DeserializeError::invalid(Cow::Borrowed(INPUT_TYPE_MESSAGE)))
+         }
+@@ -59,21 +119,26 @@ impl Utf8Buffer {
+     ) -> Result<Self, DeserializeError<'static>> {
+         debug_assert!(!ptr.is_null());
+         match Utf8Buffer::buffer_from_ptr(ptr) {
+-            Ok(Some(as_str)) => {
++            #[allow(unused_variables)]
++            Ok((Some(as_str), held)) => {
+                 if as_str.is_empty() {
+                     cold_path!();
+                     Err(DeserializeError::invalid(Cow::Borrowed(
+                         "Input is a zero-length, empty document",
+                     )))
+                 } else {
+-                    Ok(Self { buffer: as_str })
++                    Ok(Self {
++                        buffer: as_str,
++                        #[cfg(all(CPython, not(Py_GIL_DISABLED)))]
++                        held: held,
++                    })
+                 }
+             }
+-            Ok(None) => {
++            Ok((None, _)) => {
+                 cold_path!();
+                 Err(DeserializeError::invalid(Cow::Borrowed(INVALID_STR)))
+             }
+-            Err(_) => Err(DeserializeError::invalid(Cow::Borrowed(INPUT_TYPE_MESSAGE))),
++            Err(err) => Err(err),
+         }
+     }
+ 
+diff --git a/src/deserialize/pyobject.rs b/src/deserialize/pyobject.rs
+index 1bd0e8f..f7ac30b 100644
+--- a/src/deserialize/pyobject.rs
++++ b/src/deserialize/pyobject.rs
+@@ -6,11 +6,12 @@ use crate::ffi::PyStrRef;
+ #[cfg(all(CPython, not(Py_GIL_DISABLED)))]
+ #[inline(always)]
+ pub(crate) fn get_unicode_key(key_str: &str) -> PyStrRef {
+-    if key_str.len() > 64 {
++    use crate::deserialize::cache::{CACHED_KEY_LENGTH, CachedKey};
++    if key_str.len() > CACHED_KEY_LENGTH {
+         cold_path!();
+         PyStrRef::from_str_with_hash(key_str)
+     } else {
+-        assume!(key_str.len() <= 64);
++        assume!(key_str.len() <= CACHED_KEY_LENGTH);
+         let hash = xxhash_rust::xxh3::xxh3_64(key_str.as_bytes());
+         unsafe {
+             let entry = crate::deserialize::cache::KEY_MAP
+@@ -19,12 +20,13 @@ pub(crate) fn get_unicode_key(key_str: &str) -> PyStrRef {
+                 .entry(&hash)
+                 .or_insert_with(
+                     || hash,
+-                    || {
+-                        crate::deserialize::cache::CachedKey::new(PyStrRef::from_str_with_hash(
+-                            key_str,
+-                        ))
+-                    },
++                    || CachedKey::new(PyStrRef::from_str_with_hash(key_str), key_str),
+                 );
++            if !entry.is(key_str) {
++                // Another key with the same hash was cached: this key is made, and kept in its place.
++                cold_path!();
++                *entry = CachedKey::new(PyStrRef::from_str_with_hash(key_str), key_str);
++            }
+             entry.get()
+         }
+     }
+diff --git a/src/ffi/buffer.rs b/src/ffi/buffer.rs
+deleted file mode 100644
+index ecce1b0..0000000
+--- a/src/ffi/buffer.rs
++++ /dev/null
+@@ -1,31 +0,0 @@
+-// SPDX-License-Identifier: (Apache-2.0 OR MIT)
+-// Copyright ijl (2021-2026), Baul (2020)
+-
+-use crate::ffi::{Py_buffer, Py_hash_t, Py_ssize_t, PyObject, PyVarObject};
+-use core::ffi::c_int;
+-
+-#[repr(C)]
+-pub(crate) struct _PyManagedBufferObject {
+-    pub ob_base: *mut PyObject,
+-    pub flags: c_int,
+-    pub exports: Py_ssize_t,
+-    pub master: *mut Py_buffer,
+-}
+-
+-#[repr(C)]
+-pub(crate) struct PyMemoryViewObject {
+-    pub ob_base: PyVarObject,
+-    pub mbuf: *mut _PyManagedBufferObject,
+-    pub hash: Py_hash_t,
+-    pub flags: c_int,
+-    pub exports: Py_ssize_t,
+-    pub view: Py_buffer,
+-    pub weakreflist: *mut PyObject,
+-    pub ob_array: [Py_ssize_t; 1],
+-}
+-
+-#[allow(non_snake_case)]
+-#[inline(always)]
+-pub(crate) unsafe fn PyMemoryView_GET_BUFFER(op: *mut PyObject) -> *const Py_buffer {
+-    unsafe { &raw const (*op.cast::<PyMemoryViewObject>()).view }
+-}
+diff --git a/src/ffi/mod.rs b/src/ffi/mod.rs
+index 6cee0c7..219534e 100644
+--- a/src/ffi/mod.rs
++++ b/src/ffi/mod.rs
+@@ -2,8 +2,6 @@
+ // Copyright ijl (2022-2026)
+ 
+ mod borrowed;
+-#[cfg(all(CPython, not(Py_GIL_DISABLED)))]
+-mod buffer;
+ mod bytes;
+ pub(crate) mod compat;
+ mod fragment;
+@@ -27,7 +25,7 @@ mod pystrref;
+ mod pytimeref;
+ mod pytupleref;
+ mod pyuuidref;
+-mod utf8;
++pub(crate) mod utf8;
+ 
+ pub(crate) use numpy::{
+     NPY_ARRAY_C_CONTIGUOUS, NPY_ARRAY_NOTSWAPPED, NumpyBool, NumpyDateTimeError, NumpyDatetime64,
+@@ -99,17 +97,11 @@ pub(crate) use pyo3_ffi::PyErr_Restore;
+ pub(crate) use pyo3_ffi::{PyObject_CallMethodNoArgs, PyObject_CallMethodOneArg};
+ 
+ #[cfg(all(CPython, not(Py_GIL_DISABLED)))]
+-pub(crate) use pyo3_ffi::{
+-    Py_buffer, PyBuffer_IsContiguous, PyByteArray_AsString, PyByteArray_Size, PyByteArray_Type,
+-    PyMemoryView_Type,
+-};
++pub(crate) use pyo3_ffi::{PyByteArray_Type, PyMemoryView_Type};
+ 
+ #[cfg(not(CPython))]
+ pub(crate) use pyo3_ffi::{PyDateTime_DATE_GET_TZINFO, PyDict_SetItem, PyObject_Hash};
+ 
+-#[cfg(all(CPython, not(Py_GIL_DISABLED)))]
+-pub(crate) use buffer::PyMemoryView_GET_BUFFER;
+-
+ #[cfg(not(feature = "inline_str"))]
+ pub(crate) use pyo3_ffi::{PyUnicode_DATA, PyUnicode_KIND};
+ 
+diff --git a/src/ffi/pybytearrayref.rs b/src/ffi/pybytearrayref.rs
+index 8fbe903..bbaaae8 100644
+--- a/src/ffi/pybytearrayref.rs
++++ b/src/ffi/pybytearrayref.rs
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: MPL-2.0
+ // Copyright ijl (2026)
+ 
+-use crate::ffi::{PyByteArray_AsString, PyByteArray_Size, PyByteArray_Type, PyObject};
++use crate::ffi::{PyByteArray_Type, PyObject};
+ 
+ pub(crate) enum PyByteArrayRefError {
+     NotType,
+@@ -37,37 +37,9 @@ impl PyByteArrayRef {
+         }
+     }
+ 
+-    #[inline]
+-    pub fn as_ptr(&self) -> *mut PyObject {
+-        self.ptr.as_ptr()
+-    }
+-
+     #[allow(unused)]
+     #[inline]
+     pub fn as_non_null_ptr(&self) -> core::ptr::NonNull<PyObject> {
+         self.ptr
+     }
+-
+-    #[inline]
+-    pub fn as_bytes(&self) -> &'static [u8] {
+-        unsafe {
+-            core::slice::from_raw_parts(
+-                PyByteArray_AsString(self.as_ptr())
+-                    .cast::<u8>()
+-                    .cast_const(),
+-                crate::util::isize_to_usize(PyByteArray_Size(self.as_ptr())),
+-            )
+-        }
+-    }
+-
+-    #[inline]
+-    pub fn as_str(&self) -> Option<&'static str> {
+-        let buffer = self.as_bytes();
+-        if !crate::ffi::utf8::is_valid_utf8(buffer) {
+-            cold_path!();
+-            None
+-        } else {
+-            unsafe { Some(core::str::from_utf8_unchecked(buffer)) }
+-        }
+-    }
+ }
+diff --git a/src/ffi/pymemoryview.rs b/src/ffi/pymemoryview.rs
+index 90b463c..53470ef 100644
+--- a/src/ffi/pymemoryview.rs
++++ b/src/ffi/pymemoryview.rs
+@@ -25,24 +25,11 @@ impl PartialEq for PyMemoryViewRef {
+ }
+ 
+ impl PyMemoryViewRef {
++    /// Whether this is a memoryview, read from its type alone: nothing of a view that may have been released is read.
+     #[cfg(CPython)]
+     #[inline]
+-    pub fn from_ptr(ptr: *mut pyo3_ffi::PyObject) -> Result<Self, PyMemoryViewRefError> {
+-        unsafe {
+-            debug_assert!(!ptr.is_null());
+-            if crate::ffi::PyObject_Type(ptr) == &raw mut crate::ffi::PyMemoryView_Type {
+-                let membuf = crate::ffi::PyMemoryView_GET_BUFFER(ptr);
+-                #[allow(clippy::cast_possible_wrap)]
+-                if crate::ffi::PyBuffer_IsContiguous(membuf, b'C' as core::ffi::c_char) == 0 {
+-                    return Err(PyMemoryViewRefError::NotCContiguous);
+-                }
+-                Ok(Self {
+-                    ptr: core::ptr::NonNull::new_unchecked(ptr),
+-                })
+-            } else {
+-                Err(PyMemoryViewRefError::NotType)
+-            }
+-        }
++    pub fn is_type(ptr: *mut pyo3_ffi::PyObject) -> bool {
++        unsafe { crate::ffi::PyObject_Type(ptr) == &raw mut crate::ffi::PyMemoryView_Type }
+     }
+ 
+     #[cfg(not(CPython))]
+@@ -69,34 +56,4 @@ impl PyMemoryViewRef {
+     pub fn as_non_null_ptr(&self) -> core::ptr::NonNull<pyo3_ffi::PyObject> {
+         self.ptr
+     }
+-
+-    #[cfg(CPython)]
+-    #[inline]
+-    pub fn as_bytes(&self) -> &'static [u8] {
+-        unsafe {
+-            let membuf = crate::ffi::PyMemoryView_GET_BUFFER(self.as_ptr());
+-            core::slice::from_raw_parts(
+-                (*membuf).buf.cast::<u8>().cast_const(),
+-                crate::util::isize_to_usize((*membuf).len),
+-            )
+-        }
+-    }
+-
+-    #[cfg(CPython)]
+-    #[inline]
+-    pub fn as_str(&self) -> Option<&'static str> {
+-        let buffer = self.as_bytes();
+-        if !crate::ffi::utf8::is_valid_utf8(buffer) {
+-            cold_path!();
+-            None
+-        } else {
+-            unsafe { Some(core::str::from_utf8_unchecked(buffer)) }
+-        }
+-    }
+-
+-    #[cfg(not(CPython))]
+-    #[inline]
+-    pub fn as_str(&self) -> Option<&'static str> {
+-        None
+-    }
+ }
+diff --git a/src/serialize/uuid.rs b/src/serialize/uuid.rs
+index fbce9b8..c3b7581 100644
+--- a/src/serialize/uuid.rs
++++ b/src/serialize/uuid.rs
+@@ -12,7 +12,7 @@ where
+ {
+     unsafe {
+         const UUID_LENGTH: usize = 36;
+-        debug_assert!(buf.remaining_mut() >= UUID_LENGTH);
++        buf.reserve(UUID_LENGTH);
+         let dst: &mut [u8; UUID_LENGTH] = &mut *buf.as_mut_buffer_ptr().cast::<[u8; UUID_LENGTH]>();
+         format_hyphenated(ob, dst);
+         buf.advance_mut(UUID_LENGTH);
+diff --git a/src/serialize/writer/byteswriter.rs b/src/serialize/writer/byteswriter.rs
+index 19903f8..864869f 100644
+--- a/src/serialize/writer/byteswriter.rs
++++ b/src/serialize/writer/byteswriter.rs
+@@ -69,6 +69,7 @@ impl BytesWriter {
+     #[cfg(CPython)]
+     #[inline]
+     pub fn finish(&mut self, append: bool) -> NonNull<PyObject> {
++        self.reserve(2);
+         unsafe {
+             self.append_and_terminate(append);
+             crate::ffi::Py_SET_SIZE(
+@@ -83,6 +84,7 @@ impl BytesWriter {
+     #[cfg(not(CPython))]
+     #[inline]
+     pub fn finish(&mut self, append: bool) -> NonNull<PyObject> {
++        self.reserve(2);
+         unsafe {
+             self.append_and_terminate(append);
+             let bytes = PyBytes_FromStringAndSize(
+@@ -143,7 +145,7 @@ impl BytesWriter {
+     #[cfg(feature = "inline_int")]
+     #[inline]
+     pub fn put_bool(&mut self, val: bool) {
+-        debug_assert!(self.cap - self.len > 8);
++        self.reserve(8);
+         unsafe {
+             const TRUE: (u64, usize) = (u64::from_ne_bytes(*b"true0000"), 4);
+             const FALSE: (u64, usize) = (u64::from_ne_bytes(*b"false000"), 5);
+@@ -157,7 +159,6 @@ impl BytesWriter {
+     #[cfg(not(feature = "inline_int"))]
+     #[inline]
+     pub fn put_bool(&mut self, val: bool) {
+-        debug_assert!(self.cap - self.len > 8);
+         self.put_slice(core::hint::select_unpredictable(val, b"true", b"false"));
+     }
+ 
+@@ -197,7 +198,7 @@ unsafe impl JsonWriter for BytesWriter {
+ 
+     #[inline]
+     fn put_u8(&mut self, value: u8) {
+-        debug_assert!(self.remaining_mut() > 8);
++        self.reserve(1);
+         unsafe {
+             core::ptr::write(self.buffer_ptr(), value);
+             self.advance_mut(1);
+@@ -206,8 +207,7 @@ unsafe impl JsonWriter for BytesWriter {
+ 
+     #[inline]
+     fn put_bytes(&mut self, val: u8, cnt: usize) {
+-        debug_assert!(self.remaining_mut() > cnt);
+-        debug_assert!(self.remaining_mut() > 8);
++        self.reserve(cnt);
+         unsafe {
+             core::ptr::write_bytes(self.buffer_ptr(), val, cnt);
+             self.advance_mut(cnt);
+@@ -217,8 +217,7 @@ unsafe impl JsonWriter for BytesWriter {
+     #[inline]
+     fn put_slice(&mut self, src: &[u8]) {
+         let len = src.len();
+-        debug_assert!(self.remaining_mut() > len);
+-        debug_assert!(self.remaining_mut() > 8);
++        self.reserve(len);
+         unsafe {
+             core::ptr::copy_nonoverlapping(src.as_ptr(), self.buffer_ptr(), len);
+             self.advance_mut(len);
+@@ -245,7 +244,7 @@ unsafe impl JsonWriter for BytesWriter {
+     #[cfg(feature = "inline_int")]
+     #[inline]
+     fn put_null(&mut self) {
+-        debug_assert!(self.cap - self.len > 8);
++        self.reserve(4);
+         unsafe {
+             const VAL: u32 = u32::from_ne_bytes(*b"null");
+             #[allow(clippy::cast_ptr_alignment)]
+@@ -257,7 +256,6 @@ unsafe impl JsonWriter for BytesWriter {
+     #[cfg(not(feature = "inline_int"))]
+     #[inline]
+     fn put_null(&mut self) {
+-        debug_assert!(self.cap - self.len > 8);
+         self.put_slice(b"null");
+     }
+ }
+@@ -292,37 +290,31 @@ pub(crate) struct CompactFormatter;
+ impl WriteFormatter for CompactFormatter {
+     #[inline]
+     fn array_open(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_u8(b'[');
+     }
+ 
+     #[inline]
+     fn array_close(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_u8(b']');
+     }
+ 
+     #[inline]
+     fn map_open(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_u8(b'{');
+     }
+ 
+     #[inline]
+     fn map_key_value_separator(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_u8(b':');
+     }
+ 
+     #[inline]
+     fn map_close(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_u8(b'}');
+     }
+ 
+     #[inline]
+     fn item_separator(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_u8(b',');
+     }
+ }
+@@ -333,7 +325,6 @@ pub(crate) struct IndentFormatter;
+ impl WriteFormatter for IndentFormatter {
+     #[inline]
+     fn array_open(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.indent();
+         writer.reserve(OVERALLOCATION + writer.indent);
+         writer.put_u8(b'[');
+@@ -343,7 +334,6 @@ impl WriteFormatter for IndentFormatter {
+ 
+     #[inline]
+     fn array_close(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.dedent();
+         writer.reserve(OVERALLOCATION + writer.indent);
+         writer.put_u8(b'\n');
+@@ -353,7 +343,6 @@ impl WriteFormatter for IndentFormatter {
+ 
+     #[inline]
+     fn map_open(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.indent();
+         writer.reserve(OVERALLOCATION + writer.indent);
+         writer.put_u8(b'{');
+@@ -363,13 +352,11 @@ impl WriteFormatter for IndentFormatter {
+ 
+     #[inline]
+     fn map_key_value_separator(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.put_slice(b": ");
+     }
+ 
+     #[inline]
+     fn map_close(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.dedent();
+         writer.reserve(OVERALLOCATION + writer.indent);
+         writer.put_u8(b'\n');
+@@ -379,7 +366,6 @@ impl WriteFormatter for IndentFormatter {
+ 
+     #[inline]
+     fn item_separator(writer: &mut BytesWriter) {
+-        debug_assert!(writer.remaining_mut() > 8);
+         writer.reserve(OVERALLOCATION + writer.indent);
+         writer.put_slice(b",\n");
+         writer.put_indent();
+diff --git a/src/serialize/writer/num.rs b/src/serialize/writer/num.rs
+index b353f39..6d57fde 100644
+--- a/src/serialize/writer/num.rs
++++ b/src/serialize/writer/num.rs
+@@ -41,7 +41,7 @@ where
+     B: JsonWriter,
+ {
+     unsafe {
+-        debug_assert!(buf.remaining_mut() >= 20);
++        buf.reserve(20);
+         let len = itoap::write_to_ptr(buf.as_mut_buffer_ptr(), val);
+         buf.advance_mut(len);
+     }
+@@ -78,7 +78,7 @@ where
+     B: JsonWriter,
+ {
+     unsafe {
+-        debug_assert!(buf.remaining_mut() >= 40);
++        buf.reserve(core::cmp::max(40, core::mem::size_of::<zmij::Buffer>()));
+         let buffer = &mut *buf.as_mut_buffer_ptr().cast::<zmij::Buffer>();
+         let res = buffer.format_finite(val);
+         buf.advance_mut(res.len());
+diff --git a/src/serialize/writer/smallfixedbuffer.rs b/src/serialize/writer/smallfixedbuffer.rs
+index 1ac9623..54e4228 100644
+--- a/src/serialize/writer/smallfixedbuffer.rs
++++ b/src/serialize/writer/smallfixedbuffer.rs
+@@ -62,7 +62,7 @@ unsafe impl JsonWriter for SmallFixedBuffer {
+ 
+     #[inline]
+     fn put_u8(&mut self, value: u8) {
+-        debug_assert!(self.remaining_mut() > 8);
++        self.reserve(1);
+         unsafe {
+             core::ptr::write((&raw mut self.bytes).cast::<u8>().add(self.idx), value);
+             self.advance_mut(1);
+@@ -71,8 +71,7 @@ unsafe impl JsonWriter for SmallFixedBuffer {
+ 
+     #[inline]
+     fn put_bytes(&mut self, val: u8, cnt: usize) {
+-        debug_assert!(self.remaining_mut() > cnt);
+-        debug_assert!(self.remaining_mut() > 8);
++        self.reserve(cnt);
+         unsafe {
+             core::ptr::write_bytes((&raw mut self.bytes).cast::<u8>().add(self.idx), val, cnt);
+             self.advance_mut(cnt);
+@@ -81,7 +80,7 @@ unsafe impl JsonWriter for SmallFixedBuffer {
+ 
+     #[inline]
+     fn put_slice(&mut self, src: &[u8]) {
+-        debug_assert!(self.remaining_mut() > src.len());
++        self.reserve(src.len());
+         unsafe {
+             let len = src.len();
+             core::ptr::copy_nonoverlapping(
+@@ -93,8 +92,9 @@ unsafe impl JsonWriter for SmallFixedBuffer {
+         }
+     }
+ 
+-    fn reserve(&mut self, _: usize) {
+-        unimplemented!();
++    #[inline(always)]
++    fn reserve(&mut self, len: usize) {
++        assert!(len <= self.remaining_mut());
+     }
+ 
+     fn reserve_minimum(&mut self) {
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 694af14339c6da61d81f08967ca1a6d004ef7875 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 20:14:22 -0800
+Subject: [PATCH 2/2] Name the build 3.13.0+aura.1, a local version, so it is
+ never taken for an upstream release
+
+---
+ pyproject.toml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/pyproject.toml b/pyproject.toml
+index 5ce1b77..92d5a57 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "orjson"
+-version = "3.13.0"
++version = "3.13.0+aura.1"
+ repository = "https://github.com/ijl/orjson"
+ description = "Fast, correct Python JSON library supporting dataclasses, datetimes, and numpy"
+ requires-python = ">=3.10"
+-- 
+2.50.1 (Apple Git-155)
+

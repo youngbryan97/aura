@@ -31,7 +31,7 @@
       "lock_status": "pending",
       "require_hashes": false,
       "constraint": "requirements/lock/container-constraints.txt",
-      "pending_reason": "requirements/core.txt names seven distributions requirements_lock.txt has never resolved (aiofiles, orjson, ollama, backoff, colorlog, celery, redis), so the lock cannot be derived from it. Until a linux resolution exists the image installs core.txt constrained by requirements/lock/container-constraints.txt, which pins every package the two sets share to the version the release lane ships. The constraint file is derived from the lock rather than being it, because pip refuses a constraint carrying extras or hashes.",
+      "pending_reason": "requirements/core.txt names six distributions requirements_lock.txt has never resolved (aiofiles, ollama, backoff, colorlog, celery, redis), so the lock cannot be derived from it. Until a linux resolution exists the image installs core.txt constrained by requirements/lock/container-constraints.txt, which pins every package the two sets share to the version the release lane ships. The constraint file is derived from the lock rather than being it, because pip refuses a constraint carrying extras or hashes.",
       "closed_by": "pip-compile --allow-unsafe --generate-hashes --output-file=requirements/lock/container-runtime.txt requirements/core.txt (run on linux/amd64 with cpython 3.12)",
       "platform": "linux/amd64, cpython-3.12",
       "installed_by": [
@@ -70,7 +70,7 @@
   },
   "source_digests": {
     "requirements.txt": "b7408141fabcab191b7d35e7aae81243c5a584b7946bee84e01040c3e897b890",
-    "requirements/core.txt": "0884f2c08e9b98d643311e0db008913f40ba4def2713afca225780476d52e136",
+    "requirements/core.txt": "0197da4a846b01e27a346c2efcc46275f8166ff75e44760413fa60c03bba2b08",
     "requirements/dev.txt": "908be975e30bf4ce74f81ae592d39f7de28f0fff29f191a736c946b70cf27c2d",
     "requirements/sandbox.txt": "8d1b4cd7227cc0f545dcbcad0beb87f6e924d9b7b3c063300125348df5f67ba6"
   }
