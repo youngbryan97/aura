@@ -126,7 +126,8 @@ class Interoception:
         if not getattr(compute, "available", False):
             return None
         cpus = int(getattr(compute, "cpu_count", 0) or 0) or 1
-        return max(0.0, min(1.0, float(getattr(compute, "load_1m", 0.0)) / float(cpus)))
+        # What she feels as strain is what competes with her (Bryan, 10 December 2026).
+        return max(0.0, min(1.0, float(getattr(compute, "competing_load_1m", 0.0)) / float(cpus)))
 
     def status(self) -> dict[str, Any]:
         with self._lock:

@@ -2298,35 +2298,37 @@ _HER_OWN: dict[str, float | None] = {"used": None, "at": None, "cores": 0.0}
 
 def _her_own_cores() -> float:
     """How many cores her own process has kept busy, averaged as the machine's one-minute load is: each span since she
-    last asked weighs in by how much of the minute it is. With them, what the processes she gives work to have
-    (core/agency/cores_her_own_processes_kept_busy.py)."""
+    last asked weighs in by how much of the minute it is."""
     import math
     import time
 
-    from core.agency.cores_her_own_processes_kept_busy import LOAD_SPAN_S, of_the_load
+    from core.runtime.cpu_sampler import LOAD_SPAN_S
 
     used, now = time.process_time(), monotonic_time()
     was_used, was_at = _HER_OWN["used"], _HER_OWN["at"]
     _HER_OWN["used"], _HER_OWN["at"] = used, now
     if was_used is None or was_at is None or now <= was_at:
-        return float(_HER_OWN["cores"] or 0.0) + of_the_load()
+        return float(_HER_OWN["cores"] or 0.0)
     kept = math.exp(-(now - was_at) / LOAD_SPAN_S)
     _HER_OWN["cores"] = float(_HER_OWN["cores"] or 0.0) * kept + max(0.0, used - was_used) / (now - was_at) * (1 - kept)
-    return float(_HER_OWN["cores"]) + of_the_load()
+    return float(_HER_OWN["cores"])
 
 
 def _cores_free() -> int:
     """How many of the machine's cores nothing else is using now, to think with: its cores less what others keep busy
-    over the last minute (its load less her own use), and one at the least. LIVE 21 November 2026 her search ran on one
+    over the last minute (its load less her own use and less what runs at a lower priority and yields to her, as the
+    processes do that gather her lessons), and one at the least. LIVE 21 November 2026 her search ran on one
     of eighteen; in a test world four times the time to think took her from 0.396 to 0.708 against Stockfish held to
     depth 4 (24 games each). LIVE 23 November 2026, game 26, her own searchers' load was taken for someone else's: a
     turn on fifteen threads looked at 9.4 million positions, and three turns later one on a single thread at 0.6
     million."""
     import os
 
+    from core.runtime.cpu_sampler import measured_yielding_load
+
     cores = os.cpu_count() or 1
     try:
-        busy = os.getloadavg()[0]
+        busy = os.getloadavg()[0] - measured_yielding_load()
     except OSError:
         return 1
     return max(1, min(cores, int(cores - max(0.0, busy - _her_own_cores()))))

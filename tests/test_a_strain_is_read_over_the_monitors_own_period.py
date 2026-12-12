@@ -106,3 +106,54 @@ def test_what_runs_at_a_lower_priority_than_hers_is_no_strain_on_her():
             b.wait()
     assert yielded > 1.0, "two processes spinning at a lower priority for 1.5 s took well over a second between them"
     assert host is not None and competing is not None and competing < host
+
+
+def _sampled(monkeypatch, cores_yielding, *, every_s: float = 5.0) -> list[float]:
+    """The yielding share of the load after each sample, where the work at a lower priority kept so many cores busy
+    between one sample and the next."""
+    from types import SimpleNamespace
+
+    from core.runtime import cpu_sampler
+
+    clock = {"now": 1_000.0}
+    # Each put back as it was afterwards: the sampler is one for the whole run.
+    for name in ("_YIELDING_LOAD", "_YIELDING_SECONDS", "_CPU_LAST_VALUE", "_CPU_COMPETING_LAST_VALUE"):
+        monkeypatch.setattr(cpu_sampler, name, 0.0)
+    monkeypatch.setattr(cpu_sampler, "_CPU_EVER_MEASURED", False)
+    monkeypatch.setattr(cpu_sampler, "_CPU_SAMPLED_AT", clock["now"])
+    monkeypatch.setattr(cpu_sampler, "_CPU_TIMES_AT", cpu_sampler.psutil.cpu_times())
+    monkeypatch.setattr(cpu_sampler, "time", SimpleNamespace(monotonic=lambda: clock["now"], sleep=lambda _s: None))
+    monkeypatch.setattr(cpu_sampler, "_busy_percent", lambda _before, _after: 60.0)
+    seen = []
+    for cores in cores_yielding:
+        clock["now"] += every_s
+        monkeypatch.setattr(cpu_sampler, "_yielding_seconds_since_last_scan", lambda cores=cores: cores * every_s)
+        seen.append(cpu_sampler.measured_yielding_load())
+    return seen
+
+
+def test_what_yields_is_averaged_as_the_machine_averages_its_load(monkeypatch):
+    """Eight processes of hers gathering a lesson for two minutes, then nothing: in the one-minute load, what they left
+    is there a minute later too, and it is taken out of it for as long."""
+    import math
+
+    load, loads = 0.0, []
+    for cores in [8.0] * 24 + [0.0] * 24:
+        load = load * math.exp(-5.0 / 60.0) + cores * (1.0 - math.exp(-5.0 / 60.0))
+        loads.append(load)
+    assert _sampled(monkeypatch, [8.0] * 24 + [0.0] * 24) == pytest.approx(loads)
+    assert loads[23] > 6.5 and 2.0 < loads[35] < 3.0
+
+
+@pytest.mark.parametrize(("yields", "held_up"), [(0.0, True), (12.0, False), (30.0, False)])
+def test_work_that_yields_does_not_put_off_her_own(monkeypatch, yields, held_up):
+    """LIVE 12 December 2026 tests run at nice 19 beside her put off her practice as load_pressure_1.29."""
+    import core.runtime.background_policy as policy
+
+    monkeypatch.setenv("AURA_BACKGROUND_HEAT_GUARD", "1")
+    observer = ro.SimulatedResourceObserver(load_1m=23.0, cpu_count=18)
+    monkeypatch.setattr(observer, "_compute", ro.replace(observer.compute(), load_1m_yielding=yields))
+    monkeypatch.setattr(policy, "get_resource_observer", lambda: observer)
+    reason = policy._read_compute_pressure_reason()
+    assert reason.startswith("load_pressure_1.28") if held_up else "load_pressure" not in reason
+    assert observer.compute().load_1m == 23.0, "what the machine is doing is told as it is"

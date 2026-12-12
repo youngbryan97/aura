@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import time
 from typing import Any
@@ -61,6 +62,11 @@ _YIELDING_SECONDS = 0.0
 _YIELDING_SEEN: dict[tuple[int, float], float] = {}
 _YIELDING_SCANNED_AT = 0.0
 _CPU_COMPETING_LAST_VALUE = 0.0
+
+#: The span the machine's load is averaged over, in seconds: its one-minute load average, which forgets what it counted
+#: by the same share each second. What yields is averaged as it is, to be taken out of it.
+LOAD_SPAN_S = 60.0
+_YIELDING_LOAD = 0.0
 
 
 def _yielding_seconds_since_last_scan() -> float:
@@ -125,7 +131,7 @@ _CPU_SAMPLE_LOCK = checked_lock("resource_observation.cpu_sampler", rank=LockRan
 def _read_against_the_snapshot(now: float) -> float | None:
     """A reading over the time since the last snapshot, which then moves here. Called holding the lock."""
     global _CPU_SAMPLED_AT, _CPU_TIMES_AT, _CPU_LAST_VALUE, _CPU_EVER_MEASURED, _CPU_COMPETING_LAST_VALUE
-    global _YIELDING_SECONDS
+    global _YIELDING_SECONDS, _YIELDING_LOAD
     times = psutil.cpu_times()
     before = _CPU_TIMES_AT
     reading = _busy_percent(before, times) if before is not None else None
@@ -135,6 +141,9 @@ def _read_against_the_snapshot(now: float) -> float | None:
         return None
     yielded = _yielding_seconds_since_last_scan()
     _YIELDING_SECONDS += yielded
+    if (passed := now - _CPU_SAMPLED_AT) > 0.0:
+        kept = math.exp(-passed / LOAD_SPAN_S)
+        _YIELDING_LOAD = _YIELDING_LOAD * kept + yielded / passed * (1.0 - kept)
     elapsed = float(sum(times)) - float(sum(before))
     _CPU_TIMES_AT, _CPU_SAMPLED_AT = times, now
     _CPU_LAST_VALUE, _CPU_EVER_MEASURED = reading, True
@@ -147,6 +156,14 @@ def measured_competing_cpu_percent() -> float | None:
     yields to it. Read over the same window as ``measured_cpu_percent``, and on her event loop just as that is. None
     means no reading has been taken yet."""
     return None if measured_cpu_percent() is None else _CPU_COMPETING_LAST_VALUE
+
+
+def measured_yielding_load() -> float:
+    """How much of the machine's one-minute load average is work running at a lower priority than this process: the
+    cores it kept busy, averaged as the load is. Less than the whole where such work waited for a core, for waiting
+    counts in the load too, so what competes is never read as less than it was."""
+    measured_cpu_percent()
+    return _YIELDING_LOAD
 
 
 def yielding_cpu_seconds() -> float:

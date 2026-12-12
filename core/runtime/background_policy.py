@@ -258,7 +258,9 @@ def _read_compute_pressure_reason() -> str:
         return f"compute_observation_unavailable_source_{provenance.source.value}"
 
     try:
-        load_per_core = float(compute.load_1m) / max(1, int(compute.cpu_count))
+        # The load is read as the processors are, above. LIVE 12 December 2026 tests run at nice 19 beside her, and what
+        # her own lesson processes had left in the average, put off her practice as work of somebody else's would.
+        load_per_core = float(compute.competing_load_1m) / max(1, int(compute.cpu_count))
         max_load_per_core = _env_float("AURA_BACKGROUND_MAX_LOAD_PER_CORE", 0.90)
         if load_per_core >= max_load_per_core:
             return f"load_pressure_{load_per_core:.2f}_source_{provenance.source.value}"

@@ -894,18 +894,35 @@ async def _practise(board: tuple[str, tuple[int, int]]) -> Any:
 
 
 async def _practise_in_turn(board: tuple[str, tuple[int, int]]) -> Any:
+    global _ANOTHER_AT_ONCE
     game = await asyncio.to_thread(_a_practice_game_due, board)
     if game is not None:
         return await _a_practice_game(*game)
-    return await asyncio.to_thread(_one_round, *board)
+    did = await asyncio.to_thread(_one_round, *board)
+    _ANOTHER_AT_ONCE = did is not None
+    return did
+
+
+#: Whether a round of practice that found something to do has ended, with nothing begun since.
+_ANOTHER_AT_ONCE = False
+
+
+def another_round_at_once() -> bool:
+    """Whether the next round can be looked to now, a round that found something to do having just ended. Whether one may
+    begin is asked each time all the same; where none may, or the last found nothing to do, it is looked to again when
+    she next would (core/coordinators/metabolic_coordinator.py). MEASURED 12 December 2026 over fourteen hours live: she
+    looked once a minute, and between 63 rounds with nothing else to hold the next one up it waited 53 seconds in the
+    middle case, 5,466 in all beside 15,510 of practice."""
+    return _ANOTHER_AT_ONCE
 
 
 def practise_when_idle(orch: Any, track: Any = None) -> bool:
     """A round of practice, where she is idle, no game of hers is being played, and none is under way. Whether one
     was begun."""
-    global _RUNNING
+    global _ANOTHER_AT_ONCE, _RUNNING
     if _PLAYING or (_RUNNING is not None and not _RUNNING.done()):
         return False
+    _ANOTHER_AT_ONCE = False
     from core.runtime.background_policy import (
         COMPUTE_ONLY_BACKGROUND_POLICY,
         background_activity_reason,

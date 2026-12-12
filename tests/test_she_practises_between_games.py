@@ -80,6 +80,32 @@ def test_idle_she_plays_a_round_of_the_last_board_and_keeps_it(monkeypatch) -> N
     assert ran == [1, 2]
 
 
+def test_a_round_that_found_something_to_do_is_followed_by_the_next_at_once(monkeypatch) -> None:
+    """MEASURED 12 December 2026: looking once a minute left 53 seconds between rounds with nothing to hold one up."""
+    import core.runtime.background_policy as policy
+
+    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
+    monkeypatch.setattr(practice, "_ANOTHER_AT_ONCE", False)
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    assert _practise() and practice.another_round_at_once()
+    # Not begun, for someone has spoken to her: it is looked to again when she next would, not over and over.
+    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "user active 4s ago")
+    assert not _practise() and not practice.another_round_at_once()
+    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
+    monkeypatch.setattr(practice, "_one_round", lambda *_board: None)
+    assert _practise() and not practice.another_round_at_once(), "a round that found nothing to do is not run again"
+
+    # While one is under way it is not forgotten that the last one ended.
+    async def under_way() -> None:
+        practice._RUNNING = asyncio.ensure_future(asyncio.sleep(0.01))
+        practice._ANOTHER_AT_ONCE = True
+        assert not practice.practise_when_idle(None) and practice.another_round_at_once()
+        await practice._RUNNING
+
+    asyncio.run(under_way())
+
+
 def test_a_game_played_since_is_what_practice_carries_on_from(monkeypatch) -> None:
     import core.runtime.background_policy as policy
 

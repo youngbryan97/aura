@@ -130,11 +130,12 @@ class MetabolismManager:
         try:
             memory = observer.memory()
             compute = observer.compute()
-            cpu = float(compute.cpu_percent)
+            # What bears on her is what competes with her for the processors, not all the machine is doing.
+            cpu = float(compute.competing_cpu_percent)
             used = float(memory.used_bytes) / float(1024**2)
             avail = float(memory.available_bytes) / float(1024**2)
             mem_pct = float(memory.percent) if memory.available else 100.0
-            load_1 = float(compute.load_1m)
+            load_1 = float(compute.competing_load_1m)
             cpu_count = max(1, int(compute.cpu_count))
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
             cpu, used, avail, mem_pct, load_1, cpu_count = 100.0, 0.0, 0.0, 100.0, 0.0, 1

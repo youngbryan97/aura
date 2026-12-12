@@ -37,6 +37,7 @@ from core.runtime.cpu_sampler import (
     measured_competing_cpu_percent as _measured_competing_cpu_percent,
 )
 from core.runtime.cpu_sampler import measured_cpu_percent as _measured_cpu_percent
+from core.runtime.cpu_sampler import measured_yielding_load as _measured_yielding_load
 from core.runtime.cpu_sampler import yielding_cpu_seconds as _yielding_cpu_seconds
 from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.walks_on_one_thread import done_by_the_walker
@@ -365,6 +366,14 @@ class ComputeObservation:
     #: The processor seconds that work at a lower priority took since this process began reading: what a reader of
     #: the counters above takes out of their busy time over a period of its own.
     cpu_yielding_seconds: float = 0.0
+    #: How much of ``load_1m`` is work at a lower priority than hers: see ``competing_load_1m``.
+    load_1m_yielding: float = 0.0
+
+    @property
+    def competing_load_1m(self) -> float:
+        """The one-minute load of work that competes with her for the processors: ``load_1m``, which is what the machine
+        is doing, less what yields to her."""
+        return max(0.0, self.load_1m - self.load_1m_yielding)
 
     @property
     def cpu_percent_readable(self) -> bool:
@@ -1266,6 +1275,7 @@ class HostResourceObserver:
                 cpu_percent_measured=cpu is not None,
                 cpu_percent_competing=competing,
                 cpu_yielding_seconds=_yielding_cpu_seconds(),
+                load_1m_yielding=_measured_yielding_load(),
                 cpu_count=max(1, int(psutil.cpu_count() or os.cpu_count() or 1)),
                 load_1m=max(0.0, load_1m),
                 load_5m=max(0.0, load_5m),
