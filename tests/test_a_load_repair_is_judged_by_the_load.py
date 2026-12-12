@@ -65,6 +65,8 @@ def test_a_repair_that_keeps_not_helping_waits_longer_each_time():
     longest = engine._HEALTH_WINDOW * engine._TICK_INTERVAL
     assert waits == [min(engine._REPAIR_COOLDOWN * 2 ** n, longest) for n in range(6)]
     assert waits[-1] == longest, "never longer than the span her health is judged over"
+    engine._repair_attempts["global"] = 100_000
+    assert engine._cooldown_of("global") == longest
 
 
 def test_a_repair_that_helped_may_be_asked_for_again():

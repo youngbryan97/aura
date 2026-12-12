@@ -38,6 +38,7 @@ import asyncio
 import hashlib
 import inspect
 import logging
+import math
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
@@ -617,7 +618,9 @@ class AutopoiesisEngine:
         reduce_load on global ran every two minutes, attempt #19, while other programs held the host's memory."""
         failures = self._repair_attempts.get(component, 0)
         longest = max(self._REPAIR_COOLDOWN, self._HEALTH_WINDOW * self._TICK_INTERVAL)
-        return min(self._REPAIR_COOLDOWN * 2 ** max(0, failures - 1), longest)
+        doublings = max(0, failures - 1)
+        saturation = math.ceil(math.log2(longest / self._REPAIR_COOLDOWN))
+        return longest if doublings >= saturation else math.ldexp(self._REPAIR_COOLDOWN, doublings)
 
     async def _observe_repair_health(
         self, probe: HealthProbe | None,
