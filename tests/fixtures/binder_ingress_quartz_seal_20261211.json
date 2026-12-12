@@ -1,0 +1,444 @@
+{
+  "runtime_revision": "0a53575c040ffb5cea4af5eeb31255e6d3a7a479",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Implementation-session transfer suite sealed before execution. Values and phrasings were held unexecuted. All requests use one owner chat ingress.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 0.85,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Show lines 7 to 18 in /tmp/aura-quartz/cones.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-quartz/cones.txt",
+        "start_line": 7,
+        "end_line": 18
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append the line ‘verificar el sello’ to /tmp/aura-quartz/stack.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/aura-quartz/stack.txt",
+        "content": "verificar el sello"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/aura-quartz/chart.svg to /tmp/aura-quartz/archived/chart.svg.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/aura-quartz/chart.svg",
+        "destination": "/tmp/aura-quartz/archived/chart.svg",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete the calibration spreadsheet, please.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/aura-quartz/calibration.ods",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/aura-quartz/calibration.ods"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Could you make a HEAD request to https://ceramics.example.org/labels instead of POST?",
+      "given": {
+        "method": "HEAD",
+        "url": "https://ceramics.example.org/labels"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Allow fourteen seconds to make a GET request on https://ceramics.example.org/labels.",
+      "given": {
+        "method": "GET",
+        "url": "https://ceramics.example.org/labels",
+        "timeout_seconds": 14.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "POST to https://ceramics.example.org/chamber/sandbox with JSON body {\"batch\":\"b-52\",\"open\":true}.",
+      "given": {
+        "method": "POST",
+        "url": "https://ceramics.example.org/chamber/sandbox",
+        "json_body": {
+          "batch": "b-52",
+          "open": true
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Make a DELETE request to the controller endpoint.",
+      "given": {
+        "method": "DELETE"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Use pip to install the distribution ‘lxml’.",
+      "given": {
+        "package_name": "lxml"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please run `pip install tomli`.",
+      "given": {
+        "package_name": "tomli"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Would you pip install click for me?",
+      "given": {
+        "package_name": "click"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python package for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search for ‘temperature profile of salt firing’ on the web.",
+      "given": {
+        "query": "temperature profile of salt firing"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find seven web results on ‘packing glazed stoneware for a bisque firing’.",
+      "given": {
+        "query": "packing glazed stoneware for a bisque firing",
+        "num_results": 7
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search online for ‘thermal expansion of porcelain’. Show three results.",
+      "given": {
+        "query": "thermal expansion of porcelain",
+        "num_results": 3
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you look something up on the internet for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Kiln Logs collection, search for ‘witness cones’.",
+      "given": {
+        "query": "witness cones",
+        "collection": "Kiln Logs"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries about ‘witness cones’ in the Kiln Logs collection.",
+      "given": {
+        "query": "witness cones",
+        "collection": "Kiln Logs",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find an entry in your library about ‘shrinkage’.",
+      "given": {
+        "query": "shrinkage",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Materials Manual collection for the lookup.",
+      "given": {
+        "collection": "Materials Manual"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "shrinkage",
+          "given": {
+            "query": "shrinkage",
+            "collection": "Materials Manual"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification that says ‘A glaze tiles are on the top bench’.",
+      "given": {
+        "message": "A glaze tiles are on the top bench"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Make a notification with the title ‘Vent check’ and the message ‘Keep the north window open’.",
+      "given": {
+        "title": "Vent check",
+        "message": "Keep the north window open"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Firing complete’ in the title of a notification and ‘Record when the controller switched off’ in its message.",
+      "given": {
+        "title": "Firing complete",
+        "message": "Record when the controller switched off"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification titled ‘Evening crew’.",
+      "given": {
+        "title": "Evening crew"
+      },
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘La puerta está cerrada’ aloud.",
+      "given": {
+        "text": "La puerta está cerrada"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Mind the low beam’ using the Alex voice.",
+      "given": {
+        "text": "Mind the low beam",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘The red cone was bent’ at a rate of 162.",
+      "given": {
+        "text": "The red cone was bent",
+        "rate": 162
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘The controller is ready’ aloud to somebody.",
+      "given": {
+        "text": "The controller is ready"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for the latest four unread emails.",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘earthenware glaze’ in September 2023.",
+      "given": {
+        "mode": "search",
+        "query": "earthenware glaze",
+        "received_month": 9,
+        "received_year": 2023,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to supply@example.net with the body ‘The new racks fit the chamber’.",
+      "given": {
+        "mode": "draft",
+        "to": "supply@example.net",
+        "body": "The new racks fit the chamber"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘delivery notes’ from October.",
+      "given": {
+        "mode": "search",
+        "query": "delivery notes",
+        "received_month": 10,
+        "search_field": "TEXT"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘an unfired porcelain cup on a rough wooden bat’ in oil painting. Keep ‘labels’ out of the image.",
+      "given": {
+        "prompt": "an unfired porcelain cup on a rough wooden bat",
+        "style": "oil_painting",
+        "negative_prompt": "labels"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘glaze test pieces under fluorescent light’, 832 pixels wide and 640 pixels high.",
+      "given": {
+        "prompt": "glaze test pieces under fluorescent light",
+        "width": 832,
+        "height": 640
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘a wire clay cutter next to damp cloth’ and use seed 346.",
+      "given": {
+        "prompt": "a wire clay cutter next to damp cloth",
+        "seed": 346
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an image for me, please.",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Give `pwd` twenty-five seconds in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "timeout": 25
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/aura-quartz/firing.log in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-quartz/firing.log"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `git status -s` in the terminal with working directory /tmp/aura-quartz/manufacturing.",
+      "given": {
+        "action": "execute",
+        "command": "git status -s",
+        "cwd": "/tmp/aura-quartz/manufacturing"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a command in the terminal for me.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "Cone calibration record",
+      "source": "Kiln Logs",
+      "text": "Witness cones bend when a ceramic firing reaches the corresponding heatwork."
+    },
+    {
+      "title": "Repeat cone checks",
+      "source": "Kiln Logs",
+      "text": "Witness cones in the top and bottom each verify local heatwork of their shelves."
+    },
+    {
+      "title": "Test bar procedure",
+      "source": "Materials Manual",
+      "text": "Shrinkage is measured by comparing marks before drying and after firing."
+    }
+  ]
+}
