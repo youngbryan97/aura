@@ -10262,6 +10262,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     miss (`#31`: `"Search my inbox for expedition permits"`) was an `en_core_web_md`-only
     homograph parse (`permits` tagged `VERB (ROOT)`), which both `en_core_web_lg` (`LARGE`)
     and local `stanza` parse cleanly. Outside-author 100% strict audit remains open by 1 stage.
+  - The [repaired v8 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v8-regression)
+    passed all 42 stages in the strict owner ingress replay using the original cases and expectations.
+    The independent v9 audit is pending at the runtime revision in that handoff.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

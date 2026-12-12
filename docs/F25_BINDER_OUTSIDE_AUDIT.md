@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v8 audit is
-`4c2e055beb86143aaf9923fe9acb3f7acefbec8f`.
+The runtime for the fresh Gemini v9 audit is
+`5c017ed04b46239679309223e360dd03580c6a29`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -163,3 +163,27 @@ contract. Pair each supported request with an unsupported or quoted control.
 Fresh v8 cases should keep both the literal span and each separate setting
 in the expected arguments. Record abstentions and wrong dispatches as well
 as exact results.
+
+### Post-repair Gemini v8 regression
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V8_2026-12-11.json)
+records one incomplete inbox search. The [resealed regression](../tests/fixtures/binder_ingress_gemini_v8_reviewed_20261211.json)
+uses the same requests, collections, expected arguments and linked replies.
+Its runtime is `5c017ed04b46239679309223e360dd03580c6a29`, seal is
+`05d3ee912ee009a6b20757917cddb6861c88fb92`, and suite SHA-256 is
+`ecde8799f2fd90986c3bbcc1506d96323f1b1adc25a17559c2eb5fa8fbf6bf75`.
+The [strict replay receipt](evidence/F25_BINDER_GEMINI_V8_REVIEWED_2026-12-11.json)
+has SHA-256 `41403b0c7e93c4876fa733c23af64a8d458ee38c69a3abad4aa214c021a0c4b2`.
+
+The strict replay exited 0 with 32 exact specified stages, 10 correct typed
+gaps, and both linked continuations reached. It recorded zero wrong dispatches,
+blocked network or process attempts, or missing zero-generation receipts.
+
+When the primary parse cannot complete a caller-owned collection query, the
+reader can consult an alternate dependency parse. Both readings must identify
+the same predicate and the same caller-owned object at the original offsets.
+The second reading must establish a directed request and account for the
+full sentence under the existing query contract. The query text comes from the
+original operand span. The focused tests exercise mailbox and journal queries,
+along with denial, another owner's collection, and an additional action.
+The next independent measurement uses fresh v9 cases.

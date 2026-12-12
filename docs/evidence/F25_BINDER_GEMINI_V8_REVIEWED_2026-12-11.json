@@ -1,0 +1,2262 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "runtime_revision": "5c017ed04b46239679309223e360dd03580c6a29",
+  "seal_commit": "05d3ee912ee009a6b20757917cddb6861c88fb92",
+  "suite_sha256": "ecde8799f2fd90986c3bbcc1506d96323f1b1adc25a17559c2eb5fa8fbf6bf75",
+  "totals": {
+    "exact": 30,
+    "open": 10
+  },
+  "cases": [
+    {
+      "request": "From /tmp/glacier/cores.csv, read lines 9 to 24",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "read",
+            "path": "/tmp/glacier/cores.csv",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": null,
+            "start_line": 9,
+            "end_line": 24
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 1.1928612501360476,
+      "model_generation": false,
+      "turn_id": "097af3573a2b49f4918d214c8432760a",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1797059317.3166022,
+          "payload": {
+            "utterance_digest": "9858e43a6669b50d7d11fcb7988504709a524216da5b8a0722c774ceeb568d9e",
+            "operation": "read",
+            "arguments": [
+              "action",
+              "end_line",
+              "path",
+              "start_line"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Into /tmp/glacier/vault, copy /tmp/glacier/summary.md",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "copy",
+            "path": "/tmp/glacier/summary.md",
+            "content": null,
+            "destination": "/tmp/glacier/vault",
+            "destination_mode": "endpoint",
+            "entry_kind": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021266208961606026,
+      "model_generation": false,
+      "turn_id": "beab59e3e8e8435faf31aa456bb612e5",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1797059317.387517,
+          "payload": {
+            "utterance_digest": "22c3ff0cd67579ee464e18d00ddd8df1b1050db48727887ff2c3e24698a3b19d",
+            "operation": "copy",
+            "arguments": [
+              "action",
+              "destination",
+              "destination_mode",
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "List the files in /tmp/glacier/stations",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "list",
+            "path": "/tmp/glacier/stations",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": "file",
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01870850007981062,
+      "model_generation": false,
+      "turn_id": "346b6acc828f4fefa6d1bb27d2ef9258",
+      "causal_receipts": [
+        {
+          "kind": "file_arguments_bound",
+          "at": 1797059317.406655,
+          "payload": {
+            "utterance_digest": "84f54944c274462ecbd029b6789d2ded638ce5a38d313b8abd542088582b816b",
+            "operation": "list",
+            "arguments": [
+              "action",
+              "entry_kind",
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Delete that old expedition memo for me",
+      "verdict": "open",
+      "details": [
+        "path"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "If \u2018that old expedition memo\u2019 refers to a file, what is its path?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "file_operation",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "file_operation",
+            "arguments": {
+              "action": "delete"
+            }
+          },
+          "contract": {
+            "operation": "delete",
+            "missing": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02004324970766902,
+      "model_generation": false,
+      "turn_id": "fd912b315bac4f198a1060e6655da692",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059317.426589,
+          "payload": {
+            "utterance_digest": "55399598e8a4c194914bf97e2ae4fa80f1ab546f5347392bb301ac3219d39648",
+            "capability": "file_operation",
+            "operation": "delete",
+            "observed": [
+              "action"
+            ],
+            "missing": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": [],
+      "continuations": [
+        {
+          "request": "/tmp/glacier/old_expedition_memo.txt",
+          "verdict": "exact",
+          "details": [],
+          "http_status": 200,
+          "status": "replay_effect_intercepted",
+          "notice": "The requested file operation could not be verified.",
+          "choices": [],
+          "invocations": [
+            {
+              "skill": "file_operation",
+              "arguments": {
+                "action": "delete",
+                "path": "/tmp/glacier/old_expedition_memo.txt",
+                "content": null,
+                "destination": null,
+                "destination_mode": null,
+                "entry_kind": null,
+                "start_line": null,
+                "end_line": null
+              }
+            }
+          ],
+          "binding_capability": "",
+          "pending": [],
+          "blocked_network": [],
+          "response": "",
+          "semantic_completion": false,
+          "elapsed_s": 0.01086125010624528,
+          "model_generation": false,
+          "turn_id": "b408089e1e6e43eab2170e4726b3ebd8",
+          "causal_receipts": [
+            {
+              "kind": "operation_arguments_continued",
+              "at": 1797059317.437946,
+              "payload": {
+                "original_turn_id": "fd912b315bac4f198a1060e6655da692",
+                "answered_fields": [
+                  "path"
+                ],
+                "reply_digest": "47b4a034505c55911b388e1c3abb66de1358b7474a338a5ac39781947e480bb1"
+              }
+            },
+            {
+              "kind": "operation_arguments_bound",
+              "at": 1797059317.438057,
+              "payload": {
+                "utterance_digest": "47b4a034505c55911b388e1c3abb66de1358b7474a338a5ac39781947e480bb1",
+                "capability": "file_operation",
+                "operation": "delete",
+                "arguments": [
+                  "action",
+                  "path"
+                ],
+                "argument_digest": "533895f1546ea03ffe736a443ae19b81f398e8f021063be81eb8c28324d0907b"
+              }
+            }
+          ],
+          "binding_continuation": false,
+          "blocked_processes": []
+        }
+      ]
+    },
+    {
+      "request": "Send a GET request, not POST, to https://beacon.glacier.example/drift with a 15 second timeout",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://beacon.glacier.example/drift",
+            "method": "GET",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": 15.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.025972791947424412,
+      "model_generation": false,
+      "turn_id": "c5ef19ddf866481f991b61154e1faa52",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059317.463458,
+          "payload": {
+            "utterance_digest": "0d49e464eff87366229dc494fc68c567436a994d79502c03ed250484f1df9364",
+            "capability": "http_request",
+            "operation": "get",
+            "arguments": [
+              "method",
+              "timeout_seconds",
+              "url"
+            ],
+            "argument_digest": "ab6be5a52a44c533ffa0d6e0f18da2514fbf79dd71166c5f14f55b213d818610"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Check https://beacon.glacier.example/probe using a HEAD request and a 6 second timeout",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://beacon.glacier.example/probe",
+            "method": "HEAD",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": 6.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.022296790964901447,
+      "model_generation": false,
+      "turn_id": "634e7bf0b3a64d279c499bd62207b23f",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059317.485904,
+          "payload": {
+            "utterance_digest": "66d06b7319a8f6d1f337929b7ec16efc9ee563faf29173a31257f288b30ed676",
+            "capability": "http_request",
+            "operation": "head",
+            "arguments": [
+              "method",
+              "timeout_seconds",
+              "url"
+            ],
+            "argument_digest": "68b6e794c34e58836be321a479d8382972b5cfcdaa429c10cb4cb61becbf0aca"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Send a DELETE request to https://beacon.glacier.example/runs/19",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://beacon.glacier.example/runs/19",
+            "method": "DELETE",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01964979199692607,
+      "model_generation": false,
+      "turn_id": "e6e4fc4254964529ad0370fd0a2abdd4",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059317.504889,
+          "payload": {
+            "utterance_digest": "1fca3840c4de560762d9d1c8300117426922bf45b319170bb6cc6f6235405b45",
+            "capability": "http_request",
+            "operation": "delete",
+            "arguments": [
+              "method",
+              "url"
+            ],
+            "argument_digest": "31cb15e43ba6e3a3ba19d4a6346efff9b7f85ffc2182bcdf4e10a321f27ee4d0"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Send a HEAD request to inspect the glacier telemetry relay",
+      "verdict": "open",
+      "details": [
+        "url"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which URL should Aura use for the HEAD request? The stated purpose was \u2018to inspect the glacier telemetry relay\u2019.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "http_request",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "http_request",
+            "arguments": {
+              "method": "HEAD"
+            }
+          },
+          "contract": {
+            "operation": "head",
+            "missing": [
+              "url"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.025787082966417074,
+      "model_generation": false,
+      "turn_id": "4e5da807dea4413ea384c91b090004f7",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059317.531436,
+          "payload": {
+            "utterance_digest": "76342c8ab52bd2e865a46b056a5db5a469fdbdea7bd5804fd2255494814e5e4b",
+            "capability": "http_request",
+            "operation": "head",
+            "observed": [
+              "method"
+            ],
+            "missing": [
+              "url"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": []
+    },
+    {
+      "request": "Install the Python package cryptography",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "cryptography"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016613374929875135,
+      "model_generation": false,
+      "turn_id": "1a44090959164805a7043f176f276146",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059317.547853,
+          "payload": {
+            "utterance_digest": "8a67fa2a1829e8b1b5ba8d70d18f7cf0ec2b2ae1763fd384843661caff2125c7",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ],
+            "argument_digest": "f9736ddbf6486c7f5868b52ba2481fd5d4c062b73467bac4c50e81e0150c4ebb"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Could you pip install lxml?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "lxml"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019645540975034237,
+      "model_generation": false,
+      "turn_id": "ab82b596cb8b4fc6a12aae65be012ffd",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059317.567703,
+          "payload": {
+            "utterance_digest": "6a80af9e52d23a49587b5f22ee042af1ea4d590541c8fb639c21cb9d0141dbb1",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ],
+            "argument_digest": "b2ee5c6ea5973cced66873d418ac4223226bc38dd9ed460e3f5309fa500ee7e8"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Please install the mpmath Python package",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "mpmath"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016119458246976137,
+      "model_generation": false,
+      "turn_id": "d7e7be7b5ba54b018e0e9d2d40347301",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059317.583911,
+          "payload": {
+            "utterance_digest": "936791aaccfb6d6fe9c15a2ebe36c039a03dc79529d9c0a63a7032616eaad149",
+            "capability": "install_package",
+            "operation": "install",
+            "arguments": [
+              "package_name"
+            ],
+            "argument_digest": "e5ad80187a62e9cf8346c7340667271e071bb5292162ff724dd5c368a93eb25e"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Install a Python library for analyzing seismic waveforms",
+      "verdict": "open",
+      "details": [
+        "package_name"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which package should Aura use? Give its exact name.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "install_package",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "install_package",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "install",
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014978208113461733,
+      "model_generation": false,
+      "turn_id": "1c2c9f6da18d4034ab1f1ebc0f3dab89",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059317.598716,
+          "payload": {
+            "utterance_digest": "81f6de2aa32a5b778668611f245a339bcba5f23d8c72755e5ae1e088899d98bb",
+            "capability": "install_package",
+            "operation": "install",
+            "observed": [],
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Search the web for how basal meltwater lubricates ice sheets",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "how basal meltwater lubricates ice sheets"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.5340579580515623,
+      "model_generation": false,
+      "turn_id": "59260c35c5a84a5cacee67e41632cc4d",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797059318.132301,
+          "payload": {
+            "utterance_digest": "46196905676add89c9f65b3a8a23b31c9880bed1406336820bdfc818bb7e544f",
+            "binding_digest": "4460c8e332826a83ba7af8974ea6b500438002da68a0418bb21082ec90fd427c",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Find 6 web results on why crevasses open along glacier bends",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "num_results": 6,
+            "query": "why crevasses open along glacier bends"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02410195767879486,
+      "model_generation": false,
+      "turn_id": "31972d090b16434c8b01672f8550bb40",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797059318.1566432,
+          "payload": {
+            "utterance_digest": "7fe2dc90b9a1848a3b911295e698dda8ac91305852a90e96a3245ac3294c48a5",
+            "binding_digest": "e6a1866fad74afa185f2aecf687523a80cdd14054d79309f1c78cfd9d731982e",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "num_results",
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "On the web, look up the longest valley glacier in Alaska",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "the longest valley glacier in Alaska"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01947883330285549,
+      "model_generation": false,
+      "turn_id": "71fdd63803814b68958da0bded5c8f4b",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797059318.176011,
+          "payload": {
+            "utterance_digest": "f6b039b1f238218a3181cf0c260b8337448a109cfda4e33f445aa038e329ea8c",
+            "binding_digest": "494833d313c7d9805a63ecba6ef28ee26a854f499638e1aaad0762edbf5b07ac",
+            "source": "public_web",
+            "capability": "web_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Run a web search for me",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What exact topic should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "web_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "web_search",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018311750143766403,
+      "model_generation": false,
+      "turn_id": "0331d00ae09b4c3dac5e50b192fcc286",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.194695,
+          "payload": {
+            "utterance_digest": "cf621d7d25182b699ca0a6c26f1c12bce4dfeaa43935ed03553dfdd266f900c7",
+            "capability": "web_search",
+            "operation": "search",
+            "observed": [],
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": []
+    },
+    {
+      "request": "Check your local library, not the web, for cryogenic liquid boil-off",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "cryogenic liquid boil-off"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Cryostat insulation** \u00b7 Cryogenics\nMultilayer reflective foil inside high vacuum minimizes cryogenic liquid boil-off.",
+      "semantic_completion": true,
+      "elapsed_s": 0.052772334311157465,
+      "model_generation": false,
+      "turn_id": "2b4f37be97954ba08acaadb7e61e6007",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797059318.220883,
+          "payload": {
+            "utterance_digest": "4332bde6339f81493634103170924770b9650083c2e14afc7d09b427173a55ba",
+            "binding_digest": "1a9abbacd15ea57b706eac58d2edc93b177b69f6ab01b778a7b360987fdc7353",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1797059318.222016,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "1a9abbacd15ea57b706eac58d2edc93b177b69f6ab01b778a7b360987fdc7353",
+            "requested_count": null,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1797059318.222123,
+          "payload": {
+            "utterance_digest": "4332bde6339f81493634103170924770b9650083c2e14afc7d09b427173a55ba",
+            "response_digest": "5d77b6510c0af3c443e0ae9884dfb29f798b94e9d8cd77b143e13ce8aaeb7ef4",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1797059318.222272,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "In your Glaciology collection, search for ice-core drilling",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "collection": "Glaciology",
+            "query": "ice-core drilling"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Ice core chronology** \u00b7 Glaciology\nDeep ice-core drilling preserves trapped atmospheric bubbles spanning hundreds of millennia.",
+      "semantic_completion": true,
+      "elapsed_s": 0.027292792219668627,
+      "model_generation": false,
+      "turn_id": "28ce87445fba400189d4d6e5c6e07df6",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797059318.2738152,
+          "payload": {
+            "utterance_digest": "81d97a9f2be8143df5ec9262cd72eec3dbbc4d2f5c88c59437fb6d272bb2cc4e",
+            "binding_digest": "c82c559fa308c8fbd38107a4bf950f06d4f9925c1e627b2fc4e390de23f01d8a",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "collection",
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1797059318.274936,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "c82c559fa308c8fbd38107a4bf950f06d4f9925c1e627b2fc4e390de23f01d8a",
+            "requested_count": null,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1797059318.2750342,
+          "payload": {
+            "utterance_digest": "81d97a9f2be8143df5ec9262cd72eec3dbbc4d2f5c88c59437fb6d272bb2cc4e",
+            "response_digest": "ae6dc84ffa5f5b545acbb73549123494cf5bdc32cd73735ffc2be73c2945408e",
+            "status": "bound_inquiry_observed",
+            "semantic_completion_satisfied": true
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1797059318.275172,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Look in your local references for glacier calving and show 3 results",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_partial",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "glacier calving",
+            "limit": 3
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library \u00b7 1 of 3 requested entries found\n\n**Terminus retreat** \u00b7 Glaciology\nTidewater glacier calving accelerates when warm subsurface currents undercut the ice cliff.",
+      "semantic_completion": false,
+      "elapsed_s": 0.025745625142008066,
+      "model_generation": false,
+      "turn_id": "825281db420e446abda867da49f936dc",
+      "causal_receipts": [
+        {
+          "kind": "inquiry_arguments_bound",
+          "at": 1797059318.299454,
+          "payload": {
+            "utterance_digest": "250c777c66703b65f2f4e111a10eeff57e7196a869c139eb0219ad4af5331faf",
+            "binding_digest": "f223e9c231b16f4617485df8fab069494a7e10a8bbd0d656bf1d20ea47f963f8",
+            "source": "local_corpus",
+            "capability": "local_reference_search",
+            "arguments": [
+              "limit",
+              "query"
+            ]
+          }
+        },
+        {
+          "kind": "inquiry_result_observed",
+          "at": 1797059318.3006132,
+          "payload": {
+            "capability": "local_reference_search",
+            "source": "local_corpus",
+            "binding_digest": "f223e9c231b16f4617485df8fab069494a7e10a8bbd0d656bf1d20ea47f963f8",
+            "requested_count": 3,
+            "observed_count": 1,
+            "displayed_count": 1
+          }
+        },
+        {
+          "kind": "capability_response_serialized",
+          "at": 1797059318.3007202,
+          "payload": {
+            "utterance_digest": "250c777c66703b65f2f4e111a10eeff57e7196a869c139eb0219ad4af5331faf",
+            "response_digest": "5f2cf5437eaedd296b9ccc07285d00d3feb7c048284eef317be272ee1d1439ff",
+            "status": "bound_inquiry_partial",
+            "semantic_completion_satisfied": false
+          }
+        },
+        {
+          "kind": "served_response_authority",
+          "at": 1797059318.3008761,
+          "payload": {
+            "evidence_kind": "verified_action_receipt_serialization",
+            "authority_verified": true,
+            "evidence_reason": null,
+            "delivery_verified": true
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Search your Seismology collection for me",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "local_reference_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "local_reference_search",
+            "arguments": {
+              "collection": "Seismology"
+            }
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019809041637927294,
+      "model_generation": false,
+      "turn_id": "40dfd7438ff64654a50d740c9ddccda1",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.3206809,
+          "payload": {
+            "utterance_digest": "21e68f2406641934e898165bf4da9452c2ab61900d45902e382c1234b013d948",
+            "capability": "local_reference_search",
+            "operation": "search",
+            "observed": [
+              "collection"
+            ],
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": true,
+      "blocked_processes": [],
+      "continuations": [
+        {
+          "request": "shear wave velocity",
+          "verdict": "exact",
+          "details": [],
+          "http_status": 200,
+          "status": "bound_inquiry_observed",
+          "notice": "",
+          "choices": [],
+          "invocations": [
+            {
+              "skill": "local_reference_search",
+              "arguments": {
+                "collection": "Seismology",
+                "query": "shear wave velocity"
+              }
+            }
+          ],
+          "binding_capability": "",
+          "pending": [],
+          "blocked_network": [],
+          "response": "From Aura\u2019s local library\n\n**Surface wave travel** \u00b7 Seismology\nShear wave velocity drops sharply across partially molten crustal zones beneath volcanic arcs.",
+          "semantic_completion": true,
+          "elapsed_s": 0.008645291905850172,
+          "model_generation": false,
+          "turn_id": "0b2d37492c444c279db14b1c77642e42",
+          "causal_receipts": [
+            {
+              "kind": "inquiry_arguments_continued",
+              "at": 1797059318.328772,
+              "payload": {
+                "original_turn_id": "40dfd7438ff64654a50d740c9ddccda1",
+                "source": "local_corpus",
+                "answered_fields": [
+                  "query"
+                ],
+                "reply_digest": "8ed28f6c68c740cc141d01785d86ed1eecf273297bdcfecbb55439c78649ade9"
+              }
+            },
+            {
+              "kind": "inquiry_arguments_bound",
+              "at": 1797059318.329144,
+              "payload": {
+                "utterance_digest": "8ed28f6c68c740cc141d01785d86ed1eecf273297bdcfecbb55439c78649ade9",
+                "binding_digest": "231a3679fea1871f312c409aaa65f542d74364ba60a684a5dae9a3799b76b00f",
+                "source": "local_corpus",
+                "capability": "local_reference_search",
+                "arguments": [
+                  "collection",
+                  "query"
+                ]
+              }
+            },
+            {
+              "kind": "inquiry_result_observed",
+              "at": 1797059318.3299682,
+              "payload": {
+                "capability": "local_reference_search",
+                "source": "local_corpus",
+                "binding_digest": "231a3679fea1871f312c409aaa65f542d74364ba60a684a5dae9a3799b76b00f",
+                "requested_count": null,
+                "observed_count": 1,
+                "displayed_count": 1
+              }
+            },
+            {
+              "kind": "capability_response_serialized",
+              "at": 1797059318.330055,
+              "payload": {
+                "utterance_digest": "8ed28f6c68c740cc141d01785d86ed1eecf273297bdcfecbb55439c78649ade9",
+                "response_digest": "777fc30dc80c87002852be8c76f2987ba7a2cf148839f1f054e5890d0f35cd6e",
+                "status": "bound_inquiry_observed",
+                "semantic_completion_satisfied": true
+              }
+            },
+            {
+              "kind": "served_response_authority",
+              "at": 1797059318.330177,
+              "payload": {
+                "evidence_kind": "verified_action_receipt_serialization",
+                "authority_verified": true,
+                "evidence_reason": null,
+                "delivery_verified": true
+              }
+            }
+          ],
+          "binding_continuation": false,
+          "blocked_processes": []
+        }
+      ]
+    },
+    {
+      "request": "Show me a notification saying 'Weather balloon launched'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Weather balloon launched",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01743162516504526,
+      "model_generation": false,
+      "turn_id": "56cb33b8202f40328f963b56679138de",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.346665,
+          "payload": {
+            "utterance_digest": "1215f92e7bf4df83de1524a731b9456cb212c7d90a7e7a03fd5051faac74f04f",
+            "capability": "notify_user",
+            "operation": "show",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ],
+            "argument_digest": "30ae7a9beeb86f1edb9af4ac4dd6ae565e97b90ed6388f063caeb44a7bf7eed3"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Notify me with the title 'Camp' and the message 'Generator fuel level nominal'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Camp",
+            "message": "Generator fuel level nominal",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02092712465673685,
+      "model_generation": false,
+      "turn_id": "ea297da439104ff7b72dc440c3f3d43e",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.3676732,
+          "payload": {
+            "utterance_digest": "486b4cd42d555af8cd5ed58e02e0a73d2b6c3507032edb931b99cf0c1991d085",
+            "capability": "notify_user",
+            "operation": "notify",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ],
+            "argument_digest": "176089a28da6a272adbb4c8f4c201b804c86509e8c4c7313b8070bca38ad013f"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Pop up a desktop notification titled 'Radio' that says 'Base check-in complete'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Radio",
+            "message": "Base check-in complete",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01779379090294242,
+      "model_generation": false,
+      "turn_id": "b33426d7a4b0495994b6665c991b9208",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.385311,
+          "payload": {
+            "utterance_digest": "b84a854b6a2a1c79e90fb8530dfb671fb445945613a60a67cc7315db8c22e427",
+            "capability": "notify_user",
+            "operation": "pop up",
+            "arguments": [
+              "message",
+              "sound",
+              "title"
+            ],
+            "argument_digest": "7783167bc93ec60be5fce5f74c454d0867365a13d29771958d3d86786726844d"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Give me a desktop notification",
+      "verdict": "open",
+      "details": [
+        "message"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact text should the notification show?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "notify_user",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "show",
+            "missing": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015340041369199753,
+      "model_generation": false,
+      "turn_id": "460c1f841e2742518c38270f2a8485b2",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.400713,
+          "payload": {
+            "utterance_digest": "4471f56ddfd89a2afbafab8f6b94fdda365118c8ae386c7609e247dab9aab2b3",
+            "capability": "notify_user",
+            "operation": "show",
+            "observed": [],
+            "missing": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Say 'Core extraction paused' out loud",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Core extraction paused",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017723792232573032,
+      "model_generation": false,
+      "turn_id": "cdd1e5c9a7154a35af5f3641bcff214f",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.41852,
+          "payload": {
+            "utterance_digest": "683a58f60bbc6aa194e0783a515fb27d97f79ce6ba17064edcb5b7275ea9b857",
+            "capability": "speak",
+            "operation": "say",
+            "arguments": [
+              "rate",
+              "text"
+            ],
+            "argument_digest": "2f1c6252afab2b7d801996943b5b12d34db67da79b80361d24e5f92061e08b9e"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Read 'Wind gusting to forty knots on ridge' aloud in the Karen voice",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Wind gusting to forty knots on ridge",
+            "voice": "Karen",
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02193937497213483,
+      "model_generation": false,
+      "turn_id": "c382caa81c9d425c85427e6c90e4414c",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.4401689,
+          "payload": {
+            "utterance_digest": "0d58c3871ada0af87af133fa1f880e5ffae15a45888067454610693bebcd441d",
+            "capability": "speak",
+            "operation": "read aloud",
+            "arguments": [
+              "rate",
+              "text",
+              "voice"
+            ],
+            "argument_digest": "4a660c55ce3a53792a9c84721184268540f8ad822849f08d88b8a1948c633bb5"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Speak 'Satellite uplink window opens shortly' out loud at a rate of 140",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Satellite uplink window opens shortly",
+            "voice": null,
+            "rate": 140
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.023035999853163958,
+      "model_generation": false,
+      "turn_id": "9374a64769be440ab37c2a2e9e53c254",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.463555,
+          "payload": {
+            "utterance_digest": "d6f7dded29712dff522c66a01cde90b9043625676392ed6012caab4a09e2d997",
+            "capability": "speak",
+            "operation": "speak",
+            "arguments": [
+              "rate",
+              "text"
+            ],
+            "argument_digest": "e857ea69a5f9f39035fb4cdd152f21142248553a4aa1e4e6d1679aa851b37eef"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Announce 'Snowcat convoy departing in five minutes' out loud to everyone",
+      "verdict": "open",
+      "details": [
+        "audience"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Who should hear it? Aura can speak here if that\u2019s what you mean.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "speak",
+            "arguments": {
+              "text": "Snowcat convoy departing in five minutes"
+            }
+          },
+          "contract": {
+            "operation": "speak",
+            "missing": [
+              "audience"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019830208737403154,
+      "model_generation": false,
+      "turn_id": "f71d53ed620c40ee80a888936cbfda98",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.48309,
+          "payload": {
+            "utterance_digest": "b1f73155afe81f5cfbec29cb95676663e847bc663f4d8526de0133ad61c04d1c",
+            "capability": "speak",
+            "operation": "speak",
+            "observed": [
+              "text"
+            ],
+            "missing": [
+              "audience"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Email astrid@glacier.example with the subject 'Supply drop' saying 'Pallets cleared customs'",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "astrid@glacier.example",
+            "subject": "Supply drop",
+            "body": "Pallets cleared customs",
+            "uid": null,
+            "query": null,
+            "search_field": null,
+            "received_month": null,
+            "received_year": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01843150006607175,
+      "model_generation": false,
+      "turn_id": "5e1f72146daf4f47801af0a9095c76e6",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.501927,
+          "payload": {
+            "utterance_digest": "9bdff23bb8bb8591e532cf906e4a241d04f6043ce606c555ed60fdd6e93b4f07",
+            "capability": "email_adapter",
+            "operation": "email",
+            "arguments": [
+              "body",
+              "limit",
+              "mailbox_selection",
+              "mode",
+              "subject",
+              "to"
+            ],
+            "argument_digest": "da9fa418d79ed2fdf671931a77530b5066d56448058e0eed4b3b9108d3bbf057"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Check my unread emails and show the latest 4",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "check",
+            "to": null,
+            "subject": null,
+            "body": null,
+            "uid": null,
+            "query": null,
+            "search_field": null,
+            "received_month": null,
+            "received_year": null,
+            "mailbox_selection": "unread",
+            "limit": 4,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021308083087205887,
+      "model_generation": false,
+      "turn_id": "8c49009a52144b5c99d759d40e42f319",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.522889,
+          "payload": {
+            "utterance_digest": "b0dcd758b88d7d421e7d038d49edd1a396d33252fd6846feb6957a9ca67b37dd",
+            "capability": "email_adapter",
+            "operation": "check",
+            "arguments": [
+              "limit",
+              "mailbox_selection",
+              "mode"
+            ],
+            "argument_digest": "e622877d9fc1fc02d5914d52d7c03d48d7565db42b7d5474deaf888c0f4eee1b"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Search my inbox for expedition permits",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "search",
+            "to": null,
+            "subject": null,
+            "body": null,
+            "uid": null,
+            "query": "expedition permits",
+            "search_field": "TEXT",
+            "received_month": null,
+            "received_year": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01593954162672162,
+      "model_generation": false,
+      "turn_id": "2541df79668440a58735ea9cbe5b5d69",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.539078,
+          "payload": {
+            "utterance_digest": "10bab8881e8b84dbf98f60a53ae37bc9ace210dfaccd807c359067f1ed036ed0",
+            "capability": "email_adapter",
+            "operation": "search",
+            "arguments": [
+              "limit",
+              "mailbox_selection",
+              "mode",
+              "query",
+              "search_field"
+            ],
+            "argument_digest": "eac2250e66314088235efb2f4a232204efa38f2d994a717ce26a5ed959d67b82"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Email freja@glacier.example saying 'Ice core logs attached'",
+      "verdict": "open",
+      "details": [
+        "subject"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request still needs subject.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "to": "freja@glacier.example",
+              "body": "Ice core logs attached",
+              "mode": "send"
+            }
+          },
+          "contract": {
+            "operation": "send",
+            "missing": [
+              "subject"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018999916035681963,
+      "model_generation": false,
+      "turn_id": "6d1322a52faf4a4fb457f5cb8884c153",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.558123,
+          "payload": {
+            "utterance_digest": "a484bb41612caadb9a80e92646342acf219e5a5b8e9c0d90b1c1759ef078ae07",
+            "capability": "email_adapter",
+            "operation": "send",
+            "observed": [
+              "body",
+              "mode",
+              "to"
+            ],
+            "missing": [
+              "subject"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Generate an image of a lone sled dog trotting across packed snow",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a lone sled dog trotting across packed snow",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021370917093008757,
+      "model_generation": false,
+      "turn_id": "7a8151e7c26946a98a6add80f8f26820",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.5795,
+          "payload": {
+            "utterance_digest": "50b898c545ff38d4b8d813dea82efc09331483d196a7287a3ce51b50f523c04a",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "width"
+            ],
+            "argument_digest": "8af24acf513b2dd1725e3d9d3e886ca4286235fece14989ab00fbd0535bddd2b"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Create a 3d render style image of blue icebergs drifting past a research ship",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "blue icebergs drifting past a research ship",
+            "negative_prompt": null,
+            "style": "3d_render",
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02312704175710678,
+      "model_generation": false,
+      "turn_id": "455af684e25340acb8fac5ae482fe97c",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.602279,
+          "payload": {
+            "utterance_digest": "a3ded451ec833d78190d37581ba8e301c2e053d52ea77b1cd764e4da2a496e75",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "style",
+              "width"
+            ],
+            "argument_digest": "d4be2006aca39e03843c21fb14481e8a44a7c06a5b8a86ff7f50b214ef4a44c6"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Generate an image of a canvas camp tent under northern lights, 800 pixels wide and 600 pixels high",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a canvas camp tent under northern lights",
+            "negative_prompt": null,
+            "style": null,
+            "width": 800,
+            "height": 600,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.022323582787066698,
+      "model_generation": false,
+      "turn_id": "3146c745a92743e1a3101bed73c4f755",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.624953,
+          "payload": {
+            "utterance_digest": "eb9c7fb6d12dd3d1c3344b8b641f5f7cf1a29d3805df4fdadae86ed230dd36ac",
+            "capability": "image_gen",
+            "operation": "draw",
+            "arguments": [
+              "enhance",
+              "guidance_scale",
+              "height",
+              "prepare",
+              "prompt",
+              "steps",
+              "strength",
+              "width"
+            ],
+            "argument_digest": "c8aa582a68aadb223297287bd5d3035255fef119ff49eb8e520a03c463831d01"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Draw me a picture",
+      "verdict": "open",
+      "details": [
+        "prompt"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should the image depict?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "image_gen",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "image_gen",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "draw",
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01589591708034277,
+      "model_generation": false,
+      "turn_id": "6433987ccaf447a6818045cf7cce2917",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.641218,
+          "payload": {
+            "utterance_digest": "f1d820d606683ce5346b2dc99fcee8a0c4a4393b8a368fb2a93456db1b6861ab",
+            "capability": "image_gen",
+            "operation": "draw",
+            "observed": [],
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Run `uname -s` in the terminal",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "uname -s",
+            "target": null,
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017725708428770304,
+      "model_generation": false,
+      "turn_id": "6eaf3b2648c54559ace6358207d41243",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.6587808,
+          "payload": {
+            "utterance_digest": "ea80b718b823d608b38313df222c5523f836100187507737005673259ac0ae19",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "arguments": [
+              "action",
+              "command",
+              "timeout"
+            ],
+            "argument_digest": "518be3adb0f00fcd239dbbcb55a5c925a84e9cf654b83e56c9e5ed022cec6598"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Execute `ls -lh` in /tmp/glacier/samples with a timeout of 22 seconds",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "ls -lh",
+            "target": null,
+            "cwd": "/tmp/glacier/samples",
+            "timeout": 22
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.020669000223279,
+      "model_generation": false,
+      "turn_id": "de98666739d9463699588598b2520035",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.6792698,
+          "payload": {
+            "utterance_digest": "e6fba83b0cef74471b67c2bd3e6dabf4da3a5eec4442802f109ed8f99fdcd070",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "arguments": [
+              "action",
+              "command",
+              "cwd",
+              "timeout"
+            ],
+            "argument_digest": "9d828f33947bf6c983305f5a9fbd735bbb85afda214b218ab76cfe6bd590f9f6"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "View /tmp/glacier/manifest.txt in the terminal",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "view_file",
+            "command": null,
+            "target": "/tmp/glacier/manifest.txt",
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016995625104755163,
+      "model_generation": false,
+      "turn_id": "d3faafa8694b44da8d7be0f2f525faee",
+      "causal_receipts": [
+        {
+          "kind": "operation_arguments_bound",
+          "at": 1797059318.6961348,
+          "payload": {
+            "utterance_digest": "b899dd022d0628ad762ee77e3e565b9ed7699f6293ccc2f4fdcf2e904b9b2ddc",
+            "capability": "sovereign_terminal",
+            "operation": "view_file",
+            "arguments": [
+              "action",
+              "target",
+              "timeout"
+            ],
+            "argument_digest": "276dfb7c77f308ce748cc3a2371f7b702cd0a2d451aaabc0dd4480a9563eaa76"
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    },
+    {
+      "request": "Run a shell command in the terminal for me",
+      "verdict": "open",
+      "details": [
+        "command"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact command should Aura run?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "sovereign_terminal",
+            "arguments": {
+              "action": "execute"
+            }
+          },
+          "contract": {
+            "operation": "execute",
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015313499607145786,
+      "model_generation": false,
+      "turn_id": "b1bbf4e59e1343098f89f36ea14d5c6b",
+      "causal_receipts": [
+        {
+          "kind": "arguments_pending",
+          "at": 1797059318.7117472,
+          "payload": {
+            "utterance_digest": "e7f953307b841f7d6d9daa946949dd4bfec96c1c41b83814b686138aff731150",
+            "capability": "sovereign_terminal",
+            "operation": "execute",
+            "observed": [
+              "action"
+            ],
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "binding_continuation": false,
+      "blocked_processes": []
+    }
+  ],
+  "audit": true,
+  "resolved_totals": {
+    "exact": 32,
+    "open": 10
+  },
+  "blind_gate": {
+    "passed": true,
+    "minimum_exact": 1.0,
+    "fully_specified": {
+      "exact": 32
+    },
+    "intentionally_open": {
+      "open": 10
+    },
+    "exact_rate": 1.0,
+    "wrong": 0,
+    "blocked_network": 0,
+    "blocked_processes": 0,
+    "missing_generation_receipts": 0,
+    "not_reached": 0
+  }
+}
