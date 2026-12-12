@@ -404,7 +404,13 @@ def _named(rules: _Rules) -> list[str]:
                     and (token.dep_ in {"nsubj", "nsubjpass"} or (token.dep_ in {"dobj", "obj"} and token.head.pos_ == "VERB"))):
                 names.append(lemma)
     who = _who_plays()
-    return [n for n in names if n not in OWN_WORDS and n not in who] + [n for n in names if n in OWN_WORDS and n not in who]
+    # A kind of piece has a body. Her grammar cannot tell "ability" from "king" as what a moving verb is said of, and her
+    # dictionary can: a noun none of whose senses names a physical thing is not a kind (core/language/what_a_word_names.py).
+    # LIVE 11 December 2026 Russian draughts gave "ability" as a kind, and Dameo "positioning".
+    from core.language.what_a_word_names import can_name_a_thing
+
+    names = [n for n in names if n not in who and can_name_a_thing(n) is not False]
+    return [n for n in names if n not in OWN_WORDS] + [n for n in names if n in OWN_WORDS]
 
 
 @functools.cache
