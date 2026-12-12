@@ -35,9 +35,11 @@ _PREDICATE = "oprd"
 _NAMED = frozenset({"nsubjpass", "dobj"})
 #: The relation her parser gives a verb's clause said of a noun ("rows, called ranks").
 _SAID_OF = "acl"
-#: What says a noun of only some of its kind: a noun before it ("console applications"), a clause that says which ("a
-#: variation that involves a sacrifice", "a sequence leading to checkmate").
-_NARROWING = frozenset({"compound", "relcl", "acl"})
+#: What says a noun of only some of its kind: a noun or an adjective before it ("console applications", "crowned
+#: pieces"), a phrase or a clause after it that says which ("a piece with such a move", "a variation that involves a
+#: sacrifice", "a sequence leading to checkmate"). Her grammar cannot tell an adjective every one of the kind has
+#: ("horizontal rows") from one that picks some out, and both are read as narrowing.
+_NARROWING = frozenset({"compound", "amod", "prep", "relcl", "acl"})
 
 
 def names_given(texts: Iterable[str]) -> dict[str, str]:

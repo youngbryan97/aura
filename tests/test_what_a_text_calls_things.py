@@ -31,8 +31,6 @@ def test_a_verb_gives_a_name_where_a_sense_of_it_is_a_kind_of_naming():
 @needs_wordnet
 def test_a_name_is_read_where_a_verb_of_naming_gives_one_to_a_kind():
     assert names_given([CHESS]) == {"row": "rank", "column": "file"}
-    assert names_given(["Horizontal rows are called ranks, and vertical columns are called files."]) == {
-        "row": "rank", "column": "file"}
     assert names_given(["A row is called a rank."]) == {"row": "rank"}
     assert names_given(["The pieces are called stones."]) == {"piece": "stone"}
 
@@ -55,6 +53,10 @@ def test_a_name_given_to_some_of_a_kind_names_no_kind():
     assert names_given(["A sequence leading to checkmate is called a yose (mating attack)."]) == {}
     assert names_given(["They are usually console applications (called engines) which communicate their moves in "
                         "text form."]) == {}
+    assert names_given(["Crowned pieces, called kings, can move freely multiple steps in any diagonal direction."]) == {}
+    assert names_given(["A piece with such a move is called a dabbabah in some chess variants."]) == {}
+    # What it costs: her grammar cannot tell an adjective every row has from one that picks some rows out.
+    assert names_given(["Horizontal rows are called ranks."]) == {}
 
 
 @needs_wordnet
