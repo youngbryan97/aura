@@ -9571,6 +9571,13 @@ needs her 27B free (her app down, or her app's own influence trials).
         page's own words for a move ("may move one space") are not read as her reader's ("moves one square"), so
         Breakthrough's pieces read no way of moving; and where the pieces begin, the gap on 9 of the 26, is read only as
         rows nearest each side, where most of these games say each kind's place in a row by what it stands next to.
+      - Her board reader reads which row each kind begins on and where in it (11 December, F25): filling it, at its ends,
+        in its middle, on every other square, or next to another kind, solved square by square; a row listed end to end
+        by its pieces is read by grammar, and a kind the page counts ("one bishop") begins on as many squares as it
+        counts. On the 43 sealed articles one start changed, and rightly: Chess's pawns fill their second row, where they
+        were read as filling two. Shogi's bishops, read at first as nine filling a row, are refused by its count. Open: the
+        relations of Xiangqi and Shogi and Chess's listed row are not read, because her entailment reader does not take a
+        page's "rank" or "line" as its "row".
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
