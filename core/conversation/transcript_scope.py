@@ -3,9 +3,37 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from ipaddress import ip_address
+from math import isfinite
 
 _EPOCH = re.compile(r"(.+):[0-9a-f]{8}:[0-9a-f]{8}")
+
+
+def in_exchange_order[T: Mapping[str, object]](entries: list[T]) -> list[T]:
+    """Order dated exchanges by admission while keeping undated positions."""
+    dated = [(moment, index, entry) for index, entry in enumerate(entries)
+             if (moment := _opening_time(entry)) is not None]
+    ordered = entries.copy()
+    positions = sorted(index for _, index, _ in dated)
+    for position, (_, _, entry) in zip(positions, sorted(dated), strict=True):
+        ordered[position] = entry
+    return ordered
+
+
+def _opening_time(entry: Mapping[str, object]) -> float | None:
+    stamp = entry.get("opened_at") or entry.get("timestamp")
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp)
+    except ValueError:
+        try:
+            seconds = float(stamp)
+        except ValueError:
+            return None
+        return seconds if isfinite(seconds) else None
+    return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
 
 
 def is_desktop_epoch(session_id: str) -> bool:

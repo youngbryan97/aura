@@ -122,6 +122,28 @@ async def test_a_durable_reply_newer_than_a_live_exchange_survives_the_visible_w
 
 
 @pytest.mark.asyncio
+async def test_recent_recall_merges_live_and_durable_exchanges_by_opening_time(history_store):
+    for number in range(3):
+        record(history_store, f"saved-{number}", user=f"Question {number}", answer=f"Reply {number}")
+    chat_memory_state._conversation_log.append({
+        "id": "older-recovery", "session_id": DESKTOP, "user": "Earlier question", "aura": "Later recovery",
+        "timestamp": "2000-01-01T00:00:00Z", "completed_at": "2090-01-01T00:00:00Z",
+        "status": "complete", "principal_id": "owner-a", "principal_surface": "owner",
+    })
+    principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        recalled = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="Explain your last reply.", session_id=DESKTOP, limit=3,
+            allow_cross_session=False,
+        )
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+    assert [item["exchange_id"] for item in recalled] == ["saved-0", "saved-1", "saved-2"]
+
+
+@pytest.mark.asyncio
 async def test_paired_restore_never_reads_another_principal_or_session(history_store, monkeypatch):
     monkeypatch.setattr(chat_history, "request_access_profile", lambda request: {
         "surface": "paired_device", "conversation_only": True,

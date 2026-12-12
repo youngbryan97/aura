@@ -102,6 +102,7 @@ async def test_completed_live_exchange_survives_process_memory_clear(monkeypatch
         "user": "The continuity codeword is restart-echo-742.",
         "aura": "I will retain restart-echo-742 across a process restart.",
         "timestamp": "2.0",
+        "opened_at": "1.0",
         "session_id": "session-live",
         # Present and None. The reconstruction emits both keys on every
         # exchange whether or not the metadata carried them, so a reader never
@@ -308,6 +309,7 @@ def test_durable_reconstruction_retains_cidless_legacy_pair(monkeypatch):
         "user": "legacy question",
         "aura": "legacy answer",
         "timestamp": "2.0",
+        "opened_at": "1.0",
         "session_id": persistence.session_id,
     }
 

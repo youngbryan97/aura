@@ -1656,7 +1656,7 @@ async def _recent_completed_conversation_exchanges(
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
 ) -> list[dict[str, Any]]:
-    from core.conversation.transcript_scope import desktop_transcript_host
+    from core.conversation.transcript_scope import desktop_transcript_host, in_exchange_order
 
     safe_session_id = str(session_id or "")[:64]
     principal_id, principal_surface = _chat_memory_identity()
@@ -1709,6 +1709,7 @@ async def _recent_completed_conversation_exchanges(
                     "user": user_text,
                     "aura": aura_text,
                     "timestamp": str(entry.get("completed_at") or entry.get("timestamp") or ""),
+                    "opened_at": str(entry.get("timestamp") or ""),
                     "session_id": str(entry.get("session_id") or "")[:64],
                     "action_episode": action_episode,
                     "answer_provenance": answer_provenance,
@@ -1770,7 +1771,7 @@ async def _recent_completed_conversation_exchanges(
                                            "last_said_at": entry["dialogue_last_said_at"]})
         merged.append(entry)
     merged.extend(exchanges)
-    return merged[-max(1, int(limit)) :]
+    return in_exchange_order(merged)[-limit:]
 
 
 def _durable_session_may_hold_turns(session: dict[str, Any]) -> bool:
@@ -2086,7 +2087,10 @@ def _load_durable_conversation_exchanges_sync(
     candidates.sort(key=lambda item: item[0])
     # Stamped on the way out, so the durable path attests exactly like the
     # live one. The cognitive engine promotes these into chat roles.
-    return [stamp_runtime_payload(exchange) for _position, exchange in candidates[-limit:]]
+    from core.conversation.transcript_scope import in_exchange_order
+
+    ordered = in_exchange_order([exchange for _position, exchange in candidates])
+    return [stamp_runtime_payload(exchange) for exchange in ordered[-limit:]]
 
 
 @dataclass(frozen=True, slots=True)

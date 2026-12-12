@@ -1,12 +1,10 @@
 """Restore the UI transcript through the same scoped store used by chat."""
 
-from datetime import UTC, datetime
-from math import isfinite
 from typing import Any
 
 from fastapi import Request
 
-from core.conversation.transcript_scope import desktop_transcript_host
+from core.conversation.transcript_scope import desktop_transcript_host, in_exchange_order
 from interface.auth import paired_device_session_id, request_access_profile
 from interface.routes import chat_delivery, chat_memory_state
 from interface.routes.chat_common import _CHAT_REQUEST_PRINCIPAL, _CHAT_REQUEST_SURFACE
@@ -19,21 +17,6 @@ def _has_terminal_message(entry: dict[str, Any]) -> bool:
     return entry.get("status") == "complete" and bool(
         entry.get("aura") or (entry.get("unanswered") and entry.get("notice"))
     )
-
-
-def _opening_time(entry: dict[str, Any]) -> float | None:
-    stamp = entry.get("opened_at") or entry.get("timestamp")
-    if not isinstance(stamp, str) or not stamp:
-        return None
-    try:
-        parsed = datetime.fromisoformat(stamp)
-    except ValueError:
-        try:
-            seconds = float(stamp)
-        except ValueError:
-            return None
-        return seconds if isfinite(seconds) else None
-    return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
 
 
 async def recent_ui_conversation(
@@ -143,11 +126,7 @@ async def ui_conversation_snapshot(
     # recovery and a live turn overlap. Merge by the user's opening time
     # before applying the visible window. Legacy undated rows keep their
     # relative positions.
-    combined = restored + live
-    dated = [(moment, index, entry) for index, entry in enumerate(combined)
-             if (moment := _opening_time(entry)) is not None]
-    for position, (_, _, entry) in zip(sorted(index for _, index, _ in dated), sorted(dated), strict=True):
-        combined[position] = entry
+    combined = in_exchange_order(restored + live)
     for entry in combined:
         entry.pop("opened_at", None)
     return ConversationHistorySnapshot(
