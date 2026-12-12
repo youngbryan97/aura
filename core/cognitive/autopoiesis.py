@@ -1277,9 +1277,11 @@ class AutopoiesisEngine:
             logger.error("Repair handler failed: %s / %s -- %s", strategy.value, component, error_msg)
 
         handler_completed_at = time.monotonic()
+        effect = execution if isinstance(execution, RecoveryEffect) else None
+        disposition = effect.disposition if effect is not None else RepairDisposition.EXECUTED
         after_observation = (
             await self._observe_repair_health(probe, component, strategy, after=handler_completed_at)
-            if binding_is_current() else None
+            if binding_is_current() and disposition is RepairDisposition.EXECUTED else None
         )
         health_after = after_observation.score if after_observation is not None else None
         if (before_observation is not None and after_observation is not None
@@ -1297,7 +1299,6 @@ class AutopoiesisEngine:
         delta = health_after - health_before if health_before is not None and health_after is not None else None
         comparable = delta is not None
         improved = delta is not None and delta > 0.0
-        effect = execution if isinstance(execution, RecoveryEffect) else None
         success = effect.improved if effect is not None else execution is True
         effective = binding_current and success and (effect is not None or improved)
         evidence_unavailable = (
@@ -1320,7 +1321,7 @@ class AutopoiesisEngine:
             effect=effect,
             finished_at_monotonic=handler_completed_at,
             before_observation=before_observation,
-            disposition=RepairDisposition.EXECUTED if binding_current else RepairDisposition.SUPERSEDED,
+            disposition=disposition if binding_current else RepairDisposition.SUPERSEDED,
             evidence_unavailable=evidence_unavailable,
         )
         self._repair_history.append(result)
@@ -1329,6 +1330,10 @@ class AutopoiesisEngine:
             return result
         binding.latest = result
         self._last_repair_time[component] = result.timestamp
+
+        if disposition is not RepairDisposition.EXECUTED:
+            logger.info("Repair %s: %s on %s (%s)", disposition.value, strategy.value, component, result.error_message)
+            return result
 
         if effect is not None and effect.change is None:
             logger.info("Repair outcome unavailable: %s on %s (%s)", strategy.value, component, result.error_message)

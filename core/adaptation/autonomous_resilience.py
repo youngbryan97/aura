@@ -27,7 +27,12 @@ from typing import Any
 
 from core.runtime.component_health import ComponentHealth, HealthProbe
 from core.runtime.errors import record_degradation
-from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
+from core.runtime.recovery_effect import (
+    RecoveryAction,
+    RecoveryEffect,
+    RepairDisposition,
+    RepairStrategy,
+)
 
 logger = logging.getLogger("Aura.AutonomousResilience")
 
@@ -557,7 +562,8 @@ class IntegrationAuditor:
             if not isinstance(effect, RecoveryEffect):
                 raise TypeError("the declared repair returned no measured effect")
             if not current():
-                return RecoveryEffect(effect.target, effect.unit, None, "repair ownership changed during execution")
+                return RecoveryEffect(effect.target, effect.unit, None, "repair ownership changed during execution",
+                                      RepairDisposition.SUPERSEDED)
             return effect
 
         measure = self._guarded_probe(owner, wire, action.measure) if action.measure is not None else None

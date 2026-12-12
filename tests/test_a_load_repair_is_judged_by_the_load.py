@@ -101,6 +101,29 @@ async def test_action_owned_effect_is_independent_of_global_headroom(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("disposition", [
+    RepairDisposition.NOT_NEEDED, RepairDisposition.COOLDOWN, RepairDisposition.DEFERRED,
+])
+async def test_owner_decision_without_execution_preserves_the_reason_and_skips_after_probe(monkeypatch, disposition):
+    from core.runtime.recovery_effect import RecoveryEffect
+
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    strategy = RepairStrategy.REDUCE_LOAD
+    effect = RecoveryEffect("owned cache", "bytes", None, "The resource owner declined this pass", disposition)
+    observations = iter([0.24])
+    engine.register_repair_handler(strategy, "global", lambda: effect, measure=lambda: next(observations))
+
+    result = await engine.request_repair("global", strategy)
+
+    assert result.effect is effect and result.disposition is disposition
+    assert (result.health_before, result.health_after) == (0.24, None)
+    assert result.error_message == effect.detail and not result.success
+    assert not engine._strategy_success[strategy]
+    assert engine._repair_attempts.get("global", 0) == 0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("replacement", ["action", "probe"])
 async def test_ineffective_repair_history_does_not_block_a_new_binding(replacement):
     runs = []

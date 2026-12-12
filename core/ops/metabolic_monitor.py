@@ -22,7 +22,12 @@ from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import checked_lock
-from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
+from core.runtime.recovery_effect import (
+    RecoveryAction,
+    RecoveryEffect,
+    RepairDisposition,
+    RepairStrategy,
+)
 
 if TYPE_CHECKING:
     from core.resource.resource_governor import EvictionTier
@@ -499,8 +504,10 @@ class MetabolicMonitor:
         return self._apply_pressure_controls(self._sample_now(apply_pressure=False))
 
     @staticmethod
-    def _reclamation_effect(change: int | None, detail: str) -> RecoveryEffect:
-        return RecoveryEffect("Aura-managed memory allocation", "bytes", change, detail)
+    def _reclamation_effect(
+        change: int | None, detail: str, disposition: RepairDisposition = RepairDisposition.EXECUTED,
+    ) -> RecoveryEffect:
+        return RecoveryEffect("Aura-managed memory allocation", "bytes", change, detail, disposition)
 
     def _memory_reclamation_tier(self, snapshot: MetabolismSnapshot) -> EvictionTier | None:
         from core.resource.resource_governor import EvictionTier
@@ -523,7 +530,7 @@ class MetabolicMonitor:
 
     def _apply_pressure_controls(self, snapshot: MetabolismSnapshot) -> RecoveryEffect:
         if not snapshot.sample_valid:
-            return self._reclamation_effect(None, "Memory observation unavailable")
+            return self._reclamation_effect(None, "Memory observation unavailable", RepairDisposition.UNAVAILABLE)
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -533,10 +540,10 @@ class MetabolicMonitor:
 
             # A delayed change needs its own fresh measurement.
             behind_the_loop(f"metabolic_monitor.sample:{id(self)}", self._sample_now)
-            return self._reclamation_effect(None, "Pressure controls deferred to the sampling thread")
+            return self._reclamation_effect(None, "Pressure controls deferred to the sampling thread", RepairDisposition.DEFERRED)
         with self._lock:
             if self._pressure_in_flight:
-                return self._reclamation_effect(None, "Another pressure check owns this pass")
+                return self._reclamation_effect(None, "Another pressure check owns this pass", RepairDisposition.DEFERRED)
             self._pressure_in_flight = True
         try:
             return self._apply_observed_pressure(snapshot)
@@ -550,15 +557,15 @@ class MetabolicMonitor:
 
             tier = self._memory_reclamation_tier(snapshot)
             if tier is None:
-                return self._reclamation_effect(None, "Memory observation unavailable")
+                return self._reclamation_effect(None, "Memory observation unavailable", RepairDisposition.UNAVAILABLE)
             if tier is EvictionTier.NONE:
                 if self._mitigating:
                     logger.info("Memory pressure is over after %d mitigations.", self._pressure_actions_total)
                 self._mitigating = False
-                return self._reclamation_effect(None, "No measured memory pressure authorizes eviction")
+                return self._reclamation_effect(None, "No measured memory pressure authorizes eviction", RepairDisposition.NOT_NEEDED)
             now = time.time()
             if now - self._last_pressure_action_at < self._pressure_action_cooldown_s:
-                return self._reclamation_effect(None, "Memory pressure controls are between samples")
+                return self._reclamation_effect(None, "Memory pressure controls are between samples", RepairDisposition.COOLDOWN)
             self._last_pressure_action_at = now
             outcome = get_resource_governor().reclaim(tier)
             reclaimed = outcome.reclaimed_bytes
