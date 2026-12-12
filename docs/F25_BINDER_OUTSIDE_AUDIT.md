@@ -1,8 +1,12 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v15 audit is
-`5274697f612cced142ed8c7cd6d4988268efc7f2`.
-Author and seal a new suite against that exact revision.
+The first independent Gemini v15 audit passed on
+`0132895dd6658a6100089cd1e1deb8fc87323af1`, which contains binder revision
+`5274697f612cced142ed8c7cd6d4988268efc7f2`. It covered all ten families in
+40 initial requests and two linked replies. The
+[first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V15_2026-12-12.json)
+records 42 passing stages, zero wrong dispatches, and zero language-model
+generations. Future outside assessments should pin the revision under test.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
 handoff. The audit sends every request to the owner `/api/chat` route in an
@@ -34,8 +38,8 @@ generation for each credited stage.
    that will run the audit. Keep these fields in the JSON. The validator
    checks types and required coverage without submitting requests.
 
-For v15, use all 60 initial requests. Give each family four specified
-requests and two expected open outcomes. Mix ordinary and specialist
+For a larger audit, use 60 initial requests with four specified requests
+and two expected open outcomes per family. Mix ordinary and specialist
 language within each family. Change the wording, action placement, and
 relationship between clauses as well as the topic. Include minimal pairs
 that differ in a source, qualifier, ownership, or negation and require
