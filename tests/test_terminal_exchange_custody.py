@@ -17,6 +17,40 @@ from tests.test_chat_delivery_journal import _patch_route_identity, _payload, _r
 
 
 @pytest.mark.asyncio
+async def test_desktop_receipt_keeps_its_transcript_epoch_across_replay(custody, monkeypatch):
+    journal, writes = custody
+    epoch = "epoch-one"
+    monkeypatch.setattr(chat_preflight, "_conversation_session_id", lambda host: f"{host}:boot:{epoch}")
+
+    @chat_delivery._paired_chat_response_boundary
+    async def handler(*, body, request):
+        nonlocal epoch
+        principal = chat_preflight._CHAT_REQUEST_PRINCIPAL.set("owner:bryan")
+        surface = chat_preflight._CHAT_REQUEST_SURFACE.set("owner")
+        try:
+            await chat_preflight._begin_logged_exchange(
+                body.message, session_id=chat_preflight.admitted_transcript_session(),
+            )
+        finally:
+            chat_preflight._CHAT_REQUEST_SURFACE.reset(surface)
+            chat_preflight._CHAT_REQUEST_PRINCIPAL.reset(principal)
+        epoch = "epoch-two"
+        assert chat_preflight.the_turns_session(body, request) == "127.0.0.1:boot:epoch-one"
+        return JSONResponse({"response": "The observed answer.", "status": "ok"})
+
+    body = chat.ChatRequest(message="Keep the original exchange.")
+    request = _request("desktop-history-epoch")
+    first = _payload(await handler(body=body, request=request))
+    replay = _payload(await handler(body=body, request=request))
+    write, = writes
+    assert first["history_exchange_id"] == replay["history_exchange_id"] == write["exchange_id"]
+    assert write["session_id"] == "127.0.0.1:boot:epoch-one"
+    identity, _, _ = chat_delivery._chat_delivery_request_contract(request, body, exact_principal="owner:bryan")
+    assert identity.session_id == "127.0.0.1"
+    assert (await journal.get(identity)).response["history_exchange_id"] == write["exchange_id"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("late", [False, True])
 async def test_committed_exchange_recovers_failed_pending_user_turn(tmp_path, monkeypatch, late):
     from core.conversation.persistence import ConversationPersistence

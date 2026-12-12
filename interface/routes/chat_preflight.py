@@ -83,6 +83,7 @@ _QUALIFIED_RECURRENT_SKIPPED_PREFLIGHT_COMPONENTS = (
 class TerminalExchangeCapture:
     exchanges: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
     primary_exchange_id: str = ""
+    session_id: str = ""
 
 
 _TERMINAL_EXCHANGES: ContextVar[TerminalExchangeCapture | None] = ContextVar(
@@ -91,14 +92,31 @@ _TERMINAL_EXCHANGES: ContextVar[TerminalExchangeCapture | None] = ContextVar(
 _TERMINAL_HISTORY_LOCK = checked_async_lock("chat.terminal_history")
 
 
-def bind_terminal_exchanges():
+def bind_terminal_exchanges(*, session_id: str = ""):
     """Give the durable delivery boundary custody of transcript finalization."""
-    capture = TerminalExchangeCapture()
+    capture = TerminalExchangeCapture(session_id=session_id)
     return capture, _TERMINAL_EXCHANGES.set(capture)
+
+
+def admitted_transcript_session() -> str:
+    capture = _TERMINAL_EXCHANGES.get()
+    return capture.session_id if capture is not None else ""
 
 
 def reset_terminal_exchanges(token) -> None:
     _TERMINAL_EXCHANGES.reset(token)
+
+
+def capture_terminal_tool_receipts(exchange_id: str) -> None:
+    """Keep the producing turn's evidence until its transcript can commit."""
+    from core.conversation.surface_disposition import bounded_turn_tool_receipts
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+
+    capture = _TERMINAL_EXCHANGES.get()
+    entry = capture.exchanges.get(exchange_id) if capture is not None else None
+    custody = current_turn_evidence_custody()
+    if entry is not None and custody is not None and entry["session"] == custody.session_id:
+        entry["tool_receipts"] = bounded_turn_tool_receipts()
 
 
 async def finalize_terminal_exchanges(
@@ -133,6 +151,7 @@ async def finalize_terminal_exchanges(
                     record_experience=entry.get("record_experience", True)
                     and payload.get("status") != "cancelled_by_user",
                     exchange_metadata=metadata,
+                    tool_receipts=entry.get("tool_receipts", []),
                 )
                 committed = committed and state == "committed"
                 if state == "committed" and payload.get("status") != "cancelled_by_user":
@@ -762,6 +781,7 @@ async def _complete_logged_exchange(
     regenerated: bool = False,
     record_experience: bool = True,
     exchange_metadata: dict[str, Any] | None = None,
+    tool_receipts: list[dict[str, Any]] | None = None,
 ) -> str:
     """Finalize a pending exchange in place so history is never duplicated."""
     capture = _TERMINAL_EXCHANGES.get()
@@ -832,6 +852,7 @@ async def _complete_logged_exchange(
             if isinstance(target.get("metadata"), dict)
             else None
         ),
+        tool_receipts=tool_receipts,
     )
     if learning_owned_by_outbox and durability_state == "failed":
         # The journal retains this turn for retry. Do not run learning ahead
@@ -1373,6 +1394,7 @@ async def _persist_completed_conversation_exchange(
     user_already_persisted: bool = False,
     enqueue_memory_log: bool = True,
     exchange_metadata: dict[str, Any] | None = None,
+    tool_receipts: list[dict[str, Any]] | None = None,
 ) -> str:
     """Commit the transcript and optionally enqueue its post-turn learning."""
     try:
@@ -1389,7 +1411,7 @@ async def _persist_completed_conversation_exchange(
         scope_kwargs = _chat_principal_scope_kwargs()
         from core.conversation.surface_disposition import bounded_turn_tool_receipts
 
-        receipts = bounded_turn_tool_receipts()
+        receipts = bounded_turn_tool_receipts() if tool_receipts is None else deepcopy(tool_receipts)
         # The background writer must commit the same payload that was
         # admitted, even when another turn mutates a nested log entry.
         metadata = deepcopy(exchange_metadata)
@@ -2188,6 +2210,8 @@ def _looks_like_desktop_objective(user_message: str) -> bool:
 
 def the_turns_session(body: Any, request: Any, *, conversation_only_surface: bool = False) -> str:
     """The conversation a turn belongs to."""
+    if admitted := admitted_transcript_session():
+        return admitted
     device_session_id = paired_device_session_id(request) if conversation_only_surface else None
     if device_session_id:
         # A paired caller cannot select another device or owner session by

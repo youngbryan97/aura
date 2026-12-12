@@ -418,13 +418,13 @@ def _contains_private_affordance_control_syntax(value: Any) -> bool:
 
 
 def _delivery_history_exchange(
-    capture: _chat_preflight.TerminalExchangeCapture, identity: DeliveryIdentity, *, principal: str, surface: str | None,
+    capture: _chat_preflight.TerminalExchangeCapture, *, principal: str, surface: str | None,
 ) -> str:
     """Expose only the primary exchange opened in this delivery’s scope."""
     exchange_id = capture.primary_exchange_id
     exchange = capture.exchanges.get(exchange_id)
     if (principal and surface and exchange and exchange.get("principal") == principal
-            and exchange.get("session") == identity.session_id and exchange.get("surface") == surface):
+            and exchange.get("session") == capture.session_id and exchange.get("surface") == surface):
         return exchange_id
     return ""
 
@@ -1158,7 +1158,9 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
         turn_token = _CHAT_DELIVERY_TURN_ID.set(admission.record.turn_id)
         key_token = _CHAT_DELIVERY_IDEMPOTENCY_KEY.set(admission.record.identity.idempotency_key)
         pending_claim_token = _CHAT_PENDING_DELIVERY_CLAIM.set(("", ()))
-        terminal_exchanges, terminal_exchange_token = _chat_preflight.bind_terminal_exchanges()
+        terminal_exchanges, terminal_exchange_token = _chat_preflight.bind_terminal_exchanges(
+            session_id=_resolved_conversation_session(request, body),
+        )
         fence_lost = asyncio.Event()
         heartbeat_task = get_task_tracker().create_task(
             _chat_delivery_heartbeat(journal, admission, fence_lost),
@@ -1210,7 +1212,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     admission,
                     state=DeliveryState.AMBIGUOUS,
                     history_exchange_id=_delivery_history_exchange(
-                        terminal_exchanges, admission.record.identity, principal=exact_principal, surface=access.get("surface"),
+                        terminal_exchanges, principal=exact_principal, surface=access.get("surface"),
                     ),
                 )
                 try:
@@ -1400,7 +1402,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 admission,
                 state=terminal_state,
                 history_exchange_id=_delivery_history_exchange(
-                    terminal_exchanges, admission.record.identity, principal=exact_principal, surface=access.get("surface"),
+                    terminal_exchanges, principal=exact_principal, surface=access.get("surface"),
                 ),
             )
 

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -98,6 +99,10 @@ async def test_recovery_rejects_corrupt_private_capture(journal, valid_hash):
 
 @pytest.mark.asyncio
 async def test_real_transcript_and_learning_outbox_survive_replayed_history_commit(journal, tmp_path, monkeypatch):
+    from core.conversation.surface_disposition import bounded_turn_tool_receipts, record_tool_receipt
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from tests.test_chat_delivery_journal import _patch_route_identity
+
     store = ConversationPersistence(tmp_path / "conversations.sqlite3")
     transcript = UnifiedTranscript()
     monkeypatch.setattr(UnifiedTranscript, "get_instance", lambda: transcript)
@@ -108,22 +113,44 @@ async def test_real_transcript_and_learning_outbox_survive_replayed_history_comm
     monkeypatch.setattr(chat_preflight, "_conversation_log", [])
     monkeypatch.setattr(chat_preflight, "_DURABLE_CONVERSATION_WRITES", {})
     monkeypatch.setattr(chat_preflight, "_schedule_chat_turn_memory_log", lambda **kwargs: None)
-    record = await seal(journal)
+    _patch_route_identity(monkeypatch, journal)
+    first_turn_receipts = []
+
+    @chat_delivery._paired_chat_response_boundary
+    async def handler(*, body, request):
+        exchange_id = await chat_preflight._begin_logged_exchange(body.message, session_id=body.session_id)
+        with bind_turn_evidence_custody(session_id=body.session_id, turn_id="first"):
+            assert record_tool_receipt("original_source", ok=True, effect_observed=True)
+            first_turn_receipts.extend(bounded_turn_tool_receipts())
+            chat_preflight.capture_terminal_tool_receipts(exchange_id)
+        return JSONResponse({"response": "The sealed answer.", "status": "ok"})
+
     acknowledge = journal.acknowledge_history
 
     async def lose_ack(_record):
         raise RuntimeError("process stopped after transcript commit")
 
     monkeypatch.setattr(journal, "acknowledge_history", lose_ack)
-    with pytest.raises(RuntimeError, match="after transcript commit"):
-        await chat_preflight.reconcile_terminal_history(journal)
-    assert len(await journal.pending_history()) == 1
+    response = await handler(
+        body=chat.ChatRequest(message="Hello", session_id="session-1"),
+        request=_request("turn-1"),
+    )
+    assert _payload(response)["response"] == "The sealed answer."
+    (record, entries), = await journal.pending_history()
+    entry, = entries.values()
+    assert entry["tool_receipts"] == first_turn_receipts
+    assert first_turn_receipts[0]["tool"] == "original_source"
+    assert "tool_receipts" not in _payload(response)
     assert len(store.get_session_history("session-1")) == 2
     assert store.memory_log_outbox_status()["pending"] == 1
     monkeypatch.setattr(journal, "acknowledge_history", acknowledge)
-    assert await chat_preflight.reconcile_terminal_history(journal) is False
+    with bind_turn_evidence_custody(session_id="another-session", turn_id="another-turn"):
+        assert record_tool_receipt("unrelated_source", ok=True, effect_observed=True)
+        assert await chat_preflight.reconcile_terminal_history(journal) is False
     assert len(store.get_session_history("session-1")) == 2
     assert store.memory_log_outbox_status()["pending"] == 1
+    work, = store.claim_memory_log_batch(limit=1)
+    assert json.loads(work["tool_receipts_json"]) == first_turn_receipts
     assert len(transcript.entries_for_conversation("session-1")) == 2
     assert (await journal.get(record.identity)).response == record.response
 

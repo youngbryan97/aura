@@ -7001,7 +7001,10 @@ async def api_chat(
         _chat_delivery._authenticated_chat_principal(request),
         request_session,
     )
-    conversation_session = _chat_delivery._resolved_conversation_session(request, body)
+    conversation_session = (
+        _chat_preflight.admitted_transcript_session()
+        or _chat_delivery._resolved_conversation_session(request, body)
+    )
     principal_token = _CHAT_REQUEST_PRINCIPAL.set(request_principal)
     surface_token = _CHAT_REQUEST_SURFACE.set(
         str(request_profile.get("surface") or "").strip().casefold()[:32]
@@ -7086,6 +7089,7 @@ async def api_chat(
                 read_ahead_of_the_next_turn(
                     visible_user_message, _served, client=her_client(), good_for_s=_resume_is_good_for_s(),
                 )
+                _chat_preflight.capture_terminal_tool_receipts(exchange_id)
                 return _served
     finally:
         try:
