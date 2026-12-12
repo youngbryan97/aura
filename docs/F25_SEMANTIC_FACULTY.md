@@ -112,6 +112,13 @@ current state. Future triggers can come from prediction errors, disputed
 memory, G03 relations, G09 transfer observations, Floor formalization gaps,
 Making requirements, unidentified percepts, self-knowledge, and valuation.
 
+The planner now retains compatible providers outside the admitted scope
+separately from providers whose backend is unavailable. It can report a
+shared missing provider after every retained terminal path requires the same
+unobserved input and the search is exhaustive. An incomplete search or
+omitted path leaves that conclusion unknown. The Floor uses this distinction
+in planning failures. It supplies evidence for a later development decision.
+
 Use existing memory and evidence to search for a candidate. Use G09 for
 procedures, the Universal Floor for supported proofs and counterexamples, and
 Making for isolated prototypes. Represent prerequisite acquisitions as a

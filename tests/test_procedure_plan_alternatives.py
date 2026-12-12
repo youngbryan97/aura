@@ -79,6 +79,7 @@ def test_a_failed_search_retains_the_specific_observations_that_open_an_alternat
 
     before = _search(registry, {a: 8}, target)
     assert before.complete and not before.plans
+    assert before.shared_provider_gaps() == ()
     by_path = {path.procedure_ids: path for path in before.frontier}
     assert by_path[first.procedure_id,].obstructions[0].state == "incompatible"
     assert by_path[second.procedure_id,].obstructions[0].state == "unobserved"
@@ -109,9 +110,33 @@ def test_an_unexplored_provider_stays_visible_at_a_depth_limit():
     assert not limited.requirements_without_provider()
     excluded = _search(registry, {}, (target,), eligible=(wrong.procedure_id,))
     assert excluded.complete and excluded.requirements_without_provider() == (target,)
+    assert excluded.frontier[0].obstructions[0].excluded_providers == (provider.procedure_id,)
+    assert excluded.shared_provider_gaps() == ()
     preconditions = _search(registry, {}, (target,), max_expansions=1)
     assert preconditions.complete
     assert preconditions.requirements_without_provider() == (Precondition("measurement", "integer"),)
+
+
+@pytest.mark.parametrize("domain", ["survey", "analysis", "budget"])
+def test_missing_producer_is_shared_only_when_every_terminal_path_needs_it(domain):
+    registry = ProcedureRegistry()
+    required = Precondition(f"{domain}:calibration", "integer")
+    sources = [Precondition(f"{domain}:measurements", "array"), Precondition(f"{domain}:samples", "mapping")]
+    output = Effect(f"{domain}:answer", "integer")
+    target = Precondition(output.key, output.kind)
+    for index, source in enumerate(sources):
+        registry.register(f"method {index}", Backend.TOOL, Signature((required, source), (output,)))
+
+    exhausted = _search(registry, {}, (target,))
+    assert exhausted.shared_provider_gaps() == (required,)
+    bounded = _search(registry, {}, (target,), max_steps=1)
+    assert bounded.shared_provider_gaps() is None
+    omitted = _search(registry, {}, (target,), max_plans=1)
+    assert omitted.complete and omitted.frontier_truncated and omitted.shared_provider_gaps() is None
+    changed = _search(registry, {required.key: "differently typed"}, (target,))
+    assert changed.shared_provider_gaps() == ()
+    active = _search(registry, {required.key: 3, sources[0].key: [1, 2]}, (target,))
+    assert active.plans and active.shared_provider_gaps() == ()
 
 
 def test_procedure_search_knows_a_composition_exists_when_its_backend_is_unavailable():
@@ -139,6 +164,7 @@ def test_procedure_search_knows_a_composition_exists_when_its_backend_is_unavail
     [obstruction] = path.obstructions
     assert obstruction.unavailable_providers == (mixed.procedure_id,)
     assert not restricted.requirements_without_provider()
+    assert restricted.shared_provider_gaps() == ()
 
     def measure_sample(*_args):
         return BackendResult({"reading": 7})

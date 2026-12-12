@@ -98,8 +98,8 @@ def analyze_observed_floor_problem(
         registry, plan, initial, backends=backends, closed_types=True, state_sources=sources,
     )
     if worked.execution is None:
-        unprovided = ", ".join(item.key for item in plan.requirements_without_provider())
-        raise ValueError(f"The admitted procedure has no producer for {unprovided}" if unprovided
+        unprovided = ", ".join(item.key for item in plan.shared_provider_gaps() or ())
+        raise ValueError(f"No active registered procedure supplies {unprovided} for this proof" if unprovided
                          else f"Floor analysis could not be planned ({plan.reason})")
     if not worked.requirements_met or not worked.execution.completed:
         raise ValueError(worked.execution.execution.failed or "Floor analysis did not produce a receipt")

@@ -54,6 +54,14 @@ class ProcedurePlan:
         """Read unsupported observables from the retained planning frontier."""
         return _without_provider(self.frontier)
 
+    def shared_provider_gaps(self) -> tuple[Precondition, ...] | None:
+        """Read missing producer declarations common to an exhausted search."""
+        if self.found or self.reason == "contradictory_requirements":
+            return ()
+        if self.frontier_truncated or self.reason != "no_dependency_plan":
+            return None
+        return _shared_provider_gaps(self.frontier)
+
     def verify_bindings(self, registry: ProcedureRegistry) -> None:
         """Check that this plan still addresses the procedures it selected."""
         if self.execution_bindings is None:
@@ -105,6 +113,14 @@ class ProcedurePlanSearch:
         """
         return _without_provider(self.frontier)
 
+    def shared_provider_gaps(self) -> tuple[Precondition, ...] | None:
+        """Read common gaps, with None for an incomplete dependency search."""
+        if self.plans:
+            return ()
+        if not self.complete or self.frontier_truncated:
+            return None
+        return _shared_provider_gaps(self.frontier)
+
 
 @dataclass(frozen=True, slots=True)
 class ProcedureObstruction:
@@ -112,6 +128,7 @@ class ProcedureObstruction:
     state: Literal["unobserved", "unowned", "incompatible"]
     providers: tuple[str, ...] = ()
     unavailable_providers: tuple[str, ...] = ()
+    excluded_providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +147,18 @@ def _without_provider(frontier: Sequence[ProcedureFrontier]) -> tuple[Preconditi
         need.requirement for path in frontier for need in path.obstructions
         if not need.providers and not need.unavailable_providers
     ]))
+
+
+def _shared_provider_gaps(frontier: Sequence[ProcedureFrontier]) -> tuple[Precondition, ...]:
+    by_path = [
+        {_requirement_key(need.requirement): need.requirement for need in path.obstructions
+         if need.state == "unobserved" and not (need.providers or need.unavailable_providers or need.excluded_providers)}
+        for path in frontier
+    ]
+    if not by_path:
+        return ()
+    common = set.intersection(*(set(requirements) for requirements in by_path))
+    return tuple(by_path[0][key] for key in sorted(common))
 
 
 def _requirement_key(requirement: Precondition) -> str:
@@ -307,18 +336,28 @@ def _search_procedure_plans(
     truncated = False
     expanded = 0
     depth_limited = False
+    excluded_by_effect: dict[str, list[tuple[str, Effect]]] = {}
+    excluded_indexed = False
 
     def keep_blocked(
         needed: tuple[tuple[str, Precondition], ...], path: tuple[str, ...],
         observations: tuple[tuple[str, Precondition], ...], reason: Literal["no_predecessor", "depth_limit", "expansion_limit"],
     ) -> None:
-        nonlocal truncated
+        nonlocal truncated, excluded_indexed
         if len(blocked) >= max_plans:
             truncated = True
             return
         bindings = tuple(registry.plan_binding(identity) for identity in path)
         if None in bindings:
+            truncated = True
             return
+        if allowed is not None and not excluded_indexed:
+            for procedure in registry.procedures():
+                if procedure.retired or procedure.procedure_id in allowed:
+                    continue
+                for effect in procedure.signature.effects:
+                    excluded_by_effect.setdefault(effect.key, []).append((procedure.procedure_id, effect))
+            excluded_indexed = True
         missing = []
         for _, item in needed:
             if _satisfies(item, state, owned_sources):
@@ -334,6 +373,8 @@ def _search_procedure_plans(
                 item, obstruction,
                 tuple(identity for identity in providers if identity in executable),
                 tuple(identity for identity in providers if identity not in executable),
+                tuple(sorted(identity for identity, effect in excluded_by_effect.get(item.key, ())
+                             if _effect_may_meet(effect, item))),
             ))
         if missing:
             blocked.append(ProcedureFrontier(path, bindings, tuple(missing), observations, reason))
@@ -368,6 +409,7 @@ def _search_procedure_plans(
             if all(_satisfies(item, state, owned_sources) for _, item in canonical):
                 bindings = tuple(registry.plan_binding(identity) for identity in path)
                 if None in bindings:
+                    truncated = True
                     continue
                 plans.append(ProcedurePlan(
                     requested, path, True, expanded,
