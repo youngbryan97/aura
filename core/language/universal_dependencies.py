@@ -204,18 +204,28 @@ def as_spacy(text: str, vocab: Any, *, exact_text: bool = False) -> Any | None:
         heads = [indices[index] for index in heads]
     # What is said of what a doing is done to, or of whoever does it, is no clause of its own ("move a paddle left and right",
     # "left" an xcomp in UD): spaCy has it as an object's predicate, or one of the subject's where there is no object.
+    punctuation_by_head: dict[int, list[int]] = {}
     for i, dep in enumerate(deps):
         if dep == "xcomp" and pos[i] not in {"VERB", "AUX"}:
             deps[i] = "oprd" if any(deps[j] == "dobj" and heads[j] == heads[i] for j in range(len(deps))) else "acomp"
         if dep == "advmod" and "Polarity=Neg" in morphs[i].split("|"):
             deps[i] = "neg"
+        if dep == "punct":
+            punctuation_by_head.setdefault(heads[i], []).append(i)
     for i, dep in enumerate(deps):
         if dep != "case":
             continue
         noun = heads[i]
         if noun != i and deps[noun] == "npadvmod":
-            heads[i], deps[i] = heads[noun], "prep"
+            governor = heads[noun]
+            heads[i], deps[i] = governor, "prep"
             heads[noun], deps[noun] = i, "pobj"
+            # A delimiter before the whole phrase belongs outside its
+            # object. Keeping it under the object leaves a hole at the
+            # preposition and prevents readers from taking the exact span.
+            for punctuation in punctuation_by_head.get(noun, ()):
+                if punctuation < i:
+                    heads[punctuation] = governor
         else:
             deps[i] = "prep" if pos[i] == "ADP" else "case"
     try:

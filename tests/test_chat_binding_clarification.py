@@ -3385,6 +3385,24 @@ def test_third_parser_preserves_offsets_and_heads_through_sparse_whitespace():
     ]
 
 
+@pytest.mark.parametrize(("said", "topic"), [
+    ("Look in the archive, in the attic, for the maintenance records.", "the maintenance records"),
+    ("Search the workshop, for records of the calibration.", "records of the calibration"),
+])
+def test_third_parser_keeps_the_object_span_inside_its_preposition(said, topic):
+    from core.language.english_grammar import UNIVERSAL, parse
+
+    document = parse(said, UNIVERSAL)
+    if document is None:
+        pytest.skip("Optional local Universal Dependencies parser is unavailable")
+    preposition = next(word for word in document if word.text == "for" and word.dep_ == "prep")
+    complement, = [word for word in preposition.children if word.dep_ == "pobj"]
+    assert [word.i for word in complement.subtree] == list(range(preposition.i + 1, complement.right_edge.i + 1))
+    assert document[complement.left_edge.i:complement.right_edge.i + 1].text == topic
+    assert document[preposition.i - 1].head == preposition.head
+    assert document.text == said
+
+
 @pytest.mark.parametrize(("collection", "topic"), (
     ("Apiculture", "winter cluster fanning"),
     ("Engineering", "cold start priming"),
