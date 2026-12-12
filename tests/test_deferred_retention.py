@@ -394,9 +394,17 @@ class TestResearchPipelineIntegration:
     async def test_deferred_research_is_held_rather_than_discarded(
         self, tmp_path, monkeypatch
     ):
-        """The exact live shape: every backend declines, artifact must survive."""
+        """A facade deferral holds measured evidence without publishing it elsewhere."""
+        from hashlib import sha256
+        from types import SimpleNamespace
+
+        from core.knowledge import local_corpus
         from core.memory import deferred_retention
-        from core.search.research_pipeline import ResearchSearchPipeline, SearchArtifact
+        from core.search.research_pipeline import (
+            ResearchSearchPipeline,
+            SearchArtifact,
+            SearchArtifactStore,
+        )
 
         monkeypatch.setattr(
             deferred_retention, "_QUEUE",
@@ -405,8 +413,19 @@ class TestResearchPipelineIntegration:
         held = deferred_retention.get_deferred_retention_queue()
 
         pipeline = ResearchSearchPipeline.__new__(ResearchSearchPipeline)
-        pipeline.artifact_store = []
+        pipeline.artifact_store = SearchArtifactStore(tmp_path / "search.jsonl")
         now = time.time()
+        passage = "The new runtime coordinates independent tasks through a searchable event ledger."
+        source = {"title": "Runtime notes", "url": "https://example.invalid"}
+        semantic_writes = []
+        corpus_writes = []
+        monkeypatch.setattr(
+            local_corpus, "get_local_corpus_store",
+            lambda: SimpleNamespace(
+                has_documents=lambda: True,
+                add_retained_document=lambda *args, **kwargs: corpus_writes.append(args),
+            ),
+        )
         artifact = SearchArtifact(
             artifact_id="a1",
             query="what changed in the runtime",
@@ -414,8 +433,11 @@ class TestResearchPipelineIntegration:
             answer="a real answer that cost 10 seconds of network work",
             summary="summary",
             facts=["fact one", "fact two"],
-            citations=[{"title": "src", "url": "https://example.invalid"}],
-            evidence=[],
+            citations=[source],
+            evidence=[{
+                **source, "text": passage, "evidence_kind": "article_body", "fetched": True,
+                "fetched_at": now, "document_sha256": sha256(passage.encode()).hexdigest(),
+            }],
             created_at=now,
             updated_at=now,
             freshness_seconds=3600,
@@ -426,10 +448,15 @@ class TestResearchPipelineIntegration:
 
         facade = FakeFacade(["aura_now_defer: requires stabilization first"])
         await pipeline._retain_artifact(
-            artifact, {"memory_facade": facade, "semantic_memory": object()}
+            artifact, {
+                "memory_facade": facade,
+                "semantic_memory": SimpleNamespace(store=lambda **kwargs: semantic_writes.append(kwargs) or True),
+            },
         )
 
         pending = held.pending()
         assert len(pending) == 1, "completed research must not be discarded"
-        assert "a real answer" in pending[0]["text"]
+        assert passage in pending[0]["text"]
+        assert "a real answer" not in pending[0]["text"]
+        assert not semantic_writes and not corpus_writes
         assert pending[0]["origin"] == "research_pipeline"

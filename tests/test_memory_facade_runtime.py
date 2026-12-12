@@ -920,6 +920,36 @@ async def test_memory_facade_add_memory_defaults_to_gateway(monkeypatch):
     assert vector_calls == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acknowledgement", [
+    None,
+    SimpleNamespace(record_id="record", receipt_id="", bytes_written=4, schema_version=1),
+    SimpleNamespace(record_id="record", receipt_id="receipt", bytes_written=True, schema_version=1),
+])
+async def test_archival_write_requires_the_complete_gateway_receipt(monkeypatch, acknowledgement):
+    gateway = install_memory_gateway_fixture(monkeypatch)
+    gateway.write = AsyncCallFixture(return_value=acknowledgement)
+    facade = MemoryFacade()
+    vector_calls = []
+    facade._vector = SimpleNamespace(add_memory=lambda *args: vector_calls.append(args))
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            approve_memory_write=AsyncCallFixture(return_value=(True, "ok")),
+        ),
+    )
+
+    skill = MemoryOpsSkill.__new__(MemoryOpsSkill)
+    result = await skill.execute(
+        {"action": "archival_insert", "content": "A record with no publication confirmation."},
+        {"memory_facade": facade, "origin": "user"},
+    )
+
+    assert result["ok"] is False
+    assert "gateway_confirmation_missing" in result["error"]
+    assert not vector_calls
+
+
 def test_memory_facade_treats_session_memory_pin_as_user_facing_source():
     facade = MemoryFacade()
 

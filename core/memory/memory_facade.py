@@ -1741,18 +1741,34 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                             cause="memory_facade.add_memory",
                         )
                     )
+                    record_id = getattr(write_receipt, "record_id", None)
+                    receipt_id = getattr(write_receipt, "receipt_id", None)
+                    bytes_written = getattr(write_receipt, "bytes_written", None)
+                    schema_version = getattr(write_receipt, "schema_version", None)
+                    confirmed = (
+                        isinstance(record_id, str) and bool(record_id.strip())
+                        and isinstance(receipt_id, str) and bool(receipt_id.strip())
+                        and type(bytes_written) is int and bytes_written > 0
+                        and type(schema_version) is int and schema_version > 0
+                    )
+                    if not confirmed:
+                        self._last_add_memory_status = {
+                            "ok": False, "reason": "gateway_confirmation_missing",
+                            "backend": "memory_write_gateway",
+                        }
+                        record_degradation(
+                            "memory_facade", RuntimeError("memory gateway returned no complete write receipt"),
+                            action="withheld the storage acknowledgement",
+                        )
+                        return False
                     self._last_add_memory_status = {
                         "ok": True,
                         "reason": "stored_via_gateway",
                         "backend": "memory_write_gateway",
-                        "record_id": str(getattr(write_receipt, "record_id", "") or ""),
-                        "receipt_id": str(getattr(write_receipt, "receipt_id", "") or ""),
-                        "bytes_written": int(
-                            getattr(write_receipt, "bytes_written", 0) or 0
-                        ),
-                        "schema_version": int(
-                            getattr(write_receipt, "schema_version", 0) or 0
-                        ),
+                        "record_id": record_id,
+                        "receipt_id": receipt_id,
+                        "bytes_written": bytes_written,
+                        "schema_version": schema_version,
                     }
                     return True
                 except PermissionError as e:

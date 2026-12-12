@@ -1583,8 +1583,8 @@ class ResearchSearchPipeline:
             record_degradation('research_pipeline', exc)
             logger.debug("Memory facade retention failed: %s", exc)
 
-        # 2. Secondary: semantic/vector memory
-        semantic_memory = context.get("semantic_memory")
+        # Legacy callers can provide a semantic store when no facade owns retention.
+        semantic_memory = context.get("semantic_memory") if memory_facade is None else None
         try:
             if semantic_memory is not None and hasattr(semantic_memory, "store"):
                 result = semantic_memory.store(
@@ -1637,7 +1637,8 @@ class ResearchSearchPipeline:
                         publication=publication,
                     )
 
-            await asyncio.to_thread(write_passages)
+            if memory_facade is None or retained:
+                await asyncio.to_thread(write_passages)
         except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError, sqlite3.Error) as exc:
             record_degradation(
                 "research_pipeline", exc, severity="debug",
