@@ -10219,6 +10219,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     binder transfer misses (`#11` nested compound `sympy -> Python -> package`, and `#14`
     `on -> Find` with `glow` tagged `NOUN`; zero real wrong dispatches, 40/42 semantically right).
     Outside-author 100% strict audit remains open.
+  - The [strict v5 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v5-regression)
+    closes the two runtime misses and records the corrected expectations for the copy and terminal.
+    The linked receipt gives the exact runtime, seal, suite digest, and outcomes.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

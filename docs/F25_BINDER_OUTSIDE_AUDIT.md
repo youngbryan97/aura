@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
 The runtime for the next outside audit is
-`43265f0e027ad21db9d004f219302a9550b2a506`.
+`4dff13bceb2a0b9542095a474802c6f44d19bd2e`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -95,3 +95,19 @@ records 32 exact specified stages, 10 correct typed gaps, and both linked stages
 reached. No wrong dispatch, network attempt, process attempt, or missing
 zero-generation receipt was recorded. This run used inspected cases. A new
 outside suite is needed to measure generalization independently.
+
+
+### Post-repair Gemini v5 regression
+
+The [first independent receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V5_2026-12-11.json)
+keeps the original grades. The package name and counted interrogative now
+bind in both that corpus and their focused regression cases. The [reviewed suite](../tests/fixtures/binder_ingress_gemini_v5_reviewed_20261211.json)
+also expects the documented copy endpoint and asks the terminal to open
+a literal filename. The original glob remains a refusal.
+
+The reviewed suite was sealed at `aa4a0f8cf4370231bdc97cd85833738c3003fe2b`.
+Its SHA-256 is `80be20d01944ada052f08448cd28ccecce1761e2d13df2c097b0d63556b624fb`.
+The [strict receipt](evidence/F25_BINDER_GEMINI_V5_REVIEWED_2026-12-11.json)
+records 32 exact stages and 10 correct typed gaps, including both linked
+continuations, with zero wrong dispatches, network or process attempts, or
+missing generation receipts. A fresh independent suite remains the transfer test.
