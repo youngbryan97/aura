@@ -2036,13 +2036,15 @@ capability families (`file`, `http`, `package`, `notify`, `speak`, `email`,
 `image`, `terminal`) swept 100%, including `#34` (`"Create a 3d render style
 image of marbled endpapers curling on a walnut bench"`).
 
-All 3 misses (`#15` `"codex binding"`, `#17` `"linen thread waxing"`, `#19`
-`"rag deckle couching and show 3 results"`) were `-ing` topic nouns that
-`en_core_web_md` tagged as `VERB` (`advcl`/`pcomp`) and that `UNIVERSAL`
-(`stanza`) parsed 100% cleanly as `NOUN` (`obj`/`obl`). They never reached
-`(LARGE, UNIVERSAL)` in `chat_registered_binding.py` solely because
-`feeed80f0` returned early whenever an `InquiryReading` carried a string/scope
-gap (`prior.pending is None` with `arguments is None`), and because line 119
-required `directed_predicates(alternative) == {root.i}`, which excludes
-coordinated delivery verbs like `#19`'s `"and show 3 results"`.
-Outside-author 100% strict `--audit` pass remains open.
+The three misses returned text diagnostics at the source reader. In
+`#17` and `#19`, the primary parse put part of an already located nominal
+topic outside the constituent. In `#19`, the result count already had its
+own delivery clause. For `#15`, alternate parsers could identify the
+direct object, and the inquiry reader also needed a complete contract for
+a fronted source followed by an unquoted phrasal complement.
+
+The [reviewed v12 replay](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v12-regression)
+passed all 42 stages with zero wrong dispatches on `363e53b26`. The
+repair preserves source exclusions, retains the count proved by the
+delivery reader, and leaves unresolved conditions and source scopes open.
+The fresh v13 audit is pinned to the repaired runtime.

@@ -1,7 +1,7 @@
 # Outside audit of Aura’s semantic binder
 
-The runtime for the fresh Gemini v12 audit is
-`716ff6bbfbd2b2e3465ca624f618596df4b9bfeb`.
+The runtime for the fresh Gemini v13 audit is
+`363e53b26a9eb97a4650884353a41443b2c6c9e8`.
 Start the new outside suite from that revision.
 
 Run the audit in a separate checkout. Use the runtime commit named in the
@@ -271,3 +271,26 @@ delivery on turn `8249c8e7434a4fedbeed5742a4db4b98` through
 `bound_operation_observed`. Both receipts recorded zero conversational
 model generations. The image turn spent 0.12 seconds binding and 39.92
 seconds in the image tool.
+
+### Post-repair Gemini v12 regression
+
+The [first independent receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V12_2026-12-12.json)
+records three incomplete inquiries. The
+[resealed suite](../tests/fixtures/binder_ingress_gemini_v12_reviewed_20261212.json)
+retains the requests, expected arguments, collection records, and linked
+replies. Its runtime is `363e53b26a9eb97a4650884353a41443b2c6c9e8`,
+seal is `456a536c54bc6a143de8e76f5ec64d495f64dfc3`, and suite SHA-256 is
+`d4260962a7c9fa5de315dec0f8e539233e415d23bad029843d6e75438fe219f1`.
+The [strict receipt](evidence/F25_BINDER_GEMINI_V12_REVIEWED_2026-12-12.json)
+has SHA-256 `228eab0d243e05c16f55c40f53d6c0d1369fdf95428524b86a14681728fc4ff3`.
+
+The replay exited 0 with all 32 specified stages and 10 expected gaps
+through owner chat, including both linked replies. It recorded zero wrong
+dispatches, blocked process or network attempts, and missing zero-generation
+receipts. The next outside audit uses fresh requests.
+
+The inquiry reader can now recover a detached participial constituent as
+part of the topic when an alternate parse verifies the exact topic, original
+predicate, source, and settings. Coordinated result delivery continues to
+bind separately. An explicit fronted source and a declared phrasal predicate
+can also carry an unquoted nominal topic with a resolved scope.

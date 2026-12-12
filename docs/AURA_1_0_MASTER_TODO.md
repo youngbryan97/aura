@@ -10318,11 +10318,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     continuations) under `--audit` (`7a6b61c4a` / `feeed80f0`) and recorded 39 of 42 stages
     passing (29/32 specified = 90.625%, 10/10 typed open = 100%, 2/2 linked = 100%, **0 wrong**
     — fifth straight zero-wrong audit, **0 model fallbacks**), sweeping 8 of 10 families at
-    100% (including `#34` `"marbled endpapers curling"`). All 3 misses (`#15` `binding`, `#17`
-    `waxing`, `#19` `couching`) parse cleanly in `UNIVERSAL` (`stanza`), but `feeed80f0`
-    returned early on non-pending inquiry gaps (`prior.pending is None`, `arguments is None`)
-    and rejected coordinated `and show` predicates at line 119. Outside-author 100% strict audit
-    remains open.
+    100% (including `#34` `"marbled endpapers curling"`). The three misses
+    returned incomplete source/topic diagnostics. The
+    [repaired v12 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v12-regression)
+    passed all 42 original stages on `363e53b26`. The fresh v13 audit is pending.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,
