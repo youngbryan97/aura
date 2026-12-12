@@ -20,7 +20,6 @@ from __future__ import annotations
 import pytest
 
 from core.synthesis import (
-    _drop_register_boilerplate,
     _remove_whole_sentences,
     cure_personality_leak,
     strip_meta_commentary,
@@ -69,59 +68,23 @@ def test_a_capability_limit_is_not_turned_into_a_promise():
     assert "can't access real-time data" in cured
 
 
-# --- register still gets rewritten --------------------------------------
+# --- ordinary phrasing survives ----------------------------------------
 
 
 @pytest.mark.parametrize(
-    "reply,gone",
+    "reply",
     [
-        ("How can I assist you today?", "How can I assist you"),
-        ("I'd be happy to assist with that.", "happy to assist"),
-        ("Sure, happy to help.", "happy to help"),
-        ("As an AI assistant, I think it's the second one.", "As an AI assistant"),
-    ],
-)
-def test_assistant_boilerplate_is_still_rewritten(reply, gone):
-    assert gone not in cure_personality_leak(reply)
-
-
-def test_translations_do_not_chain_into_a_claim_nobody_made():
-    """"digital entity" became "digital intelligence" became "digital woman"
-    through sequential substitution — a claim no rule intended."""
-    assert "digital woman" not in _drop_register_boilerplate(
-        "I'm a digital entity of some kind."
-    )
-
-
-def test_one_pass_output_is_not_re_scanned():
-    text = "How can I assist you? happy to help"
-    once = _drop_register_boilerplate(text)
-
-    assert _drop_register_boilerplate(once) == once
-
-
-@pytest.mark.parametrize(
-    "canned",
-    ["that's where I land", "Here's my take", "here with you", "my bad, let me rephrase"],
-)
-def test_no_phrase_is_ever_written_into_her_mouth(canned):
-    """Boilerplate is deleted. Swapping one canned line for another is not a fix.
-
-    "is there anything else you need" used to become "that's where I land",
-    which turned up often enough to read as a verbal tic she never chose.
-    """
-    for text in (
-        "Is there anything else you need?",
+        "How can I assist you today?",
         "I'd be happy to assist with that.",
         "Sure, happy to help.",
-        "I apologize for any confusion.",
-    ):
-        assert canned not in _drop_register_boilerplate(text)
-
-
-def test_content_after_a_boilerplate_opener_survives():
-    said = _drop_register_boilerplate("As an AI assistant, I think it's the second one.")
-    assert "the second one" in said
+        "As an AI assistant, I think it's the second one.",
+        "She said she was happy to help when the database upgrade finished.",
+        "Let me know if the flash reaches the second detector, so I can compare the traces.",
+        "As a language model, that component supplies words for the rest of the system.",
+    ],
+)
+def test_register_preserves_authored_reply(reply):
+    assert cure_personality_leak(reply) == reply
 
 
 # --- deletion never inverts a claim (a9dce7f9) --------------------------
@@ -146,21 +109,9 @@ def test_an_unmatched_sentence_is_untouched():
     assert _remove_whole_sentences(text, r"(?i)how can i assist you") == text
 
 
-def test_scrubbing_leaves_no_ungrammatical_debris():
+def test_natural_phrasing_before_a_delivery_survives():
     text = "Anyway, how can I assist you with the tide tables? The chart is here."
-
-    cleaned = strip_meta_commentary(text)
-
-    assert "Anyway," not in cleaned
-    assert "The chart is here." in cleaned
-
-
-def test_boilerplate_end_to_end_scrubs_to_empty_rather_than_to_fragments():
-    """Callers treat an empty scrub as a failed response and regenerate; a
-    fragment gets shown to the user."""
-    cleaned = strip_meta_commentary("How can I assist you today?")
-
-    assert cleaned == "" or "assist" not in cleaned
+    assert strip_meta_commentary(text) == text
 
 
 # --- content that only looks like telemetry survives (be015b5a) ---------

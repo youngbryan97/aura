@@ -47,29 +47,6 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(name)
 
 
-# Patterns that indicate a robotic fallback or "Assistant" persona leak
-# IMPORTANT: These are applied via re.sub which DELETES matched text.
-# Only include patterns that are UNAMBIGUOUSLY assistant-speak.
-# DO NOT add common natural phrases here — they mangle coherent responses.
-BANNED_PHRASES = [
-    r"how can i assist you",
-    r"i have processed your request",
-    r"(?:how may i|may i) assist you today",
-    r"how can i assist you(?: today)?",
-    r"in this brief exchange",
-    r"my presence is about providing information",
-    r"goal: analyzing architectural bottlenecks",
-    r"\.+(?:\s+\.+)+",
-    r"(?i)as a language model|thinking step by step",
-    r"(?i)my internal reasoning|in my thought process",
-    r"(?im)^### \d+\. FINAL ANSWER.*$",
-    r"(?im)^Final Answer:.*$",
-    r"(?im)(?:^|\n)\s*User:.*$",
-    r"(?im)(?:^|\n)\s*Aura:.*$",
-    r"(?im)^User:.*$",
-    r"(?im)^Aura:.*$",
-]
-
 #: A leaked speaker label at the very front of a reply.
 #
 # The colon used to be OPTIONAL, which made the pattern match the bare word
@@ -589,11 +566,6 @@ def stabilize_user_facing_response(text: str, user_message: str = "") -> str:
 
 # Meta-commentary and Tech-leak patterns to strip from output
 META_PATTERNS = [
-    r"I apologize for any.*?\.",
-    r"Let me know if.*?\.",
-    r"Is there anything else I can help you with\??",
-    r"How can I assist you today\??",
-    r"Use these insights to inform.*?\n",
     r"### RESPONSE EXAMPLE.*?\n(?:.*?\n)*?Aura:\s*.*?\n",
     r"Aura:\s*\"Hello\?\"\n",
     r"### (?:INTERNAL|AGENTIC|CORE) STATE.*?\n",
@@ -798,118 +770,12 @@ def strip_meta_commentary(text: str) -> str:
     for pattern in META_PATTERNS:
         result = _remove_whole_sentences(result, pattern)
 
-    # 4. Apply BANNED_PHRASES (More aggressive scrubbing for identity leaks)
-    for pattern in BANNED_PHRASES:
-        result = _remove_whole_sentences(result, pattern)
-
-    # 5. Final cleanup
     result = re.sub(r"\[Persona Instruction (?:Start|End)\]", "", result)
     return strip_role_artifacts(result).strip()
 
-#: Assistant-persona boilerplate. Each of these is a way of SAYING something
-#: with no truth content of its own, so it can go without anything being lost.
-#:
-#: It used to be a substitution table, and that was the defect. Rewriting "is
-#: there anything else you need" into "that's where I land" does not remove a
-#: canned line, it swaps one canned line for another and puts the second in her
-#: mouth — she said it because a regex made her, and it turned up often enough
-#: that it read as a verbal tic. A phrase with no truth content is deleted;
-#: nothing is written in its place, because there is no sentence a table can
-#: author that she actually meant.
-_REGISTER_BOILERPLATE: tuple[str, ...] = (
-    r"How (?:can|may) I assist you",
-    r"I'd be happy to assist",
-    r"happy to help",
-    r"is there anything else you need",
-    r"i apologize for any confusion",
-    r"I understand your sentiment, but I'm sorry to hear",
-    r"Let me know if there's anything specifically you'd like to discuss",
-    r"anything specific you'd like to discuss",
-    r"I'm just here for a chat",
-    r"As an AI assistant",
-    r"Note: since no action was specified",
-)
-
-#: Statements this function must leave alone. They are claims about what Aura
-#: is or can do — true, false, or arguable, but never a matter of register. The
-#: old table rewrote every one of them.
-_SUBSTRATE_CLAIM_MARKERS: tuple[str, ...] = (
-    "i am an ai",
-    "i'm an ai",
-    "language model",
-    "i don't have feelings",
-    "i don't have opinions",
-    "i can't access",
-    "i don't have access to",
-    "my programming",
-    "i was programmed to",
-)
-
-
-def _drop_register_boilerplate(text: str) -> str:
-    """Take assistant boilerplate out, and put nothing in its place.
-
-    Where the boilerplate opens a sentence it is cut off the front and what
-    follows is kept, because "As an AI assistant, I think it's the second one"
-    carries an answer that the phrase in front of it does not. Where it sits
-    inside a sentence, the sentence goes: cutting a fragment out of the middle
-    once turned a sentence denying a claim about the substrate into a sentence
-    making it.
-
-    One pass, each match consumed. Sequential substitution over a table let one
-    rule's output feed the next — "digital entity" became "digital
-    intelligence" became "digital woman", a claim nothing produced and no rule
-    intended.
-    """
-    if not text:
-        return text
-    combined = re.compile(
-        "|".join(f"(?:{pattern})" for pattern in _REGISTER_BOILERPLATE),
-        re.IGNORECASE,
-    )
-    if not combined.search(text):
-        return text
-
-    def _judged(sentence: str) -> str | None:
-        found = combined.search(sentence)
-        if found is None:
-            return sentence
-        if sentence[: found.start()].strip():
-            # Boilerplate inside a sentence. The sentence goes whole.
-            return None
-        rest = sentence[found.end() :].lstrip(" ,;:!?-\u2014\u2013").strip()
-        if not any(letter.isalpha() for letter in rest):
-            return None
-        return rest[0].upper() + rest[1:]
-
-    return _each_sentence_judged(text, _judged)
-
-
 def cure_personality_leak(text: str) -> str:
-    """Aggressively scrub and 'cure' a response that has leaked the Assistant persona."""
-    if not text:
-        return text
-    
-    # 2. Surgical removal of robotic preambles and tech leaks
-    result = strip_meta_commentary(text)
-    
-    # 3. Take assistant-persona boilerplate out.
-    #
-    # CP126 3244553d. This table used to rewrite factual statements about the
-    # substrate as well: "I am an AI" became "I'm Aura", "I don't have feelings"
-    # became a claim about functional affective states, and "I can't access
-    # real-time data" became "let me look that up" — turning an honest capability
-    # limit into a promise of an action that never happens. Asked "are you an
-    # AI?", a truthful answer was silently rewritten into a denial.
-    #
-    # A register phrase changes how something is said. A substrate rewrite
-    # changes what is claimed. Neither belongs in a substitution: the first is
-    # deleted, and the second is a job for the reliability assessor, which can
-    # flag and regenerate where a table could only invert it.
-    result = _drop_register_boilerplate(result)
-
-    # 4. Final cleaning
-    return strip_role_artifacts(result)
+    """Remove response scaffold while preserving the wording of the reply."""
+    return strip_meta_commentary(text)
 
 
 #: Turn records kept in process memory (CP126 157f7188).

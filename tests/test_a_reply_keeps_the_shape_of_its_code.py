@@ -100,31 +100,27 @@ def test_a_removed_control_does_not_flatten_the_code():
     assert sanitized.text.startswith("Here's the function and its output:")
 
 
-def test_a_removed_sentence_takes_only_itself():
+def test_courtesy_beside_code_preserves_the_complete_reply():
     from core.synthesis import strip_meta_commentary
 
     reply = _reply(prose_before="Here's the function and its output. Let me know if you need anything else.")
-    stripped = strip_meta_commentary(reply)
-    assert "Let me know" not in stripped
-    assert _code_of(stripped) == [CODE, OUTPUT]
-    assert stripped.startswith("Here's the function and its output.\n\n```python")
-    assert stripped.endswith("- **Case-insensitive**: `sunset.PNG` is grouped under `png`.\n"
-                             "- **Dotfiles handled**: `.bashrc` has no extension.")
+    assert strip_meta_commentary(reply) == reply
 
 
-def test_a_sentence_on_its_own_line_leaves_the_line_break_to_the_one_before():
+def test_a_conversational_sentence_preserves_its_own_line():
     from core.synthesis import strip_meta_commentary
 
-    stripped = strip_meta_commentary("First point.\nLet me know if that helps.\nSecond point.")
-    assert stripped == "First point.\nSecond point."
+    reply = "First point.\nLet me know if that helps.\nSecond point."
+    assert strip_meta_commentary(reply) == reply
 
 
-def test_boilerplate_cut_off_the_front_keeps_the_rest_and_the_code():
-    from core.synthesis import _drop_register_boilerplate
+def test_conversational_wording_and_code_both_survive():
+    from core.synthesis import cure_personality_leak
 
-    dropped = _drop_register_boilerplate(_reply(prose_before="As an AI assistant, here's the function and its output:"))
-    assert dropped.startswith("Here's the function and its output:\n\n```python")
-    assert _code_of(dropped) == [CODE, OUTPUT]
+    reply = _reply(prose_before="As an AI assistant, here's the function and its output:")
+    preserved = cure_personality_leak(reply)
+    assert preserved.startswith("As an AI assistant, here's the function and its output:\n\n```python")
+    assert _code_of(preserved) == [CODE, OUTPUT]
 
 
 def test_a_persona_style_tidies_prose_and_leaves_code(tmp_path):
