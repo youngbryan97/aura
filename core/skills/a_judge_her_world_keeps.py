@@ -52,7 +52,7 @@ from typing import Any
 logger = logging.getLogger("Aura.AJudgeHerWorldKeeps")
 
 __all__ = ["AJudge", "Answering", "AsTheWorldRunsIt", "Choosing", "Notation", "Player", "Said", "as_the_world_runs",
-           "judges_her_world_keeps", "others_as_the_world_runs_them", "players_her_world_keeps", "programs_an_app_keeps",
+           "judges_her_world_keeps", "judges_that_also_play", "others_as_the_world_runs_them", "players_her_world_keeps", "programs_an_app_keeps",
            "the_program_of"]
 
 #: How long the program is given to answer its greeting, and to answer a question, in seconds.
@@ -544,6 +544,75 @@ def _lined_up_programs(app: str, start: dict, *, first: int,
     return found
 
 
+def _looks(nodes: int | Collection[int]) -> list[int]:
+    return sorted({int(nodes)} if isinstance(nodes, int) else {int(n) for n in nodes})
+
+
+def _copies_of(program: Path, judge: AJudge, copies: int, opened: list[AJudge]) -> queue.Queue:
+    """``judge`` and as many more of its program as make ``copies``, each free to be taken; all added to ``opened``."""
+    free: queue.Queue = queue.Queue()
+    for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
+        if copy is not None:
+            opened.append(copy)
+            free.put(copy)
+    return free
+
+
+def _closing(opened: list[AJudge]) -> Callable[[], None]:
+    def close() -> None:
+        for judge in opened:
+            judge.close()
+
+    return close
+
+
+def _asking(free: queue.Queue, notation: Notation, look: int, forced_end: float) -> Callable[[Any], float | None]:
+    """A way to ask whichever of the ``free`` copies comes first about a position, looking at ``look`` of them."""
+
+    def ask(place: Any) -> float | None:
+        written = notation.written(place)
+        if written is None:
+            return None
+        judge = free.get()
+        try:
+            said = judge.asked(written, look)
+        finally:
+            free.put(judge)
+        if said.forced_in is not None:
+            # Forced in nought or fewer moves is forced against the side to move.
+            return forced_end if said.forced_in > 0 else -forced_end
+        return said.score
+
+    return ask
+
+
+def _playing(free: queue.Queue, notation: Notation) -> Player:
+    """A player that is, for each game, whichever of the ``free`` copies comes first, with every game before
+    forgotten."""
+
+    @contextlib.contextmanager
+    def a_game() -> Iterator[Choosing]:
+        player = free.get()
+        try:
+            answers = player.begun_again()
+
+            def choose(place: Any, offered: list[tuple[Any, Any, Any]], setting: float) -> int | None:
+                written = notation.written(place) if answers else None
+                if written is None:
+                    return None
+                moves = [notation.move_written(begins, ends, becomes) for begins, ends, becomes in offered]
+                writable = [m for m in moves if m is not None]
+                # Asked with no moves to choose from, the program would choose from all it knows.
+                chosen = player.chose(written, writable, max(1, round(setting))) if writable else None
+                return None if chosen is None else moves.index(chosen)
+
+            yield choose
+        finally:
+            free.put(player)
+
+    return a_game
+
+
 def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int | Collection[int],
                            forced_end: float, copies: int = 1,
                            ) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
@@ -556,39 +625,13 @@ def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collecti
     Each program is started ``copies`` times, shared by its judges at every look, and each ask takes a copy no other
     ask holds and gives it back, so that as many asks as there are copies can be answered at once from as many
     threads."""
-    looks = sorted({int(nodes)} if isinstance(nodes, int) else {int(n) for n in nodes})
     judges: dict[str, Callable[[Any], float | None]] = {}
     opened: list[AJudge] = []
     for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
-        free: queue.Queue = queue.Queue()
-        for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
-            if copy is not None:
-                opened.append(copy)
-                free.put(copy)
-
-        for look in looks:
-            def ask(place: Any, free: queue.Queue = free, notation: Notation = notation, look: int = look,
-                    ) -> float | None:
-                written = notation.written(place)
-                if written is None:
-                    return None
-                judge = free.get()
-                try:
-                    said = judge.asked(written, look)
-                finally:
-                    free.put(judge)
-                if said.forced_in is not None:
-                    # Forced in nought or fewer moves is forced against the side to move.
-                    return forced_end if said.forced_in > 0 else -forced_end
-                return said.score
-
-            judges[_named(program, look)] = ask
-
-    def close() -> None:
-        for judge in opened:
-            judge.close()
-
-    return judges, close
+        free = _copies_of(program, judge, copies, opened)
+        for look in _looks(nodes):
+            judges[_named(program, look)] = _asking(free, notation, look, forced_end)
+    return judges, _closing(opened)
 
 
 #: What a player chooses with: a position of hers, the moves her rules allow there as (start, end, the kind it becomes
@@ -615,40 +658,29 @@ def players_her_world_keeps(app: str, start: dict, *, first: int, royal: Collect
     players: dict[str, Player] = {}
     opened: list[AJudge] = []
     for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
-        free: queue.Queue = queue.Queue()
-        for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
-            if copy is not None:
-                opened.append(copy)
-                free.put(copy)
-
-        @contextlib.contextmanager
-        def a_game(free: queue.Queue = free, notation: Notation = notation) -> Iterator[Choosing]:
-            player = free.get()
-            try:
-                answers = player.begun_again()
-
-                def choose(place: Any, offered: list[tuple[Any, Any, Any]], setting: float) -> int | None:
-                    written = notation.written(place) if answers else None
-                    if written is None:
-                        return None
-                    moves = [notation.move_written(begins, ends, becomes) for begins, ends, becomes in offered]
-                    writable = [m for m in moves if m is not None]
-                    # Asked with no moves to choose from, the program would choose from all it knows.
-                    chosen = player.chose(written, writable, max(1, round(setting))) if writable else None
-                    return None if chosen is None else moves.index(chosen)
-
-                yield choose
-            finally:
-                free.put(player)
-
-        for look in sorted({int(named_at)} if isinstance(named_at, int) else {int(n) for n in named_at}):
+        a_game = _playing(_copies_of(program, judge, copies, opened), notation)
+        for look in _looks(named_at):
             players[_named(program, look)] = a_game
+    return players, _closing(opened)
 
-    def close() -> None:
-        for player in opened:
-            player.close()
 
-    return players, close
+def judges_that_also_play(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int | Collection[int],
+                          forced_end: float,
+                          ) -> tuple[dict[str, Callable[[Any], float | None]], dict[str, Player], Callable[[], None]]:
+    """Every judge the app keeps (``judges_her_world_keeps``) and the same programs as players
+    (``players_her_world_keeps``), each program started once for both: for a caller that asks one thing at a time, and
+    asks about no position while a game is played. MEASURED 12 December 2026, a process giving a lesson and its
+    programs held 509 MB with one copy for each and 186 with one for both."""
+    judges: dict[str, Callable[[Any], float | None]] = {}
+    players: dict[str, Player] = {}
+    opened: list[AJudge] = []
+    for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
+        free = _copies_of(program, judge, 1, opened)
+        a_game = _playing(free, notation)
+        for look in _looks(nodes):
+            judges[_named(program, look)] = _asking(free, notation, look, forced_end)
+            players[_named(program, look)] = a_game
+    return judges, players, _closing(opened)
 
 
 #: What another player is asked with: the place a game began from, each move made since as (start, end, the kind it

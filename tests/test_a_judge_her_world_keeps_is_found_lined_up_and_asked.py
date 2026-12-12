@@ -17,6 +17,7 @@ from core.skills.a_judge_her_world_keeps import (
     Notation,
     Said,
     judges_her_world_keeps,
+    judges_that_also_play,
     programs_an_app_keeps,
 )
 
@@ -237,3 +238,25 @@ def test_a_program_is_a_judge_at_each_look_and_its_judges_share_its_copies(progr
         assert len(copies) == 2 and {copy for copy, _nodes in looked} <= {id(c) for c in copies}
     finally:
         close()
+
+
+def test_one_copy_of_a_program_is_asked_and_played_in_turn(program: Path, monkeypatch):
+    import core.skills.a_judge_her_world_keeps as module
+
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [program])
+    started, copies = AJudge.started, []
+    monkeypatch.setattr(AJudge, "started", classmethod(lambda _cls, path: copies.append(started(path)) or copies[-1]))
+    judges, players, close = judges_that_also_play("anything", HER_START, first=0, royal={"d"}, nodes=(1_500, 30_000),
+                                                   forced_end=1e4)
+    try:
+        assert sorted(judges) == sorted(players) and len(judges) == 2 and len(copies) == 1
+        place = ([(0, 0, 0, "a"), (0, 3, 0, "d"), (3, 3, 1, "d")], 0, [], None, 3)
+        for name, ask in judges.items():
+            assert ask(place) == 100.0
+            with players[name]() as choose:
+                # The program answers a1a2: her first side's piece one row on.
+                assert choose(place, [((0, 3), (1, 3), None), ((0, 0), (1, 0), None)], 800.0) == 1
+        assert judges["judge, looking at 1500 positions"](place) == 100.0
+    finally:
+        close()
+    assert copies[0]._process.poll() is not None

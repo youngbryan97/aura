@@ -38,7 +38,7 @@ import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -70,9 +70,12 @@ from core.cognition.learning_from_a_better_one import (
 from core.cognition.who_judges_better import WhoJudgesBetter
 from core.utils.compressed_arrays import arrays_as_bytes
 
+if TYPE_CHECKING:
+    from core.agency.lessons_in_processes_of_their_own import LessonsApart
+
 logger = logging.getLogger("Aura.LearningFromABetterOneAtABoard")
 
-__all__ = ["A_FORCED_END", "ABetterOne", "HER_FIRST_LOOK", "JUDGES_LOOK_AT", "a_round"]
+__all__ = ["A_FORCED_END", "ABetterOne", "ALesson", "HER_FIRST_LOOK", "JUDGES_LOOK_AT", "a_lesson", "a_round"]
 
 #: Her quick judgement as her record of judges names it: her first look, before anything learned on top of it.
 HER_FIRST_LOOK = "her first look"
@@ -170,6 +173,20 @@ class Taught:
         held = np.load(io.BytesIO(data), allow_pickle=False)
         return cls(pieces=held["pieces"], glance=held["glance"], game=held["game"], labelled=held["labelled"],
                    said=dict(zip(json.loads(str(held["said_by"])), held["said"], strict=True)))
+
+
+@dataclass
+class ALesson:
+    """One batch of a lesson: the quiet positions of some games one judge was asked about and answered, each a row of
+    ``pieces`` as the side to move sees them (padded with -1), numbered by the kinds in ``order``, with her first look,
+    what the judge said for the side to move, and which of the batch's games it came from."""
+
+    batch: int
+    order: list[str]
+    pieces: np.ndarray
+    glance: np.ndarray
+    said: np.ndarray
+    games: np.ndarray
 
 
 @dataclass
@@ -344,6 +361,33 @@ def _kept_from(better: ABetterOne, played: dict, index: int, said: Mapping[str, 
         labels.append(math.nan if value is None else float(value))
     store.game.append(int(game))
     store.labelled.append(int(round_))
+
+
+def _kept_together(better: ABetterOne, lesson: ALesson, judge: str, games: np.ndarray, round_: int,
+                   squares: int, columns: int) -> None:
+    """Every position of ``lesson`` kept with what ``judge`` said of it, as ``_kept_from`` keeps one that judge alone
+    spoke of, its game numbered by ``games``."""
+    store, many = better.taught, len(lesson.said)
+    if not many:
+        return
+    for letter in lesson.order:
+        if letter not in store.kinds:
+            store.kinds.append(letter)
+    store.squares, store.columns = squares, columns
+    slot = np.array([store.kinds.index(letter) for letter in lesson.order], dtype=np.int64)
+    rows = np.asarray(lesson.pieces, dtype=np.int64)
+    there = rows >= 0
+    kind, rest = np.divmod(np.where(there, rows, 0), 2 * squares)
+    numbered = ((slot[kind] * 2 * squares) + rest).astype(np.int16)
+    if judge not in better.said:
+        better.said[judge] = [math.nan] * len(store.parts)
+    store.parts.extend(row[held] for row, held in zip(numbered, there, strict=True))
+    store.glance.extend(np.asarray(lesson.glance, dtype=np.float64).tolist())
+    store.slow.extend([math.nan] * many)
+    for name, labels in better.said.items():
+        labels.extend(np.asarray(lesson.said, dtype=np.float64).tolist() if name == judge else [math.nan] * many)
+    store.game.extend(np.asarray(games, dtype=np.int64).tolist())
+    store.labelled.extend([int(round_)] * many)
 
 
 def _held_within(better: ABetterOne) -> None:
@@ -728,11 +772,41 @@ def _taught_by_the_test(engine: Any, family: Family, weights: Any, better: ABett
     return kept, told
 
 
+def a_lesson(engine: Any, family: Family, weights: Any, ask: Callable[[Any], float | None], *, batch: int, seed: int,
+             threads: int, first_part: int, seconds: float, player: Callable[[], Any] | None = None,
+             setting: float | None = None, called_away: Callable[[], bool] | None = None) -> ALesson:
+    """One batch of a lesson: GAMES_A_ROUND games, hers against ``player`` at ``setting`` where given and her practice
+    games against herself where not, and each quiet position of them asked of one judge, ``ask``."""
+    if player is not None and setting is not None:
+        played = _met_against(engine, family, weights, player, setting,
+                              [seed * PARTS_AT_MOST + batch * GAMES_A_ROUND + n for n in range(GAMES_A_ROUND)],
+                              threads=threads, seconds=seconds, called_away=called_away)
+    else:
+        played = _played(engine, family, weights, GAMES_A_ROUND, seed=seed, threads=threads, longer_look=False,
+                         first_part=first_part, sample_every=1)
+    places, quiet = list(played.get("sample_places") or []), list(played.get("sample_quiet") or [])
+    asked = [i for i in range(len(places)) if i < len(quiet) and quiet[i]]
+    if threads > 1:
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            said = list(pool.map(ask, [places[i] for i in asked]))
+    else:
+        said = [ask(places[i]) for i in asked]
+    spoke = [(i, value) for i, value in zip(asked, said, strict=True) if value is not None]
+    cells, glances, games_of = played.get("sample_cells"), played.get("sample_static"), played.get("sample_games")
+    return ALesson(
+        batch=int(batch), order=[str(letter) for letter in played.get("kind_order") or []],
+        pieces=side_by_side([np.asarray(cells[i], dtype=np.int32) for i, _value in spoke]),
+        glance=np.array([float(glances[i]) for i, _value in spoke], dtype=np.float32),
+        said=np.array([float(value) for _i, value in spoke], dtype=np.float32),
+        games=np.array([int(games_of[i]) for i, _value in spoke], dtype=np.int64))
+
+
 def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
              judges: Mapping[str, Callable[[Any], float | None]], teachers: Collection[str], took: Mapping[str, float],
              *, seed: int, threads: int, called_away: Callable[[], bool] | None = None,
              player: Callable[[], Any] | None = None, setting: float | None = None,
-             first_batch: int = 1, at_least_s: float = 0.0) -> dict[str, int]:
+             first_batch: int = 1, at_least_s: float = 0.0, apart: LessonsApart | None = None,
+             against: str | None = None) -> dict[str, int]:
     """Lessons from each teacher outside her: every judge of a round is given as long as the slowest of them took, her
     longer look's positions counted as its time, and a teacher that took less is asked about the positions of more
     games, played with no longer look, for the rest of that time. A judge that answers in a tenth of the time is told
@@ -752,7 +826,11 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
     what its own few positions took the slowest judge, some seconds of it: MEASURED 9 to 12 December 2026 over
     fourteen of her rounds, 1,240 to 3,566 positions a round from the quick judge, where its teaching was still growing
     at 2.9 million. Every position of a lesson's practice games is asked about, one a move: most of what one costs is
-    the game that led to it."""
+    the game that led to it.
+
+    Where ``apart`` is given, the batches are played and asked about in processes of their own, as many as
+    ``threads``, ``against`` naming the player there (core/agency/lessons_in_processes_of_their_own.py); in this one
+    where those gave none."""
     given = max(max(took.values(), default=0.0), at_least_s / max(1, sum(1 for t in teachers if judges.get(t))))
     squares, columns = family.rows * family.columns, family.columns
     parts = _parts(GAMES_A_ROUND, threads)
@@ -763,28 +841,28 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
         if ask is None:
             continue
         spent, told[teacher] = float(took.get(teacher, 0.0)), 0
+
+        def keep(lesson: ALesson, teacher: str = teacher) -> None:
+            games = (better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + lesson.batch * GAMES_A_ROUND + lesson.games
+            _kept_together(better, lesson, teacher, games, better.rounds, squares, columns)
+            told[teacher] += len(lesson.said)
+
+        can_meet = player is not None and setting is not None and hasattr(engine, "seen_as_practice_sees")
+        if apart is not None and threads > 1 and spent < given:
+            began = time.monotonic()
+            for lesson in apart.lessons(family, weights, teacher, against=against if can_meet else None,
+                                        setting=setting, seed=seed, batches=range(batch, batches_at_most),
+                                        processes=threads, seconds=given - spent, called_away=called_away):
+                keep(lesson)
+                batch = max(batch, lesson.batch + 1)
+            if told[teacher]:
+                spent += time.monotonic() - began
         while spent < given and batch < batches_at_most and not (called_away is not None and called_away()):
             began = time.monotonic()
-            if (player is not None and setting is not None and batch % 2 == 1
-                    and hasattr(engine, "seen_as_practice_sees")):
-                played = _met_against(engine, family, weights, player, setting,
-                                      [seed * PARTS_AT_MOST + batch * GAMES_A_ROUND + n for n in range(GAMES_A_ROUND)],
-                                      threads=threads, seconds=max(1.0, given), called_away=called_away)
-            else:
-                played = _played(engine, family, weights, GAMES_A_ROUND, seed=seed, threads=threads,
-                                 longer_look=False, first_part=batch * parts, sample_every=1)
-            places = list(played.get("sample_places") or [])
-            quiet = list(played.get("sample_quiet") or [])
-            games_of = list(played.get("sample_games") or [])
-            asked = [i for i in range(len(places)) if i < len(quiet) and quiet[i]]
-            with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
-                said = list(pool.map(ask, [places[i] for i in asked]))
-            for i, value in zip(asked, said, strict=True):
-                if value is None:
-                    continue
-                game = (better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + batch * GAMES_A_ROUND + int(games_of[i])
-                _kept_from(better, played, i, {teacher: value}, game, better.rounds, squares, columns)
-                told[teacher] += 1
+            meets = can_meet and batch % 2 == 1
+            keep(a_lesson(engine, family, weights, ask, batch=batch, seed=seed, threads=max(1, threads),
+                          first_part=batch * parts, seconds=max(1.0, given), player=player if meets else None,
+                          setting=setting if meets else None, called_away=called_away))
             batch += 1
             spent += time.monotonic() - began
     return told
@@ -793,14 +871,16 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
 def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[str, Callable[[Any], float | None]],
             *, seed: int = 1, threads: int = 1, seconds: float = 120.0, games: int = GAMES_A_ROUND,
             players: Mapping[str, Callable[[], Any]] | None = None,
-            called_away: Callable[[], bool] | None = None, lessons_s: float = 0.0) -> dict[str, Any]:
+            called_away: Callable[[], bool] | None = None, lessons_s: float = 0.0,
+            apart: LessonsApart | None = None) -> dict[str, Any]:
     """One round: her practice games with every sampled position judged by her first look, her longer look and each
     of ``judges``; her record of judges; and, from each of them better than her first look, what it judged taught to
     her quick judgement, fitted as it doubles and tested on the next rounds. ``players`` holds the judges that can also
     be played, by the same names: where the examiner is one, what she learned is tested by games against it, stopped
     where ``called_away`` says she is wanted elsewhere. Her lessons are given ``lessons_s`` seconds, or as long as the
-    slowest judge took over the round's positions where that is more. What the round did, for the trace. Blocks; the compiled games
-    and searches hold no lock of Python's, so it runs beside her in a thread."""
+    slowest judge took over the round's positions where that is more, in processes of their own where ``apart`` says how
+    (_lessons). What the round did, for the trace. Blocks; the compiled games and searches hold no lock of Python's,
+    so it runs beside her in a thread."""
     engine = _engine()
     if engine is None:
         return {}
@@ -916,7 +996,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         lessons = _lessons(engine, family, weights, better, judges, asking, took, seed=seed, threads=threads,
                            called_away=called_away, player=(players or {}).get(examiner) if examiner else None,
                            setting=ladder.next_setting(LOWEST), first_batch=1 + -(-test_games // GAMES_A_ROUND),
-                           at_least_s=lessons_s)
+                           at_least_s=lessons_s, apart=apart, against=examiner)
         if lessons:
             did["lessons"] = lessons
             told += sum(lessons.values())

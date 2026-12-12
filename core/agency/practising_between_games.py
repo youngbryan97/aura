@@ -363,6 +363,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
         ABetterOne,
         a_round,
     )
+    from core.agency.lessons_in_processes_of_their_own import LessonsApart
     from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.agency.what_a_kind_is_worth import royal_kinds
     from core.skills.a_judge_her_world_keeps import judges_her_world_keeps, players_her_world_keeps
@@ -399,7 +400,10 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     try:
         did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(rehearsal.better_one.rounds),
                       threads=cores, seconds=float(_HELD.get("round_s") or 120.0), players=players,
-                      called_away=_called_away, lessons_s=float(_HELD.get("round_s") or 120.0))
+                      called_away=_called_away, lessons_s=float(_HELD.get("round_s") or 120.0),
+                      apart=LessonsApart(app=kept.get("app") or name, start=dict(rules.start),
+                                         royal=tuple(sorted(royal_kinds(family))), looks=tuple(JUDGES_LOOK_AT),
+                                         forced_end=A_FORCED_END))
     finally:
         close()
         close_players()
