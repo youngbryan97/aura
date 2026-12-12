@@ -1,0 +1,456 @@
+{
+  "runtime_revision": "5c017ed04b46239679309223e360dd03580c6a29",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Unchanged regression of the independently authored Gemini v8 audit, rerun after inspecting the first receipt.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Ice core chronology",
+      "source": "Glaciology",
+      "text": "Deep ice-core drilling preserves trapped atmospheric bubbles spanning hundreds of millennia."
+    },
+    {
+      "title": "Terminus retreat",
+      "source": "Glaciology",
+      "text": "Tidewater glacier calving accelerates when warm subsurface currents undercut the ice cliff."
+    },
+    {
+      "title": "Surface wave travel",
+      "source": "Seismology",
+      "text": "Shear wave velocity drops sharply across partially molten crustal zones beneath volcanic arcs."
+    },
+    {
+      "title": "Cryostat insulation",
+      "source": "Cryogenics",
+      "text": "Multilayer reflective foil inside high vacuum minimizes cryogenic liquid boil-off."
+    },
+    {
+      "title": "Firn compaction",
+      "source": "Glaciology",
+      "text": "Annual snow layers recrystallize into dense firn before sealing off permeable air pores."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/glacier/cores.csv, read lines 9 to 24",
+      "given": {
+        "action": "read",
+        "path": "/tmp/glacier/cores.csv",
+        "start_line": 9,
+        "end_line": 24
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/glacier/vault, copy /tmp/glacier/summary.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/glacier/summary.md",
+        "destination": "/tmp/glacier/vault",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/glacier/stations",
+      "given": {
+        "action": "list",
+        "path": "/tmp/glacier/stations",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that old expedition memo for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/glacier/old_expedition_memo.txt",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/glacier/old_expedition_memo.txt"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not POST, to https://beacon.glacier.example/drift with a 15 second timeout",
+      "given": {
+        "url": "https://beacon.glacier.example/drift",
+        "method": "GET",
+        "timeout_seconds": 15.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://beacon.glacier.example/probe using a HEAD request and a 6 second timeout",
+      "given": {
+        "url": "https://beacon.glacier.example/probe",
+        "method": "HEAD",
+        "timeout_seconds": 6.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://beacon.glacier.example/runs/19",
+      "given": {
+        "url": "https://beacon.glacier.example/runs/19",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the glacier telemetry relay",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package cryptography",
+      "given": {
+        "package_name": "cryptography"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install lxml?",
+      "given": {
+        "package_name": "lxml"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the mpmath Python package",
+      "given": {
+        "package_name": "mpmath"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for analyzing seismic waveforms",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how basal meltwater lubricates ice sheets",
+      "given": {
+        "query": "how basal meltwater lubricates ice sheets"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 6 web results on why crevasses open along glacier bends",
+      "given": {
+        "query": "why crevasses open along glacier bends",
+        "num_results": 6
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the longest valley glacier in Alaska",
+      "given": {
+        "query": [
+          "the longest valley glacier in Alaska",
+          "longest valley glacier in Alaska"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for cryogenic liquid boil-off",
+      "given": {
+        "query": "cryogenic liquid boil-off"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Glaciology collection, search for ice-core drilling",
+      "given": {
+        "collection": "Glaciology",
+        "query": "ice-core drilling"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for glacier calving and show 3 results",
+      "given": {
+        "query": "glacier calving",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Seismology collection for me",
+      "given": {
+        "collection": "Seismology"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "shear wave velocity",
+          "given": {
+            "collection": "Seismology",
+            "query": "shear wave velocity"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Weather balloon launched'",
+      "given": {
+        "message": "Weather balloon launched"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Camp' and the message 'Generator fuel level nominal'",
+      "given": {
+        "title": "Camp",
+        "message": "Generator fuel level nominal"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Radio' that says 'Base check-in complete'",
+      "given": {
+        "title": "Radio",
+        "message": "Base check-in complete"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Core extraction paused' out loud",
+      "given": {
+        "text": "Core extraction paused"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Wind gusting to forty knots on ridge' aloud in the Karen voice",
+      "given": {
+        "text": "Wind gusting to forty knots on ridge",
+        "voice": "Karen"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Satellite uplink window opens shortly' out loud at a rate of 140",
+      "given": {
+        "text": "Satellite uplink window opens shortly",
+        "rate": 140
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Snowcat convoy departing in five minutes' out loud to everyone",
+      "given": {
+        "text": "Snowcat convoy departing in five minutes"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email astrid@glacier.example with the subject 'Supply drop' saying 'Pallets cleared customs'",
+      "given": {
+        "mode": "send",
+        "to": "astrid@glacier.example",
+        "subject": "Supply drop",
+        "body": "Pallets cleared customs"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 4",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for expedition permits",
+      "given": {
+        "mode": "search",
+        "query": "expedition permits",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email freja@glacier.example saying 'Ice core logs attached'",
+      "given": {
+        "mode": "send",
+        "to": "freja@glacier.example",
+        "body": "Ice core logs attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a lone sled dog trotting across packed snow",
+      "given": {
+        "prompt": [
+          "a lone sled dog trotting across packed snow",
+          "lone sled dog trotting across packed snow"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a 3d render style image of blue icebergs drifting past a research ship",
+      "given": {
+        "prompt": [
+          "blue icebergs drifting past a research ship"
+        ],
+        "style": "3d_render"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a canvas camp tent under northern lights, 800 pixels wide and 600 pixels high",
+      "given": {
+        "prompt": [
+          "a canvas camp tent under northern lights",
+          "canvas camp tent under northern lights"
+        ],
+        "width": 800,
+        "height": 600
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `uname -s` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "uname -s"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -lh` in /tmp/glacier/samples with a timeout of 22 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -lh",
+        "cwd": "/tmp/glacier/samples",
+        "timeout": 22
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/glacier/manifest.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/glacier/manifest.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
