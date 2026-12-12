@@ -6185,7 +6185,7 @@
       "scope": "<module>._append_shed_log"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
+      "callee": "core.runtime.file_write_gateway.append_text_behind",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -17642,6 +17642,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "b7ab488f1a69dc3b85c05c8576b063e13152b3507adf317b9dacdc7281d743e4",
+  "inventory_sha256": "727fac6718b8de12863d79bc925ea8bfa7ba8e8c79aa6a7e9136d4b85cb9712a",
   "schema_version": 1
 }
