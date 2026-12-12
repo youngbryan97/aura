@@ -131,10 +131,21 @@ def test_a_fault_check_timeout_keeps_no_unsettled_witness_or_scratch_logs(tmp_pa
             raise subprocess.TimeoutExpired(argv, timeout)
 
     monkeypatch.setattr(subprocess_gateway, "get_subprocess_gateway", Gateway)
-    failed, output, witness = faults._run_the_test("tests/test_example.py", tmp_path)
-    assert not failed and not witness
-    assert "could not be run: TimeoutExpired" in output
+    run = faults._run_the_test("tests/test_example.py", tmp_path)
+    assert not run.failed and not run.witness and not run.observed
+    assert "could not be run: TimeoutExpired" in run.output
     assert len(scratch) == 1 and not scratch[0].exists()
+
+
+def test_the_fault_runner_distinguishes_setup_failure_from_a_test_that_runs(tmp_path):
+    test = tmp_path / "test_witness.py"
+    test.write_text("import pytest\n@pytest.fixture\ndef broken():\n    raise ValueError('setup')\n"
+                    "def test_one(broken):\n    raise AssertionError('body')\n", encoding="utf-8")
+    blocked = faults._run_the_test(test.name, tmp_path)
+    assert blocked.failed and not blocked.observed and not blocked.witness
+    test.write_text("def test_one():\n    pass\n", encoding="utf-8")
+    observed = faults._run_the_test(test.name, tmp_path)
+    assert not observed.failed and observed.observed
 
 
 @pytest.mark.parametrize("replacement", ["cause.sqlite_errorcode = 20", "cause = ValueError('different cause')"])

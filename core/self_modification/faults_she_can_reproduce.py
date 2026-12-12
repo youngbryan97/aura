@@ -57,6 +57,15 @@ class Reproduction:
     reproduced: bool
     output: str
     raised_line: int | None = None
+    observed: bool = True
+
+
+@dataclass(frozen=True)
+class _FaultTestRun:
+    failed: bool
+    observed: bool
+    output: str
+    witness: dict[str, Any]
 
 
 _LOCK = checked_lock("faults_she_can_reproduce.heard")
@@ -618,10 +627,11 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
                                        constraints={"artifact": "aura.her_fault_test.v1", "operation": "write"}):
         await gateway.ensure_directory_async(folder, source="faults_she_can_reproduce")
         await gateway.write_text_async(path, test_source(fault), source="faults_she_can_reproduce")
-    test_failed, output, witness = await asyncio.to_thread(_run_the_test, test, Path(workspace))
+    run = await asyncio.to_thread(_run_the_test, test, Path(workspace))
+    output, witness = run.output, run.witness
     call = fault.call
     same_call = (
-        test_failed and witness.get("kind") == call.error_type and witness.get("file") == call.file
+        run.observed and run.failed and witness.get("kind") == call.error_type and witness.get("file") == call.file
         and witness.get("module") == call.module and witness.get("function") == call.qualname
     )
     reproduced = same_call and (witness.get("causes"), witness.get("codes")) == (
@@ -632,7 +642,8 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
     elif witness.get("recorded") and witness.get("kind") != call.error_type:
         output = f"The replay recorded {witness.get('kind')} instead of {call.error_type}.\n{output}"
     line = witness.get("line")
-    return Reproduction(fault, test, reproduced, output, line if reproduced and type(line) is int else None)
+    return Reproduction(fault, test, reproduced, output,
+                        line if reproduced and type(line) is int else None, observed=run.observed)
 
 
 def made_again(call: FailedCall, output: str) -> bool:
@@ -658,7 +669,7 @@ def raised_again_at(call: FailedCall, output: str) -> int | None:
     return int(lines[-1]) if lines else None
 
 
-def _run_the_test(test: str, workspace: Path) -> tuple[bool, str, dict[str, Any]]:
+def _run_the_test(test: str, workspace: Path) -> _FaultTestRun:
     """Run the single carved test and get an independent exception witness."""
     import tempfile
 
@@ -669,7 +680,9 @@ def _run_the_test(test: str, workspace: Path) -> tuple[bool, str, dict[str, Any]
     witness_program = Path(__file__).resolve().parents[2] / "tools" / "aura_repair_fault_witness.py"
     with tempfile.TemporaryDirectory(prefix="aura-fault-witness-") as scratch:
         receipt = Path(scratch) / "exception.json"
-        env = a_checks_environment(log_dir=str(Path(scratch) / "logs"), AURA_FAULT_WITNESS=str(receipt))
+        trial = Path(scratch) / "trial.json"
+        env = a_checks_environment(log_dir=str(Path(scratch) / "logs"), AURA_FAULT_WITNESS=str(receipt),
+                                   AURA_REPAIR_TRIAL_WITNESS=str(trial))
         argv = [
             "nice", "-n", "10", sys.executable, str(witness_program),
             "-q", "-p", "no:cacheprovider", "--tb=short", test,
@@ -686,13 +699,21 @@ def _run_the_test(test: str, workspace: Path) -> tuple[bool, str, dict[str, Any]
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             record_degradation("faults_she_can_reproduce", exc, severity="warning",
                                action=f"could not run {test}; the fault is not counted as reproduced")
-            return False, f"the test could not be run: {type(exc).__name__}: {exc}", {}
+            return _FaultTestRun(False, False, f"the test could not be run: {type(exc).__name__}: {exc}", {})
         output = ((done.stdout or "") + (done.stderr or "")).strip()[-3000:]
+        try:
+            evidence = json.loads(trial.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            evidence = None
+        called = evidence.get("called") if isinstance(evidence, dict) else None
+        observed = (done.returncode in (0, 1) and isinstance(called, list) and len(called) == 1
+                    and isinstance(called[0], str) and called[0].partition("::")[0] == test
+                    and evidence.get("exit_status") == done.returncode)
         try:
             witness = json.loads(receipt.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             witness = None
-        return done.returncode == 1, output, witness if isinstance(witness, dict) else {}
+        return _FaultTestRun(done.returncode == 1, observed, output, witness if isinstance(witness, dict) else {})
 
 
 def as_defect(reproduction: Reproduction) -> Any:

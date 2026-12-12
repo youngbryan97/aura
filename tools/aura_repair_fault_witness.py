@@ -63,12 +63,15 @@ class TrialWitness:
     def __init__(self, output: Path) -> None:
         self.output = output
         self.phases: dict[str, dict[str, bool]] = {}
+        self.called: set[str] = set()
 
     def pytest_runtest_logreport(self, report: Any) -> None:
         phases = self.phases.setdefault(report.nodeid, {})
         # An expected failure or an unexpected pass carries this marker.
         passed = report.passed and not hasattr(report, "wasxfail")
         phases[report.when] = phases.get(report.when, True) and passed
+        if report.when == "call" and not report.skipped:
+            self.called.add(report.nodeid)
 
     def pytest_sessionfinish(self, session: Any, exitstatus: int) -> None:
         required = {"setup", "call", "teardown"}
@@ -76,7 +79,8 @@ class TrialWitness:
         for item in session.items:
             phases = self.phases.get(item.nodeid, {})
             results[item.nodeid] = phases.keys() == required and all(phases.values())
-        self.output.write_text(json.dumps({"exit_status": int(exitstatus), "results": results}), encoding="utf-8")
+        self.output.write_text(json.dumps({"exit_status": int(exitstatus), "results": results,
+                                           "called": sorted(self.called)}), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -37,7 +37,8 @@ _RESULT = re.compile(r"^(PASSED|FAILED|ERROR|XPASS|XFAIL|SKIPPED)\s+(\S+)", re.M
 #: As long as one run of tests is given: as long as one of her gates (her_goal_at_work.GATE_SECONDS).
 _RUN_SECONDS = 2400.0
 #: The code that finds and judges a repair: when it changes, a fault it could not mend may now be mended.
-_HER_MEANS_OF_REPAIR = ("core/self_modification/", "core/agency/mending_a_fault_of_hers.py")
+_HER_MEANS_OF_REPAIR = ("core/self_modification/", "core/agency/mending_a_fault_of_hers.py",
+                        "tools/aura_repair_fault_witness.py")
 
 
 def goal_for(fault: Any) -> str:
@@ -476,6 +477,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         return await go_to(rests, left)
     await _what_her_sources_say(record, fault, sources[file])
     reproduction = await reproduce(fault, workspace)
+    if not reproduction.observed:
+        return await _stop(record, "the reproduction check did not establish a completed test body", reproduction.output)
     if not reproduction.reproduced:
         return await _stop(record, "its test did not raise what she raised", reproduction.output)
     # Her source has moved since it was heard, and where it was raised now is where it is made and searched from.
