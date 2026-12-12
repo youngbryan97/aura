@@ -487,6 +487,23 @@ def test_current_turn_checks_every_conditional_payoff_without_a_symbolic_coverag
     assert not proved.symbolic_coverage and proved.evaluated == 8 and proved.reason is None
 
 
+@pytest.mark.parametrize("maximize", [False, True])
+def test_current_turn_stops_when_a_choice_attains_the_bound_for_all_continuations(maximize):
+    from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    first, second = ("max", "min") if maximize else ("min", "max")
+    payoff = "16 - (x*y % 17)" if maximize else "x*y % 17"
+    raw = read_quantified_integer_problem(f"{first} x in [0,10000000000000000] {second} y in [0,39]: {payoff}")
+    result = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "fuel": 5000, "space": 2}))
+
+    assert result["status"] == "proved" and result["proof_scope"] == "current_position"
+    assert result["value"] == (16 if maximize else 0)
+    assert result["next_action"] == ("x", 0)
+    assert result["state_search"]["payoff_coverage"] == "symbolic"
+    assert result["payoff_evaluations"] <= 40
+
+
 def test_offset_polynomial_proves_a_small_payoff_inside_its_bit_budget():
     from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
 

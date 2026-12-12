@@ -60,6 +60,7 @@ def search_choices(
     decided: Callable[[Value], bool] | None = None,
     cache_entries: int = 16_384,
     allow_pruning: bool = True,
+    root_value_bound: Value | None = None,
 ) -> SearchDecision[Action]:
     """Choose over a deterministic graph with two opposed objectives.
 
@@ -69,6 +70,8 @@ def search_choices(
     retains the last completed horizon and records work on unfinished ones.
     The transition model and action order must stay stable during the search.
     Disable pruning when evaluating every terminal continuation is required.
+    At the requested final horizon, a proved upper bound for a maximizing
+    root (or lower bound for a minimizing root) allows a cutoff on attainment.
     """
     if not 1 <= initial_depth <= maximum_depth:
         raise ValueError("search depths must be positive and ordered")
@@ -142,7 +145,13 @@ def search_choices(
         try:
             check_budget()
             actions = legal(initial) if root_actions is None else root_actions
-            choice, value = compare(initial, _first(actions, completed_action), depth, -math.inf, math.inf)
+            alpha, beta = -math.inf, math.inf
+            if allow_pruning and depth == maximum_depth and root_value_bound is not None:
+                if maximizing(initial):
+                    beta = root_value_bound
+                else:
+                    alpha = root_value_bound
+            choice, value = compare(initial, _first(actions, completed_action), depth, alpha, beta)
         except _BudgetEnded:
             break
         if choice is None:

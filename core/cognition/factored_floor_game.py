@@ -518,10 +518,15 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
         if depth == 0:
             value = payoff(game.observed_prefix, 0)
             return FloorTurnProof(value, None, meter.used, evaluated, visited)
-        symbolic_coverage = bound_integer_floor_program(game.payoff, domains, meter=meter) is not None
+        bounds = bound_integer_floor_program(game.payoff, domains, meter=meter)
+        symbolic_coverage = bounds is not None
         if not symbolic_coverage and game.possible_sequences > meter.limit - meter.used:
             return FloorTurnProof(None, None, meter.used, evaluated, visited,
                                   "definedness needs more continuation checks than the remaining fuel allows")
+        root_bound = None
+        if bounds is not None:
+            lower, upper = bounds
+            root_bound = upper if game.decisions[len(game.observed_prefix)].objective == "max" else lower
         # Prefixes are distinct: this representation does not admit transpositions.
         found = search_choices(
             game.observed_prefix,
@@ -529,7 +534,7 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
             follow=follow,
             maximizing=lambda prefix: game.decisions[len(prefix)].objective == "max",
             evaluate=payoff, maximum_depth=depth, initial_depth=depth, cache_entries=0,
-            allow_pruning=symbolic_coverage,
+            allow_pruning=symbolic_coverage, root_value_bound=root_bound,
         )
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return FloorTurnProof(None, None, meter.used, evaluated, visited, str(exc))
