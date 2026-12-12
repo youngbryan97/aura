@@ -85,14 +85,31 @@ def test_a_part_whose_file_is_lost_or_damaged_is_left_out_and_said(kept_in, monk
     said = []
     monkeypatch.setattr(what_she_learned, "record_degradation", lambda *args, **kw: said.append(kw.get("action")))
     assert what_she_learned.remember(WORLD, _record(), lists_that_age=AGES)
+    assert what_she_learned.recall(WORLD)["rules"] == _record()["rules"]
     (name,) = _parts(kept_in)
     (kept_in / name).write_bytes(kept_smaller.smaller(json.dumps({"start": {}}).encode()))
     back = what_she_learned.recall(WORLD)
     assert "rules" not in back, "a part that does not hold what its name says reached a reader"
     assert back["looks"] == _record()["looks"] and said and "rules" in said[0]
     (kept_in / name).unlink()
-    what_she_learned._RECALLED.clear()
     assert "rules" not in what_she_learned.recall(WORLD)
+
+
+def test_recall_cache_bounds_total_reassembled_size(kept_in, monkeypatch):
+    cached = {}
+    record = {"program": "abcdefghij" * 150}
+    limit = len(json.dumps(record))
+    monkeypatch.setattr(what_she_learned, "_RECALLED", cached)
+    monkeypatch.setattr(what_she_learned, "_RECALL_BODY_LIMIT", limit)
+    for world in ("first", "second"):
+        assert what_she_learned.remember(world, record)
+        assert what_she_learned.recall(world) == record
+        assert len(cached) == 1
+    assert next(iter(cached))[0].endswith("/second.json")
+    large = {"program": "abcdefghij" * 600}
+    assert what_she_learned.remember("larger", large)
+    assert what_she_learned.recall("larger") == large
+    assert next(iter(cached))[0].endswith("/second.json")
 
 
 def test_the_evidence_a_record_rests_on_survives_its_parts_kept_beside(kept_in) -> None:

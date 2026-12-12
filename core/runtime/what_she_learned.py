@@ -738,23 +738,48 @@ def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mappi
 #: Records already read and checked, by where they are kept, when they were last written and how big, and the tables
 #: they were checked against: each one's checked state, as text to read afresh. Every decision looked across all she
 #: had kept and read and checked each again: offline 2026-10-12 a game's decisions spent a thirtieth of its play doing so.
-_RECALLED: dict[tuple[str, tuple[int, ...], str], tuple[str, frozenset[str]]] = {}
+@dataclass(frozen=True)
+class _CachedRecord:
+    body: str
+    roots: frozenset[str]
+    parts: tuple[tuple[Path, tuple[int, ...]], ...]
+
+    def current(self) -> bool:
+        try:
+            return all(_file_revision(path.stat()) == revision for path, revision in self.parts)
+        except OSError:
+            return False
+
+
+_RECALLED: dict[tuple[str, tuple[int, ...], str], _CachedRecord] = {}
 _RECALL_CACHE_LOCK = checked_lock("what_she_learned.recall_cache")
 _MOST_RECALLED = 256
-
-
-def _record_contents(held: dict[str, Any], key: str, directory: Path, *,
-                     missing: list[tuple[str | None, Exception]] | None = None) -> tuple[dict[str, Any], frozenset[str]]:
-    """A record as read from ``directory`` with its bookkeeping taken off and its parts kept beside it back in their
-    places, and the evidence it rests on."""
-    held.pop("_kept_for", None)
-    ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
-    held = _put_back(held, lambda name: (directory / f"{key}.{name}").read_bytes(), missing=missing)
-    return held, retained_roots(held, ancestry, record=key)
+# Preserve the former cache budget for inline records when a record also has sidecars.
+_RECALL_BODY_LIMIT = _MOST_RECALLED * _MOST_KEPT
 
 
 def _file_revision(stat: os.stat_result) -> tuple[int, ...]:
     return stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size
+
+
+def _record_contents(held: dict[str, Any], key: str, directory: Path, *,
+                     missing: list[tuple[str | None, Exception]],
+                     parts: list[tuple[Path, tuple[int, ...]]]) -> tuple[dict[str, Any], frozenset[str]]:
+    """Restore the verified parts and keep the file revisions that supplied them."""
+    def read_part(name: str) -> bytes:
+        part = directory / f"{key}.{name}"
+        with part.open("rb") as source:
+            before = _file_revision(os.fstat(source.fileno()))
+            data = source.read()
+            if _file_revision(os.fstat(source.fileno())) != before:
+                raise OSError("learning record changed during a part read")
+        parts.append((part, before))
+        return data
+
+    held.pop("_kept_for", None)
+    ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
+    contents = _put_back(held, read_part, missing=missing)
+    return contents, retained_roots(contents, ancestry, record=key)
 
 
 @dataclass(frozen=True)
@@ -763,12 +788,14 @@ class _RecordSnapshot:
     contents: dict[str, Any]
     roots: frozenset[str]
     missing: list[tuple[str | None, Exception]]
+    parts: tuple[tuple[Path, tuple[int, ...]], ...]
 
 
 def _read_record_snapshot(path: Path) -> _RecordSnapshot | None:
     """Read a record and its parts from a single on-disk generation."""
     for _ in range(3):
         missing: list[tuple[str | None, Exception]] = []
+        parts: list[tuple[Path, tuple[int, ...]]] = []
         try:
             with path.open("rb") as record:
                 revision = _file_revision(os.fstat(record.fileno()))
@@ -779,9 +806,9 @@ def _read_record_snapshot(path: Path) -> _RecordSnapshot | None:
                 return None
             # A replacement can retire this generation's parts during a
             # read. Retry from the new header before reporting any loss.
-            contents, roots = _record_contents(held, path.stem, path.parent, missing=missing)
+            contents, roots = _record_contents(held, path.stem, path.parent, missing=missing, parts=parts)
             if _file_revision(path.stat()) == revision:
-                return _RecordSnapshot(revision, contents, roots, missing)
+                return _RecordSnapshot(revision, contents, roots, missing, tuple(parts))
         except (OSError, ValueError, TypeError):
             return None
     return None
@@ -800,10 +827,9 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     known = (str(path), revision, tables)
     with _RECALL_CACHE_LOCK:
         cached = _RECALLED.get(known)
-    if cached is not None:
-        encoded, roots = cached
-        note_evidence(roots)
-        return json.loads(encoded)
+    if cached is not None and cached.current():
+        note_evidence(cached.roots)
+        return json.loads(cached.body)
     snapshot = _read_record_snapshot(path)
     if snapshot is None:
         return {}
@@ -816,11 +842,13 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
         encoded = json.dumps(checked)
     except (TypeError, ValueError):
         return checked
-    with _RECALL_CACHE_LOCK:
-        _RECALLED[(str(path), snapshot.revision, tables)] = (encoded, snapshot.roots)
-        while len(_RECALLED) > _MOST_RECALLED:
-            del _RECALLED[next(iter(_RECALLED))]
-    return json.loads(encoded)
+    if len(encoded) <= _RECALL_BODY_LIMIT:
+        with _RECALL_CACHE_LOCK:
+            _RECALLED[(str(path), snapshot.revision, tables)] = _CachedRecord(encoded, snapshot.roots, snapshot.parts)
+            occupied = sum(len(row.body) for row in _RECALLED.values())
+            while len(_RECALLED) > _MOST_RECALLED or occupied > _RECALL_BODY_LIMIT:
+                occupied -= len(_RECALLED.pop(next(iter(_RECALLED))).body)
+    return checked
 
 
 def remember_beside(world: str, what: str, payload: bytes, *, packed_already: bool = False) -> bool:
