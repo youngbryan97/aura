@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -33,11 +34,12 @@ LARGE = "en_core_web_lg"
 UNIVERSAL = "universal_dependencies"
 _BINDING_PARSER: ContextVar[str] = ContextVar("binding_parser", default=PARSER)
 #: Where a model is not installed, the next that is.
-_OR = {PARSER: ("en_core_web_sm",), LARGE: (PARSER, "en_core_web_sm")}
+_OR = {PARSER: "en_core_web_sm", LARGE: PARSER}
 #: What a parse here does not run: names are read only by whoever asks for them (``whole``).
 _NOT_RUN = ("ner",)
 _LOCK = checked_lock("english_grammar.parser")
 _HELD: dict[str, Any] = {}
+_LOADING: dict[str, Future[Any]] = {}
 
 
 def prepositional_complements(relation: Any) -> tuple[Any, ...]:
@@ -89,23 +91,38 @@ def binding_parser(name: str) -> Iterator[None]:
 
 
 def _loaded(name: str) -> Any | None:
-    """The model of that name, or the next installed (``_OR``), loaded once and held: whole, with every part of it to be run."""
+    """Load one parser once without making other readers wait for its disk I/O."""
     with _LOCK:
-        if name not in _HELD:
-            loaded = None
-            for each in (name, *_OR.get(name, ())):
-                if each in _HELD and _HELD[each] is not None:
-                    loaded = _HELD[each]
-                    break
-                try:
-                    import spacy
+        if name in _HELD:
+            return _HELD[name]
+        other = _LOADING.get(name)
+        if other is None:
+            _LOADING[name] = loading = Future()
+    if other is not None:
+        return other.result()
+    try:
+        loaded = _load_parser(name)
+    except BaseException as exc:
+        with _LOCK:
+            _LOADING.pop(name)
+        loading.set_exception(exc)
+        raise
+    with _LOCK:
+        _HELD[name] = loaded
+        _LOADING.pop(name)
+    loading.set_result(loaded)
+    return loaded
 
-                    loaded = spacy.load(each)
-                    break
-                except (ImportError, OSError) as why:
-                    logger.info("English is not parsed with %s (%s)", each, why)
-            _HELD[name] = loaded
-        return _HELD[name]
+
+def _load_parser(name: str) -> Any | None:
+    try:
+        import spacy
+
+        return spacy.load(name)
+    except (ImportError, OSError) as why:
+        logger.info("English is not parsed with %s (%s)", name, why)
+    fallback = _OR.get(name)
+    return _loaded(fallback) if fallback is not None else None
 
 
 def _parser() -> Any | None:

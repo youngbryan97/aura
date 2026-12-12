@@ -5,6 +5,7 @@ import asyncio
 import sys
 import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -50,3 +51,29 @@ def test_asked_on_the_loop_the_parser_loads_beside_it_and_the_loop_goes_on(a_par
 def test_asked_off_the_loop_the_parser_loads_there_and_parses(a_parser_not_yet_loaded):
     assert grammar.parse(SAID) == ("parsed", SAID)
     assert a_parser_not_yet_loaded == [threading.get_ident()]
+
+
+def test_loading_an_alternate_keeps_the_ready_parser_available(a_parser_not_yet_loaded, monkeypatch):
+    assert grammar.prewarm_english_grammar()
+    started = threading.Event()
+    release = threading.Event()
+    loads = []
+
+    def load(name):
+        assert name == grammar.LARGE
+        loads.append(name)
+        started.set()
+        assert release.wait(5)
+        return lambda text: ("alternate", text)
+
+    monkeypatch.setattr(sys.modules["spacy"], "load", load)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        first = workers.submit(grammar.whole)
+        try:
+            assert started.wait(2)
+            second = workers.submit(grammar.whole)
+            assert workers.submit(grammar.parse, SAID).result(2) == ("parsed", SAID)
+        finally:
+            release.set()
+        assert first.result(2) is second.result(2)
+    assert loads == [grammar.LARGE]
