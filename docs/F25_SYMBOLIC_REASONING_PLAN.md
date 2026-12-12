@@ -1833,3 +1833,36 @@ All 4 misses exposed the exact `en_core_web_md` 1-best parse & proxy ceiling:
    than `Look`.
 
 Outside-author 100% strict `--audit` pass remains open.
+
+### Eighth outside-author Gemini strict audit (v8), 11 December 2026
+
+The [eighth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v8_20261211.json)
+was committed and pushed at `8f74031a1ef02eca7cacf664248c6d26ea184ace` before
+its first execution, pinning `c34cc2ce25120d2ac6611adf2822ee7e36fe9129`
+(runtime `4c2e055be` / `c34cc2ce2`) and the installed parser assets. The suite
+SHA-256 is
+`5fd3ed445e80c11d57cb1c2a3f4bdca85147fe3a2d562e5e3ba6047c6d431467`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `4c2e055be`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V8_2026-12-11.json)
+has SHA-256 `87b38a39a4d7321fd2b2bb975b06f14e27fc46557d679ea4059de426297504b0`
+(exit status `1`). The strict 100% `--audit` gate missed by **one single stage
+out of 42**: 31 of 32 specified stages exact (`96.875%`), 10 of 10 intentionally
+open stages preserved (`100%`), 2 of 2 linked continuations completed (`100%`),
+**0 wrong dispatches**, 0 blocked network attempts, 0 blocked process attempts,
+0 timeouts, and 0 missing zero-generation receipts. Nine of ten capability
+families (`file`, `http`, `package`, `search`, `library`, `notify`, `speak`,
+`image`, `terminal`) swept 100%, including every previously failing v7 class
+(non-MIME open delete `"memo"`, pre-nominal `"mpmath"`, gerund `"ice-core
+drilling"`, and gerund `"glacier calving"` right before `"and show 3 results"`).
+
+The single remaining miss (`#31`: `"Search my inbox for expedition permits"`)
+was a pure `en_core_web_md` noun/verb homograph parse error: `en_core_web_md`
+tagged `permits` as `VERB (ROOT)` and `Search` as `csubj(permits)`, whereas
+both `en_core_web_lg` (`LARGE`, already loaded in `english_grammar.py`) and
+local `stanza` parsed `Search` as `VERB (ROOT)` and `permits` as `NOUN (pobj)`.
+Outside-author 100% strict `--audit` pass remains open by 1 stage.

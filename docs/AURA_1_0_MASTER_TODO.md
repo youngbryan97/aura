@@ -10253,6 +10253,15 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The [repaired v7 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v7-regression)
     passed strict owner ingress with the unchanged cases and expectations. The v8 handoff pins
     the repaired runtime for a fresh independent test.
+  - The [eighth outside-author Gemini strict audit (v8)](F25_SYMBOLIC_REASONING_PLAN.md#eighth-outside-author-gemini-strict-audit-v8-11-december-2026)
+    ran 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) under `--audit` (`c34cc2ce2` / `4c2e055be`) and broke through the 87.5%
+    plateau to **31 of 32 specified stages exact (96.875%), 10 of 10 typed open gaps (100%),
+    2 of 2 linked continuations (100%), and 0 wrong dispatches** — sweeping 9 of 10 families
+    at 100% with zero blocked network/process calls or model generation. The sole remaining
+    miss (`#31`: `"Search my inbox for expedition permits"`) was an `en_core_web_md`-only
+    homograph parse (`permits` tagged `VERB (ROOT)`), which both `en_core_web_lg` (`LARGE`)
+    and local `stanza` parse cleanly. Outside-author 100% strict audit remains open by 1 stage.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,
