@@ -9578,6 +9578,21 @@ needs her 27B free (her app down, or her app's own influence trials).
         were read as filling two. Shogi's bishops, read at first as nine filling a row, are refused by its count. Open: the
         relations of Xiangqi and Shogi and Chess's listed row are not read, because her entailment reader does not take a
         page's "rank" or "line" as its "row".
+      - Her board reader asks each rule in the page's own words, and takes no noun for a kind of piece that names no
+        thing (12 December, F25). A question is also asked restated in the words of a page's sentence that says all it
+        says (core/language/asked_in_its_words.py); a start the page's count of the kind contradicts is dropped; plurals
+        are English; and a noun none of whose WordNet senses has a body is no kind of piece
+        (core/language/what_a_word_names.py, which reads WordNet's files itself in 42 MB). Each game was read in one
+        process as b69 read it, with the binder and the count, and with those and the dictionary. On the first key
+        only Breakthrough changed, which was looked at in design: it reads its piece. On the second, Janggi reads its
+        soldier, and Russian draughts' "ability" and Dameo's "positioning" are gone, with Russian draughts' one course,
+        which was read from "ability"; the dictionary was built after those two were seen. On a third key of 30
+        articles, sealed before any reader ran on them, the dictionary drops Bashni's "jumping", one of three false
+        kinds, and no right kind or course changes; the binder reads Kalah's six pits a side as a board 6 by 6. Open: a
+        noun with any sense that has a body passes, as Kyoto shogi's "name" does; Chess's rook is asked "along a row or
+        a column" (0.027) where its page says "along a rank or file" (0.996), since what a question's alternatives
+        differ on is never renamed and the page does not define those words; WordNet is not on CI, where the dictionary
+        answers nothing and its tests skip.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
