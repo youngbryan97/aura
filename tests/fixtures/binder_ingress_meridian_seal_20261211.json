@@ -1,0 +1,444 @@
+{
+  "runtime_revision": "6fc6822600dcf9dad816bb6be166d24500eb815e",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Implementation-session transfer suite. Requests and linked replies were held unexecuted before sealing. Some incomplete inputs reuse previously tested request forms.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "cases": [
+    {
+      "ability": "http",
+      "said": "Could you make a HEAD request to https://observing.example.net/alignment instead of POST?",
+      "given": {
+        "method": "HEAD",
+        "url": "https://observing.example.net/alignment"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Allow eighteen seconds to send GET to https://observing.example.net/clock.",
+      "given": {
+        "method": "GET",
+        "url": "https://observing.example.net/clock",
+        "timeout_seconds": 18.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a POST request to https://observing.example.net/sandbox/readings with JSON body {\"sequence\":7,\"ready\":false}.",
+      "given": {
+        "method": "POST",
+        "url": "https://observing.example.net/sandbox/readings",
+        "json_body": {
+          "sequence": 7,
+          "ready": false
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to the testing endpoint.",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Show lines 12 through 23 of /tmp/aura-meridian/weather.log.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-meridian/weather.log",
+        "start_line": 12,
+        "end_line": 23
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move /tmp/aura-meridian/plates.csv into /tmp/aura-meridian/archived/. Do not leave a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-meridian/plates.csv",
+        "destination": "/tmp/aura-meridian/archived/",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Append the line ‘Réglage terminé’ to /tmp/aura-meridian/calibration.txt.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/aura-meridian/calibration.txt",
+        "content": "Réglage terminé"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete the obsolete spreadsheet.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/aura-meridian/transit.ods",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/aura-meridian/transit.ods"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/aura-meridian/tracking.log in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-meridian/tracking.log"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `git status --short` in the terminal with working directory /tmp/aura-meridian/control.",
+      "given": {
+        "action": "execute",
+        "command": "git status --short",
+        "cwd": "/tmp/aura-meridian/control"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Give `uname -p` twenty-eight seconds in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "uname -p",
+        "timeout": 28
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a command for me in the terminal.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python package ‘requests’.",
+      "given": {
+        "package_name": "requests"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Run `python -m pip install pydantic`.",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install click?",
+      "given": {
+        "package_name": "click"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please use pip to install a package for me.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up ‘ancient meridian circles’.",
+      "given": {
+        "query": "ancient meridian circles"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find six web results on ‘compensating telescope flexure’.",
+      "given": {
+        "query": "compensating telescope flexure",
+        "num_results": 6
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find fresh web results on ‘standards for optical observatory clocks’.",
+      "given": {
+        "query": "standards for optical observatory clocks",
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Would you look something up on the web for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Instrument Records collection, search for ‘pivot marks’.",
+      "given": {
+        "query": "pivot marks",
+        "collection": "Instrument Records"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find two entries about ‘pivot marks’ in the Instrument Records collection.",
+      "given": {
+        "query": "pivot marks",
+        "collection": "Instrument Records",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Show me an entry on ‘level adjustment’ from your local library.",
+      "given": {
+        "query": "level adjustment",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Use the Observatory Manuals collection for the lookup.",
+      "given": {
+        "collection": "Observatory Manuals"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "level adjustment",
+          "given": {
+            "query": "level adjustment",
+            "collection": "Observatory Manuals"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a desktop notification that says ‘The west shutter is open’.",
+      "given": {
+        "message": "The west shutter is open"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Make a notification with the title ‘Observation complete’ and the message ‘Park the mount’.",
+      "given": {
+        "title": "Observation complete",
+        "message": "Park the mount"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Put ‘Eyepiece check’ in the title of a notification and ‘The dust cap is on’ in its message.",
+      "given": {
+        "title": "Eyepiece check",
+        "message": "The dust cap is on"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification titled ‘Night watch’.",
+      "given": {
+        "title": "Night watch"
+      },
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Using the Alex voice, say ‘The compass points south’.",
+      "given": {
+        "text": "The compass points south",
+        "voice": "Alex"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘El espejo está limpio’ aloud.",
+      "given": {
+        "text": "El espejo está limpio"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say ‘Put the lens back in its case’ at a rate of 147.",
+      "given": {
+        "text": "Put the lens back in its case",
+        "rate": 147
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read ‘The instrument is locked’ aloud to somebody.",
+      "given": {
+        "text": "The instrument is locked"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest three.",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘transit report’ in January 2025.",
+      "given": {
+        "mode": "search",
+        "query": "transit report",
+        "received_month": 1,
+        "received_year": 2025,
+        "search_field": "TEXT"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to curator@example.org with the body ‘The pivot is free now’.",
+      "given": {
+        "mode": "draft",
+        "to": "curator@example.org",
+        "body": "The pivot is free now"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for ‘moon chart’ from June.",
+      "given": {
+        "mode": "search",
+        "query": "moon chart",
+        "received_month": 6,
+        "search_field": "TEXT"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "received_year"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw ‘a brass telescope beside an empty notebook’ in watercolor. Keep ‘captions’ out of the image.",
+      "given": {
+        "prompt": "a brass telescope beside an empty notebook",
+        "style": "watercolor",
+        "negative_prompt": "captions"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of ‘a circular star chart under a reading lamp’, 704 pixels wide and 896 pixels high.",
+      "given": {
+        "prompt": "a circular star chart under a reading lamp",
+        "width": 704,
+        "height": 896
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of ‘a transit instrument in a stone enclosure’ and use seed 274.",
+      "given": {
+        "prompt": "a transit instrument in a stone enclosure",
+        "seed": 274
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you create an image for me?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "title": "First pivot measurement",
+      "source": "Instrument Records",
+      "text": "Pivot marks were measured with a travelling microscope."
+    },
+    {
+      "title": "Second set of readings",
+      "source": "Instrument Records",
+      "text": "Pivot marks were inspected after the observing session."
+    },
+    {
+      "title": "Adjusting the mount",
+      "source": "Observatory Manuals",
+      "text": "Level adjustment brings the rotation axis into the required plane."
+    }
+  ]
+}
