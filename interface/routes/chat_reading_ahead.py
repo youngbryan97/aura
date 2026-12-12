@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -53,14 +54,13 @@ def stop_waiting_to_read() -> None:
         _waiting.cancel()
 
 
-def read_ahead_of_the_next_turn(said: str, served: Any, *, client: Any, good_for_s: float) -> bool:
+def read_ahead_of_the_next_turn(said: str, served: Any, *, resolve_client: Callable[[], Any], good_for_s: float) -> bool:
     """Have the conversation read for its next turn once the state held for it is no longer good; whether it will be."""
     global _waiting
     from core.brain.her_turn_as_asked import as_asked
 
-    ask = getattr(client, "read_ahead", None)
     asked = as_asked()
-    if not callable(ask) or asked is None:
+    if asked is None:
         return False
     messages = what_the_next_turn_reads(asked.get("messages"), str(said or ""), _delivered(served))
     if not messages:
@@ -76,9 +76,12 @@ def read_ahead_of_the_next_turn(said: str, served: Any, *, client: Any, good_for
                 await asyncio.shield(_reading)
             _waiting = None
             _reading = task
-            await ask(messages)
-        except (RuntimeError, OSError, TimeoutError) as exc:
-            record_degradation("reading_ahead", exc, severity="warning", action="the next turn reads the conversation for itself")
+            ask = getattr(resolve_client(), "read_ahead", None)
+            if callable(ask):
+                await ask(messages)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError, ImportError) as exc:
+            record_degradation("reading_ahead", exc, severity="warning", enforce_failure_policy=False,
+                               action="the next turn reads the conversation for itself")
         finally:
             if _waiting is task:
                 _waiting = None

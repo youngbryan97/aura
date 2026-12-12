@@ -7086,10 +7086,14 @@ async def api_chat(
                 _turn = _chat_delivery._no_empty_answer_leaves_this_boundary(_turn, only_owned_notice=True)
                 _served = await _apply_recorded_answer(visible_user_message, _turn)
                 _mark_http_turn_served(_turn_outcome, _served, said=visible_user_message)
-                read_ahead_of_the_next_turn(
-                    visible_user_message, _served, client=her_client(), good_for_s=_resume_is_good_for_s(),
-                )
                 _chat_preflight.capture_terminal_tool_receipts(exchange_id)
+                try:
+                    read_ahead_of_the_next_turn(
+                        visible_user_message, _served, resolve_client=her_client, good_for_s=_resume_is_good_for_s(),
+                    )
+                except _CHAT_RECOVERABLE_ERRORS as exc:
+                    record_degradation("reading_ahead", exc, severity="warning", enforce_failure_policy=False,
+                                       action="served the current reply without preparing the next one")
                 return _served
     finally:
         try:

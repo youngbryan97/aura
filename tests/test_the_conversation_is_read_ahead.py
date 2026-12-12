@@ -110,8 +110,10 @@ def _after_a_turn(*, good_for_s, then):
     async def turn():
         with her_turn_as_asked.a_turn_is_asked("c"):
             her_turn_as_asked.keep(prompt="", messages=[*TALK, {"role": "user", "content": "and the mint?"}], system_prompt="", max_tokens=1)
-            assert ahead.read_ahead_of_the_next_turn("and the mint?", _served("Fine."), client=SimpleNamespace(read_ahead=read_ahead),
-                                                     good_for_s=good_for_s)
+            assert ahead.read_ahead_of_the_next_turn(
+                "and the mint?", _served("Fine."), resolve_client=lambda: SimpleNamespace(read_ahead=read_ahead),
+                good_for_s=good_for_s,
+            )
         await then()
 
     asyncio.run(turn())
@@ -143,10 +145,38 @@ def test_a_reply_nobody_was_given_and_a_client_that_cannot_read_ahead_begin_noth
     async def turn():
         with her_turn_as_asked.a_turn_is_asked("c"):
             her_turn_as_asked.keep(prompt="", messages=[{"role": "user", "content": "hi"}], system_prompt="", max_tokens=1)
-            assert not ahead.read_ahead_of_the_next_turn("hi", _served(""), client=SimpleNamespace(read_ahead=None), good_for_s=0)
+            assert not ahead.read_ahead_of_the_next_turn(
+                "hi", _served(""), resolve_client=lambda: SimpleNamespace(read_ahead=None), good_for_s=0,
+            )
 
     asyncio.run(turn())
     assert ahead.what_the_next_turn_reads([{"role": "user", "content": "hi"}], "hi", "") == []
+
+
+def test_native_reply_has_no_read_ahead_and_worker_resolution_fails_independently(monkeypatch):
+    async def turn():
+        attempted = asyncio.Event()
+        degraded = []
+
+        def unavailable():
+            attempted.set()
+            raise RuntimeError("no resident voice")
+
+        monkeypatch.setattr(ahead, "record_degradation", lambda *args, **kwargs: degraded.append((args, kwargs)))
+        with her_turn_as_asked.a_turn_is_asked("c"):
+            assert not ahead.read_ahead_of_the_next_turn(
+                "hi", _served("A checked result."), resolve_client=unavailable, good_for_s=0,
+            )
+            assert not attempted.is_set()
+            her_turn_as_asked.keep(prompt="", messages=[{"role": "user", "content": "hi"}], system_prompt="", max_tokens=1)
+            assert ahead.read_ahead_of_the_next_turn(
+                "hi", _served("Already answered."), resolve_client=unavailable, good_for_s=0,
+            )
+            assert not attempted.is_set()
+        await asyncio.wait_for(attempted.wait(), 1.0)
+        assert len(degraded) == 1 and degraded[0][1]["enforce_failure_policy"] is False
+
+    asyncio.run(turn())
 
 
 def test_only_the_latest_waiting_conversation_reads_after_the_active_one():
@@ -169,7 +199,7 @@ def test_only_the_latest_waiting_conversation_reads_after_the_active_one():
             her_turn_as_asked.keep(prompt="", messages=[{"role": "user", "content": "hi"}], system_prompt="", max_tokens=1)
             for reply in ("First", "Second", "Third"):
                 assert ahead.read_ahead_of_the_next_turn(
-                    "hi", _served(reply), client=SimpleNamespace(read_ahead=read_ahead), good_for_s=0,
+                    "hi", _served(reply), resolve_client=lambda: SimpleNamespace(read_ahead=read_ahead), good_for_s=0,
                 )
                 if reply == "First":
                     await asyncio.wait_for(active.wait(), timeout=1)
