@@ -10235,6 +10235,16 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The [repaired v6 regression](F25_BINDER_OUTSIDE_AUDIT.md#post-repair-gemini-v6-regression)
     passed strict owner ingress using the same cases and expectations. The v7 handoff pins
     the tested runtime for a fresh independently authored suite.
+  - The [seventh outside-author Gemini strict audit (v7)](F25_SYMBOLIC_REASONING_PLAN.md#seventh-outside-author-gemini-strict-audit-v7-11-december-2026)
+    ran 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) under `--audit` (`46adb4276` / `2861df3ea`) and again landed at 28 of 32
+    specified stages exact (87.5%), 9 of 10 typed open gaps, 1 unreached continuation, and 1
+    wrong dispatch (fourth consecutive blind run at 87.5%), sweeping 7 families (`http`,
+    `search`, `notify`, `speak`, `email`, `image`, `terminal`) with zero blocked network/process
+    calls or model generation. The 4 misses exposed `mimetypes.guess_type` rejecting `report`
+    (`#04`), `en_core_web_md` inverting `orjson`/`package` (`#11`), gerund `pulling` as `VERB`
+    `pobj` in `inquiry_sources.py` (`#18`), and gerund `stirring` stealing `and show 2 results`
+    into `query` without `limit=2` (`#19`). Outside-author 100% strict audit remains open.
   - The [shared semantic faculty](F25_SEMANTIC_FACULTY.md) traces the current connections and defines
     scope, transfer, and intervention checks for indirect requests through more than one capability.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single

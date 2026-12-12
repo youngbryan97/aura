@@ -1787,3 +1787,49 @@ passes the strict audit with the same requests and expectations. It covers
 detached operator exclusions, clause-valued depictions, registered artifact
 settings, and file references that require a named path before any action.
 The fresh v7 outside-author audit is pending.
+
+### Seventh outside-author Gemini strict audit (v7), 11 December 2026
+
+The [seventh outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v7_20261211.json)
+was committed and pushed at `bd3e40bfb2c797953f94f1533078a7e0a460fdf1` before
+its first execution, pinning `46adb4276b51a6dca3bf34d8284be23078c215dd`
+(runtime `2861df3ea` / `46adb4276`) and the installed parser assets. The suite
+SHA-256 is
+`cc67f371cbb151eaf910c4782d2722356b17e9e84ce4125dedef5df9d0b5a284`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), without reading binder
+diff `2861df3ea`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V7_2026-12-11.json)
+has SHA-256 `adddba912b1cd89ff640a7bfba3343d31d2e2cec0aabbeb3e1ad7790d4ed6a77`
+(exit status `1`). The strict `--audit` gate failed at the exact same
+`28/32` (`87.5%`) specified plateau seen in v4, v5, and v6: 28 exact, 2 short,
+1 unreached continuation, 1 real wrong dispatch, and 9/10 open gaps, with zero
+blocked network/process attempts, zero timeouts, and zero missing
+zero-generation receipts. Seven capability families (`http`, `search`,
+`notify`, `speak`, `email`, `image`, `terminal`) swept 100%, including every
+v6 image and HTTP exclusion repair (`not PATCH`, gerund `resting`, `3d render
+style` + `lining`, detached comma dimensions).
+
+All 4 misses exposed the exact `en_core_web_md` 1-best parse & proxy ceiling:
+1. `#04` (`file` open): `"Delete that old cellar report for me"` failed because
+   `file_operation.py:recognizes_unresolved_operand` checks
+   `mimetypes.guess_type(f"document.{kind}")`, which matches `.log` (`text/plain`)
+   but rejects ordinary file nouns like `report`, `draft`, or `note`.
+2. `#11` (`package`): `"Please install the orjson Python package"` failed
+   because `en_core_web_md` flipped the NP upside down (`orjson -> dobj`,
+   `package -> appos(orjson)`).
+3. `#18` (`library`): `"In your Viticulture collection, search for canopy
+   leaf-pulling"` failed because `en_core_web_md` tagged `pulling` as
+   `VERB (pobj of for)` (same gerund `pobj` gap fixed for `image` in v6, still
+   present in `inquiry_sources.py`).
+4. `#19` (`library`, `wrong` — silent parameter swallowing): `"Look in your
+   local references for lees stirring and show 2 results"` swallowed
+   `and show 2 results` into `query="lees stirring and show 2 results"` and
+   dispatched without `limit=2`, because `en_core_web_md` tagged `stirring` as
+   `VERB (acl of lees)` and attached `and show 2 results` to `stirring` rather
+   than `Look`.
+
+Outside-author 100% strict `--audit` pass remains open.
