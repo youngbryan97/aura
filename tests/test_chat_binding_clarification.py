@@ -334,6 +334,21 @@ def test_artifact_medium_clarification_preserves_the_whole_subject(monkeypatch):
             assert clarification.build_binding_clarification(text) is None
 
 
+def test_direct_envelope_recipient_preserves_two_literal_properties():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.email_adapter import EmailInput
+
+    request = "Email mara@atelier.example with the subject 'Kiln firing' saying 'Ready at four'"
+    bound, operation, gap = bind_exact_literal_action(EmailInput, request)
+    assert (bound, operation, gap) == ({
+        "to": "mara@atelier.example", "subject": "Kiln firing", "body": "Ready at four", "mode": "send",
+    }, "email", "")
+    for variant in ("Don't " + request, request + " if it opens", request + " and phone the office"):
+        pending = []
+        bound, _, _ = bind_exact_literal_action(EmailInput, variant, on_pending=pending.append)
+        assert bound is None and not pending
+
+
 def test_unknown_owned_source_offers_only_actual_local_collections(monkeypatch, tmp_path):
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.skills.local_reference import LocalReferenceSearchSkill
@@ -1006,6 +1021,22 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
         assert bind_exact_operation_request(
             HttpRequestInput, f"Use PATCH on {endpoint} with JSON body {malformed}", eligible={"patch"},
         )[0] is None
+
+
+def test_fronted_source_of_an_interval_retains_literal_coordinates():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.file_operation import FileOpInput
+
+    source = "/tmp/aura/records/export.log"
+    expected = {"path": source, "action": "read", "start_line": 3, "end_line": 11}
+    for request in (f"From {source}, read lines 3 to 11", f"Read lines 3 to 11 of {source}"):
+        result, gap = bind_exact_operation_request(FileOpInput, request, eligible={"read"})
+        assert not gap and result.given == expected
+        assert request[slice(*result.came_from["path"].at)] == source
+    for request in (f"From {source}, don't read lines 3 to 11",
+                    f"From {source}, read lines 3 to 11 of /tmp/aura/other.log",
+                    f"Delete from {source}"):
+        assert bind_exact_operation_request(FileOpInput, request, eligible={"read", "delete"})[0] is None
 
 
 def test_file_observations_express_range_existence_placement_and_open_identity():
@@ -2652,6 +2683,8 @@ async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monke
      {"prompt": "a stack of yellow books", "width": 768, "height": 640}),
     ("Make an image of 'a red roof in snowfall'.", {"prompt": "a red roof in snowfall"}),
     ("Make me an image of an old tram at dawn.", {"prompt": "an old tram at dawn"}),
+    ("Generate an oil painting style image of a hillside vineyard at sunrise.",
+     {"prompt": "a hillside vineyard at sunrise", "style": "oil_painting"}),
     ("Make me an image.", None),
     ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
     ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),

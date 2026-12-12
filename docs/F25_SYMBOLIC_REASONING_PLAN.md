@@ -1523,3 +1523,12 @@ using a HEAD request..."`, `#08` HEAD with `"to verify ..."`, `#28` `"Announce"`
 `"oil painting style"`) trace predominantly to feeding unmasked paths, URLs,
 emails, and quoted clauses directly into `en_core_web_lg` before parsing.
 Outside-author 100% blind transfer remains open.
+
+The ingress already masks protected literals before dependency analysis. An
+inspected replay traced three misses to the structure around those literals.
+The binder now retains a fronted source for an interval, reads a direct
+recipient and two quoted properties of the same envelope, and binds a
+registered multiword option from the modifier constituent of its artifact.
+The original sealed receipt remains the first-run record. HTTP instruments,
+unresolved endpoints, the speech audience, and the disputed file and
+notification expectations still need resolution.

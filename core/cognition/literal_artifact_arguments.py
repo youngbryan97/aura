@@ -41,13 +41,14 @@ def artifact_recipient(
     if kind is None:
         return None
     artifacts = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ == action.object_kind]
-    if len(artifacts) != 1:
+    if action.object_kind is not None and len(artifacts) != 1:
         return None
-    artifact, = artifacts
-    direct = [word for word in root.children if word.i < artifact.i
+    artifact = artifacts[0] if artifacts else root
+    direct = [word for word in root.children if (artifact == root or word.i < artifact.i)
               and word.dep_ in {"dobj", "obj", "iobj", "dative"}]
     relations = {role.preposition for role in _argument_metadata(info) if isinstance(role, PrepositionalOperand)}
-    addressed = [word for edge in (*root.children, *artifact.children) if edge.dep_ == "prep" and edge.lemma_ in relations
+    heads = (root, artifact) if root != artifact else (root,)
+    addressed = [word for head in heads for edge in head.children if edge.dep_ == "prep" and edge.lemma_ in relations
                  for word in edge.children if word.dep_ == "pobj"]
     recipients = []
     for word in (*direct, *addressed):
@@ -72,9 +73,12 @@ def read_literal_artifact(
     """Project independent properties while keeping scope on the requested object."""
     artifacts = [word for word in root.children if word.dep_ in {"dobj", "obj"}
                  and word.lemma_ == action.object_kind]
-    if len(artifacts) != 1:
+    if action.object_kind is None and recipient is not None:
+        artifact = recipient[1]
+    elif len(artifacts) == 1:
+        artifact, = artifacts
+    else:
         return None, "", ""
-    artifact, = artifacts
     operation = " ".join(filter(None, (action.predicate, action.particle)))
     observations = held_in(said)
     fields = form.model_fields
@@ -215,7 +219,10 @@ def read_literal_artifact(
             holder, = holders
             operands = [word for word in document[holder.i + 1:] if word.i in quoted
                         and ((word.head in (holder, prep.head) and word.dep_ in {"appos", "pobj", "oprd"})
-                             or (word.head == root and word.dep_ in {"obj", "dobj"}
+                             or (word.head == root and (
+                                 word.dep_ in {"obj", "dobj"}
+                                 or word.dep_ == "npadvmod" and any(isinstance(rule, QuotedNominalProperty)
+                                                                   for rule in metadata))
                                  and (prep.head in (root, artifact) or prep.head.i in identified_by)))
                         and all(part.dep_ == "det" and part.head == word for part in document[holder.i + 1:word.i])]
             if len(operands) != 1:

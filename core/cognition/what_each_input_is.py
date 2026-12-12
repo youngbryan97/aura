@@ -86,6 +86,7 @@ from core.runtime.argument_types import (
     CommandOutcome,
     InquiryContent,
     IntervalEndpoint,
+    IntervalSource,
     LiteralAction,
     OperationField,
     OperationPayload,
@@ -3708,23 +3709,46 @@ def _recover_operand_beside_interval(
         # complete interval and its complement belong to the same request.
         if len(predicates) == 1:
             owned = []
+            fronted_operands = []
             digest = hashlib.sha256(said.encode()).hexdigest()
+            selectors = {
+                relation.preposition for name, info in fields.items() if name not in addressed
+                and ClauseContent.DIRECT_OPERAND in _argument_metadata(info)
+                for relation in _argument_metadata(info) if isinstance(relation, IntervalSource)
+            }
+            predicate = parsed[next(iter(predicates))]
             for operand in parsed:
                 index = offsets.get(operand.idx - ahead)
                 locator = operand.head
-                if (index is None or operand.dep_ != "pobj" or locator.dep_ != "prep" or locator.lemma_ != "of"
+                if (index is None or operand.dep_ != "pobj" or locator.dep_ != "prep"
                         or _requested_governor(operand, predicates) is None):
                     continue
                 begin = _back(written, locator.idx - ahead)
                 anchor = _back(written, locator.head.idx - ahead)
-                if begin < end or said[end:begin].strip() or not (start <= anchor < end):
+                right_edge = locator.right_edge
+                complement = (locator.lemma_ == "of" and begin >= end and not said[end:begin].strip()
+                              and start <= anchor < end)
+                fronted = (locator.lemma_ in selectors and locator.head == predicate
+                           and locator.left_edge.i == predicate.sent.start and right_edge.i + 2 == predicate.i
+                           and parsed[right_edge.i + 1].text == "," and directed_predicates(parsed) == predicates
+                           and set(locator.subtree) == {locator, *operand.subtree})
+                if not (complement or fronted):
                     continue
                 if any(word.dep_ != "det" or "Art" not in word.morph.get("PronType") for word in operand.children):
                     continue
                 sort, value, left, right = written[index]
-                owned.append(Held(value, sort, "resource named by a bounded interval", origin, (left, right),
+                observed = Held(value, sort, "resource named by a bounded interval", origin, (left, right),
                                   utterance_digest=digest, clause_content=ClauseContent.DIRECT_OPERAND,
-                                  construction_span=(begin, right)))
+                                  construction_span=(begin, right))
+                if fronted:
+                    fronted_operands.append((locator.lemma_, observed))
+                else:
+                    owned.append(observed)
+            if len(fronted_operands) == 1 and not owned:
+                relation, literal = fronted_operands[0]
+                receiving = {name: info for name, info in fields.items()
+                             if IntervalSource(relation) in _argument_metadata(info)}
+                return _addressed_clause_content(ClauseContent.DIRECT_OPERAND, said, [literal], receiving, (), addressed)
             if owned:
                 projected, gaps, spans = _addressed_clause_content(ClauseContent.DIRECT_OPERAND, said, owned, fields, (), addressed)
                 if projected or gaps:
@@ -5324,6 +5348,15 @@ def bind_exact_literal_action(
             form, said, doc, ahead, written, begins, root, content, action,
             action_markers={word.i for word in forms}, recipient=recipients.get(action), on_pending=on_pending,
         )
+    if action.recipient is not None and action in recipients:
+        from core.cognition.literal_artifact_arguments import read_literal_artifact
+
+        envelope = read_literal_artifact(
+            form, said, doc, ahead, written, begins, root, content, action, recipient=recipients[action],
+            action_markers={word.i for word in forms},
+        )
+        if envelope[0] is not None:
+            return envelope
     observations = held_in(said)
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if external_options.keys() & inputs.given.keys():
@@ -5364,6 +5397,9 @@ def bind_exact_literal_action(
     if missing and not other_gaps and inputs.assignment_complete:
         if action.option_fields and not given.keys() & set(action.option_fields):
             return None, "", ""
+        if any(word.dep_ == "advcl" and any(term.dep_ == "mark" and term.tag_ == "IN" for term in word.children)
+               for word in root.subtree):
+            return None, operation, "The request still has a condition outside the delivery contract."
         question = f"The request still needs {', '.join(name.replace('_', ' ') for name in sorted(missing))}."
         if on_pending is not None:
             on_pending(PendingArguments(pending_operation, given | fixed, frozenset(missing), question))

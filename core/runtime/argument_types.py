@@ -247,7 +247,7 @@ class LiteralAction:
             raise ValueError("a literal action selector needs a field and a fixed value")
         if any(not name.isidentifier() for name in self.required_inputs):
             raise ValueError("a literal action requirement must name an input field")
-        if self.recipient is not None and (not self.object_kind or not self.recipient.isidentifier() or self.to_caller):
+        if self.recipient is not None and (not self.recipient.isidentifier() or self.to_caller):
             raise ValueError("an addressed artifact needs one declared recipient field")
         if self.property_assignment and (self.object_kind is None or self.recipient or self.particle
                                          or self.requires_option is not None or self.manner):
@@ -514,6 +514,17 @@ class PrepositionalOperand:
     @property
     def value(self) -> str:
         return f"operand of {self.preposition}"
+
+
+@dataclass(frozen=True, slots=True)
+class IntervalSource:
+    """A fronted relation to the literal resource of a declared interval."""
+
+    preposition: str
+
+    def __post_init__(self) -> None:
+        if not self.preposition.isalpha() or not self.preposition.islower():
+            raise ValueError("an interval source needs one grammatical lemma")
 
 
 @dataclass(frozen=True, slots=True)

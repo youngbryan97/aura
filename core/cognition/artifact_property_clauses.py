@@ -569,10 +569,12 @@ def prenominal_options(
 ) -> tuple[dict[str, Any], set[int], list[tuple[int, int]]] | None:
     """Bind a catalog setting that names its role before the artifact's head."""
     inventory = getattr(form, "literal_option_inventory", {})
-    roles = {
-        role.label for name in inventory for role in _argument_metadata(form.model_fields[name])
-        if isinstance(role, ArgumentRole)
-    }
+    roles: dict[str, set[str]] = {}
+    for name in inventory:
+        for role in _argument_metadata(form.model_fields[name]):
+            if isinstance(role, ArgumentRole):
+                for label in {role.label, role.designation} - {None}:
+                    roles.setdefault(label, set()).add(name)
     supplied: dict[str, Any] = {}
     covered: set[int] = set()
     spans: list[tuple[int, int]] = []
@@ -580,17 +582,26 @@ def prenominal_options(
         if noun.dep_ not in {"compound", "amod"} or noun.lemma_ not in roles:
             continue
         terms = tuple(noun.subtree)
-        if terms[-1] != noun or len(terms) != noun.i - terms[0].i + 1:
+        value_terms = terms[:-1]
+        if (terms[-1] != noun or len(terms) != noun.i - terms[0].i + 1 or not value_terms
+                or any(word.dep_ not in {"compound", "amod", "nummod"} for word in value_terms)):
             continue
-        first, last = offset(terms[0])[0], offset(noun)[1]
-        reading = read_property_clause(form, "Use " + said[first:last], allowed_fields=inventory.keys())
-        if not reading or any(part.value not in inventory[name] for name, part in reading.items()):
+        first, last = offset(value_terms[0])[0], offset(value_terms[-1])[1]
+        spelled = "_".join(said[first:last].casefold().split())
+        matches = [name for name in roles[noun.lemma_] if spelled in inventory[name]]
+        if not matches:
             continue
-        if supplied.keys() & reading.keys():
+        if len(matches) != 1 or matches[0] in supplied:
             return None
-        supplied.update({name: part.value for name, part in reading.items()})
+        name, = matches
+        info = form.model_fields[name]
+        held = Held(spelled, "words", "registered option", "what was said", (first, last))
+        valid, value = _could_be(held, info, _semantic_type(info))
+        if not valid:
+            return None
+        supplied[name] = value
         covered.update(word.i for word in terms)
-        spans.append((first, last))
+        spans.append((first, offset(noun)[1]))
     return supplied, covered, spans
 
 
