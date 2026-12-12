@@ -10184,6 +10184,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     Two stages used explicit user choices, all ten typed gaps stayed open as expected,
     and the replay recorded zero wrong handoffs or model generation. A fresh independent
     first run remains open.
+  - The [third outside-author Gemini owner-ingress assessment (v3)](F25_SYMBOLIC_REASONING_PLAN.md#third-outside-author-gemini-owner-ingress-assessment-v3-11-december-2026)
+    replayed 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) against `5a1e403c6` and climbed to 26 of 32 specified stages exact verbatim
+    (81.25%; 27/32 semantically exact with zero real misroutes), 7 of 10 open verbatim (8/10
+    semantically), 2 of 2 linked continuations completed, and zero model generation or network
+    attempts, while failing the strict 100% gate on 6 remaining unseen-phrasing misses.
+    Outside-author 100% blind transfer remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

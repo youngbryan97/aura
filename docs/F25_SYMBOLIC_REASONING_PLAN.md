@@ -1484,3 +1484,42 @@ records zero wrong handoffs, network attempts and missing zero-generation
 receipts. SHA-256 `8ae733a87a4df8bc7ced19034d5d3c18de9c1ca89438415d14a940469389bcea`.
 This fixture was inspected during implementation. The independent
 first-run result retains its original verdict.
+
+### Third outside-author Gemini owner-ingress assessment (v3), 11 December 2026
+
+The [third outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v3_20261211.json)
+was committed and pushed at `fe36e59e501da4850001d062f6f74db517e8a59c` before
+its first execution, pinning runtime `5a1e403c6a24b591384dac57123b1c834c4ba06d`
+and the installed parser assets. The suite SHA-256 is
+`7bb4b0a0c891e7b1c661ef182a8e0febcc85817cf55610dc7c539ee361cb3f94`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families matching Meridian's structure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages and 10 open stages), without reading the
+new binder implementation diffs (`c0200337c`, `d8a3b7115`).
+
+The [first-run receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V3_2026-12-11.json)
+has SHA-256 `8151343d84d4689a2818947e9accbe6d1b024f414d24b73884e83026c6774627`.
+The strict 100% blind gate failed. Of 32 specified stages, 26 bound exactly
+(81.25%), 4 stayed short, 1 offered a safe source/topic clarification (`#15`),
+and 1 was graded wrong on an undeclared optional field (`#03`: `"What files are
+inside /tmp/atelier/exports?"` bound `entry_kind="file"` alongside the exact
+`list` action and path). Both linked clarification continuations passed (2/2).
+Of 10 intentionally open stages, 7 matched the declared typed gap, 2 stayed
+short (`#08` HTTP HEAD with infinitival purpose clause and `#28` `"Announce ...
+out loud to everyone"`), and 1 was graded wrong on operation naming (`#24`:
+`"Send me a desktop notification"` opened `notify_user` with `missing=["message"]`
+under `operation="send"` where the fixture expected `"show"`). There were zero
+real misroutes, zero blocked network attempts, zero timeouts, and zero missing
+zero-generation receipts.
+
+Semantically, outside-author transfer climbed sharply again: 27/32 specified
+stages exact (84.4%), 8/10 open gaps preserved, 2/2 linked continuations
+completed, 1 safe clarification, and clean 100% sweeps on `package` (4/4),
+`library` (5/5 stages), `terminal` (4/4), and `notify` (4/4 semantically). The
+six remaining real misses (`#01` fronted `From <path>`, `#07` `"Check <url>
+using a HEAD request..."`, `#08` HEAD with `"to verify ..."`, `#28` `"Announce"`,
+`#29` bare verb `"Email <addr> with the subject ... saying ..."`, `#35` two-word
+`"oil painting style"`) trace predominantly to feeding unmasked paths, URLs,
+emails, and quoted clauses directly into `en_core_web_lg` before parsing.
+Outside-author 100% blind transfer remains open.
