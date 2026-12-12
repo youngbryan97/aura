@@ -2773,6 +2773,8 @@ async def test_owner_chat_resumes_structured_payload_from_its_durable_turn(monke
      {"prompt": "glazed teacups resting on dark slate", "style": "3d_render"}),
     ("Create a 3d render style image of brass instruments resting on folded linen",
      {"prompt": "brass instruments resting on folded linen", "style": "3d_render"}),
+    ("Create an oil painting style image of polished brass calipers lying on slate, 800 pixels wide and 600 pixels high",
+     {"prompt": "polished brass calipers lying on slate", "style": "oil_painting", "width": 800, "height": 600}),
     ("Make me an image.", None),
     ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
     ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),
@@ -2823,6 +2825,7 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
         "Draw a marina using seed 94 if the tide rises.",
         "Create a 3d render style image of glazed teacups if they are resting on dark slate",
         "Create a 3d render style image of glazed teacups and send it to Jamie",
+        "Create an image of calipers lying on slate, 800 pixels wide and 600 pixels high if I ask again",
     ):
         assert bind_exact_literal_action(ImageGenInput, said)[0] is None
 
@@ -3310,6 +3313,21 @@ def test_registered_parse_retry_preserves_proved_bindings_and_ignores_conditiona
     ):
         readings, *_ = chat_registered_binding._read(said)
         assert all(reading.arguments is None and reading.pending is None for reading in readings), said
+
+
+def test_private_query_recovers_the_nominal_without_absorbing_other_clauses():
+    from core.cognition.located_arguments import read_located_action
+    from core.skills.email_adapter import EmailInput
+
+    arguments, operation, pending = read_located_action(EmailInput, "Search my inbox for stamp dies")
+    assert arguments == {"query": "stamp dies", "search_field": "TEXT"}
+    assert operation == "search" and pending is None
+    for said in (
+        "Search my inbox for stamp dies if my account is available",
+        "Search my inbox for stamp dies and forward the results",
+        "Search their inbox for stamp dies",
+    ):
+        assert read_located_action(EmailInput, said)[0] is None
 
 
 def test_registered_parse_retry_requires_the_same_operation_and_known_arguments(monkeypatch):

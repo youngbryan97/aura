@@ -22,7 +22,7 @@ from core.cognition.what_each_input_is import (
     share_held_observations,
 )
 from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser, fronted_preposition
-from core.language.what_she_is_asked_to_do import directed_predicates
+from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
 from core.skills.file_operation import FileOperationSkill
@@ -107,9 +107,19 @@ def _read(said: str) -> _Readings:
     if document is None or len(tuple(document.sents)) != 1:
         return readings
     root = next(document.sents).root
-    predicate = root if directed_predicates(document) == {root.i} else displaced_request_predicate(document)
+    directed = directed_predicates(document)
+    denied = {(document[index].idx - offset, document[index].lemma_) for index in denied_predicates(document)}
+    predicate = root if root.i in directed else displaced_request_predicate(document)
+    if predicate is None and not directed and not denied and fronted_preposition(root) is not None:
+        # The leading phrase and comma locate the proposed action even when
+        # the first parser assigns the head a nominal part of speech.
+        predicate = root
     if predicate is None or predicate.idx < offset:
         return readings
+    companions = [document[index] for index in directed if index != predicate.i]
+    if any(word.dep_ != "conj" or word.head != predicate for word in companions):
+        return readings
+    coordinated = {(word.idx - offset, word.lemma_) for word in companions}
     predicate_at = predicate.idx - offset
     fronted = fronted_preposition(predicate, governor=predicate.head)
     for grammar in (LARGE, UNIVERSAL):
@@ -117,8 +127,15 @@ def _read(said: str) -> _Readings:
         if alternative is None or len(tuple(alternative.sents)) != 1:
             continue
         root = next(alternative.sents).root
-        if (root.idx - offset != predicate_at or root.lemma_ != predicate.lemma_
-                or directed_predicates(alternative) != {root.i}):
+        acts = directed_predicates(alternative)
+        if (root.idx - offset != predicate_at or root.lemma_ != predicate.lemma_ or root.i not in acts):
+            continue
+        if {(alternative[index].idx - offset, alternative[index].lemma_)
+                for index in denied_predicates(alternative)} != denied:
+            continue
+        other_acts = [alternative[index] for index in acts if index != root.i]
+        if (any(word.dep_ != "conj" or word.head != root for word in other_acts)
+                or {(word.idx - offset, word.lemma_) for word in other_acts} != coordinated):
             continue
         if fronted is not None and fronted_preposition(root) is None:
             continue

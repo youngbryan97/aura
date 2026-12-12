@@ -23,7 +23,7 @@ from core.cognition.what_each_input_is import (
     the_verbs_asked_of_her,
     what_each_input_is,
 )
-from core.language.english_grammar import LARGE
+from core.language.english_grammar import LARGE, UNIVERSAL, proves_nominal_operand
 from core.language.what_she_is_asked_to_do import directed_predicates
 from core.runtime.argument_types import (
     ArgumentRole,
@@ -260,15 +260,19 @@ def _recover_owned_collection_query(
     if len(anchors) != 1:
         return None
     (field, spec, predicate_at, source_at), = anchors
-    alternative, offset = _read_as_asked(plain, grammar=LARGE)
-    if alternative is None or len(tuple(alternative.sents)) != 1:
-        return None
-    root = next(alternative.sents).root
-    source = _owned_query_source(root, spec)
-    if (source is None or root.idx - offset != predicate_at or source[0].idx - offset != source_at
-            or directed_predicates(alternative) != {root.i}):
-        return None
-    return _read_owned_collection_query(form, said, alternative, root, offset, written, positions, [(field, spec)])
+    for grammar in (LARGE, UNIVERSAL):
+        alternative, offset = _read_as_asked(plain, grammar=grammar)
+        if alternative is None or len(tuple(alternative.sents)) != 1:
+            continue
+        root = next(alternative.sents).root
+        source = _owned_query_source(root, spec)
+        if (source is None or root.idx - offset != predicate_at or source[0].idx - offset != source_at
+                or directed_predicates(alternative) != {root.i}):
+            continue
+        result = _read_owned_collection_query(form, said, alternative, root, offset, written, positions, [(field, spec)])
+        if result is not None:
+            return result
+    return None
 
 
 def _read_owned_collection_query(
@@ -344,8 +348,21 @@ def _read_owned_collection_query(
                 arguments[spec.month] = month
                 if years:
                     arguments[spec.year] = int(years[0].text)
-        if any(part not in covered and not (part.is_punct or part.is_space) for part in document if part.idx >= ahead):
-            continue
+        uncovered = {part for part in document if part.idx >= ahead and part not in covered
+                     and not (part.is_punct or part.is_space)}
+        if uncovered:
+            if not topics or index is not None or spec.month in arguments:
+                continue
+            tail = tuple(document[topic.left_edge.i:max(part.i for part in uncovered) + 1])
+            if not tail or tail[0].i != edge.i + 1 or tail[-1] not in uncovered or not uncovered <= set(tail):
+                continue
+            if any(part not in uncovered | nominal and not part.is_space for part in tail):
+                continue
+            stop = _back(written, tail[-1].idx + len(tail[-1].text) - ahead)
+            value = said[start:stop]
+            if any(first < stop and last > start for _, _, first, last in written) or not proves_nominal_operand(value):
+                continue
+            arguments[field] = value
         if field not in arguments:
             readings.append((None, spec.operation, PendingArguments(
                 spec.operation, arguments, frozenset({field}), "What should Aura look for in this collection?",
@@ -798,11 +815,17 @@ def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
             return None
         if pending := _quoted_audience_gap(form, root, contracts, requested, ahead, written, begins):
             return pending
-        alternative, offset = _read_as_asked(plain, grammar=LARGE)
-        if alternative is None or len(tuple(alternative.sents)) != 1:
-            return None
-        return _quoted_audience_gap(form, next(alternative.sents).root, contracts,
-                                    requested_predicates(alternative), offset, written, begins)
+        for grammar in (LARGE, UNIVERSAL):
+            alternative, offset = _read_as_asked(plain, grammar=grammar)
+            if alternative is None or len(tuple(alternative.sents)) != 1:
+                continue
+            alternative_root = next(alternative.sents).root
+            if (alternative_root.idx - offset, alternative_root.lemma_) != (root.idx - ahead, root.lemma_):
+                continue
+            if pending := _quoted_audience_gap(form, alternative_root, contracts,
+                                              requested_predicates(alternative), offset, written, begins):
+                return pending
+        return None
     addresses = [
         (contract, word) for _, contract in contracts if root.lemma_ == contract.delivery
         for word in root.children if word.dep_ == "conj" and word.lemma_ == contract.address

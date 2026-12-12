@@ -162,8 +162,7 @@ def trailing_named_sequence(
         matches = [(group, names) for group, names in groups.items() if labels <= names.keys()
                    and len({names[label] for label in labels}) == len(labels) == len(set(names.values()))]
         if (len(words) != stride * len(components) - 1 or len(labels) != len(components) or len(matches) != 1
-                or any(word.lemma_ != "and" or word.pos_ != "CCONJ" for word in words[stride - 1::stride])
-                or any(word.head.i not in terms and word.head not in (root, artifact) for word in words)):
+                or any(word.lemma_ != "and" or word.pos_ != "CCONJ" for word in words[stride - 1::stride])):
             return {}, terms
         (group, names), = matches
         if measured and any(unit.lemma_ != units.get(group) or unit.pos_ != "NOUN" or amount.pos_ != "NUM"

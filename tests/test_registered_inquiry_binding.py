@@ -242,6 +242,7 @@ def test_catalog_properties_and_possession_keep_queries_on_the_observed_source(t
 
 @pytest.mark.parametrize(("said", "topic", "count"), [
     ("Look in your local references for lees stirring and show 2 results", "lees stirring", 2),
+    ("Look in your local references for bearing seating and show 3 results", "bearing seating", 3),
     ("Search your library for seed soaking and return 4 entries.", "seed soaking", 4),
     ('Look in your local references for "lees stirring and show 2 results"', "lees stirring and show 2 results", None),
 ])
@@ -284,6 +285,8 @@ def test_topic_recovery_preserves_the_named_source_and_the_whole_request(tmp_pat
          local, {"query": "hairspring breathing"}),
         ("Look in your local references for rag deckle couching and show 3 results",
          local, {"query": "rag deckle couching", "limit": 3}),
+        ("Look in your local references for maple neck arching and show 2 results",
+         local, {"query": "maple neck arching", "limit": 2}),
     ):
         [reading] = read_registered_inquiries(said, catalog, scope=scope)
         assert reading[1] is registration and reading[3:] == (arguments, "")
@@ -296,6 +299,9 @@ def test_topic_recovery_preserves_the_named_source_and_the_whole_request(tmp_pat
         "Check your local library, not the local library, for hairspring breathing",
         "Check your local library, not the web, for hairspring breathing and email the results",
         "Look in your local references for rag deckle couching and email 3 results",
+        "Look in your local references for maple neck arching if the files exist and show 2 results",
+        "Look in your local references for maple neck arching and send 2 results to Alice",
+        "Look in your local references for bearing seating if the press fails",
     ):
         assert all(reading[3] is None for reading in read_registered_inquiries(said, catalog, scope=scope)), said
 

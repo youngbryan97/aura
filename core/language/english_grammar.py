@@ -57,6 +57,27 @@ def fronted_preposition(act: Any, *, governor: Any | None = None) -> Any | None:
     return phrases[0] if len(phrases) == 1 else None
 
 
+def proves_nominal_operand(text: str) -> bool:
+    """Check a bounded operand in grammatical positions that preserve a nominal."""
+    for parser in (PARSER, LARGE, UNIVERSAL):
+        for frame in ("The subject is ", "The "):
+            document = parse(frame + text, parser)
+            if document is None or len(tuple(document.sents)) != 1:
+                continue
+            words = tuple(word for word in document if word.idx >= len(frame) and not word.is_space)
+            heads = [word for word in words if word.head == word or word.head.idx < len(frame)]
+            if len(heads) != 1 or heads[0].pos_ not in {"NOUN", "PROPN"}:
+                continue
+            head, = heads
+            if (head.dep_ in {"ROOT", "attr", "acomp"} and words[0].idx == len(frame)
+                    and words[-1].idx + len(words[-1].text) == len(frame) + len(text)
+                    and all(word == head or word.dep_ in {"compound", "amod", "det", "poss", "nummod"}
+                            for word in words)
+                    and set(words) == {word for word in head.subtree if word.idx >= len(frame) and not word.is_space}):
+                return True
+    return False
+
+
 @contextmanager
 def binding_parser(name: str) -> Iterator[None]:
     """Run one synchronous binding pass with an alternate default parser."""

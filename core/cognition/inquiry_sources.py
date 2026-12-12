@@ -36,7 +36,9 @@ from core.cognition.what_each_input_is import (
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
-from core.language.english_grammar import LARGE, PARSER, UNIVERSAL, fronted_preposition, parse, prepositional_complements
+from core.language.english_grammar import (
+    LARGE, PARSER, UNIVERSAL, fronted_preposition, parse, prepositional_complements, proves_nominal_operand,
+)
 from core.runtime.argument_types import (
     ArgumentType,
     InquiryContent,
@@ -397,25 +399,21 @@ def _source_selection_act(owner: Any, contract: InquiryContent, predicate: Any) 
     return len(purposes) == 1
 
 
-def _displaced_topic_terms(predicate: Any, uncovered: set[Any], topic: Any | None) -> tuple[Any, ...]:
-    """Find one unmarked participial constituent left outside an observed topic."""
-    adjuncts = [word for word in uncovered if word.head == predicate and word.dep_ == "advcl"]
-    if len(adjuncts) != 1:
+def _displaced_topic_terms(uncovered: set[Any], topic: Any | None) -> tuple[Any, ...]:
+    """Propose one contiguous operand for independent grammatical verification."""
+    if any(word.dep_ in {"mark", "nsubj", "nsubjpass", "csubj", "aux", "auxpass", "neg", "cc", "conj"}
+           for word in uncovered):
         return ()
-    adjunct, = adjuncts
-    if adjunct.tag_ not in {"VBG", "VBN"} or any(
-        child.dep_ in {"mark", "nsubj", "nsubjpass", "csubj", "aux", "auxpass", "neg"}
-        for child in adjunct.children
-    ):
-        return ()
-    detached = set(adjunct.subtree)
-    if uncovered != {word for word in detached if not (word.is_punct or word.is_space)}:
-        return ()
-    if topic is not None and topic.right_edge.i + 1 != adjunct.left_edge.i:
-        return ()
-    terms = detached | (set(topic.subtree) if topic is not None else set())
-    ordered = tuple(sorted(terms, key=lambda word: word.i))
-    return ordered if len(ordered) == ordered[-1].i - ordered[0].i + 1 else ()
+    first = min(word.i for word in uncovered)
+    last = max(word.i for word in uncovered)
+    if topic is not None:
+        if first != topic.right_edge.i + 1:
+            return ()
+        first = topic.left_edge.i
+        uncovered = uncovered | set(topic.subtree)
+    document = next(iter(uncovered)).doc
+    terms = tuple(document[first:last + 1])
+    return terms if all(word.is_space or (word in uncovered and not word.is_punct) for word in terms) else ()
 
 
 def _fronted_nominal_topic_is_scoped(topic: Any, source: InquirySource) -> bool:
@@ -724,7 +722,7 @@ def _read_direct_source(
     if uncovered:
         if literal is None and question is None:
             topic = topics[0][1] if topics else None
-            terms = _displaced_topic_terms(predicate, uncovered, topic)
+            terms = _displaced_topic_terms(uncovered, topic)
             if terms and (topic is not None or (
                 len(fronted_particles) == 1 and terms[0].i == fronted_particles[0].i + 1
             )):
@@ -790,8 +788,15 @@ def _read_direct_source(
         # requires the alternate parse to consume the entire original span.
         if (alternative := recover_topic(value)) is not None:
             return alternative, ""
-        return None, PendingArguments(operation, fixed, frozenset({field}),
-                                      "What exact topic should Aura look up in that source?")
+        if location is not None and not any(first < topic_span[1] and last > topic_span[0]
+                                            for _, _, first, last in written) and proves_nominal_operand(value):
+            # The request proved the source and the topic's full boundary.
+            # A nominal frame can verify the operand independently of the
+            # parser's verbal attachment to the original source locator.
+            observation = Held(value, "words", "requested topic", "what was said", topic_span)
+        else:
+            return None, PendingArguments(operation, fixed, frozenset({field}),
+                                          "What exact topic should Aura look up in that source?")
     valid, query = _could_be(observation, form.model_fields[field])
     if not valid:
         return None, "The named source could not accept that topic."
@@ -825,7 +830,7 @@ def _read_embedded_source_inquiry(
         topic = request[start:end]
         observed = Held(topic, "words", _A_QUESTION, "what was said", (start, end), asks=True)
         args = None
-        for grammar in (PARSER, LARGE):
+        for grammar in (PARSER, LARGE, UNIVERSAL):
             projection = parse(frame + topic, grammar)
             if (projection is None or len(tuple(projection.sents)) != 1
                     or directed_predicates(projection) or denied_predicates(projection)):

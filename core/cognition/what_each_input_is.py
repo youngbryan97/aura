@@ -62,7 +62,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 import numpy as np
 
 from core.engineering.units import QuantityInput, UnitMagnitude
-from core.language.english_grammar import LARGE, PARSER, fronted_preposition, held as grammar_is_loaded, parse
+from core.language.english_grammar import LARGE, PARSER, UNIVERSAL, fronted_preposition, held as grammar_is_loaded, parse
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     denied_predicates,
@@ -476,8 +476,11 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
         predicates.add(instrument[0])
     if not predicates.intersection(directed | {leading}):
         return None
-    document, _ = _read_as_asked(said, grammar=LARGE)
-    return _closed_endpoint_request(document, contracts) or _addressless_protocol_request(form, document, contracts)
+    for grammar in (LARGE, UNIVERSAL):
+        document, _ = _read_as_asked(said, grammar=grammar)
+        if result := _closed_endpoint_request(document, contracts) or _addressless_protocol_request(form, document, contracts):
+            return result
+    return None
 
 
 def _addressless_protocol_request(
@@ -2889,8 +2892,18 @@ def _caller_beneficiary_terms(root: Any, operand: Any | None = None) -> set[int]
 
 
 
+def _read_projected_resource(said: str, operation: str, role: ArgumentRole, info: Any) -> Held | None:
+    """Recheck a resource expression after its instrument was independently bound."""
+    for grammar in (PARSER, LARGE, UNIVERSAL):
+        operand, _ = _declared_resource_operand(said, operation, role, info, grammar=grammar)
+        if operand is not None:
+            return operand
+    return None
+
+
 def _instrumented_command(
     said: str, command: CommandOperand, role: ArgumentRole, kind: ArgumentType, info: Any,
+    *, grammar: str = PARSER,
 ) -> tuple[Held | None, bool]:
     """Read an operation whose instrument is the command's declared executable."""
     if len(command.introducer) != 2:
@@ -2899,18 +2912,20 @@ def _instrumented_command(
     written = _written_in(said)
     quoted = len(written) == 1 and written[0][0] == "quoted words"
     plain, positions = _in_plain_words(said, written)
-    document, ahead = _read_as_asked(plain)
+    document, ahead = _read_as_asked(plain, grammar=grammar)
     if document is None or len(tuple(document.sents)) != 1:
         return None, False
     root = next(document.sents).root
     if root.pos_ != "VERB" or root.lemma_ not in {operation, "use"}:
-        if not any(word.text.casefold() == executable and word.dep_ in {"dobj", "obj", "pobj"}
-                   for word in document):
+        if grammar != PARSER or not any(
+            word.text.casefold() == executable and word.dep_ in {"dobj", "obj", "pobj"} for word in document
+        ):
             return None, False
-        document, ahead = _read_as_asked(plain, grammar=LARGE)
-        if document is None or len(tuple(document.sents)) != 1:
-            return None, False
-        root = next(document.sents).root
+        for alternative in (LARGE, UNIVERSAL):
+            operand, recognized = _instrumented_command(said, command, role, kind, info, grammar=alternative)
+            if operand is not None or recognized:
+                return operand, recognized
+        return None, False
     requested = requested_predicates(document)
     if len(requested) != 1 or requested != directed_predicates(document):
         return None, False
@@ -2939,9 +2954,7 @@ def _instrumented_command(
             readings = _command_operand(projected, operation_start, (), hashlib.sha256(said.encode()).hexdigest())
             operand = readings[0] if len(readings) == 1 and _has_the_semantic_type(readings[0], kind) else None
             if operand is None:
-                operand, _ = _declared_resource_operand(projected, operation, role, info)
-            if operand is None:
-                operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
+                operand = _read_projected_resource(projected, operation, role, info)
             if operand is not None:
                 return replace(operand, utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
 
@@ -2981,9 +2994,7 @@ def _instrumented_command(
         ):
             boundary = _back(written, prep.idx - ahead)
             projected = said[:boundary].rstrip()
-            operand, _ = _declared_resource_operand(projected, operation, role, info)
-            if operand is None:
-                operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
+            operand = _read_projected_resource(projected, operation, role, info)
             if operand is not None:
                 return replace(operand, utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
     elif root.lemma_ == "use":
@@ -3003,9 +3014,7 @@ def _instrumented_command(
             readings = _command_operand(projected, 0, (), hashlib.sha256(said.encode()).hexdigest())
             operand = readings[0] if len(readings) == 1 and _has_the_semantic_type(readings[0], kind) else None
             if operand is None and quoted:
-                operand, _ = _declared_resource_operand(projected, operation, role, info)
-            if operand is None and quoted:
-                operand, _ = _declared_resource_operand(projected, operation, role, info, grammar=LARGE)
+                operand = _read_projected_resource(projected, operation, role, info)
             if operand is not None and operand.at is not None:
                 left, right = operand.at
                 return replace(operand, at=(left + start, right + start),
@@ -3251,10 +3260,12 @@ def _declared_resource_operand(
             appositive = any(word.dep_ == "appos" and word.lemma_ in labels
                              for head in objects for word in head.children)
             if appositive and grammar == PARSER:
-                operand, _ = _declared_resource_operand(
-                    said, operation, role, info, grammar=LARGE, verify_description=verify_description,
-                )
-                return operand, True
+                for alternative in (LARGE, UNIVERSAL):
+                    operand, _ = _declared_resource_operand(
+                        said, operation, role, info, grammar=alternative, verify_description=verify_description,
+                    )
+                    if operand is not None:
+                        return operand, True
             return None, bool(classified) or appositive
         head, noun = classified[0]
     else:
@@ -3373,9 +3384,12 @@ def bind_named_command(
         if result is None and sum(sort == "quoted words" for sort, *_ in _written_in(said)) == 1:
             # A second grammar can recover the attachment of the protected
             # literal. The full request and current typed identity still bind.
-            result, recognized = _declared_resource_operand(
-                said, operation, roles[0], info, grammar=LARGE, verify_description=verify_description)
-            described_operand |= recognized
+            for grammar in (LARGE, UNIVERSAL):
+                result, recognized = _declared_resource_operand(
+                    said, operation, roles[0], info, grammar=grammar, verify_description=verify_description)
+                described_operand |= recognized
+                if result is not None:
+                    break
     if result is not None or instrumented or described_operand:
         at = None
     elif explicit:
