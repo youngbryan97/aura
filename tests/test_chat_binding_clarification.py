@@ -3369,6 +3369,22 @@ def test_third_parser_recovers_an_owned_query_with_original_offsets(monkeypatch)
     assert file is None and not inquiries and not clarifications
 
 
+def test_third_parser_preserves_offsets_and_heads_through_sparse_whitespace():
+    from core.language.english_grammar import UNIVERSAL, parse
+
+    plain = "Search my inbox for calendar invites."
+    spaced = "\tSearch  my inbox\tfor calendar invites.  \n"
+    baseline = parse(plain, UNIVERSAL)
+    if baseline is None:
+        pytest.skip("Optional local Universal Dependencies parser is unavailable")
+    document = parse(spaced, UNIVERSAL)
+    assert document is not None and document.text == spaced
+    assert all(spaced[word.idx:word.idx + len(word.text)] == word.text for word in document)
+    assert [(word.text, word.dep_, word.head.text) for word in document if not word.is_space] == [
+        (word.text, word.dep_, word.head.text) for word in baseline
+    ]
+
+
 @pytest.mark.parametrize(("collection", "topic"), (
     ("Apiculture", "winter cluster fanning"),
     ("Engineering", "cold start priming"),

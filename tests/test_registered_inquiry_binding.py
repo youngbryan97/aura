@@ -280,6 +280,8 @@ def test_topic_recovery_preserves_the_named_source_and_the_whole_request(tmp_pat
          web, {"query": "the oldest intact codex binding in Europe"}),
         ("Check your local library, not the web, for linen thread waxing",
          local, {"query": "linen thread waxing"}),
+        ("Check your local library, not the web, for hairspring breathing",
+         local, {"query": "hairspring breathing"}),
         ("Look in your local references for rag deckle couching and show 3 results",
          local, {"query": "rag deckle couching", "limit": 3}),
     ):
@@ -291,6 +293,8 @@ def test_topic_recovery_preserves_the_named_source_and_the_whole_request(tmp_pat
         "On the web, look up the oldest intact codex binding in my inbox",
         "On the web, look up the oldest intact codex binding in the Papermaking collection",
         "Check your local library, not the local library, for linen thread waxing",
+        "Check your local library, not the local library, for hairspring breathing",
+        "Check your local library, not the web, for hairspring breathing and email the results",
         "Look in your local references for rag deckle couching and email 3 results",
     ):
         assert all(reading[3] is None for reading in read_registered_inquiries(said, catalog, scope=scope)), said

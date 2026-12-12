@@ -151,23 +151,57 @@ def as_spacy(text: str, vocab: Any, *, exact_text: bool = False) -> Any | None:
     heads: list[int] = []
     deps: list[str] = []
     starts: list[bool] = []
+    indices: list[int] = []
+    cursor = 0
+
+    def preserve_gap(gap: str) -> None:
+        # A spaCy space flag holds one ASCII space. Keep any remaining
+        # whitespace as a token so masked clauses and literals keep offsets.
+        if words and gap.startswith(" "):
+            spaces[-1] = True
+            gap = gap[1:]
+        if gap:
+            starts.append(not words)
+            words.append(gap)
+            spaces.append(False)
+            tags.append("_SP")
+            pos.append("SPACE")
+            morphs.append("")
+            lemmas.append(gap)
+            heads.append(max(0, len(indices) - 1))
+            deps.append("dep")
+
     for sentence in sentences:
-        base, said = len(words), sentence.words
+        base, said = len(indices), sentence.words
         for n, word in enumerate(said):
             after = said[n + 1] if n + 1 < len(said) else None
             end, begins = getattr(word, "end_char", None), getattr(after, "start_char", None)
+            if exact_text:
+                start = cursor
+                while start < len(text) and text[start].isspace():
+                    start += 1
+                if not text.startswith(word.text, start):
+                    return None
+                preserve_gap(text[cursor:start])
+                cursor = start + len(word.text)
+            indices.append(len(words))
+            starts.append(n == 0 and (base > 0 or not starts))
             words.append(word.text)
-            if after is None:
-                spaces.append(end is not None and end < len(text) if exact_text else True)
-            else:
-                spaces.append(end is not None and begins is not None and begins > end)
+            spaces.append(not exact_text and (after is None or (
+                end is not None and begins is not None and begins > end
+            )))
             tags.append(word.xpos or "")
             pos.append(word.upos or "X")
             morphs.append(word.feats or "")
             lemmas.append(word.lemma or word.text)
             heads.append(base + word.head - 1 if word.head else base + n)
             deps.append(_AS_SPACY.get(word.deprel, _AS_SPACY.get(word.deprel.split(":")[0], "dep")))
-            starts.append(n == 0)
+    if exact_text:
+        trailing = text[cursor:]
+        if trailing and not trailing.isspace():
+            return None
+        preserve_gap(trailing)
+        heads = [indices[index] for index in heads]
     # What is said of what a doing is done to, or of whoever does it, is no clause of its own ("move a paddle left and right",
     # "left" an xcomp in UD): spaCy has it as an object's predicate, or one of the subject's where there is no object.
     for i, dep in enumerate(deps):

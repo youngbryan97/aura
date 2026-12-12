@@ -765,7 +765,7 @@ def _read_direct_source(
     exclusions = _source_exclusion(topic, source)
     if exclusions is None:
         return None, "The request contrasts the topic with a source that could not be excluded."
-    topic_words = tuple(word for word in topic.subtree if word not in exclusions and not word.is_punct)
+    topic_words = tuple(word for word in topic.subtree if word not in exclusions and not (word.is_punct or word.is_space))
     if not topic_words:
         return None, "The topic could not be separated from its source."
     observations = held_in(request) if grammar == PARSER else _held_in(request, "what was said", grammar=grammar)
@@ -785,7 +785,10 @@ def _read_direct_source(
         return None, ReferencedInquiry(operation, fixed, frozenset({field}),
                                        "What should Aura look up in that source?", topic_span)
     if observation is None:
-        if (not interrogative or nominal_gerund) and (alternative := recover_topic(value)) is not None:
+        # A verbal complement can be a rival reading of the same topic span.
+        # Recovery rechecks the governing act, source and settings, and
+        # requires the alternate parse to consume the entire original span.
+        if (alternative := recover_topic(value)) is not None:
             return alternative, ""
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What exact topic should Aura look up in that source?")
