@@ -227,6 +227,74 @@ class TestDurabilityIsKept:
 
 
 class TestTheSlotCoalesces:
+    def test_a_second_submit_can_replace_the_slot_while_the_worker_starts(self, monkeypatch):
+        starting = threading.Event()
+        release = threading.Event()
+        replaced = threading.Event()
+        written = []
+        writer = SingleSlotStateWriter("test.start", written.append)
+        start = threading.Thread.start
+
+        def pause_worker(thread):
+            if thread.name == "test.start-writer":
+                starting.set()
+                assert release.wait(5.0)
+            start(thread)
+
+        def replace_payload():
+            writer.submit(2, background=True)
+            replaced.set()
+
+        monkeypatch.setattr(threading.Thread, "start", pause_worker)
+        first = threading.Thread(target=writer.submit, args=(1,), kwargs={"background": True})
+        second = threading.Thread(target=replace_payload)
+        first.start()
+        try:
+            assert starting.wait(5.0)
+            second.start()
+            assert replaced.wait(2.0)
+        finally:
+            release.set()
+            first.join(5.0)
+            if second.ident is not None:
+                second.join(5.0)
+            writer.stop()
+        assert written == [2]
+
+    def test_a_starting_worker_keeps_the_inline_write_ahead_of_the_new_snapshot(self, monkeypatch):
+        started = threading.Event()
+        release = threading.Event()
+        tried_to_drain = threading.Event()
+        written = []
+
+        def write(payload):
+            if payload == 1:
+                started.set()
+                assert release.wait(5.0)
+            written.append(payload)
+
+        writer = SingleSlotStateWriter("test.order", write)
+        drain = writer._drain
+
+        def observe_drain():
+            drain()
+            tried_to_drain.set()
+
+        monkeypatch.setattr(writer, "_drain", observe_drain)
+        writer.submit(1, background=False)
+        first = threading.Thread(target=writer.flush)
+        first.start()
+        try:
+            assert started.wait(5.0)
+            writer.submit(2, background=True)
+            assert tried_to_drain.wait(5.0)
+            assert written == []
+        finally:
+            release.set()
+            first.join(5.0)
+            writer.stop()
+        assert written == [1, 2]
+
     def test_a_burst_costs_fewer_writes_than_submits(self):
         started = threading.Event()
         release = threading.Event()

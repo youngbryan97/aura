@@ -101,6 +101,7 @@ class SingleSlotStateWriter:
         make, which keeps a durable write on the caller's own thread and
         starts no thread at all.
         """
+        starter = None
         with self._slot_lock:
             if self._slot is not None:
                 self._replaced += 1
@@ -108,8 +109,18 @@ class SingleSlotStateWriter:
             self._submitted += 1
             self._idle.clear()
             if background and not self._stopping:
-                self._ensure_thread_locked()
+                starter = self._reserve_thread_locked()
         self._wakeup.set()
+        if starter is not None:
+            try:
+                starter.start()
+            except RuntimeError as exc:
+                # Keep the slot for a subsequent submit or durable flush.
+                with self._slot_lock:
+                    if self._thread is starter:
+                        self._thread = None
+                    self._last_error = f"thread_start_failed: {exc}"
+                logger.debug("%s: writer thread would not start: %s", self._name, exc)
 
     def flush(self, timeout: float = DEFAULT_FLUSH_TIMEOUT_S) -> bool:
         """Make the pending payload durable. True when the slot is empty.
@@ -127,7 +138,9 @@ class SingleSlotStateWriter:
                 if self._slot is None and not self._writing:
                     return True
                 thread = self._thread
-                if (thread is None or not thread.is_alive()) and self._slot is not None:
+                if self._slot is not None and not self._writing and (
+                    thread is None or (thread.ident is not None and not thread.is_alive())
+                ):
                     inline = self._slot
                     self._slot = None
                     self._writing = True
@@ -180,26 +193,14 @@ class SingleSlotStateWriter:
     # Internals
     # ------------------------------------------------------------------
 
-    def _ensure_thread_locked(self) -> None:
-        """Start the writer if none is running. Caller holds the slot lock."""
+    def _reserve_thread_locked(self) -> threading.Thread | None:
+        """Reserve one writer under the lock, then let its caller start it."""
         thread = self._thread
-        if thread is not None and thread.is_alive():
-            return
-        try:
-            thread = threading.Thread(
-                target=self._run,
-                name=f"{self._name}-writer",
-                daemon=True,
-            )
-            thread.start()
-        except RuntimeError as exc:
-            # Out of threads, or interpreter shutdown. The payload stays in
-            # the slot; the next flush writes it on the caller's thread.
-            self._thread = None
-            self._last_error = f"thread_start_failed: {exc}"
-            logger.debug("%s: writer thread would not start: %s", self._name, exc)
-            return
+        if thread is not None and (thread.ident is None or thread.is_alive()):
+            return None
+        thread = threading.Thread(target=self._run, name=f"{self._name}-writer", daemon=True)
         self._thread = thread
+        return thread
 
     def _run(self) -> None:
         while True:
@@ -209,7 +210,8 @@ class SingleSlotStateWriter:
             with self._slot_lock:
                 if self._slot is not None:
                     continue
-                self._idle.set()
+                if not self._writing:
+                    self._idle.set()
                 if self._stopping or not woke:
                     self._thread = None
                     return
@@ -218,7 +220,7 @@ class SingleSlotStateWriter:
         while True:
             with self._slot_lock:
                 payload = self._slot
-                if payload is None:
+                if payload is None or self._writing:
                     return
                 self._slot = None
                 self._writing = True
@@ -241,8 +243,11 @@ class SingleSlotStateWriter:
         finally:
             with self._slot_lock:
                 self._writing = False
-                if self._slot is None:
+                pending = self._slot is not None
+                if not pending:
                     self._idle.set()
+            if pending:
+                self._wakeup.set()
 
 
 __all__ = [
