@@ -379,7 +379,7 @@ class LocalCorpusStore:
     def search(
         self, query: str, limit: int = 5, *, deadline_s: float = SEARCH_DEADLINE_S,
         source: str = "", not_source: str = "", require_complete: bool = False, as_written: bool = False,
-        witness_documents: bool = False, opening_chars: int | None = None,
+        witness_documents: bool = False, opening_chars: int | None = None, prefer_phrase: bool = False,
     ) -> list[CorpusHit]:
         """BM25 search; AND semantics with an OR fallback pass. ``as_written`` finds only the documents that hold the
         query's words in its order, with no fallback.
@@ -389,7 +389,9 @@ class LocalCorpusStore:
         leaves one out, so one shelf of the corpus cannot crowd out another.
 
         Pass ``opening_chars`` to return the document opening as the snippet in
-        the same ranked read.
+        the same ranked read. With ``prefer_phrase``, keep contiguous matches
+        ahead of documents that contain the terms separately. Both passes use
+        the same word tokenizer, source limits, and deadline.
 
         Bounded in TIME, not just in rows. The any-term fallback exists so a
         query that shares no single document still returns something, and over
@@ -406,6 +408,9 @@ class LocalCorpusStore:
         match = self._fts_query(query, as_written=as_written)
         if not match:
             return []
+        limit = max(1, int(limit))
+        phrase = self._fts_query(query, as_written=True) if prefer_phrase and not as_written else ""
+        preferred: list[CorpusHit] = []
         budget = max(0.01, float(deadline_s))
         try:
             conn = self._connect_ro(timeout_s=budget)
@@ -418,8 +423,22 @@ class LocalCorpusStore:
         # enough that the callback is not itself the cost.
         conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
         try:
+            if phrase and phrase != match:
+                preferred = self._search_conn(conn, phrase, limit, source=source, not_source=not_source,
+                                              witness_documents=witness_documents, opening_chars=opening_chars)
+                if len(preferred) >= limit:
+                    return preferred
+                remaining = expires_at - time.monotonic()
+                if remaining <= 0.0:
+                    if require_complete:
+                        raise TimeoutError("corpus search ended before the all-terms query")
+                    return preferred
+                conn.execute(f"PRAGMA busy_timeout = {int(remaining * 1000)}")
             rows = self._search_conn(conn, match, limit, source=source, not_source=not_source,
                                      witness_documents=witness_documents, opening_chars=opening_chars)
+            if preferred:
+                already_read = {hit.doc_id for hit in preferred}
+                return (preferred + [hit for hit in rows if hit.doc_id not in already_read])[:limit]
             if not rows and not as_written:
                 fallback = self._fts_query(query, any_term=True)
                 if fallback and fallback != match:
@@ -439,7 +458,7 @@ class LocalCorpusStore:
                     raise TimeoutError("corpus search did not finish") from exc
                 raise LookupError("local corpus index could not be read") from exc
             logger.debug("Corpus search unavailable: %s", exc)
-            return []
+            return preferred
         finally:
             conn.set_progress_handler(None, 0)
             conn.close()

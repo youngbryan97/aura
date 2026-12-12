@@ -118,7 +118,8 @@ class LocalReferenceSearchSkill(BaseSkill):
                 "provenance": "local_corpus",
             }
 
-        hits = store.search(params.query, limit=params.limit, source=params.collection, witness_documents=True)
+        hits = store.search(params.query, limit=params.limit, source=params.collection,
+                            witness_documents=True, prefer_phrase=True)
         if not hits:
             return {
                 "success": True,

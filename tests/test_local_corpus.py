@@ -117,6 +117,24 @@ class TestLocalCorpusStore:
         titles = {h.title for h in hits}
         assert titles & {"Photosynthesis", "Apollo 11"}
 
+    def test_reference_lookup_prioritizes_contiguous_matches_within_its_collection(self, tmp_path, monkeypatch):
+        from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+
+        store = LocalCorpusStore(tmp_path / "reference.db")
+        store.add_documents([
+            ("Field notes", "The survey took many hours. It describes channel incision in detail.", "geology"),
+            ("Waterways", "Channel and incision are both indexed here. The channel is marked incision.", "geology"),
+            ("Technical index", "Channel incision. Channel incision. Channel incision.", "engineering"),
+        ])
+        monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+        assert store.search("channel incision", limit=1, source="geology")[0].title == "Waterways"
+
+        result = LocalReferenceSearchSkill._lookup(LocalReferenceInput(
+            query="channel incision", collection="geology", limit=2,
+        ))
+
+        assert [hit["title"] for hit in result["results"]] == ["Field notes", "Waterways"]
+
     def test_phrase_reads_keep_all_terms_and_never_fall_back_to_unordered_hits(self, tmp_path):
         store = _seeded_store(tmp_path)
         assert store.holding("green pigment", up_to=1) == 1
