@@ -1,0 +1,460 @@
+{
+  "runtime_revision": "e2d44b07e01c74e8a3272428c4c245e4575d7c99",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Fifth independent outside-author blind audit written by Gemini (Antigravity) on 11 December 2026 under the frozen strict --audit contract (docs/F25_BINDER_OUTSIDE_AUDIT.md, runtime e2d44b07e / 43265f0e0). Forty brand-new unseen requests across all ten capability families (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations = 32 specified stages, 10 open stages), including trailing comma dimensions, inline contrastive exclusions, inverted competing operands, fronted paths, multi-word pre-nominal styles, and varied phrasing. Authored without reading binder diff 43265f0e0 and sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Mycorrhizal exchange",
+      "source": "Mycology",
+      "text": "Wood-wide mycorrhizal networks transfer carbon and phosphorus between neighboring forest roots."
+    },
+    {
+      "title": "Spore prints",
+      "source": "Mycology",
+      "text": "Spore deposit color on matte paper distinguishes closely related gilled mushrooms."
+    },
+    {
+      "title": "Optical sizing",
+      "source": "Typography",
+      "text": "Serif optical sizing widens counters and strengthens hairlines at small body sizes."
+    },
+    {
+      "title": "Kerning tables",
+      "source": "Typography",
+      "text": "Kerning pairs adjust spacing between diagonal letter combinations such as AV and To."
+    },
+    {
+      "title": "Deep ocean conveyor",
+      "source": "Oceanography",
+      "text": "Thermohaline circulation sinks cold saline polar water into the abyssal ocean basins."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/conservatory/growth.csv, read lines 5 to 18",
+      "given": {
+        "action": "read",
+        "path": "/tmp/conservatory/growth.csv",
+        "start_line": 5,
+        "end_line": 18
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/conservatory/snapshots, copy /tmp/conservatory/plan.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/conservatory/plan.md",
+        "destination": "/tmp/conservatory/snapshots",
+        "destination_mode": [
+          "directory",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/conservatory/slides",
+      "given": {
+        "action": "list",
+        "path": "/tmp/conservatory/slides",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Remove that temporary index file for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/conservatory/temp.idx",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/conservatory/temp.idx"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not DELETE, to https://climate.conservatory.example/humidity with an 11 second timeout",
+      "given": {
+        "url": "https://climate.conservatory.example/humidity",
+        "method": "GET",
+        "timeout_seconds": 11.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://climate.conservatory.example/live using a HEAD request and an 8 second timeout",
+      "given": {
+        "url": "https://climate.conservatory.example/live",
+        "method": "HEAD",
+        "timeout_seconds": 8.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a DELETE request to https://climate.conservatory.example/alerts/12",
+      "given": {
+        "url": "https://climate.conservatory.example/alerts/12",
+        "method": "DELETE"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to check the greenhouse controller",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package rich",
+      "given": {
+        "package_name": "rich"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install scipy?",
+      "given": {
+        "package_name": "scipy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the sympy Python package",
+      "given": {
+        "package_name": "sympy"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for parsing markdown tables",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how deep sea hydrothermal vents support tube worms",
+      "given": {
+        "query": "how deep sea hydrothermal vents support tube worms"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 6 web results on why bioluminescent plankton glow at night",
+      "given": {
+        "query": "why bioluminescent plankton glow at night",
+        "num_results": 6
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the oldest known botanical garden in Europe",
+      "given": {
+        "query": [
+          "the oldest known botanical garden in Europe",
+          "oldest known botanical garden in Europe"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look something up on the web",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for serif optical sizing",
+      "given": {
+        "query": "serif optical sizing"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Mycology collection, search for wood-wide mycorrhizal networks",
+      "given": {
+        "collection": "Mycology",
+        "query": "wood-wide mycorrhizal networks"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for thermohaline circulation and show 2 results",
+      "given": {
+        "query": "thermohaline circulation",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Typography collection for me",
+      "given": {
+        "collection": "Typography"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "kerning pairs",
+          "given": {
+            "collection": "Typography",
+            "query": "kerning pairs"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Misting cycle complete'",
+      "given": {
+        "message": "Misting cycle complete"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Sensor' and the message 'Soil moisture below target'",
+      "given": {
+        "title": "Sensor",
+        "message": "Soil moisture below target"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Harvest' that says 'Seed trays ready'",
+      "given": {
+        "title": "Harvest",
+        "message": "Seed trays ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Vents opening now' out loud",
+      "given": {
+        "text": "Vents opening now"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Shade curtains lowered for noon' aloud in the Moira voice",
+      "given": {
+        "text": "Shade curtains lowered for noon",
+        "voice": "Moira"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Watering zone two starting' out loud at a rate of 155",
+      "given": {
+        "text": "Watering zone two starting",
+        "rate": 155
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Conservatory tour begins in five minutes' out loud to everyone",
+      "given": {
+        "text": "Conservatory tour begins in five minutes"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email elena@conservatory.example with the subject 'Orchid delivery' saying 'Crate arrived safely'",
+      "given": {
+        "mode": "send",
+        "to": "elena@conservatory.example",
+        "subject": "Orchid delivery",
+        "body": "Crate arrived safely"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 7",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 7
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for nursery receipts",
+      "given": {
+        "mode": "search",
+        "query": "nursery receipts",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email mateo@conservatory.example saying 'Humidity log attached'",
+      "given": {
+        "mode": "send",
+        "to": "mateo@conservatory.example",
+        "body": "Humidity log attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a ceramic watering can beside terracotta pots",
+      "given": {
+        "prompt": [
+          "a ceramic watering can beside terracotta pots",
+          "ceramic watering can beside terracotta pots"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a digital art style image of a sunken coral archway at dusk",
+      "given": {
+        "prompt": [
+          "a sunken coral archway at dusk",
+          "sunken coral archway at dusk"
+        ],
+        "style": "digital_art"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a fern-lined stone courtyard in morning mist, 640 pixels wide and 480 pixels high",
+      "given": {
+        "prompt": [
+          "a fern-lined stone courtyard in morning mist",
+          "fern-lined stone courtyard in morning mist"
+        ],
+        "width": 640,
+        "height": 480
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `date -u` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "date -u"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `wc -l *.csv` in /tmp/conservatory/data with a timeout of 12 seconds",
+      "given": {
+        "action": "execute",
+        "command": "wc -l *.csv",
+        "cwd": "/tmp/conservatory/data",
+        "timeout": 12
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/conservatory/schedule.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/conservatory/schedule.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
