@@ -92,6 +92,14 @@ class CompleteRuntimeAnswer:
     confidence: Literal["computed", "observed"]
 
 
+@dataclass(frozen=True, slots=True)
+class ClaimEvidenceSnapshot:
+    revision: int
+    receipts: tuple[dict[str, Any], ...]
+    offered: tuple[str, ...]
+    sensory: tuple[dict[str, Any], ...]
+
+
 def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
     """Whether two receipts describe one tool call rather than two.
 
@@ -141,6 +149,7 @@ class TurnEvidenceCustody:
         self._capability_availability: dict[str, dict[str, Any]] = {}
         #: The tools offered to her model in this turn, in the order they were first offered.
         self._tools_offered: list[str] = []
+        self._claim_evidence_revision = 0
         self._closed = False
         self._closed_source_count = 0
 
@@ -195,7 +204,9 @@ class TurnEvidenceCustody:
         with self._lock:
             if self._closed or not self._identity_matches():
                 return False
-            self._receipts.clear()
+            if self._receipts:
+                self._receipts.clear()
+                self._claim_evidence_revision += 1
         return True
 
     def claim_capability_dispatch(self, capability: str, call_id: str) -> bool:
@@ -242,6 +253,7 @@ class TurnEvidenceCustody:
                 return True
             if len(self._receipts) < 64:
                 self._receipts.append(row)
+                self._claim_evidence_revision += 1
                 return True
         return False
 
@@ -251,6 +263,17 @@ class TurnEvidenceCustody:
                 return ()
             snapshot = tuple(self._receipts)
         return deepcopy(snapshot)
+
+    def claim_evidence(self) -> ClaimEvidenceSnapshot | None:
+        """Take one version of the record used to assess a user-facing claim."""
+        with self._lock:
+            if self._closed or not self._identity_matches():
+                return None
+            revision = self._claim_evidence_revision
+            receipts = tuple(self._receipts)
+            offered = tuple(self._tools_offered)
+            sensory = tuple(self._sensory_evidence[channel] for channel in sorted(self._sensory_evidence))
+        return ClaimEvidenceSnapshot(revision, deepcopy(receipts), offered, deepcopy(sensory))
 
     def record_solved_answer(self, label: str, body: str) -> None:
         with self._lock:
@@ -455,6 +478,7 @@ class TurnEvidenceCustody:
             if self._closed:
                 return False
             self._sensory_evidence[channel] = row
+            self._claim_evidence_revision += 1
         return True
 
     def sensory_evidence(self) -> tuple[dict[str, Any], ...]:
@@ -526,6 +550,7 @@ class TurnEvidenceCustody:
                 name = str(tool or "").strip()[:128]
                 if name and name not in self._tools_offered:
                     self._tools_offered.append(name)
+                    self._claim_evidence_revision += 1
             return True
 
     def tools_offered(self) -> tuple[str, ...]:

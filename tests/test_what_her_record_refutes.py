@@ -35,6 +35,38 @@ STORY = "He made a hula hoop out of human skin and bones."
 _LOAD_READER = refutes._reader
 
 
+def test_claim_verdict_tracks_replaced_turn_evidence(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.self import how_she_does_it
+
+    reads = []
+    self_observations = []
+
+    def read(_reply, receipts, _asked, _offered, *, observations):
+        reads.append((receipts, observations))
+        if not receipts[0]["ok"] or observations[0]["reason"] == "unavailable":
+            return ["refuted"]
+        return []
+
+    monkeypatch.setattr(refutes, "sentences_these_calls_refute", read)
+    monkeypatch.setattr(how_she_does_it, "wrong_about_how", lambda _reply: list(self_observations))
+    with bind_turn_evidence_custody(session_id="claims", turn_id="claim-1") as custody:
+        assert custody.append_receipt({"tool": "observer", "ok": False})
+        stamp = {"channel": "camera", "observed_at": custody.started_at, "ok": False}
+        assert custody.record_sensory_evidence({**stamp, "reason": "occluded"})
+        assert refutes.sentences_her_record_refutes(SENT) == ["refuted"]
+        self_observations.append("current self observation")
+        assert refutes.sentences_her_record_refutes(SENT) == ["current self observation", "refuted"]
+        assert len(reads) == 1
+
+        assert custody.clear_receipts()
+        assert custody.append_receipt({"tool": "observer", "ok": True})
+        assert refutes.sentences_her_record_refutes(SENT) == ["current self observation"]
+        assert custody.record_sensory_evidence({**stamp, "reason": "unavailable"})
+        assert refutes.sentences_her_record_refutes(SENT) == ["current self observation", "refuted"]
+        assert len(reads) == 3
+
+
 def test_metal_nli_pairs_do_not_share_a_padded_batch():
     import torch
 

@@ -609,17 +609,17 @@ def sentences_her_record_refutes(reply: str, asked: str = "") -> list[Any]:
     custody = current_turn_evidence_custody()
     if custody is None:
         return how
-    observations = custody.sensory_evidence()
-    receipts, offered = custody.receipts(), custody.tools_offered()
-    key = (str(reply), str(asked), len(receipts), len(offered),
-           tuple((row["channel"], row["observed_at"], row["ok"], row.get("observation")) for row in observations))
+    snapshot = custody.claim_evidence()
+    if snapshot is None:
+        return how
+    key = (str(reply), str(asked), snapshot.revision)
     with _READ_LOCK:
         held = _READ_THIS_TURN.get(custody, {}).get(key)
     if held is not None:
-        return list(held)
-    refuted = [*how, *sentences_these_calls_refute(
-        reply, receipts, asked, offered, observations=observations,
-    )]
+        return [*how, *held]
+    refuted = sentences_these_calls_refute(
+        reply, snapshot.receipts, asked, snapshot.offered, observations=snapshot.sensory,
+    )
     with _READ_LOCK:
         _READ_THIS_TURN.setdefault(custody, {})[key] = tuple(refuted)
-    return refuted
+    return [*how, *refuted]
