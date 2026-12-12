@@ -21,12 +21,13 @@ PERSON = "person:bryan"
 @pytest.fixture
 def presence(monkeypatch):
     from core.perception import ambient_presence
+    from core.perception.observation_evidence import Observation, ObservationKind
     from core.together import a_with
 
     monkeypatch.setattr(a_with, "_TOGETHER", a_with.Together())
     monkeypatch.setattr("core.together.taking_it_up.the_person_she_is_with", lambda: PERSON)
     monkeypatch.setattr(ambient_presence, "_proactivity_suppressed", lambda: False)
-    routed: dict[str, object] = {}
+    routed: dict[str, object] = {"seen": Observation(ObservationKind.SCREEN_TEXT, "Five layers", source="Editor")}
 
     async def in_a_with(held, _observation, **kwargs):
         routed["with"] = held
@@ -34,7 +35,6 @@ def presence(monkeypatch):
         return "That second question wants the five layers of one thing you built, not five things."
 
     monkeypatch.setattr("core.together.remarks.remark_in_a_with", in_a_with)
-    monkeypatch.setattr("core.perception.ambient_utterance.latest_screen", lambda: routed.get("seen", object()))
 
     async def kept(words, *, origin):
         routed.setdefault("kept", []).append((words, origin))
@@ -42,6 +42,7 @@ def presence(monkeypatch):
 
     monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", kept)
     held = ambient_presence.AmbientPresence()
+    monkeypatch.setattr(held, "_current_screen_observation", lambda **_kwargs: routed.get("seen"))
     return held, routed
 
 
@@ -117,6 +118,22 @@ def test_her_own_window_in_front_is_not_something_she_remarks_on(presence):
     asyncio.run(held._consider_speaking(None))
 
     assert "with" not in routed and held.state()["has_utterance"] is False
+
+
+def test_a_remark_cannot_follow_its_screen_into_another_observation(presence, monkeypatch):
+    from core.perception.observation_evidence import Observation, ObservationKind
+
+    held, routed = presence
+
+    async def remark_after_screen_moves(_with, observation, **_kwargs):
+        assert observation is routed["seen"]
+        routed["seen"] = Observation(ObservationKind.SCREEN_TEXT, "Another document", source="Editor")
+        return "I saw five layers."
+
+    monkeypatch.setattr("core.together.remarks.remark_in_a_with", remark_after_screen_moves)
+    asyncio.run(held._consider_speaking(None))
+    assert not held.state()["has_utterance"]
+    assert "kept" not in routed
 
 
 def test_a_window_is_hers_when_her_process_or_one_it_started_owns_it(resource_observer):

@@ -772,6 +772,39 @@ class TestTheLatencyPayoff:
         assert observation is not None
         assert "retry budget" in observation.capture
 
+    def test_another_screen_reader_does_not_inherit_the_ambient_foreground_context(self, presence):
+        from core.perception.observation_evidence import (
+            Observation,
+            ObservationKind,
+            get_observation_memory,
+        )
+
+        memory = get_observation_memory()
+        memory.clear()
+        _with_context(presence, "Terminal", "calibration", text="the ambient reading")
+        assert asyncio.run(presence.tick()).observed
+        assert presence.fresh_observation_for("what is on the screen?") is not None
+
+        memory.record(Observation(ObservationKind.SCREEN_TEXT, "another window's reading", source="Terminal"))
+        assert presence.fresh_observation_for("what is on the screen?") is None
+
+    def test_process_change_is_new_even_if_the_title_is_the_same(self, presence):
+        import os
+        from dataclasses import replace
+
+        _with_context(presence, "Terminal", "calibration", text="first process")
+        assert asyncio.run(presence.tick()).observed
+        _with_context(presence, "Terminal", "calibration", text="second process")
+        read_context = presence._current_context
+
+        async def new_owner():
+            return replace(await read_context(), owner_pid=os.getpid())
+
+        presence._current_context = new_owner
+        assert asyncio.run(presence.tick()).observed
+        observation = presence.fresh_observation_for("what is on the screen?")
+        assert observation is not None and observation.capture == "second process"
+
     def test_a_stale_observation_is_refused_so_the_caller_captures(self, presence):
         """Answering about NOW with a fact about THEN is answering wrong."""
         from core.perception.observation_evidence import get_observation_memory
