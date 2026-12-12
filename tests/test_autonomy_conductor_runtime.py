@@ -249,7 +249,7 @@ def test_the_conductor_beats_while_a_long_job_of_its_sweep_runs(tmp_path, monkey
     assert len(said) == 1 and "past its interval" in said[0], "a job past its interval is said once, by name"
 
 
-class _DriverGone(Exception):
+class _DriverGoneError(Exception):
     """An error of a type no tuple in the conductor names, as Playwright's Error is."""
 
 
@@ -261,7 +261,7 @@ def test_a_job_failing_with_an_error_of_any_type_is_that_job_s_failure(tmp_path)
         tracker.reset()
 
         async def a_job_whose_browser_went():
-            raise _DriverGone("Browser.close: Connection closed while reading from the driver")
+            raise _DriverGoneError("Browser.close: Connection closed while reading from the driver")
 
         conductor = AutonomyConductor(tmp_path / "autonomy.jsonl")
         conductor.register("what_else_it_could_be", 1, a_job_whose_browser_went, run_immediately=True)
@@ -283,7 +283,7 @@ def test_a_conductor_that_ended_on_an_error_of_any_type_can_still_be_stopped(tmp
         conductor._stop = asyncio.Event()
 
         async def ended():
-            raise _DriverGone("Browser.close: Connection closed while reading from the driver")
+            raise _DriverGoneError("Browser.close: Connection closed while reading from the driver")
 
         conductor._task = asyncio.get_running_loop().create_task(ended())
         await asyncio.wait({conductor._task})
