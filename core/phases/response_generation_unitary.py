@@ -3575,6 +3575,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
 
     def _respond_to_dispatch_status(
         self, new_state: AuraState, objective: str, strict_proof_answer_request: bool,
+        *, visible_request: str = "",
     ) -> AuraState | None:
         """Report a started task or a blocked current-turn action using the runtime result."""
         # [CRITICAL FIX v58] Check if a task was already dispatched asynchronously.
@@ -3583,6 +3584,14 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         # instead acknowledge the background work and skip misleading LLM generation.
         modifiers = new_state.response_modifiers
         last_task_outcome = modifiers.get("last_task_outcome", "") if task_result_is_current(modifiers) else ""
+        last_task_payload = current_task_result(modifiers)
+        if (last_task_outcome in {"completed", "failed"} and not strict_proof_answer_request
+                and last_task_payload is not None and last_task_payload.get("status") == last_task_outcome
+                and last_task_payload.get("task_id") and visible_request
+                and last_task_payload.get("requested_objective") == visible_request):
+            summary = str(last_task_payload.get("summary", "") or "").strip()
+            if summary:
+                return self._commit_response(new_state, summary, fixed=True)
         if last_task_outcome == "deferred":
             # Nothing was launched, so nothing is promised. The turn answers
             # the way any other turn would, which for a request to build
@@ -3592,7 +3601,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 "promising work that has not started."
             )
         if last_task_outcome == "started":
-            last_task_payload = current_task_result(modifiers)
             if isinstance(last_task_payload, dict):
                 task_summary = str(last_task_payload.get("summary", "")).strip()
                 task_id = str(last_task_payload.get("task_id", "") or "").strip()
@@ -3611,11 +3619,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     # The ids stay attached where they are useful, in the
                     # payload the surface already carries, rather than in the
                     # middle of a sentence addressed to a person.
-                    said = task_summary or "I have started on it."
-                    if "no completion" not in said.lower() and "not claim" not in said.lower():
-                        said = f"{said.rstrip('.')}. I will tell you when it is actually done."
-                    ack_response = said
-                    new_state.cognition.last_response = ack_response
+                    new_state.cognition.last_response = task_summary or "The task is in progress."
                     logger.info(
                         "Background task already started (outcome=started). "
                         "Returning evidence-bounded acknowledgment instead of LLM-generated response."
@@ -3691,7 +3695,10 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         if strict_proof_answer_request:
             new_state.response_modifiers["strict_proof_answer_request"] = True
 
-        dispatch_reply = self._respond_to_dispatch_status(new_state, objective, strict_proof_answer_request)
+        dispatch_reply = self._respond_to_dispatch_status(
+            new_state, objective, strict_proof_answer_request,
+            visible_request=surface_prompt.prompt if surface_prompt.valid else "",
+        )
         if dispatch_reply is not None:
             return dispatch_reply
 

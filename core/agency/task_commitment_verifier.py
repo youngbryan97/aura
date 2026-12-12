@@ -874,7 +874,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             # names two internal identifiers and the ledger that holds them,
             # none of which the person can do anything with — and the ids are
             # already attached to the payload the surface carries.
-            summary="I have started on that. Nothing is finished yet — I will tell you when it is.",
+            summary="I have started on that. Nothing is finished yet.",
             elapsed_ms=elapsed,
         )
 

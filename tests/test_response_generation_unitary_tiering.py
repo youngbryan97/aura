@@ -1338,9 +1338,41 @@ async def test_unitary_response_started_task_ack_is_evidence_bounded_without_llm
     assert "desktop_task" in lowered, reply
     assert "started working" not in lowered
     assert "keep you updated" not in lowered
-    # No completion claimed: it says it will report when the work is done.
-    assert "done" in lowered or "no completion" in lowered, reply
-    assert "i'll" not in reply.lower()
+    assert reply == "Queued desktop_task through governed task execution."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome,summary", [
+    ("completed", "The record was found and checked."),
+    ("failed", "The record is unreadable."),
+])
+async def test_unitary_response_delivers_current_terminal_task_receipt_without_generation(monkeypatch, outcome, summary):
+    state = AuraState()
+    state.cognition.current_origin = "api"
+    state.cognition.current_objective = "Find the expedition record."
+    state.response_modifiers.update({
+        "evidence_turn_marker": "current-turn",
+        "last_task_turn_marker": "current-turn",
+        "last_task_outcome": outcome,
+        "last_task_result_payload": {
+            "status": outcome, "task_id": "task-123", "summary": summary,
+            "requested_objective": state.cognition.current_objective,
+        },
+    })
+    llm = SimpleNamespace(think=AsyncCallProbe(return_value="I should not be called."))
+    phase = UnitaryResponsePhase(SimpleNamespace(organs={}))
+    monkeypatch.setattr("core.container.ServiceContainer.get",
+                        staticmethod(lambda name, default=None: llm if name == "llm_router" else default))
+
+    assert phase._respond_to_dispatch_status(
+        state, state.cognition.current_objective, False, visible_request="Tell me how you searched for it."
+    ) is None
+
+    reply = await phase.execute(state, objective=state.cognition.current_objective, priority=True)
+
+    llm.think.assert_not_awaited()
+    assert reply.cognition.last_response == summary
+    assert reply.cognition.working_memory[-1]["fixed"] is True
 
 
 def test_previous_task_cannot_claim_the_current_turn_after_receipt_boundary():
