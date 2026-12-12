@@ -58,8 +58,15 @@ def test_how_strongly_she_is_moved_does_not_saturate_on_two_moderate_readings() 
     assert _affect_bid(0.6, 0.5).priority < 1.0
 
 
-def _phase_blend(source: str, arousal: float = 0.4) -> float:
-    workspace = SimpleNamespace(last_broadcast_arousal={"ignition": 1.0, "priority": 0.95, "source": source})
+def _phase_blend(source: str, kind: ContentType, arousal: float = 0.4) -> float:
+    from core.consciousness.broadcast_consumers import register_broadcast_consumers
+
+    processors = []
+    workspace = SimpleNamespace(ignition_level=1.0, register_processor=processors.append)
+    names = register_broadcast_consumers(workspace)
+    affect_processor = dict(zip(names, processors, strict=True))["affect"]
+    winner = SimpleNamespace(source=source, content_type=kind, effective_priority=0.95)
+    asyncio.run(affect_processor(SimpleNamespace(winners=[winner])))
     affect = SimpleNamespace(arousal=arousal)
     state = SimpleNamespace(response_modifiers={})
     phase = AffectUpdatePhase.__new__(AffectUpdatePhase)
@@ -75,12 +82,14 @@ def _phase_blend(source: str, arousal: float = 0.4) -> float:
 
 
 def test_a_feeling_that_won_attention_does_not_set_her_arousal() -> None:
-    assert _phase_blend("affect_engine") == pytest.approx(0.4)
-    assert _phase_blend("affect_joy") == pytest.approx(0.4)
+    assert _phase_blend("affect_engine", ContentType.AFFECTIVE) == pytest.approx(0.4)
+    assert _phase_blend("another_subsystem", ContentType.AFFECTIVE) == pytest.approx(0.4)
 
 
 def test_other_content_that_wins_still_arouses_her() -> None:
-    assert _phase_blend("world_model") == pytest.approx(0.95)
+    assert _phase_blend("world_model", ContentType.PERCEPTUAL) == pytest.approx(0.95)
+    assert _phase_blend("affect_research", ContentType.MEMORIAL) == pytest.approx(0.95)
+    assert _phase_blend("world_model", ContentType.UNKNOWN) == pytest.approx(0.4)
 
 
 @pytest.mark.asyncio

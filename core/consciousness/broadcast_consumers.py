@@ -27,11 +27,12 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from core.consciousness.global_workspace import BroadcastEffect
+from core.consciousness.global_workspace import BroadcastEffect, ContentType
 from core.runtime.errors import record_degradation
 from core.runtime.matched_progress import CHECK_PROGRESS_SCHEMA, CHECK_PROGRESS_SOURCE
 
@@ -375,10 +376,16 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
         if winner is None:
             return
         try:
+            kind = getattr(winner, "content_type", None)
             level = float(getattr(workspace, "ignition_level", 0.0) or 0.0)
+            priority = float(winner.effective_priority)
+            if (not isinstance(kind, ContentType) or kind in (ContentType.UNKNOWN, ContentType.AFFECTIVE)
+                    or not math.isfinite(level) or not math.isfinite(priority) or level <= 0):
+                workspace.last_broadcast_arousal = None
+                return
             workspace.last_broadcast_arousal = {
-                "ignition": max(0.0, min(1.0, level)),
-                "priority": max(0.0, min(1.0, float(winner.effective_priority))),
+                "ignition": min(1.0, level),
+                "priority": max(0.0, min(1.0, priority)),
                 "source": str(winner.source)[:64],
             }
             _wrote()

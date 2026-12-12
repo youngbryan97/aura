@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from core.consciousness.broadcast_consumers import register_broadcast_consumers
+from core.consciousness.global_workspace import ContentType
 
 
 class _Workspace:
@@ -45,7 +46,8 @@ class _Substrate:
 
 
 def _winner(source: str = "memory", priority: float = 0.7):
-    return SimpleNamespace(source=source, content="something worth attending to", effective_priority=priority)
+    return SimpleNamespace(source=source, content="something worth attending to", effective_priority=priority,
+                           content_type=ContentType.MEMORIAL)
 
 
 def test_every_consumer_is_registered():
@@ -380,8 +382,13 @@ def test_the_broadcast_arousal_is_left_where_affect_reads_it():
     called = after_a_turn(0.0)
     assert called.affect.arousal > 0.5
     assert called.response_modifiers.get("broadcast_ignition") == pytest.approx(0.8)
+    assert workspace.last_broadcast_arousal is None
+    quiet = after_a_turn(0.0)
+    assert quiet.affect.arousal < called.affect.arousal
+    assert "broadcast_ignition" not in quiet.response_modifiers
     # And at her momentum arousal moves that way from where it stood, by the
     # share the momentum leaves (`AffectUpdatePhase._carry_arousal`).
+    _asyncio.run(workspace.broadcast(_winner(source="memory", priority=0.9)))
     carried = after_a_turn(0.85)
     assert 0.0 < carried.affect.arousal < called.affect.arousal
 
