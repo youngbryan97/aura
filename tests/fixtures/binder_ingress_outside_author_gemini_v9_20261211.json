@@ -1,0 +1,456 @@
+{
+  "runtime_revision": "973f87a94c9b8b1cac3bbca2edce10bd0a8e5b8b",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Ninth independent outside-author blind audit written by Gemini (Antigravity) on 11 December 2026 under the frozen strict --audit contract (docs/F25_BINDER_OUTSIDE_AUDIT.md, runtime 973f87a94 / 5c017ed04). Forty brand-new unseen requests across all ten capability families (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations = 32 specified stages, 10 open stages), stressing verb-homograph inbox search ('freight claims'), non-MIME open delete referent ('sheet') + 'for me', verb-homograph HTTP exclusion ('not PUT'), pre-nominal package ('tiktoken'), gerund topics ('steam-boiler priming', 'signal interlocking') right before 'and show 2 results', counted wh-clauses, gerund image scenes, '3d render style', and detached comma dimensions. Authored without reading binder diff 5c017ed04 and sealed on main before first execution.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Boiler carryover",
+      "source": "Locomotion",
+      "text": "Rapid steam-boiler priming lifts water droplets into the dry pipe and reduces cylinder efficiency."
+    },
+    {
+      "title": "Mechanical frames",
+      "source": "Signaling",
+      "text": "Mechanical signal interlocking locks levers so conflicting turnout routes cannot clear together."
+    },
+    {
+      "title": "Viaduct arches",
+      "source": "Masonry",
+      "text": "Keystone arch compression distributes live axle loads downward through cut stone voussoirs."
+    },
+    {
+      "title": "Lime bedding",
+      "source": "Masonry",
+      "text": "Thin ashlar mortar joints allow slight thermal settlement without spalling dressed stone edges."
+    },
+    {
+      "title": "Track cant tables",
+      "source": "Signaling",
+      "text": "Measured cant deficiency limits curve speed across main-line passenger turnouts."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/railroad/timetables.csv, read lines 6 to 22",
+      "given": {
+        "action": "read",
+        "path": "/tmp/railroad/timetables.csv",
+        "start_line": 6,
+        "end_line": 22
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/railroad/archive, copy /tmp/railroad/dispatch.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/railroad/dispatch.md",
+        "destination": "/tmp/railroad/archive",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/railroad/switches",
+      "given": {
+        "action": "list",
+        "path": "/tmp/railroad/switches",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete that old inspection sheet for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/railroad/old_inspection_sheet.txt",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/railroad/old_inspection_sheet.txt"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not PUT, to https://yard.railroad.example/signals with a 12 second timeout",
+      "given": {
+        "url": "https://yard.railroad.example/signals",
+        "method": "GET",
+        "timeout_seconds": 12.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://yard.railroad.example/gates using a HEAD request and a 5 second timeout",
+      "given": {
+        "url": "https://yard.railroad.example/gates",
+        "method": "HEAD",
+        "timeout_seconds": 5.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a POST request to https://yard.railroad.example/events",
+      "given": {
+        "url": "https://yard.railroad.example/events",
+        "method": "POST"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the switching tower gateway",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package anyio",
+      "given": {
+        "package_name": "anyio"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install certifi?",
+      "given": {
+        "package_name": "certifi"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the tiktoken Python package",
+      "given": {
+        "package_name": "tiktoken"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for parsing timetable spreadsheets",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how railway superelevation balances centrifugal force",
+      "given": {
+        "query": "how railway superelevation balances centrifugal force"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 5 web results on why steel rails expand in summer heat",
+      "given": {
+        "query": "why steel rails expand in summer heat",
+        "num_results": 5
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the longest stone railway viaduct in Scotland",
+      "given": {
+        "query": [
+          "the longest stone railway viaduct in Scotland",
+          "longest stone railway viaduct in Scotland"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for keystone arch compression",
+      "given": {
+        "query": "keystone arch compression"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Locomotion collection, search for steam-boiler priming",
+      "given": {
+        "collection": "Locomotion",
+        "query": "steam-boiler priming"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for signal interlocking and show 2 results",
+      "given": {
+        "query": "signal interlocking",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Masonry collection for me",
+      "given": {
+        "collection": "Masonry"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "ashlar mortar joints",
+          "given": {
+            "collection": "Masonry",
+            "query": "ashlar mortar joints"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Crossing gates lowered'",
+      "given": {
+        "message": "Crossing gates lowered"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Dispatch' and the message 'Freight cleared siding two'",
+      "given": {
+        "title": "Dispatch",
+        "message": "Freight cleared siding two"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Depot' that says 'Coal tender topped off'",
+      "given": {
+        "title": "Depot",
+        "message": "Coal tender topped off"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Brake pressure verified' out loud",
+      "given": {
+        "text": "Brake pressure verified"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Signal aspect green on main line' aloud in the Daniel voice",
+      "given": {
+        "text": "Signal aspect green on main line",
+        "voice": "Daniel"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Departure bell in three minutes' out loud at a rate of 155",
+      "given": {
+        "text": "Departure bell in three minutes",
+        "rate": 155
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Express train arriving on track four' out loud to everyone",
+      "given": {
+        "text": "Express train arriving on track four"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email arthur@railroad.example with the subject 'Track inspection' saying 'Section nine cleared'",
+      "given": {
+        "mode": "send",
+        "to": "arthur@railroad.example",
+        "subject": "Track inspection",
+        "body": "Section nine cleared"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 6",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 6
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for freight claims",
+      "given": {
+        "mode": "search",
+        "query": "freight claims",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email clara@railroad.example saying 'Signal diagrams attached'",
+      "given": {
+        "mode": "send",
+        "to": "clara@railroad.example",
+        "body": "Signal diagrams attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of an iron steam locomotive crossing a stone viaduct",
+      "given": {
+        "prompt": [
+          "an iron steam locomotive crossing a stone viaduct",
+          "iron steam locomotive crossing a stone viaduct"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a 3d render style image of brass lanterns hanging along a misty platform",
+      "given": {
+        "prompt": [
+          "brass lanterns hanging along a misty platform"
+        ],
+        "style": "3d_render"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a timber signal box in snow, 640 pixels wide and 480 pixels high",
+      "given": {
+        "prompt": [
+          "a timber signal box in snow",
+          "timber signal box in snow"
+        ],
+        "width": 640,
+        "height": 480
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "pwd"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -l` in /tmp/railroad/logs with a timeout of 18 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -l",
+        "cwd": "/tmp/railroad/logs",
+        "timeout": 18
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/railroad/bulletin.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/railroad/bulletin.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
