@@ -69,5 +69,5 @@ held to the attacks above.
 ## License
 
 orjson is licensed "MPL-2.0 AND (Apache-2.0 OR MIT)". Every file the patch changes is under the Mozilla Public License
-2.0, and so is the patch. The one file it removes, `src/ffi/buffer.rs`, was under the Apache License 2.0 or the MIT
+2.0, and so is the patch. The one file it removes, orjson's buffer.rs in src/ffi, was under the Apache License 2.0 or the MIT
 license.
