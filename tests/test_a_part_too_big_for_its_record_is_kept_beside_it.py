@@ -61,6 +61,20 @@ def test_a_part_kept_beside_is_packed_and_named_for_what_it_holds(kept_in) -> No
     assert json.loads(kept_smaller.as_it_was(kept)) == record["rules"]
 
 
+def test_a_small_record_is_packed_in_little_room_and_to_the_same_bytes() -> None:
+    """LIVE 12 December 2026 each record saved, however small, had 673 MB made ready to look back over."""
+    import lzma
+    import tracemalloc
+
+    for data in (json.dumps(_record()).encode(), b"\x07" * 70_000, b"one"):
+        tracemalloc.start()
+        kept = kept_smaller.smaller(data)
+        most = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert kept_smaller.as_it_was(kept) == data and most < 16 * 2 ** 20, most
+        assert len(kept_smaller._lzma_packed(data)) == len(lzma.compress(data, preset=9 | lzma.PRESET_EXTREME))
+
+
 def test_a_part_that_fits_again_lets_go_of_its_file(kept_in) -> None:
     assert what_she_learned.remember(WORLD, _record(), lists_that_age=AGES)
     assert _parts(kept_in)

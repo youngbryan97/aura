@@ -19,9 +19,22 @@ __all__ = ["as_it_was", "smaller"]
 
 _MARK = b"\x00Aura kept smaller v1\n"
 
+
+def _lzma_packed(data: bytes) -> bytes:
+    """``data`` by LZMA at its most thorough, looking back over no more than there is of it. At that setting it looks
+    back 64 MB, and makes room to whatever it is given: MEASURED 12 December 2026, 673 MB for a record of 3 KB, and 1
+    MB told how long the record is, for the same bytes."""
+    longest = max(_LOOKS_BACK_AT_LEAST, min(len(data), _LOOKS_BACK_AT_MOST))
+    return lzma.compress(data, format=lzma.FORMAT_XZ, filters=[
+        {"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": longest}])
+
+
+#: The least LZMA can look back over, by its own format, and what its most thorough setting looks back over.
+_LOOKS_BACK_AT_LEAST, _LOOKS_BACK_AT_MOST = 4096, 64 * 2 ** 20
+
 _PACKINGS: dict[bytes, tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]]] = {
     b"z": (lambda data: zlib.compress(data, 9), zlib.decompress),
-    b"x": (lambda data: lzma.compress(data, preset=9 | lzma.PRESET_EXTREME), lzma.decompress),
+    b"x": (_lzma_packed, lzma.decompress),
     b"b": (lambda data: bz2.compress(data, 9), bz2.decompress),
     b"-": (bytes, bytes),
 }
