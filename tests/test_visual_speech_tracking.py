@@ -15,6 +15,12 @@ from core.perception.visual_speech_tracking import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _opencv_may_be_read_here(monkeypatch):
+    """Her main program, imported by any test before these, keeps OpenCV out of its process from then on."""
+    monkeypatch.setenv("AURA_ALLOW_INPROCESS_CV2_WITH_STT", "1")
+
+
 def _write_video(path, *, frames: int = 40, fps: float = 25.0) -> None:
     import cv2
 
