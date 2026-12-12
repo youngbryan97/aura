@@ -3150,6 +3150,39 @@ def _directed_command(said: str, command: CommandOperand) -> Held | None:
     return None
 
 
+def _resource_in_named_environment(
+    said: str, root: Any, written: Sequence[tuple[str, str, int, int]], ahead: int,
+    labels: Collection[str], environments: Collection[str], kind: ArgumentType | None,
+) -> Held | None:
+    """Assign one literal span to a resource named by an exact type and environment."""
+    if not environments or kind is None:
+        return None
+    members = [word for word in root.sent if word.i > root.i and not word.is_space]
+    while members and members[-1].is_punct and members[-1].text in {".", "!", "?"}:
+        members.pop()
+    if members and members[0].dep_ == "det" and "Art" in members[0].morph.get("PronType"):
+        members.pop(0)
+    if len(members) < 3:
+        return None
+    candidates = []
+    for position in (0, len(members) - 2):
+        environment, label = members[position:position + 2]
+        if environment.text.casefold() not in environments or label.lemma_ not in labels:
+            continue
+        if environment.idx + len(environment.text) >= label.idx or environment.i + 1 != label.i:
+            continue
+        terms = members[:position] if position else members[2:]
+        begin = _back(written, terms[0].idx - ahead)
+        end = _back(written, terms[-1].idx + len(terms[-1].text) - ahead)
+        if any(begin < stop and first < end for _, _, first, stop in written):
+            continue
+        operand = Held(said[begin:end], "words", "declared resource name", "what was said", (begin, end),
+                       utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+        if _has_the_semantic_type(operand, kind):
+            candidates.append(operand)
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def _declared_resource_operand(
     said: str, operation: str, role: ArgumentRole, info: Any, *, grammar: str = PARSER,
     verify_description: Callable[[ArgumentType, str, tuple[str, ...]], bool] | None = None,
@@ -3167,6 +3200,14 @@ def _declared_resource_operand(
             or directed_predicates(doc) != {root.i}):
         return None, False
     labels = (object_class_of(role.label) or {role.label}) | {role.designation}
+    kind = _semantic_type(info)
+    environments = {rule.environment[1] for rule in _argument_metadata(info)
+                    if isinstance(rule, CommandOutcome) and rule.environment}
+    if all(word.idx < ahead or word.is_space or word.is_punct or word.head == root
+           and word.dep_ in {"aux", "nsubj", "intj"} for word in doc[:root.i]):
+        literal = _resource_in_named_environment(said, root, written, ahead, labels, environments, kind)
+        if literal is not None:
+            return literal, True
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
     nouns = [word for word in objects if word.lemma_ in labels]
     if len(nouns) > 1:
@@ -3177,15 +3218,22 @@ def _declared_resource_operand(
         classified = [(head, word) for head in objects for word in head.children
                       if word.dep_ in {"compound", "amod"} and word.i + 1 == head.i and word.lemma_ in labels]
         if len(classified) != 1:
-            return None, bool(classified)
+            # The parser can make the typed classifier an apposition on
+            # the name. This establishes a resource request. A second
+            # grammar must still account for the complete clause and name.
+            appositive = any(word.dep_ == "appos" and word.lemma_ in labels
+                             for head in objects for word in head.children)
+            if appositive and grammar == PARSER:
+                operand, _ = _declared_resource_operand(
+                    said, operation, role, info, grammar=LARGE, verify_description=verify_description,
+                )
+                return operand, True
+            return None, bool(classified) or appositive
         head, noun = classified[0]
     else:
         noun, = nouns
         adjacent = [word for word in objects if word.i == noun.i + 1 and word.pos_ in {"NOUN", "PROPN"}]
         head = adjacent[0] if len(adjacent) == 1 else noun
-    kind = _semantic_type(info)
-    environments = {rule.environment[1] for rule in _argument_metadata(info)
-                    if isinstance(rule, CommandOutcome) and rule.environment}
     covered = {root.i, noun.i}
     covered.update(_caller_beneficiary_terms(root, head))
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
@@ -3296,9 +3344,8 @@ def bind_named_command(
         result, described_operand = _declared_resource_operand(
             said, operation, roles[0], info, verify_description=verify_description)
         if result is None and sum(sort == "quoted words" for sort, *_ in _written_in(said)) == 1:
-            # The protected literal is unchanged. A second grammar may
-            # recover its nominal attachment, which still has to cover the
-            # full request and resolve to a current typed identity.
+            # A second grammar can recover the attachment of the protected
+            # literal. The full request and current typed identity still bind.
             result, recognized = _declared_resource_operand(
                 said, operation, roles[0], info, grammar=LARGE, verify_description=verify_description)
             described_operand |= recognized
@@ -5155,11 +5202,11 @@ def _operation_with_unresolved_operand(
     from core.language.concepts import object_class_of
 
     category = getattr(form, "operation_operand_kinds", {}).get(field)
-    labels = set(declared_patients or object_class_of(category) or {category}) if category else set()
+    class_members = (object_class_of(category) or {category}) if category else set()
+    labels = set(declared_patients if declared_patients is not None else class_members)
     admits_kind = category and (declared_patients is None or category in declared_patients)
     if admits_kind and (source_kinds := getattr(form, "unresolved_operand_source_kinds", None)) is not None:
         labels.update(source_kinds(field))
-    recognizes = getattr(form, "recognizes_unresolved_operand", None) if admits_kind else None
     objects = []
     for word in root.children:
         if word.dep_ not in {"dobj", "obj"}:
@@ -5170,19 +5217,20 @@ def _operation_with_unresolved_operand(
             objects.append(({word.i, *beneficiary}, ""))
             continue
         terms = tuple(child for child in word.subtree if child.i not in beneficiary)
-        if any(child != word and (child.dep_ not in {"det", "amod", "compound"} or child.idx - ahead in begins)
+        if any(child != word and (child.dep_ not in {"det", "amod", "compound", "poss"} or child.idx - ahead in begins)
                for child in terms):
             continue
         covered = {*(part.i for part in word.subtree), *beneficiary}
         if word.lemma_ in labels:
             objects.append((covered, ""))
-        elif (callable(recognizes) and word.pos_ == "NOUN" and terms[-1] == word
+        elif (admits_kind and word.lemma_ not in class_members and word.pos_ == "NOUN" and terms[-1] == word
               and word.i - terms[0].i + 1 == len(terms)
-              and any(term.dep_ == "det"
-                      and ("Dem" in term.morph.get("PronType") or "Def" in term.morph.get("Definite")) for term in terms)):
+              and any((term.dep_ == "det" and "Dem" in term.morph.get("PronType"))
+                      or (term.dep_ == "poss" and "Yes" in term.morph.get("Poss")) for term in terms)):
+            # The reference is definite, but its kind and identity remain
+            # unobserved. Keep a conditional question for the typed slot.
             description = word.doc.text[terms[0].idx:word.idx + len(word.text)]
-            if recognizes(field, word.lemma_):
-                objects.append((covered, description))
+            objects.append((covered, description))
     if len(objects) != 1 or any(word.dep_ == "neg" for word in root.children):
         return None
     (object_terms, description), = objects
@@ -5218,7 +5266,8 @@ def _operation_with_unresolved_operand(
                                  for word in root.sent if word.idx >= ahead):
         return None
     label = field.replace("_", " ")
-    question = f"What is the {label} for ‘{description}’?" if description else f"What should Aura use for {label}?"
+    question = (f"If ‘{description}’ refers to a {category}, what is its {label}?"
+                if description else f"What should Aura use for {label}?")
     return PendingArguments(operation, arguments, missing, question)
 
 

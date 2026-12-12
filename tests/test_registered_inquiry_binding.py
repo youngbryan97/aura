@@ -240,6 +240,26 @@ def test_catalog_properties_and_possession_keep_queries_on_the_observed_source(t
         assert unsupported[0] == local.name and unsupported[3] is None
 
 
+@pytest.mark.parametrize(("said", "topic", "count"), [
+    ("Look in your local references for lees stirring and show 2 results", "lees stirring", 2),
+    ("Search your library for seed soaking and return 4 entries.", "seed soaking", 4),
+    ('Look in your local references for "lees stirring and show 2 results"', "lees stirring and show 2 results", None),
+])
+def test_result_delivery_binds_outside_the_complete_topic(tmp_path, monkeypatch, said, topic, count):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Lab Notes", "Retrieved observations and measurements.", "Experiments")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    expected = {"query": topic}
+    if count is not None:
+        expected["limit"] = count
+    args, gap = bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput, said, scope=SharedPastScope("reading", "person", "owner"),
+    )
+    assert args == expected and not gap
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("required_skill", ["", "search_web"])
 async def test_lookup_registrations_with_the_same_open_input_surface_its_question(monkeypatch, required_skill):

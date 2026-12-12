@@ -12,6 +12,7 @@ from typing import Any
 
 from core.cognition.what_each_input_is import (
     _A_QUESTION,
+    _ASKED_AS,
     _ASKS_WITH,
     Held,
     InquiryScopeGap,
@@ -35,7 +36,7 @@ from core.cognition.what_each_input_is import (
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.contrastive_apposition import contrastive_apposition, mask_apposition
-from core.language.english_grammar import LARGE, PARSER, parse
+from core.language.english_grammar import LARGE, PARSER, parse, prepositional_complements
 from core.runtime.argument_types import (
     ArgumentType,
     InquiryContent,
@@ -584,7 +585,7 @@ def _read_direct_source(
     locators = tuple(predicate.children) + ((attached_locator,) if attached_locator is not None else ())
     complements = [(edge, child) for edge in locators
                    if edge != source_locator and edge.dep_ in {"prep", "dative"} and edge.lemma_ in topic_markers
-                   for child in edge.children if child.dep_ in {"pobj", "pcomp"}]
+                   for child in prepositional_complements(edge)]
     beneficiaries = {(edge, person) for edge, person in complements if edge.head == predicate and edge.lemma_ == "for"
                      and person.pos_ == "PRON" and "1" in person.morph.get("Person")
                      and "Sing" in person.morph.get("Number") and not tuple(person.children)}
@@ -666,7 +667,7 @@ def _read_direct_source(
     modifiers = tuple(topic.children)
     if topic.pos_ == "PRON" and topic.morph.get("PronType") == ["Ind"] and len(modifiers) == 1:
         modifier, = modifiers
-        subjects = [word for word in modifier.children if word.dep_ in {"pobj", "pcomp"}]
+        subjects = prepositional_complements(modifier)
         if len(subjects) == 1 and modifier.dep_ == "prep" and any(
             rule.marks_topic(modifier.lemma_) for info in form.model_fields.values()
             for rule in info.metadata if isinstance(rule, InquiryResultCount)
@@ -684,6 +685,12 @@ def _read_direct_source(
     interrogative = topic.dep_ == "pcomp" and topic.pos_ in {"VERB", "AUX"}
     observation = next((item for item in observations if item.at == topic_span and item.value == value
                         and item.asks == interrogative and not item.outside), None)
+    if observation is None and topic.dep_ == "pobj" and topic.tag_ == "VBG" and all(
+        word == topic or word.dep_ in {"compound", "amod", "det", "poss"} for word in topic_words
+    ):
+        # A gerund can head the exact opaque operand of an already bound
+        # source relation. No verbal claim is inferred from that span.
+        observation = Held(value, "words", "requested topic", "what was said", topic_span)
     if observation is not None and observation.reference:
         return None, ReferencedInquiry(operation, fixed, frozenset({field}),
                                        "What should Aura look up in that source?", topic_span)
@@ -1155,12 +1162,51 @@ def _inquiry_delivery_setting(
     if document is None:
         return None
     spans = property_clause_spans(request, document, ahead, written)
-    if len(spans) != 2:
-        return None
-    (_, anchor_end), (start, end) = spans
-    if not 0 < anchor_end <= start < end <= len(request):
-        return None
-    clause = tuple(word for word in document if start <= _back(written, word.idx - ahead) < end)
+    if len(spans) == 2:
+        (_, anchor_end), (start, end) = spans
+        if 0 < anchor_end <= start < end <= len(request):
+            clause = tuple(word for word in document if start <= _back(written, word.idx - ahead) < end)
+            setting = _read_delivery_clause(form, document, clause)
+            if setting is not None:
+                return request[:anchor_end], setting
+
+    # Independently prove an addressed suffix against the result schema. The
+    # whole-sentence parse can attach it to a topic instead of the inquiry.
+    # Keep embedded finite clauses and protected literals intact.
+    rules = tuple(rule for info in form.model_fields.values() for rule in info.metadata
+                  if isinstance(rule, InquiryResultCount))
+    for separator in reversed(document):
+        if (separator.dep_ != "cc" or separator.lemma_ != "and"
+                or separator.i + 1 >= separator.sent.end):
+            continue
+        candidate = document[separator.i + 1]
+        if (candidate.dep_ != "conj" or candidate.head != separator.head
+                or not any(rule.delivers(candidate.lemma_) for rule in rules)
+                or any(parent.dep_ in {"pcomp", "ccomp", "relcl"}
+                       or (parent.dep_ != "ROOT" and any(child.dep_ in {"nsubj", "csubj"} for child in parent.children))
+                       for parent in separator.ancestors)):
+            continue
+        boundary = _back(written, separator.idx - ahead)
+        start = _back(written, candidate.idx - ahead)
+        if not 0 < boundary < start < len(request) or any(
+                first <= boundary < stop or first <= start < stop for _, _, first, stop in written):
+            continue
+        suffix, prefix = request[start:], request[:boundary].rstrip(" ,")
+        literals = _written_in(suffix)
+        detached = parse(_ASKED_AS + _in_plain_words(suffix, literals)[0])
+        offset = len(_ASKED_AS)
+        if detached is None or len(tuple(detached.sents)) != 1:
+            continue
+        setting = _read_delivery_clause(form, detached, tuple(word for word in detached if word.idx >= offset))
+        if setting is not None:
+            return prefix, setting
+        root = next(detached.sents).root
+        if root.idx == offset and isinstance(_requested_result_count(form, root, delivery=True), tuple):
+            return prefix, "The result delivery includes a condition Aura could not bind."
+    return None
+
+
+def _read_delivery_clause(form: type, document: Any, clause: tuple[Any, ...]) -> str | dict[str, Any] | None:
     requested = requested_predicates(document)
     predicates = [word for word in clause if word.i in requested]
     if len(predicates) != 1 or predicates[0].i not in directed_predicates(document):
@@ -1170,9 +1216,8 @@ def _inquiry_delivery_setting(
     conditions, result_terms = _requested_result_conditions(form, root, delivery=True)
     if count is None and not conditions:
         return None
-    anchor = request[:anchor_end]
     if isinstance(count, str):
-        return anchor, count
+        return count
     settings: dict[str, Any] = dict(conditions)
     covered = {root.i, *result_terms}
     if count is not None:
@@ -1181,7 +1226,7 @@ def _inquiry_delivery_setting(
         covered.update(count_terms)
     if any(word.i not in covered and not (word.is_space or word.is_punct) for word in clause):
         return None
-    return anchor, settings
+    return settings
 
 
 def _read_adverbial_inquiry(
@@ -1572,7 +1617,8 @@ def bind_registered_inquiry_arguments(
     combined, problem = _inquiry_with_separate_source(owner, form, field, contract, request, scope)
     if combined is not None or problem:
         return combined, problem
-    if delivery := _inquiry_delivery_setting(form, request):
+    delivery = _inquiry_delivery_setting(form, request)
+    if delivery is not None:
         anchor, setting = delivery
         arguments, gap = bind_registered_inquiry_arguments(
             owner, form, anchor, scope=scope, allow_default_source=allow_default_source,
@@ -1600,6 +1646,16 @@ def bind_registered_inquiry_arguments(
             )
         if gap:
             return None, gap
+    arguments, gap = _bind_inquiry_source_or_topic(owner, form, field, contract, request, scope, allow_default_source)
+    if arguments is not None and delivery is not None:
+        return None, "Aura could not link the result delivery to a complete source inquiry."
+    return arguments, gap
+
+
+def _bind_inquiry_source_or_topic(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str,
+    scope: SharedPastScope | None, allow_default_source: bool,
+) -> tuple[dict[str, Any] | None, str | PendingArguments | InquiryScopeGap]:
     for reader in (_read_embedded_source_inquiry, _read_direct_source, _read_adverbial_inquiry, _read_counted_source_inquiry):
         direct, problem = reader(owner, form, field, contract, request, scope)
         if direct is not None or problem:

@@ -17,6 +17,7 @@ from core.cognition.what_each_input_is import (
     what_each_input_is,
 )
 from core.language.concepts import object_class_of
+from core.language.english_grammar import prepositional_complements
 from core.runtime.argument_types import (
     ArgumentRole,
     ArtifactSubject,
@@ -507,7 +508,7 @@ def read_artifact_description(
         locator, = locators
         # The declared relation owns a depiction span. A gerund or a
         # clause can fill that span without becoming a requested action.
-        subjects = [word for word in locator.children if word.dep_ in {"pobj", "pcomp"}]
+        subjects = prepositional_complements(locator)
         if len(subjects) != 1:
             return None, operation, "What should the artifact depict?"
         subject, = subjects

@@ -20,12 +20,15 @@ from core.skills.install_package import InstallPackageParams, InstallPackageSkil
 @pytest.mark.parametrize(("said", "expected"), [
     ("Remove that duplicate folder for me.", "delete"),
     ("Remove the older file.", "delete"),
-    ("Remove the diagnostic log.", "delete"),
+    ("Remove that diagnostic log.", "delete"),
     ("Remove that duplicate csv for me.", "delete"),
+    ("Delete that old cellar report for me", "delete"),
+    ("Delete my draft.", "delete"),
     ("Remove the filter from that file.", None),
     ("Remove the old repository.", None),
     ("Remove that log if the experiment passed.", None),
     ("Remove the old log from that server.", None),
+    ("Delete that report from my inbox.", None),
     ("Don't remove that folder.", None),
     ("Remove that folder after I confirm.", None),
     ("Remove /tmp/architecture/notes.txt.", None),
@@ -90,6 +93,19 @@ def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
         {"package_name": "attrs"}, "install", "",
     )
     assert calls == [(ArgumentType.PYTHON_DISTRIBUTION, "attrs")]
+
+
+@pytest.mark.parametrize("name", ["orjson", "sympy", "polars", "zstandard"])
+def test_typed_distribution_does_not_depend_on_the_names_nominal_attachment(name):
+    looked_up = []
+
+    def resolve(kind, identity):
+        looked_up.append((kind, identity))
+        return identity if identity == name else None
+
+    request = f"Please install the {name} Python package"
+    assert bind_named_command(InstallPackageParams, request, resolve) == ({"package_name": name}, "install", "")
+    assert looked_up == [(ArgumentType.PYTHON_DISTRIBUTION, name)]
 
 
 def test_package_binding_uses_the_verified_distribution_identity(monkeypatch):

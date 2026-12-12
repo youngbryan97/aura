@@ -14,7 +14,8 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.EnglishGrammar")
 
-__all__ = ["LARGE", "PARSER", "held", "parse", "prepositions_left_without_object", "prewarm_english_grammar", "whole"]
+__all__ = ["LARGE", "PARSER", "held", "parse", "prepositional_complements", "prepositions_left_without_object",
+           "prewarm_english_grammar", "whole"]
 
 #: The parse that reads it. The small English model read "Beat Stockfish at chess for me" as a name ("Beat
 #: Stockfish"); the medium one reads it as an imperative, and got all 39 sentences of the asked-or-talk test set right.
@@ -32,6 +33,11 @@ _OR = {PARSER: ("en_core_web_sm",), LARGE: (PARSER, "en_core_web_sm")}
 _NOT_RUN = ("ner",)
 _LOCK = checked_lock("english_grammar.parser")
 _HELD: dict[str, Any] = {}
+
+
+def prepositional_complements(relation: Any) -> tuple[Any, ...]:
+    """Read dependency roles without using POS tags to classify their content."""
+    return tuple(word for word in relation.children if word.dep_ in {"pobj", "pcomp"})
 
 
 def _loaded(name: str) -> Any | None:
