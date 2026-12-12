@@ -1550,3 +1550,7 @@ checked step writes its attempt, result and completion together. If the
 milestone or its completed inputs change while a pass runs, that result
 cannot complete the changed milestone. Restart tests verify the saved
 attempt and completion and the rejection of a result for a revised step.
+The action carrier now saves its Work record before acting, under an
+identity derived from the milestone and its planned inputs. A restart
+between the action and the objective write reopens that Work record.
+Ordinary chat history turnover preserves its identity and completed result.

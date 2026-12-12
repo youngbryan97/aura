@@ -80,6 +80,12 @@ class ObjectiveStep:
         source = json.dumps([self.project_id, self.milestone_id], separators=(",", ":"))
         return "objective:" + hashlib.sha256(source.encode()).hexdigest()
 
+    @property
+    def action_basis(self) -> str:
+        """The milestone and exact inputs of its durable action."""
+        source = json.dumps([self.identity, self.purpose, self.description, self.given], separators=(",", ":"))
+        return hashlib.sha256(source.encode()).hexdigest()
+
 
 #: One pass at a step, to its carrier's record and the observed result.
 Does = Callable[[ObjectiveStep], Awaitable[tuple[str, CameOf]]]
@@ -101,6 +107,12 @@ class Doers:
     cost_s: Mapping[str, float] = field(default_factory=dict)
     #: How many steps are offered at once.
     most: int = 4
+    observe_step: Callable[[str, ObjectiveStep], tuple[str, str]] | None = None
+
+    def read_step(self, kind: str, step: ObjectiveStep) -> tuple[str, str]:
+        if self.observe_step is not None:
+            return self.observe_step(kind, step)
+        return self.stands(kind, step.key)
 
 
 def _short(words: str, most: int = 120) -> str:
@@ -149,7 +161,7 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
     step = ObjectiveStep(project_id, milestone_id, project.thesis, milestone.description,
                          milestone.key, tuple(_waits_on(project, milestone)))
     if step.key:
-        standing, artifact = await asyncio.to_thread(doers.stands, kind, step.key)
+        standing, artifact = await asyncio.to_thread(doers.read_step, kind, step)
         if standing == DONE:
             settled = await asyncio.to_thread(
                 ledger.settle_milestone_pass, project_id, milestone_id, scope=scope, key=step.key,
@@ -161,7 +173,7 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
         if standing == WAITS:
             return CameOf(put_down=True, what="the carrier is waiting before this step can continue")
     key, came = await doers.does[kind](step)
-    stands, shown = await asyncio.to_thread(doers.stands, kind, key or step.key)
+    stands, shown = await asyncio.to_thread(doers.read_step, kind, dataclasses.replace(step, key=key or step.key))
     settled = await asyncio.to_thread(
         ledger.settle_milestone_pass, project_id, milestone_id, scope=scope, key=key,
         attempted=not came.put_down, advanced=came.got > 0.0 or came.advanced, report=came.what,
@@ -278,10 +290,16 @@ async def _of_one(project: Project, doers: Doers, ledger: ProjectLedger) -> list
                        cost_s=doers.cost_s.get("objective", 240.0), does=lambda: see_whether_it_is_so(pid, ledger=ledger))]
     out: list[Option] = []
     for milestone in (m for m in _ready(project) if m.kind in doers.does):
-        stands, shown = await asyncio.to_thread(doers.stands, milestone.kind, milestone.key) if milestone.key else (GOING, "")
+        scope = project.milestone_scope(milestone)
+        step = ObjectiveStep(pid, milestone.id, project.thesis, milestone.description,
+                             milestone.key, tuple(_waits_on(project, milestone)))
+        stands, shown = await asyncio.to_thread(doers.read_step, milestone.kind, step) if milestone.key else (GOING, "")
         if stands == DONE:
             # Done since it was last taken, by what takes it.
-            await asyncio.to_thread(ledger.complete_milestone, pid, milestone.id, artifacts=[shown or "done"])
+            await asyncio.to_thread(
+                ledger.settle_milestone_pass, pid, milestone.id, scope=scope, key=milestone.key,
+                attempted=False, advanced=False, completed_artifact=shown or "done",
+            )
             continue
         if stands == WAITS:
             continue

@@ -863,12 +863,25 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
             what=f"{observed} observed steps further. The record is {after.status}." + (f" {_short(said, 300)}" if said else ""),
         )
 
+    def owns_act(step: objectives.ObjectiveStep, request: Any) -> bool:
+        if request.objective_basis:
+            return request.objective_basis == step.action_basis
+        return (request.his and request.conversation == HERSELF and request.made.get(OBJECTIVE) is True
+                and request.said == step.description)
+
     async def act(step: objectives.ObjectiveStep) -> tuple[str, CameOf]:
-        request = get_requests_of_her().get(step.key) if step.key else None
+        from core.understanding.what_she_says_she_does import HERS
+
+        ledger = get_requests_of_her()
+        request = await asyncio.to_thread(ledger.get, step.key) if step.key else None
+        if request is not None and not owns_act(step, request):
+            return step.key, CameOf(put_down=True, what="the saved action belongs to different objective inputs")
         if request is None:
-            request = _something_to_do(step.description, secrets.token_hex(4))
-            request.made[OBJECTIVE] = True
-            request.added.extend(step.given)
+            request = await ledger.keep_objective_request(
+                basis=step.action_basis, said=step.description, purpose=step.purpose, given=step.given, effect=HERS,
+            )
+        if request.stands == MET:
+            return request.id, CameOf(what="the checked action was already recorded")
         return request.id, await _did(request, make)
 
     def stands(kind: str, key: str) -> tuple[str, str]:
@@ -907,9 +920,17 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         # An offered draft waits on her own yes and its gates, or on Bryan's word.
         return (objectives.WAITS, "") if record.status == goals.OFFERED else (objectives.GOING, "")
 
+    def observe_step(kind: str, step: objectives.ObjectiveStep) -> tuple[str, str]:
+        if kind == "act":
+            request = get_requests_of_her().get(step.key)
+            if request is not None and not owns_act(step, request):
+                return objectives.WAITS, "the saved action belongs to different objective inputs"
+        return stands(kind, step.key)
+
     does = {"find_out": find_out, "change": change, **({"make": made, "act": act} if make is not None else {})}
     return objectives.Doers(does=does, stands=stands, asking=_asking, most=OF_A_SORT,
-                            cost_s={"find_out": 90.0, "make": 900.0, "change": 240.0, "act": 900.0, "objective": 240.0})
+                            cost_s={"find_out": 90.0, "make": 900.0, "change": 240.0, "act": 900.0, "objective": 240.0},
+                            observe_step=observe_step)
 
 
 async def _nothing_reads(_goal: str) -> str:

@@ -789,7 +789,7 @@ def test_a_step_of_an_objective_can_be_anything_she_can_do(own, monkeypatch):
     assert set(doers.does) == set(objectives.KINDS) == set(doers.cost_s) - {"objective"}
     assert "act" not in own.could.doers_of_her_objectives(own.hers, None, None).does
 
-    def step(key="", given=()):
+    def step(key="", given=("what was found",)):
         return objectives.ObjectiveStep("objective", "tell", "Share the finding", "I will tell them.", key, given)
 
     own.does = _stands(PARTLY, "done", "open")
@@ -808,6 +808,28 @@ def test_a_step_of_an_objective_can_be_anything_she_can_do(own, monkeypatch):
     assert asyncio.run(doers.does["act"](step(key)))[1].got == 1.0
     request.made["what came back"] = "they know"
     assert doers.stands("act", key) == (objectives.DONE, "they know") and len(own.ledger.all()) == 1
+
+
+def test_an_objective_act_recovers_completed_work_before_the_project_record_was_saved(own):
+    from dataclasses import replace
+
+    from core.agency.her_objectives import DONE, WAITS, ObjectiveStep
+    from core.understanding.requests_of_her import KEPT
+
+    doers = own.could.doers_of_her_objectives(own.hers, None, own.make)
+    step = ObjectiveStep("project", "report", "Keep the operator informed", "Share the checked result.", given=("result",))
+    own.does = _stands(MET, "done")
+    key, came = asyncio.run(doers.does["act"](step))
+    assert came.got == 1.0 and own.ran == 1
+
+    for index in range(KEPT + 1):
+        own.ledger.asked(f"exchange {index}", effect=HERS, conversation="chat")
+    asyncio.run(own.ledger.keep())
+    own.ledger = RequestsOfHer(own.ledger._path)
+    recovered, _ = asyncio.run(doers.does["act"](step))
+    assert recovered == key and own.ran == 1
+    assert doers.read_step("act", replace(step, key=key))[0] == DONE
+    assert doers.read_step("act", replace(step, key=key, given=("different result",)))[0] == WAITS
 
 
 def test_objective_uses_the_admitted_request_or_her_own_intention():

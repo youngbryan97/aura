@@ -183,6 +183,7 @@ class Request:
     project_about: str = ""
     experiment_basis: str = ""
     experiment: bool = False
+    objective_basis: str = ""
     retained_at: float = 0.0
     removed_at: float = 0.0
     removed_with: str = ""
@@ -517,6 +518,37 @@ class RequestsOfHer:
                     self._reserved_ids.discard(request.id)
             return request
 
+    async def keep_objective_request(
+        self, *, basis: str, said: str, purpose: str, given: tuple[str, ...], effect: str,
+    ) -> Request:
+        """Open a planned action durably under the milestone that owns it."""
+        request_id = f"objective-{basis}"
+        async with self._writing:
+            with self._lock:
+                self._load()
+                previous = self._held.get(request_id)
+                if previous is not None:
+                    if (previous.objective_basis != basis or previous.conversation != HERSELF
+                            or previous.effect != effect or previous.said != said or previous.purpose != purpose):
+                        raise ValueError("the request ID belongs to different objective inputs")
+                    return previous
+                now = time.time()
+                request = Request(
+                    id=request_id, conversation=HERSELF, said=said, effect=effect, his=True,
+                    objective_basis=basis, purpose=purpose, added=list(given),
+                    opened_at=now, changed_at=now, made={"objective": True},
+                )
+                kept = self._snapshot(request)
+                self._reserved_ids.add(request_id)
+            try:
+                await self._write_snapshot(kept)
+                with self._lock:
+                    self._held[request_id] = request
+            finally:
+                with self._lock:
+                    self._reserved_ids.discard(request_id)
+            return request
+
     def gave(self, conversation: str, said: str, files: list[str]) -> None:
         """What a person gave with a turn, held for the turns after it."""
         if not files:
@@ -540,14 +572,14 @@ class RequestsOfHer:
         with self._lock:
             self._load()
             previous = self._held.get(known_as)
-            if known_as in self._reserved_ids or (previous is not None and previous.experiment):
-                raise ValueError(f"request ID {known_as} already belongs to an experiment")
+            if known_as in self._reserved_ids or (previous is not None and (previous.experiment or previous.objective_basis)):
+                raise ValueError(f"request ID {known_as} already belongs to durable work")
             request = Request(id=known_as or self._unused_id(), conversation=line_of(conversation), said=str(said),
                               effect=effect, materials=list(materials or ()), opened_at=time.time(), changed_at=time.time())
             self._held[request.id] = request
             # Project ownership outlives the conversation request window.
             ordinary = [key for key, item in self._held.items()
-                        if not item.experiment and not item.made.get("page") and not item.removed_at]
+                        if not (item.experiment or item.objective_basis or item.made.get("page") or item.removed_at)]
             for key in ordinary[:-KEPT]:
                 self._held.pop(key)
         return request
