@@ -1,0 +1,457 @@
+{
+  "runtime_revision": "b9af672584ed22ccb6a1ab6e6ff874a3057678cc",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Inspected Gemini v6 regression on the repaired runtime. The outside author's requests, collections, expectations, and continuations are unchanged.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Anchor scope tables",
+      "source": "Seamanship",
+      "text": "Storm-anchor scope ratios of seven to one keep the rode horizontal along the seabed."
+    },
+    {
+      "title": "Dead reckoning",
+      "source": "Seamanship",
+      "text": "Leeway angles shift a vessel's course made good downwind of its compass heading."
+    },
+    {
+      "title": "Shearwater flight",
+      "source": "Ornithology",
+      "text": "Pelagic shearwaters exploit dynamic soaring across wind gradients above ocean swells."
+    },
+    {
+      "title": "Tern migration",
+      "source": "Ornithology",
+      "text": "Arctic terns follow prevailing trade winds during their annual pole-to-pole migration."
+    },
+    {
+      "title": "Pyroclastic currents",
+      "source": "Volcanology",
+      "text": "Dilute pyroclastic surge clouds travel rapidly over topographic ridges during eruptions."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/lighthouse/readings.csv, read lines 4 to 16",
+      "given": {
+        "action": "read",
+        "path": "/tmp/lighthouse/readings.csv",
+        "start_line": 4,
+        "end_line": 16
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Into /tmp/lighthouse/archive, copy /tmp/lighthouse/logbook.md",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/lighthouse/logbook.md",
+        "destination": "/tmp/lighthouse/archive",
+        "destination_mode": "endpoint"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "List the files in /tmp/lighthouse/charts",
+      "given": {
+        "action": "list",
+        "path": "/tmp/lighthouse/charts",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Remove that old beacon log for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/lighthouse/old_beacon.log",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/lighthouse/old_beacon.log"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request, not PUT, to https://signal.lighthouse.example/tide with a 13 second timeout",
+      "given": {
+        "url": "https://signal.lighthouse.example/tide",
+        "method": "GET",
+        "timeout_seconds": 13.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://signal.lighthouse.example/lamp using a HEAD request and a 7 second timeout",
+      "given": {
+        "url": "https://signal.lighthouse.example/lamp",
+        "method": "HEAD",
+        "timeout_seconds": 7.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a PATCH request to https://signal.lighthouse.example/sensors/4",
+      "given": {
+        "url": "https://signal.lighthouse.example/sensors/4",
+        "method": "PATCH"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to inspect the foghorn relay",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package psutil",
+      "given": {
+        "package_name": "psutil"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you pip install tqdm?",
+      "given": {
+        "package_name": "tqdm"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the networkx Python package",
+      "given": {
+        "package_name": "networkx"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for reading marine weather charts",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for how Fresnel lenses focus lighthouse beams",
+      "given": {
+        "query": "how Fresnel lenses focus lighthouse beams"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 4 web results on why volcanic ash clouds spark with lightning",
+      "given": {
+        "query": "why volcanic ash clouds spark with lightning",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up the tallest masonry lighthouse in France",
+      "given": {
+        "query": [
+          "the tallest masonry lighthouse in France",
+          "tallest masonry lighthouse in France"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Run a web search for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library, not the web, for dilute pyroclastic surge clouds",
+      "given": {
+        "query": "dilute pyroclastic surge clouds"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Seamanship collection, search for storm-anchor scope",
+      "given": {
+        "collection": "Seamanship",
+        "query": "storm-anchor scope"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your local references for dynamic soaring and show 3 results",
+      "given": {
+        "query": "dynamic soaring",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your Ornithology collection for me",
+      "given": {
+        "collection": "Ornithology"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "pelagic shearwaters",
+          "given": {
+            "collection": "Ornithology",
+            "query": "pelagic shearwaters"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a notification saying 'Beacon lens rotation steady'",
+      "given": {
+        "message": "Beacon lens rotation steady"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Weather' and the message 'Barometer falling steadily'",
+      "given": {
+        "title": "Weather",
+        "message": "Barometer falling steadily"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Watch' that says 'Midnight shift starting'",
+      "given": {
+        "title": "Watch",
+        "message": "Midnight shift starting"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Visibility two nautical miles' out loud",
+      "given": {
+        "text": "Visibility two nautical miles"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Gale warning posted for outer channel' aloud in the Tessa voice",
+      "given": {
+        "text": "Gale warning posted for outer channel",
+        "voice": "Tessa"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Battery bank fully charged' out loud at a rate of 160",
+      "given": {
+        "text": "Battery bank fully charged",
+        "rate": 160
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Foghorn test starting now' out loud to everyone",
+      "given": {
+        "text": "Foghorn test starting now"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email astrid@lighthouse.example with the subject 'Fuel supply' saying 'Barge arrives Thursday'",
+      "given": {
+        "mode": "send",
+        "to": "astrid@lighthouse.example",
+        "subject": "Fuel supply",
+        "body": "Barge arrives Thursday"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 8",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 8
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for harbour permits",
+      "given": {
+        "mode": "search",
+        "query": "harbour permits",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email soren@lighthouse.example saying 'Tide chart attached'",
+      "given": {
+        "mode": "send",
+        "to": "soren@lighthouse.example",
+        "body": "Tide chart attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a weathered red buoy bobbing in dark water",
+      "given": {
+        "prompt": [
+          "a weathered red buoy bobbing in dark water",
+          "weathered red buoy bobbing in dark water"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create a 3d render style image of a spiral iron staircase inside a tower",
+      "given": {
+        "prompt": [
+          "a spiral iron staircase inside a tower",
+          "spiral iron staircase inside a tower"
+        ],
+        "style": "3d_render"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a granite breakwater in sea spray, 768 pixels wide and 512 pixels high",
+      "given": {
+        "prompt": [
+          "a granite breakwater in sea spray",
+          "granite breakwater in sea spray"
+        ],
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw me a picture",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `hostname` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "hostname"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `ls -la` in /tmp/lighthouse/logs with a timeout of 16 seconds",
+      "given": {
+        "action": "execute",
+        "command": "ls -la",
+        "cwd": "/tmp/lighthouse/logs",
+        "timeout": 16
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/lighthouse/watch.txt in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/lighthouse/watch.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal for me",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
