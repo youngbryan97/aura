@@ -5389,7 +5389,7 @@ def bind_exact_literal_action(
                     return None, operation, "More than one expression supplies the same option."
             given.update(named_options)
     fixed = {}
-    pending_operation = operation
+    pending_operation = action.pending_operation or operation
     if action.fixed_input is not None:
         name, value = action.fixed_input
         if name not in form.model_fields or (name in given and given[name] != value):

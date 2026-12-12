@@ -6,8 +6,9 @@ state, memory in use). Until 11 November 2026 all of it was put in front of ever
 the same day to take them out. Asked "Hey Aura, can you hear me okay?" in voice mode, she answered with her memory level and
 thermal state; asked "What's two plus two?", she read the whole block before saying "Four." Bryan's word: only when it
 bears. Each part goes in when the turn bears on it by meaning (core/cognition/evidence_relevance.py, the measure her
-history reach uses), and the whole block goes in when the turn cannot be judged: no message, or no encoder to judge it
-with. A turn that needed her capabilities is never left without them.
+history reach uses). An unreadable relevance check keeps self evidence
+established by the request itself. An explicit request for the whole
+snapshot still reads every part.
 
 Lifted out of core/conversation/chat_preflight.py, which imports it back; what it uses from that module it imports at
 call time.
@@ -845,7 +846,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
                 bears.add("state")
         else:
             bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
-            if "relevance" in unavailable or time.monotonic() >= deadline:
+            if objective and (bears is None or "relevance" in unavailable or time.monotonic() >= deadline):
                 # The stable facts remain available without a relevance measurement.
                 # Live state and request-specific capability matching still require evidence.
                 bears = {"retention", "what_i_am"} if questions else set()

@@ -273,7 +273,7 @@ def read_literal_artifact(
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request contains an unverified qualifier."
-    pending_operation = operation
+    pending_operation = action.pending_operation or operation
     if action.fixed_input is not None:
         field, value = action.fixed_input
         if field not in fields or field in supplied and supplied[field] != value:
@@ -357,7 +357,7 @@ def read_artifact_description(
                 or word.dep_ == "dative" and "1" in word.morph.get("Person")))
             for word in root.sent if word.idx >= ahead)):
         if on_pending is not None:
-            on_pending(PendingArguments(operation, {}, frozenset({content}), question))
+            on_pending(PendingArguments(action.pending_operation or operation, {}, frozenset({content}), question))
         return None, operation, question
     if len(objects) != 1:
         return None, "", ""
@@ -501,7 +501,7 @@ def read_artifact_description(
         if not locators and on_pending is not None and all(
                 word.i in covered or word.i in option_terms or word.is_punct or word.is_space
                 for word in root.sent if word.idx >= ahead):
-            on_pending(PendingArguments(operation, arguments, frozenset({content}), question))
+            on_pending(PendingArguments(action.pending_operation or operation, arguments, frozenset({content}), question))
         if len(locators) != 1:
             return None, operation, question
         locator, = locators

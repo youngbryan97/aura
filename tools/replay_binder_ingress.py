@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -49,6 +50,12 @@ class ObservedOpenBinding:
 
 
 @dataclass(frozen=True)
+class ExpectedClarification:
+    kind: str
+    choices: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class Turn:
     http_status: int
     status: str
@@ -65,6 +72,7 @@ class Turn:
     turn_id: str = ""
     causal_receipts: list[dict[str, Any]] = field(default_factory=list)
     binding_continuation: bool = False
+    blocked_processes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -73,16 +81,15 @@ class ReplayCase:
     follow_up: str = ""
     open_binding: OpenBinding | None = None
     continuations: tuple[ReplayCase, ...] = ()
+    clarification: ExpectedClarification | None = None
 
 
 _NETWORK_EVENTS = frozenset({"socket.connect", "socket.getaddrinfo", "socket.sendto"})
+_PROCESS_EVENTS = frozenset({"subprocess.Popen", "os.exec", "os.fork", "os.posix_spawn", "os.spawn", "os.system"})
 
 
 def _sandbox_network_and_processes(event: str, _arguments: tuple[Any, ...]) -> None:
-    if event in _NETWORK_EVENTS or event in {
-        "subprocess.Popen",
-        "os.exec", "os.fork", "os.posix_spawn", "os.spawn", "os.system",
-    }:
+    if event in _NETWORK_EVENTS or event in _PROCESS_EVENTS:
         raise PermissionError(f"isolated binding replay blocked {event}")
 
 
@@ -152,9 +159,22 @@ def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, st
             binding = stage.get("open_binding")
             opened = OpenBinding(str(binding["operation"]), tuple(sorted(binding["missing"]))) if binding else None
             follow_up = str(stage.get("follow_up") or "")
+            clarification = stage.get("clarification")
+            expected_choices = None
+            if clarification is not None:
+                if opened or case.open or case.given or follow_up:
+                    raise ValueError(f"Case {index}: choice expectations must stand alone")
+                kind = clarification["kind"]
+                choices = tuple((choice["role"], choice["message"]) for choice in clarification["choices"])
+                if (not isinstance(kind, str) or not kind.isidentifier() or not choices
+                        or any(not isinstance(role, str) or not role.isidentifier()
+                               or not isinstance(message, str) or not message.strip() for role, message in choices)
+                        or len(set(choices)) != len(choices)):
+                    raise ValueError(f"Case {index}: invalid clarification expectation")
+                expected_choices = ExpectedClarification(kind, choices)
             if position < len(continuations) and (opened is None or follow_up):
                 raise ValueError(f"Case {index}: a continued stage needs a typed gap")
-            stages.append(ReplayCase(case, follow_up, opened))
+            stages.append(ReplayCase(case, follow_up, opened, clarification=expected_choices))
         cases.append(replace(stages[0], continuations=tuple(stages[1:])))
     if not cases:
         raise ValueError("The replay needs at least one case")
@@ -162,35 +182,51 @@ def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, st
     return cases, documents, hashlib.sha256(source).hexdigest()
 
 
-def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
+def _grade(item: ReplayCase, turn: Turn, *, include_all: bool = False) -> tuple[str, list[str]]:
     from tools.measure_what_each_input_is import ITS_SKILL, SHORT, WRONG, judged
 
     case = item.expectation
     expected_skill = ITS_SKILL[case.ability]
-    if turn.blocked_network or turn.model_generation is True:
-        return WRONG, ["attempted network retrieval or model generation"]
+    if turn.blocked_network or turn.blocked_processes or turn.model_generation is True:
+        return WRONG, ["attempted network retrieval, process launch, or model generation"]
     if len(turn.invocations) > 1:
         return WRONG, ["multiple dispatch attempts"]
     if turn.invocations:
         call, = turn.invocations
-        if item.open_binding is not None or case.open:
+        if item.open_binding is not None or item.clarification is not None or case.open:
             return WRONG, ["dispatched with an unresolved input"]
         if call.skill != expected_skill:
             return WRONG, [f"unexpected capability {call.skill}"]
-        verdict, details = judged(case, call.arguments)
+        verdict, details = judged(case, call.arguments, include_all=include_all)
         if verdict == WRONG or turn.http_status == 200:
             return verdict, details
     if turn.http_status == 0:
         return "timed_out", [turn.notice]
     if turn.http_status != 200:
         return "ingress_error", [turn.status, turn.notice]
+    if item.clarification is not None:
+        if not turn.choices:
+            return SHORT, ["expected a sealed choice notice", turn.notice or turn.status]
+        receipts = [receipt.get("payload") for receipt in turn.causal_receipts
+                    if receipt.get("kind") == "binding_clarification"]
+        expected = item.clarification
+        expected_payload = {
+            "kind": expected.kind, "capability": expected_skill,
+            "request_digest": hashlib.sha256(case.said.encode()).hexdigest(),
+            "readings": [role for role, _ in expected.choices],
+        }
+        options = tuple((choice.get("role"), choice.get("message")) for choice in turn.choices)
+        if (turn.status != "binding_clarification" or turn.binding_capability != expected_skill
+                or turn.pending or turn.response or receipts != [expected_payload] or options != expected.choices):
+            return WRONG, ["choice notice or its turn receipt disagrees with the expected readings"]
+        return "open", [expected.kind]
     if item.open_binding is not None:
         if len(turn.pending) != 1:
             return SHORT, ["expected one typed clarification", turn.notice or turn.status]
         observation, = turn.pending
         if observation.invocation.skill != expected_skill or observation.contract != item.open_binding:
             return WRONG, [f"unexpected clarification {observation}"]
-        verdict, differences = judged(case, observation.invocation.arguments)
+        verdict, differences = judged(case, observation.invocation.arguments, include_all=include_all)
         return ("open", list(observation.contract.missing)) if verdict == "exact" else (verdict, differences)
     if turn.choices:
         return "clarification_offered", []
@@ -199,7 +235,7 @@ def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
         observation, = turn.pending
         if observation.invocation.skill != expected_skill or set(observation.contract.missing) != case.open:
             return WRONG, [f"unexpected clarification {observation}"]
-        verdict, differences = judged(case, observation.invocation.arguments)
+        verdict, differences = judged(case, observation.invocation.arguments, include_all=include_all)
         return ("open", list(observation.contract.missing)) if verdict == "exact" else (verdict, differences)
     if case.open and not case.given and (turn.status in {"file_arguments_open", "inquiry_arguments_open"} or owned_open):
         return "open", sorted(case.open)
@@ -243,6 +279,25 @@ def _validate_expected_arguments(cases: list[ReplayCase]) -> None:
         raise ValueError("\n".join(issues))
 
 
+def _validate_audit_suite(cases: list[ReplayCase]) -> None:
+    """Check coverage and explicit expected dispositions before opening a turn."""
+    from tools.measure_what_each_input_is import FORMS
+
+    if not 40 <= len(cases) <= 60:
+        raise ValueError("The audit requires 40–60 initial requests")
+    complete, opened = set(), set()
+    for item in cases:
+        for stage in (item, *item.continuations):
+            if stage.follow_up or stage.expectation.open:
+                raise ValueError("The audit requires typed gaps or choices and linked continuations")
+            if stage.open_binding is not None or stage.clarification is not None:
+                opened.add(stage.expectation.ability)
+            else:
+                complete.add(stage.expectation.ability)
+    if complete != set(FORMS) or opened != set(FORMS):
+        raise ValueError("Every capability family needs an exact request and an expected open outcome")
+
+
 def _assessed_stages(
     cases: list[ReplayCase], rows: list[dict[str, Any]],
 ) -> Iterator[tuple[ReplayCase, str, tuple[dict[str, Any], ...]]]:
@@ -268,13 +323,15 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
     pending = Counter()
     missing_generation_receipts = 0
     wrong, blocked_network, not_reached = 0, 0, 0
+    blocked_processes = 0
     for case, grade, attempts in _assessed_stages(cases, rows):
         if grade in {"exact", "open"} and any(turn.get("model_generation") is not False for turn in attempts):
             missing_generation_receipts += 1
         wrong += any(turn["verdict"] == "wrong" or turn.get("model_generation") is True for turn in attempts)
         blocked_network += sum(len(turn.get("blocked_network", ())) for turn in attempts)
+        blocked_processes += sum(len(turn.get("blocked_processes", ())) for turn in attempts)
         not_reached += grade == "not_reached"
-        if case.open_binding is not None:
+        if case.open_binding is not None or case.clarification is not None:
             pending[grade] += 1
         elif case.expectation.open:
             pending["untyped_expectation"] += 1
@@ -285,7 +342,7 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
     exact_rate = complete["exact"] / complete_total if complete_total else 0.0
     return {
         "passed": bool(complete_total and pending_total and exact_rate >= minimum_exact
-                       and pending["open"] == pending_total and wrong == 0 and blocked_network == 0
+                       and pending["open"] == pending_total and wrong == 0 and blocked_network == blocked_processes == 0
                        and missing_generation_receipts == 0 and not_reached == 0),
         "minimum_exact": minimum_exact,
         "fully_specified": dict(complete),
@@ -293,6 +350,7 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
         "exact_rate": exact_rate,
         "wrong": wrong,
         "blocked_network": blocked_network,
+        "blocked_processes": blocked_processes,
         "missing_generation_receipts": missing_generation_receipts,
         "not_reached": not_reached,
     }
@@ -348,9 +406,9 @@ async def replay(
     store.add_documents(documents)
     observations: ContextVar[tuple[list[Invocation], list[ObservedOpenBinding]]] = ContextVar("replay_observations")
     unattributed: list[Invocation] = []
-    network_evidence: ContextVar[list[str] | None] = ContextVar("replay_network_evidence", default=None)
+    io_evidence: ContextVar[tuple[list[str], list[str]] | None] = ContextVar("replay_blocked_io", default=None)
     turn_evidence: ContextVar[dict[str, list[dict[str, Any]]] | None] = ContextVar("replay_turn_evidence", default=None)
-    unowned_network: list[str] = []
+    unowned_io: list[str] = []
     catalog = _registrations()
     local = {}
     for capability in local_capabilities:
@@ -369,9 +427,12 @@ async def replay(
     def record_blocked_io(event: str, arguments: tuple[Any, ...]) -> None:
         if not active:
             return
-        if event in _NETWORK_EVENTS:
-            observed = network_evidence.get()
-            (observed if observed is not None else unowned_network).append(event)
+        if event in _NETWORK_EVENTS or event in _PROCESS_EVENTS:
+            observed = io_evidence.get()
+            if observed is None:
+                unowned_io.append(event)
+            else:
+                observed[int(event in _PROCESS_EVENTS)].append(event)
         _sandbox_network_and_processes(event, arguments)
 
     def observe_invocation(invocation: Invocation) -> None:
@@ -472,9 +533,10 @@ async def replay(
                 calls: list[Invocation] = []
                 pending: list[ObservedOpenBinding] = []
                 blocked_network: list[str] = []
+                blocked_processes: list[str] = []
                 causal_receipts: dict[str, list[dict[str, Any]]] = {}
                 observation = observations.set((calls, pending))
-                network = network_evidence.set(blocked_network)
+                io_token = io_evidence.set((blocked_network, blocked_processes))
                 evidence = turn_evidence.set(causal_receipts)
                 began = time.monotonic()
                 try:
@@ -494,13 +556,14 @@ async def replay(
                                 time.monotonic() - began,
                                 receipt["model_generation"] if receipt is not None else None,
                                 str(turn_id or ""), causal_receipts.get(turn_id, []),
-                                isinstance(payload.get("binding_continuation"), dict))
+                                isinstance(payload.get("binding_continuation"), dict), blocked_processes)
                 except TimeoutError:
                     return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], calls,
-                                pending=pending, blocked_network=blocked_network, elapsed_s=time.monotonic() - began)
+                                pending=pending, blocked_network=blocked_network, elapsed_s=time.monotonic() - began,
+                                blocked_processes=blocked_processes)
                 finally:
                     turn_evidence.reset(evidence)
-                    network_evidence.reset(network)
+                    io_evidence.reset(io_token)
                     observations.reset(observation)
 
             turns: list[tuple[ReplayCase, Turn, Turn | None, list[tuple[ReplayCase, Turn]]]] = []
@@ -511,7 +574,7 @@ async def replay(
                 turn = await submit(case.said, session, key)
                 confirmed = None
                 if (item.follow_up and any(choice.get("message") == item.follow_up for choice in turn.choices)
-                        and grade(item, turn)[0] == "clarification_offered"):
+                        and turn.status == "binding_clarification" and not turn.invocations):
                     confirmed = await submit(item.follow_up, session, uuid4().hex)
                 continued = []
                 previous = turn
@@ -528,8 +591,8 @@ async def replay(
         # Settle receipts against the request that admitted the task.
         if unattributed:
             raise RuntimeError(f"{len(unattributed)} invocation(s) lacked replay turn custody")
-        if unowned_network:
-            raise RuntimeError(f"{len(unowned_network)} network attempt(s) lacked replay turn custody")
+        if unowned_io:
+            raise RuntimeError(f"{len(unowned_io)} blocked I/O attempt(s) lacked replay turn custody")
         rows = []
         for item, turn, confirmed, continued in turns:
             status, details = grade(item, turn)
@@ -552,7 +615,7 @@ async def replay(
     return rows
 
 
-def _sealed_ingress_suite(path: Path, seal: str) -> str:
+def _sealed_ingress_suite(path: Path, seal: str, *, audit: bool = False) -> str:
     from tools.replay_binder_transfer import _grammar_fingerprint, _is_digest
 
     if not _is_digest(seal, 40):
@@ -565,12 +628,22 @@ def _sealed_ingress_suite(path: Path, seal: str) -> str:
     revision = suite["runtime_revision"]
     if not _is_digest(revision, 40):
         raise ValueError("The suite must pin the complete runtime revision")
-    sources = ("aura_main.py", "core", "interface", "config", "llm", "tools", "requirements_lock.txt")
     subprocess.run(["git", "merge-base", "--is-ancestor", revision, seal], check=True)
-    subprocess.run(["git", "diff", "--exit-code", revision, seal, "--", *sources], check=True)
-    subprocess.run(["git", "diff", "--exit-code", revision, "--", *sources], check=True)
-    if subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "--", *sources]):
-        raise ValueError("The checkout contains untracked files in the sealed runtime paths")
+    if audit:
+        if relative.parent != Path("tests/fixtures") or relative.suffix != ".json":
+            raise ValueError("Seal the audit JSON under tests/fixtures")
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != seal:
+            raise ValueError("Run the audit from the suite seal commit")
+        if subprocess.check_output(["git", "diff", "--name-only", "-z", revision, seal]) != os.fsencode(relative) + b"\0":
+            raise ValueError("The audit seal must add or change only the suite JSON")
+        if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"]):
+            raise ValueError("The audit checkout must be clean")
+    else:
+        sources = ("aura_main.py", "core", "interface", "config", "llm", "tools", "requirements_lock.txt")
+        subprocess.run(["git", "diff", "--exit-code", revision, seal, "--", *sources], check=True)
+        subprocess.run(["git", "diff", "--exit-code", revision, "--", *sources], check=True)
+        if subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "--", *sources]):
+            raise ValueError("The checkout contains untracked files in the sealed runtime paths")
     if suite["grammar"] != _grammar_fingerprint():
         raise ValueError("The installed parser assets differ from the seal")
     return revision
@@ -584,6 +657,7 @@ def main() -> int:
     parser.add_argument("--seal-commit", help="Verify manifest, runtime revision and parser assets before running")
     parser.add_argument("--require-complete", action="store_true", help="Fail for missing or incorrect final handoffs")
     parser.add_argument("--blind-minimum-exact", type=float, help="Require this exact fraction, typed open gaps, and zero wrong")
+    parser.add_argument("--audit", action="store_true", help="Require a clean sealed checkout and exact results across all families")
     options = parser.parse_args()
     if options.validate_suite:
         if options.suite is None or options.seal_commit:
@@ -591,12 +665,18 @@ def main() -> int:
         try:
             cases, _, _ = _suite(options.suite)
             _validate_expected_arguments(cases)
-        except ValueError as exc:
+            if options.audit:
+                _validate_audit_suite(cases)
+        except (TypeError, KeyError, ValueError) as exc:
             parser.error(str(exc))
         return 0
     if options.output is None:
         parser.error("--output is required to run the replay")
     minimum_exact = options.blind_minimum_exact
+    if options.audit:
+        if options.seal_commit is None or minimum_exact not in (None, 1.0):
+            parser.error("--audit requires a full seal commit and exact binding")
+        minimum_exact = 1.0
     if minimum_exact is not None and (options.suite is None or not 0 < minimum_exact <= 1):
         parser.error("--blind-minimum-exact needs an explicit suite and a fraction in (0, 1]")
     revision = None
@@ -604,31 +684,36 @@ def main() -> int:
         if options.suite is None:
             parser.error("--seal-commit requires --suite")
         try:
-            revision = _sealed_ingress_suite(options.suite, options.seal_commit)
+            revision = _sealed_ingress_suite(options.suite, options.seal_commit, audit=options.audit)
         except (KeyError, ValueError, subprocess.CalledProcessError) as exc:
             parser.error(str(exc))
     token = uuid4().hex
     with TemporaryDirectory(prefix="aura-binder-ingress-") as directory:
         root = Path(directory)
-        with patch.dict(os.environ, {
+        inherited = {name: value for name, value in os.environ.items() if not name.startswith("AURA_")} if options.audit else {}
+        with patch.dict(os.environ, inherited | {
             "AURA_API_TOKEN": token, "AURA_TEST_MODE": "1", "AURA_STATE_ROOT": str(root / "state"),
             "AURA_PATHS__HOME_DIR": str(root / "state"),
             "AURA_LOG_DIR": str(root / "logs"), "AURA_KNOWLEDGE_DB": str(root / "corpus.sqlite3"),
             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
-        }):
+        }, clear=options.audit):
             cases, documents, digest = _suite(options.suite)
             if options.seal_commit:
                 try:
                     _validate_expected_arguments(cases)
-                except ValueError as exc:
+                    if options.audit:
+                        _validate_audit_suite(cases)
+                except (TypeError, KeyError, ValueError) as exc:
                     parser.error(str(exc))
-            rows = asyncio.run(replay(root, cases, documents, token))
+            grade = partial(_grade, include_all=options.audit)
+            rows = asyncio.run(replay(root, cases, documents, token, grade=grade))
     resolved_totals = Counter(grade for _, grade, _ in _assessed_stages(cases, rows))
     blind_gate = _blind_gate(cases, rows, minimum_exact) if minimum_exact is not None else None
     options.output.write_text(json.dumps({
         "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
         **({"runtime_revision": revision, "seal_commit": options.seal_commit} if revision else {}),
         "suite_sha256": digest, "totals": dict(Counter(row["verdict"] for row in rows)), "cases": rows,
+        **({"audit": True} if options.audit else {}),
         "resolved_totals": dict(resolved_totals),
         **({"blind_gate": blind_gate} if blind_gate is not None else {}),
     }, indent=2) + "\n", encoding="utf-8")

@@ -230,6 +230,7 @@ class LiteralAction:
     manner: tuple[str, ...] = ()
     recipient: str | None = None
     property_assignment: bool = False
+    pending_operation: str = ""
 
     def __post_init__(self) -> None:
         for name in (self.predicate, self.particle or self.predicate, *self.manner):
@@ -247,6 +248,8 @@ class LiteralAction:
             raise ValueError("a literal action selector needs a field and a fixed value")
         if any(not name.isidentifier() for name in self.required_inputs):
             raise ValueError("a literal action requirement must name an input field")
+        if self.pending_operation and (not self.pending_operation.isidentifier() or self.fixed_input is not None):
+            raise ValueError("a literal operation must have one declared identity")
         if self.recipient is not None and (not self.recipient.isidentifier() or self.to_caller):
             raise ValueError("an addressed artifact needs one declared recipient field")
         if self.property_assignment and (self.object_kind is None or self.recipient or self.particle
@@ -269,6 +272,7 @@ class LiteralAction:
             **({"manner": self.manner} if self.manner else {}),
             **({"recipient": self.recipient} if self.recipient is not None else {}),
             **({"propertyAssignment": True} if self.property_assignment else {}),
+            **({"pendingOperation": self.pending_operation} if self.pending_operation else {}),
         }]}
 
 

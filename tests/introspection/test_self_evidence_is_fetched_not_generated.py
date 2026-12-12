@@ -399,6 +399,25 @@ def test_missing_sense_service_still_names_every_channel() -> None:
     assert {"camera", "microphone", "typing"} <= channels
 
 
+def test_passive_sense_summary_reads_only_a_current_host_audio_observation(monkeypatch):
+    from core.conversation.chat_preflight import _sense_availability_summary
+    from core.introspection.self_evidence import resolve_shared_present
+    from core.voice import audio_provenance
+
+    def request_sample():
+        pytest.fail("The passive summary started a host audio probe")
+
+    monkeypatch.setattr(audio_provenance, "host_audio_sources", request_sample)
+    now = audio_provenance.time.time()
+    monkeypatch.setattr(audio_provenance, "_cached", (now - 20, audio_provenance.HostAudioSources(False)))
+    assert any("no current host playback observation" in line for line in _sense_availability_summary())
+
+    acquired = audio_provenance.HostAudioSources(True, ("Music",), sampled_at=now)
+    monkeypatch.setattr(audio_provenance, "_cached", (now, acquired))
+    reading = next(item for item in resolve_shared_present(sample_audio=False).readings if item.channel == "audio_playback")
+    assert reading.present and reading.at == now and reading.value["processes"] == ["Music"]
+
+
 def test_the_present_answer_never_asserts_solitude_without_a_camera_reading() -> None:
     from core.introspection.self_evidence import shared_present_answer
 

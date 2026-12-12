@@ -1584,3 +1584,10 @@ disagrees with the keyword-independent typed reading of “files” as a file-on
 listing and with the lexical operation name on a pending desktop notification.
 This run follows inspection of the fixture. Its sealed first-run receipt is
 unchanged.
+
+The [outside audit procedure](F25_BINDER_OUTSIDE_AUDIT.md) pins the runtime
+and parser, checks each capability family's coverage, and verifies the
+first receipt from a clean checkout. A choice notice receives credit only
+when the turn records the same owner, request and choices that the suite
+expects. The strict grader checks effect selectors and counts blocked
+process attempts as failures.

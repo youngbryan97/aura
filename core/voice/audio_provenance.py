@@ -90,15 +90,22 @@ def _unreadable(reason: str) -> HostAudioSources:
     return HostAudioSources(playing=False, readable=False, evidence=reason)
 
 
+def observed_host_audio_sources() -> HostAudioSources | None:
+    """Read a current host observation without starting an acquisition."""
+    cached = _cached
+    if cached is None:
+        return None
+    sampled_at, sources = cached
+    return sources if 0 <= time.time() - sampled_at < _SAMPLE_TTL_S else None
+
+
 def host_audio_sources(*, force_refresh: bool = False) -> HostAudioSources:
     """Which processes are playing audio on this host right now."""
     global _cached
 
+    if not force_refresh and (observed := observed_host_audio_sources()) is not None:
+        return observed
     now = time.time()
-    if not force_refresh and _cached is not None:
-        sampled_at, sources = _cached
-        if now - sampled_at < _SAMPLE_TTL_S:
-            return sources
 
     try:
         # Through the gateway, like every other process this runtime starts.

@@ -331,17 +331,14 @@ def test_a_turn_that_asks_her_to_act_gets_her_live_capabilities(monkeypatch):
     assert "Registered capabilities relevant to this request:" in block and "a_tool" in block
 
 
-def test_when_it_cannot_be_judged_the_whole_block_goes_in(monkeypatch):
-    block = _render(monkeypatch, None)
-    for part in ("Mood: calm", "What I am:", "Architectural capacities", "Registered capabilities relevant to this request:",
-                 "Current internals (live):", "My commitments in this conversation:"):
-        assert part in block, part
+def test_an_unreadable_relevance_check_does_not_authorize_live_internals(monkeypatch):
+    assert _render(monkeypatch, None) == ""
 
 
 def test_the_block_says_what_is_so_and_tells_her_nothing_to_do(monkeypatch):
     """Bryan, 11 November 2026: the binding rules were instructions in her turns; they are out."""
-    block = _render(monkeypatch, None)
-    assert "(binding)" not in block and "do not claim" not in block
+    block = _render(monkeypatch, {"what_i_am"})
+    assert "What I am:" in block and "(binding)" not in block and "do not claim" not in block
 
 
 def test_the_chat_preflight_still_offers_the_block_by_its_old_name():

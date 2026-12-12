@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,6 +12,72 @@ import pytest
 
 from tools import replay_binder_transfer as transfer
 from tools.replay_binder_ingress import replay
+
+
+def test_ingress_audit_requires_the_exact_checkout_and_a_suite_only_seal(tmp_path, monkeypatch):
+    from tools.replay_binder_ingress import _sealed_ingress_suite
+
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Binder test")
+    git("config", "user.email", "binder@example.invalid")
+    helper = Path("tests/fixtures/binder_forms.py")
+    helper.parent.mkdir(parents=True)
+    helper.write_text("original = True\n")
+    git("add", ".")
+    git("commit", "-qm", "Freeze the runtime")
+    runtime = git("rev-parse", "HEAD")
+    grammar = {"assets": {}}
+    monkeypatch.setattr(transfer, "_grammar_fingerprint", lambda: grammar)
+    suite = helper.with_suffix(".json")
+    suite.write_text(json.dumps({"runtime_revision": runtime, "grammar": grammar}))
+    git("add", str(suite))
+    git("commit", "-qm", "Seal the cases")
+    seal = git("rev-parse", "HEAD")
+    assert _sealed_ingress_suite(suite, seal, audit=True) == runtime
+
+    helper.write_text("original = False\n")
+    with pytest.raises(ValueError, match="checkout must be clean"):
+        _sealed_ingress_suite(suite, seal, audit=True)
+    git("add", str(helper))
+    git("commit", "-qm", "Change a helper read by the harness")
+    with pytest.raises(ValueError, match="from the suite seal commit"):
+        _sealed_ingress_suite(suite, seal, audit=True)
+    with pytest.raises(ValueError, match="only the suite JSON"):
+        _sealed_ingress_suite(suite, git("rev-parse", "HEAD"), audit=True)
+
+
+def test_ingress_audit_grades_choice_receipts_and_never_ignores_a_side_effect():
+    from tests.fixtures.inputs_to_work_out import Case
+    from tools.replay_binder_ingress import ExpectedClarification, Invocation, ReplayCase, Turn, _grade
+
+    request = "Look up the height of the retaining wall on the web"
+    choices = (("source", "On the web, look up `the height of the retaining wall`"),
+               ("topic", "On the web, look up `the height of the retaining wall on the web`"))
+    item = ReplayCase(Case("search", request), clarification=ExpectedClarification("inquiry_scope", choices))
+    receipt = {
+        "kind": "binding_clarification", "payload": {
+            "kind": "inquiry_scope", "capability": "web_search",
+            "request_digest": hashlib.sha256(request.encode()).hexdigest(), "readings": ["source", "topic"],
+        },
+    }
+    observed = Turn(200, "binding_clarification", "Choose a reading",
+                    [{"role": role, "message": message} for role, message in choices], [],
+                    binding_capability="web_search", model_generation=False, causal_receipts=[receipt])
+    assert _grade(item, observed)[0] == "open"
+    for failed in (replace(observed, causal_receipts=[]), replace(observed, choices=observed.choices[::-1]),
+                   replace(observed, blocked_processes=["subprocess.Popen"]),
+                   replace(observed, invocations=[Invocation("web_search", {"query": "height"})])):
+        assert _grade(item, failed)[0] == "wrong"
+
+    mail = ReplayCase(Case("email", "A synthetic execution record", {"query": "work"}))
+    attempted = Turn(200, "ok", "", [], [Invocation("email_adapter", {"query": "work", "mode": "search"})])
+    assert _grade(mail, attempted)[0] == "exact"
+    assert _grade(mail, attempted, include_all=True)[0] == "wrong"
 
 
 def test_ingress_seal_preflight_checks_expected_types_without_binder_execution():

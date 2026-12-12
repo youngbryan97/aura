@@ -1392,7 +1392,7 @@ def _sense_availability_summary() -> list[str]:
     try:
         from core.introspection.self_evidence import resolve_shared_present
 
-        bundle = resolve_shared_present()
+        bundle = resolve_shared_present(sample_audio=False)
     except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
         logger.debug(
             "%s unavailable (%s: %s); active incidents are unknown to this preflight",

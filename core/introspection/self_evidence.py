@@ -1075,11 +1075,11 @@ def _signal_reading(channel: str, signals: dict[str, Any], key: str) -> Reading:
     )
 
 
-def _audio_playback_reading() -> Reading:
+def _audio_playback_reading(*, sample: bool = True) -> Reading:
     try:
-        from core.voice.audio_provenance import host_audio_sources
+        from core.voice.audio_provenance import host_audio_sources, observed_host_audio_sources
 
-        sources = host_audio_sources()
+        sources = host_audio_sources() if sample else observed_host_audio_sources()
     except (ImportError, RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
         return Reading(
             channel="audio_playback",
@@ -1087,12 +1087,12 @@ def _audio_playback_reading() -> Reading:
             provenance="core.voice.audio_provenance",
             detail=f"{type(exc).__name__}: {exc}",
         )
-    if not getattr(sources, "readable", False):
+    if sources is None or not getattr(sources, "readable", False):
         return Reading(
             channel="audio_playback",
             state=ReadingState.ABSENT_UNAVAILABLE,
             provenance="pmset -g assertions",
-            detail=str(getattr(sources, "evidence", "") or ""),
+            detail=str(getattr(sources, "evidence", "") or "no current host playback observation"),
         )
     return Reading(
         channel="audio_playback",
@@ -1102,10 +1102,11 @@ def _audio_playback_reading() -> Reading:
             "processes": list(getattr(sources, "processes", ()) or ()),
         },
         provenance="pmset -g assertions",
+        at=sources.sampled_at,
     )
 
 
-def resolve_shared_present() -> EvidenceBundle:
+def resolve_shared_present(*, sample_audio: bool = True) -> EvidenceBundle:
     """Consult every sense that bears on "what is happening here, right now"."""
 
     readings: list[Reading] = []
@@ -1137,7 +1138,7 @@ def resolve_shared_present() -> EvidenceBundle:
                 provenance="ServiceContainer['interaction_signals']",
                 detail="the interaction-signals sense is not running",
             ))
-    readings.append(_audio_playback_reading())
+    readings.append(_audio_playback_reading(sample=sample_audio))
     return EvidenceBundle(demand="shared_present", readings=tuple(readings))
 
 

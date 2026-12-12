@@ -896,4 +896,4 @@ def read_coordinated_option(
     if not missing:
         return None
     names = ", ".join(name.replace("_", " ") for name in sorted(missing))
-    return PendingArguments(action.predicate, arguments, missing, f"The request still needs {names}.")
+    return PendingArguments(action.pending_operation or action.predicate, arguments, missing, f"The request still needs {names}.")
