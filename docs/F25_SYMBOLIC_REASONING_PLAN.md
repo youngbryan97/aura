@@ -1372,3 +1372,20 @@ conversation readiness later cleared after the foreground dependency
 warmup completed. The sealed assessment and signed checks exercised
 different revisions, with the live check covering the native file and
 inquiry ingress shared by both.
+
+The repaired ingress at `8d22da0d0a90355bf8c66d03f815bd259a7883b8`
+bound all 32 specified stages and preserved all ten typed gaps on the
+unchanged Quartz fixture. The
+[regression receipt](evidence/F25_BINDER_QUARTZ_REGRESSION_2026-12-11.json)
+has SHA-256 `5cddc34f85c0e27e8a122b486a56db563837325f2de073ca24d99950cb94aac2`.
+It records zero wrong dispatches, zero blocked network attempts, and
+both linked answers. The first-run receipt remains the basis for the
+prospective result.
+
+The signed desktop also answered “When you understand a request, what
+does your code do before you answer?” from its operational record.
+Turn `0fee6ec2426246cc98e7e2d0dd5c5195` returned
+`operational_identity_observed` and recorded zero generation. The reply
+described input binding, permission checks, conversation scope, and
+execution receipts. The installed process reached healthy conversation
+and proof readiness after startup.
