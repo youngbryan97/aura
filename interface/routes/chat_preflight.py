@@ -2327,18 +2327,22 @@ async def _read_native_chat_answer(
         if floor_reply[1] in {"floor_proved", "floor_refuted"}:
             record_complete_runtime_answer(CompleteRuntimeAnswer(message, *floor_reply, "computed"))
         return _NativeChatAnswer(*floor_reply, closed_floor_request=True)
-    if floor_only:
-        return None
     if calculation is not None:
         from core.conversation.session_scope import record_solved_answer
         from core.conversation.turn_evidence_custody import record_turn_grounding
 
         record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
         record_solved_answer("computed arithmetic", f"{calculation.value}.")
-        record_response_path("verified_integer_arithmetic", model_generation=False)
         answer = _NativeChatAnswer(str(calculation.value), "verified_integer_arithmetic")
         record_complete_runtime_answer(CompleteRuntimeAnswer(message, answer.text, answer.status, "computed"))
+        if floor_only:
+            # The ordinary turn still serves this surface. If it fails, the
+            # original request already owns the independently computed answer.
+            return None
+        record_response_path(answer.status, model_generation=False)
         return answer
+    if floor_only:
+        return None
 
     from interface.routes.chat_self_reply import read_usual_condition
 

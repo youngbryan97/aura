@@ -124,6 +124,40 @@ async def test_a_question_the_runtime_cannot_answer_still_reports_the_lane(monke
     assert "could not finish preparing" in out["notice"]
 
 
+@pytest.mark.asyncio
+async def test_native_arithmetic_reaches_delivery_after_the_ordinary_turn_fails(monkeypatch):
+    import json
+
+    from core.conversation.computable_math import complete_integer_arithmetic
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from interface.routes import chat, chat_preflight
+
+    delivered = []
+
+    async def persist(exchange, user, answer, **_kwargs):
+        delivered.append((exchange, user, answer))
+
+    async def emit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", persist)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", emit)
+    question = "What is 7919 * 6367?"
+    calculation = complete_integer_arithmetic(question)
+    assert calculation is not None
+
+    with bind_turn_evidence_custody(session_id="owner-session", turn_id="math-turn"):
+        assert await chat_preflight._read_native_chat_answer(question, calculation, floor_only=True) is None
+        response = await chat._the_lane_formed_no_reply(
+            {"state": "failed"}, status="conversation_warming", status_override="warming_failed",
+            user_message=question, session_id="owner-session", pending_exchange_id="math-exchange",
+        )
+
+    payload = json.loads(response.body)
+    assert payload["response"] == "50420273" and payload["response_confidence"] == "computed"
+    assert delivered == [("math-exchange", question, "50420273")]
+
+
 def test_the_number_is_written_the_way_a_person_writes_it():
     from interface.routes.chat import _known_answer_for_this_turn
 
