@@ -25,6 +25,13 @@ that have only passed type compatibility. Retained pragmatic observations also
 require the admitted principal, surface, conversation, and exact turn. Older
 lexical exposures remain in the learning store.
 
+The event graph indexes retained events by owner so a procedure report reads
+its own events directly. In a local timing run with 20,000 retained events and
+100 procedure events, 300 procedure queries took 151 ms before indexing and
+1.7 ms after. These are median times across five synthetic runs. The paired
+graph tests also check that an evicted event leaves the index and that a wide
+parent set stops at the requested ancestry limit.
+
 There is currently no defensible percentage for Aura as a whole. The catalogue
 has a denominator for declared connections. The retained event graph has a
 bounded record of some executions, with no corresponding inventory of every

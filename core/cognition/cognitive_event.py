@@ -44,6 +44,7 @@ from core.runtime.lockdep import checked_lock
 import itertools
 import threading
 import time
+from collections import deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -213,8 +214,8 @@ class EventGraph:
     def __init__(self, *, capacity: int=_DEFAULT_CAPACITY, clock: Any=_now) -> None:
         self._lock = checked_lock("core.cognition.cognitive_event.EventGraph", reentrant=True)
         self._events: dict[int, CognitiveEvent] = {}
-        self._order: list[int] = []
-        self._children: dict[int, set[int]] = {}
+        self._order: deque[int] = deque()
+        self._by_organ: dict[str, dict[int, None]] = {}
         self._by_cycle: dict[int, list[int]] = {}
         self._seq = itertools.count(1)
         self._capacity = int(capacity)
@@ -256,8 +257,7 @@ class EventGraph:
             )
             self._events[event.seq] = event
             self._order.append(event.seq)
-            for parent in event.parents:
-                self._children.setdefault(parent, set()).add(event.seq)
+            self._by_organ.setdefault(event.organ, {})[event.seq] = None
             if event.cycle_id:
                 self._by_cycle.setdefault(event.cycle_id, []).append(event.seq)
             self._evict_locked()
@@ -265,11 +265,14 @@ class EventGraph:
 
     def _evict_locked(self) -> None:
         while len(self._order) > self._capacity:
-            oldest = self._order.pop(0)
-            event = self._events.pop(oldest, None)
-            self._children.pop(oldest, None)
+            oldest = self._order.popleft()
+            event = self._events.pop(oldest)
+            organ_events = self._by_organ[event.organ]
+            del organ_events[oldest]
+            if not organ_events:
+                del self._by_organ[event.organ]
             self._dropped += 1
-            if event and event.cycle_id in self._by_cycle:
+            if event.cycle_id in self._by_cycle:
                 bucket = self._by_cycle[event.cycle_id]
                 if oldest in bucket:
                     bucket.remove(oldest)
@@ -287,9 +290,9 @@ class EventGraph:
         with self._lock:
             seen: set[int] = set()
             out: list[CognitiveEvent] = []
-            frontier = [seq]
+            frontier = deque([seq])
             while frontier and len(out) < limit:
-                current = frontier.pop(0)
+                current = frontier.popleft()
                 event = self._events.get(current)
                 if event is None:
                     continue
@@ -299,6 +302,8 @@ class EventGraph:
                         parent_event = self._events.get(parent)
                         if parent_event is not None:
                             out.append(parent_event)
+                            if len(out) == limit:
+                                break
                             frontier.append(parent)
             return out
 
@@ -363,6 +368,11 @@ class EventGraph:
         with self._lock:
             return [self._events[s] for s in self._by_cycle.get(cycle_id, []) if s in self._events]
 
+    def organ_events(self, organ: str) -> tuple[CognitiveEvent, ...]:
+        """Snapshot one owner's retained events in recording order."""
+        with self._lock:
+            return tuple(self._events[seq] for seq in self._by_organ.get(organ, {}))
+
     def phase_timing(self) -> dict[str, Any]:
         """Where the time went, by phase and by loop.
 
@@ -404,7 +414,7 @@ class EventGraph:
 
     def __iter__(self) -> Iterator[CognitiveEvent]:
         with self._lock:
-            return iter([self._events[s] for s in self._order if s in self._events])
+            return iter(list(self._events.values()))
 
 
 _graph_lock = checked_lock("core.cognition.cognitive_event.singleton")

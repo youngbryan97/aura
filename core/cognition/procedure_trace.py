@@ -237,10 +237,9 @@ def retained_procedure_reads(
         return None
     if not allowed:
         return ()
-    events = {
-        event.seq: event for event in (get_event_graph() if graph is None else graph)
-        if event.organ == "procedure_execution" and event.outcome == "executed" and event.detail.get("scope") == scope
-    }
+    timeline = get_event_graph() if graph is None else graph
+    events = {event.seq: event for event in timeline.organ_events("procedure_execution")
+              if event.outcome == "executed" and event.detail.get("scope") == scope}
     guard_reads: Counter[tuple[str, str, str]] = Counter()
     backend_reads: Counter[tuple[str, str, str]] = Counter()
     for consumer in events.values():

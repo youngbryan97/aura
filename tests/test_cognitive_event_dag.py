@@ -120,6 +120,26 @@ def test_the_graph_is_bounded_and_says_what_it_dropped():
     assert report["dropped"] == 15
 
 
+def test_organ_snapshot_tracks_interleaved_recording_and_eviction():
+    graph = EventGraph(capacity=3)
+    graph.record(Phase.RETRIEVE, "memory", "evicted")
+    graph.record(Phase.PERCEIVE, "perception", "still present")
+    first = graph.record(Phase.RETRIEVE, "memory", "first")
+    last = graph.record(Phase.RETRIEVE, "memory", "last")
+    assert graph.organ_events("memory") == (first, last)
+    assert graph.organ_events("never recorded") == ()
+    empty = EventGraph(capacity=0)
+    empty.record(Phase.RETRIEVE, "memory", "evicted immediately")
+    assert empty.organ_events("memory") == ()
+
+
+def test_a_wide_parent_set_respects_the_ancestor_budget():
+    graph = EventGraph()
+    parents = tuple(graph.record(Phase.PERCEIVE, "perception", str(index)).seq for index in range(8))
+    event = graph.record(Phase.APPLY, "actuator", "effect", parents=parents)
+    assert tuple(parent.seq for parent in graph.ancestors(event.seq, limit=3)) == parents[:3]
+
+
 def test_nested_cycles_keep_their_own_events():
     graph = reset_event_graph_for_test()
     with cycle("outer"):
