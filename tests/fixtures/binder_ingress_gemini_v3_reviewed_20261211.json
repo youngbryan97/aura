@@ -1,0 +1,478 @@
+{
+  "runtime_revision": "01490a8d3d7e3779c0c325057b632c3dd437920c",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "authoring": "Third independent outside-author blind assessment written by Gemini (Antigravity) on 11 December 2026 at Bryan's request, after structural repairs brought inspected Gemini v2 to 32/32. Forty brand-new unseen requests across all ten capability families matching Meridian's 32-specified-stage + 10-open structure (30 specified + 10 intentionally open with typed open_binding contracts + 2 linked clarification continuations). The author did not read the new binder implementation diffs (c0200337c, d8a3b7115) before authoring and sealing on main.",
+  "evaluation": {
+    "ingress": "owner /api/chat",
+    "minimum_exact": 1.0,
+    "require_all_typed_gaps": true,
+    "require_zero_wrong": true
+  },
+  "collections": [
+    {
+      "title": "Telescope collimation",
+      "source": "Astronomy",
+      "text": "Aligning a Newtonian primary mirror centers the airy disk and sharpens planetary detail."
+    },
+    {
+      "title": "Sidereal tracking",
+      "source": "Astronomy",
+      "text": "Equatorial mounts match Earth's sidereal rotation of twenty-three hours fifty-six minutes."
+    },
+    {
+      "title": "Cold-pressed extraction",
+      "source": "Culinary",
+      "text": "Mechanical pressing below twenty-seven degrees Celsius preserves polyphenol aroma in olive oil."
+    },
+    {
+      "title": "Sourdough hydration",
+      "source": "Culinary",
+      "text": "Higher water hydration opens crumb structure and slows enzymatic starch retrogradation."
+    },
+    {
+      "title": "Salt-marsh reeds",
+      "source": "Hydrology",
+      "text": "Cordgrass roots trap estuarine silt and buffer coastal levees from storm surge."
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "From /tmp/atelier/ledger.log, read lines 3 to 11",
+      "given": {
+        "action": "read",
+        "path": "/tmp/atelier/ledger.log",
+        "start_line": 3,
+        "end_line": 11
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/atelier/index.html to /tmp/atelier/release/index.html",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/atelier/index.html",
+        "destination": "/tmp/atelier/release/index.html",
+        "destination_mode": [
+          "endpoint",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "file",
+      "said": "What files are inside /tmp/atelier/exports?",
+      "given": {
+        "action": "list",
+        "path": "/tmp/atelier/exports",
+        "entry_kind": "file"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Remove that old draft file for me",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "file",
+          "said": "/tmp/atelier/old_draft.md",
+          "given": {
+            "action": "delete",
+            "path": "/tmp/atelier/old_draft.md"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "http",
+      "said": "Send a GET request to https://telemetry.atelier.example/metrics with a 9 second timeout",
+      "given": {
+        "url": "https://telemetry.atelier.example/metrics",
+        "method": "GET",
+        "timeout_seconds": 9.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a POST request to https://telemetry.atelier.example/events",
+      "given": {
+        "url": "https://telemetry.atelier.example/events",
+        "method": "POST"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Check https://telemetry.atelier.example/ping using a HEAD request and a 5 second timeout",
+      "given": {
+        "url": "https://telemetry.atelier.example/ping",
+        "method": "HEAD",
+        "timeout_seconds": 5.0
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to verify the telemetry service",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please install the Python package pydantic",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Can you pip install jinja2?",
+      "given": {
+        "package_name": "jinja2"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the fastapi Python package for me",
+      "given": {
+        "package_name": "fastapi"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python library for parsing YAML files",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for why glacial ice appears blue",
+      "given": {
+        "query": "why glacial ice appears blue"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Find 7 web results on how copper roofs develop green patina",
+      "given": {
+        "query": "how copper roofs develop green patina",
+        "num_results": 7
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look up the depth of Crater Lake on the web",
+      "clarification": {
+        "kind": "inquiry_scope",
+        "choices": [
+          {
+            "role": "source",
+            "message": "On the web, look up `the depth of Crater Lake`"
+          },
+          {
+            "role": "topic",
+            "message": "On the web, look up `the depth of Crater Lake on the web`"
+          }
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, look up `the depth of Crater Lake`",
+      "given": {
+        "query": [
+          "the depth of Crater Lake",
+          "depth of Crater Lake"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search the web for me",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Check your local library for cold-pressed olive oil extraction",
+      "given": {
+        "query": "cold-pressed olive oil extraction"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In your Astronomy collection, look up sidereal tracking",
+      "given": {
+        "collection": "Astronomy",
+        "query": "sidereal tracking"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your local references for salt-marsh reeds and show 4 results",
+      "given": {
+        "query": "salt-marsh reeds",
+        "limit": 4
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look something up in your Astronomy collection",
+      "given": {
+        "collection": "Astronomy"
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      },
+      "continuations": [
+        {
+          "ability": "library",
+          "said": "telescope collimation",
+          "given": {
+            "collection": "Astronomy",
+            "query": "telescope collimation"
+          }
+        }
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a notification saying 'Espresso machine warmed up'",
+      "given": {
+        "message": "Espresso machine warmed up"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with the title 'Deploy' and the message 'Release bundle signed'",
+      "given": {
+        "title": "Deploy",
+        "message": "Release bundle signed"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a desktop notification titled 'Transit' that says 'Train arrives in 4 minutes'",
+      "given": {
+        "title": "Transit",
+        "message": "Train arrives in 4 minutes"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Send me a desktop notification",
+      "given": {},
+      "open_binding": {
+        "operation": "show",
+        "missing": [
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Calibration finished' out loud",
+      "given": {
+        "text": "Calibration finished"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Stand clear of the kiln door' aloud in the Daniel voice",
+      "given": {
+        "text": "Stand clear of the kiln door",
+        "voice": "Daniel"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'Weather alert cleared' out loud at a rate of 175",
+      "given": {
+        "text": "Weather alert cleared",
+        "rate": 175
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Announce 'Break time starts now' out loud to everyone",
+      "given": {
+        "text": "Break time starts now"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email mara@atelier.example with the subject 'Kiln firing' saying 'Ready at four'",
+      "given": {
+        "mode": "send",
+        "to": "mara@atelier.example",
+        "subject": "Kiln firing",
+        "body": "Ready at four"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my unread emails and show the latest 3",
+      "given": {
+        "mode": "check",
+        "mailbox_selection": "unread",
+        "limit": 3
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Search my inbox for shipping manifests",
+      "given": {
+        "mode": "search",
+        "query": "shipping manifests",
+        "search_field": [
+          "TEXT",
+          null
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to luca@atelier.example saying 'Updated sketches attached'",
+      "given": {
+        "mode": "send",
+        "to": "luca@atelier.example",
+        "body": "Updated sketches attached"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a wooden sailboat moored beside a foggy pier",
+      "given": {
+        "prompt": [
+          "a wooden sailboat moored beside a foggy pier",
+          "wooden sailboat moored beside a foggy pier"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of a bronze astrolabe on dark velvet, 800 pixels wide and 600 pixels high",
+      "given": {
+        "prompt": [
+          "a bronze astrolabe on dark velvet",
+          "bronze astrolabe on dark velvet"
+        ],
+        "width": 800,
+        "height": 600
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an oil painting style image of a hillside vineyard at sunrise",
+      "given": {
+        "prompt": [
+          "a hillside vineyard at sunrise",
+          "hillside vineyard at sunrise"
+        ],
+        "style": "oil_painting"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate a picture for me",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `whoami` in the terminal",
+      "given": {
+        "action": "execute",
+        "command": "whoami"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `df -h` in /tmp/atelier/work with a timeout of 18 seconds",
+      "given": {
+        "action": "execute",
+        "command": "df -h",
+        "cwd": "/tmp/atelier/work",
+        "timeout": 18
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "View /tmp/atelier/changelog.md in the terminal",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/atelier/changelog.md"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "reviewed_from": "7bb4b0a0c891e7b1c661ef182a8e0febcc85817cf55610dc7c539ee361cb3f94"
+}
