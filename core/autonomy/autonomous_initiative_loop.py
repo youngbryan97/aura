@@ -13,6 +13,7 @@ from core.runtime.background_policy import (
     background_activity_allowed,
     background_activity_reason,
 )
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.service_access import (
     optional_service,
@@ -39,7 +40,23 @@ _INITIATIVE_RECOVERABLE_ERRORS = (
     asyncio.TimeoutError,
 )
 _STOP_TIMEOUT_S = 5.0
+_SUPERVISION_INTERVAL_S = 15.0
 _MAX_MISSION_ADVANCES_PER_CYCLE = 3
+_SUPERVISION_SOURCE = "autonomous_initiative_loop.child_supervision"
+
+
+def _task_name(task: Any) -> str:
+    try:
+        return str(task.get_name())
+    except (AttributeError, RuntimeError, TypeError):
+        return type(task).__name__
+
+
+def _observe_supervised_children(status: dict[str, bool]) -> ComponentHealth:
+    missing = [name for name, running in status.items() if not running]
+    reason = ("initiative children awaiting recovery: " + ", ".join(missing) if missing
+              else "supervisor inspected all required initiative children")
+    return ComponentHealth(0.0 if missing else 1.0, reason, measurement_source=_SUPERVISION_SOURCE).at_sample()
 
 
 def _record_initiative_degradation(
@@ -216,6 +233,7 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
         self._mission_task = None
         self._discovery_task = None
         self._supervisor_task = None
+        self._supervision_health = ComponentHealth(None, "no initiative supervision pass has finished")
         self._child_restart_state: dict[str, dict[str, float]] = {}
         self._last_self_dev = 0.0
         self._last_discovery = 0.0
@@ -241,6 +259,7 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                     "event_subscription": self._task_alive(self._event_task),
                 }
 
+            self._supervision_health = ComponentHealth(None, "no initiative supervision pass has finished")
             self.running = True
             logger.info(
                 "AutonomousInitiativeLoop ACTIVE - Monitoring global events and knowledge gaps."
@@ -301,7 +320,7 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                         severity="warning",
                         extra={
                             "pending_tasks": [
-                                self._task_name(task) for task in tasks if not task.done()
+                                _task_name(task) for task in tasks if not task.done()
                             ]
                         },
                     )
@@ -343,11 +362,14 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
         """Restart failed initiative children independently with bounded backoff."""
         while self.running:
             try:
-                await asyncio.sleep(15.0)
+                await asyncio.sleep(_SUPERVISION_INTERVAL_S)
                 await self._supervise_initiative_children_once()
             except asyncio.CancelledError:
                 raise
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                self._supervision_health = ComponentHealth(
+                    0.0, "initiative supervision pass failed", measurement_source=_SUPERVISION_SOURCE,
+                ).at_sample()
                 _record_initiative_degradation(
                     exc,
                     action="continued initiative child supervision after supervisor tick failed",
@@ -426,18 +448,13 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                     severity="warning",
                     extra=restart,
                 )
+        if self.running:
+            self._supervision_health = _observe_supervised_children(self._task_status())
         return {"scheduled": scheduled, "restarted": restarted}
 
     @staticmethod
     def _task_alive(task: Any) -> bool:
         return bool(task and not task.done())
-
-    @staticmethod
-    def _task_name(task: Any) -> str:
-        try:
-            return str(task.get_name())
-        except (AttributeError, RuntimeError, TypeError):
-            return type(task).__name__
 
     def _task_status(self) -> dict[str, bool]:
         return {
@@ -448,6 +465,15 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
             "mission": self._task_alive(self._mission_task),
             "frontier_discovery": self._task_alive(self._discovery_task),
         }
+
+    def observe_health(self) -> ComponentHealth:
+        """Report measured supervision coverage, independent of optional work admission."""
+        if self.running and not all((children := self._task_status()).values()):
+            return _observe_supervised_children(children)
+        return observe_scheduled_check(
+            self._supervisor_task, expected_to_run=self.running, enabled=True,
+            observation=self._supervision_health, interval_s=2 * _SUPERVISION_INTERVAL_S,
+        )
 
     def get_status(self) -> dict[str, Any]:
         """Return observable runtime status for desktop/full-runtime health.

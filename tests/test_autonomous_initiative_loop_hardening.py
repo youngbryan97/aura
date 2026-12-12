@@ -105,6 +105,39 @@ async def test_start_is_idempotent_while_core_tasks_are_alive(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_initiative_health_requires_a_current_supervision_pass(monkeypatch):
+    from core.adaptation.autonomous_resilience import IntegrationAuditor
+    from core.runtime import component_health
+
+    loop = AutonomousInitiativeLoop(orchestrator=SimpleNamespace())
+    _install_held_loops(loop, [])
+    monkeypatch.setattr("core.autonomy.autonomous_initiative_loop.optional_service", lambda *_a, **_k: None)
+    read = IntegrationAuditor._health_probe_for(loop)
+    assert read is not None and read().score is None
+
+    await loop.start()
+    try:
+        assert read().score is None
+        await loop._supervise_initiative_children_once()
+        checked = read()
+        assert checked.score == 1.0
+        assert checked.measurement_source == "autonomous_initiative_loop.child_supervision"
+
+        with monkeypatch.context() as clock:
+            clock.setattr(component_health, "monotonic", lambda: checked.valid_until)
+            assert read().score is None
+
+        loop._social_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await loop._social_task
+        assert read().score == 0.0
+        assert "social" in read().reason
+    finally:
+        await loop.stop()
+    assert read().score is None
+
+
+@pytest.mark.asyncio
 async def test_stop_awaits_background_task_cancellation(monkeypatch):
     marker: list[str] = []
     loop = AutonomousInitiativeLoop(orchestrator=SimpleNamespace())
