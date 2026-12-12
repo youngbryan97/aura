@@ -101,6 +101,9 @@ class Observable:
     #: Questions it must NOT claim — usually neighbours that belong to another
     #: reading, which is where over-matching does its damage.
     counter_examples: tuple[str, ...] = ()
+    #: Whether ``read`` finds by meaning what the question is about, and says nothing where it is about none of it.
+    #: ``matches`` then asks only whether there is anything to read, and has no phrasings to declare.
+    found_by_meaning: bool = False
 
     def example_failures(self) -> list[str]:
         """Examples the matcher gets wrong. Empty means it agrees with itself."""

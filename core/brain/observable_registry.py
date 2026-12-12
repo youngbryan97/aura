@@ -1051,7 +1051,8 @@ _DEFAULT_OBSERVABLES: tuple[Observable, ...] = (
     # What the person asked her to keep. It stands for what they told her about the world, so it never stands in for a
     # lookup the question also asks for (her_own_readings_answer), and it says nothing unless a pin is what the
     # question is about.
-    Observable("kept", "## WHAT THE PERSON ASKED ME TO KEEP", _matches_kept, _read_kept, of_the_world=True),
+    Observable("kept", "## WHAT THE PERSON ASKED ME TO KEEP", _matches_kept, _read_kept, of_the_world=True,
+               found_by_meaning=True),
     Observable(
         "clipboard", "## WHAT IS ON THE CLIPBOARD", _matches_clipboard, _read_clipboard,
         examples=(

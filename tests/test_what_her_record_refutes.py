@@ -52,7 +52,9 @@ def test_metal_nli_pairs_do_not_share_a_padded_batch():
         return SimpleNamespace(logits=torch.tensor(logits))
 
     result = refutes._paired_logits(model, tokenize, "mps", "One request", ["short", "longer hypothesis"])
-    assert seen == [("One request", "short", False), ("One request", "longer hypothesis", False)]
+    # Each pair goes in by itself. Padding one to a whole number of lengths adds masked places and no second pair.
+    assert [(premise, hypothesis) for premise, hypothesis, _padding in seen] == [
+        ("One request", "short"), ("One request", "longer hypothesis")]
     assert result.tolist() == [[5.0, 0.0], [17.0, 0.0]]
 
 

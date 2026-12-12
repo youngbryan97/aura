@@ -133,6 +133,7 @@ def test_the_ontogeny_core_waits_for_maintenance_before_saving():
     core = OntogenyCore.__new__(OntogenyCore)
     core._stopped = threading.Event()
     core._sweeper = None
+    core._owns_development = True
     core._maintenance = threading.Thread(target=a_maintenance_pass, daemon=True)
     core._state = SimpleNamespace(save=lambda: happened.append("saved"))
     core._spine = SimpleNamespace(off_resolve=lambda _callback: None, flush=lambda: None)

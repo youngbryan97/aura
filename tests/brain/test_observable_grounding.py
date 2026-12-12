@@ -524,7 +524,7 @@ def test_a_short_conversation_is_not_padded(monkeypatch) -> None:
 
 def test_every_observable_declares_what_it_matches() -> None:
     """A matcher with no stated phrasings has not been probed by anyone."""
-    undeclared = [o.name for o in OBSERVABLES if not o.examples]
+    undeclared = [o.name for o in OBSERVABLES if not o.examples and not o.found_by_meaning]
 
     assert not undeclared, (
         f"these observables declare no examples: {undeclared}. State the "
@@ -534,9 +534,25 @@ def test_every_observable_declares_what_it_matches() -> None:
 
 def test_every_observable_declares_what_it_must_not_match() -> None:
     """Over-matching is where these do their damage: they steal other turns."""
-    undeclared = [o.name for o in OBSERVABLES if not o.counter_examples]
+    undeclared = [o.name for o in OBSERVABLES if not o.counter_examples and not o.found_by_meaning]
 
     assert not undeclared, f"these observables declare no counter-examples: {undeclared}"
+
+
+@pytest.mark.parametrize("there_is_something", (True, False))
+def test_one_found_by_meaning_does_not_go_by_the_wording(there_is_something, monkeypatch) -> None:
+    """Saying it is found by meaning excuses an observable its phrasings, so its matcher may not read any."""
+    from core.memory import what_she_was_asked_to_keep
+
+    monkeypatch.setattr(
+        what_she_was_asked_to_keep, "the_person_speaking_keeps_anything", lambda: there_is_something
+    )
+    asked = [prompt for o in OBSERVABLES for prompt in (*o.examples, *o.counter_examples)]
+    by_meaning = [o for o in OBSERVABLES if o.found_by_meaning]
+
+    assert by_meaning and asked
+    for observable in by_meaning:
+        assert {observable.matches(prompt) for prompt in asked} == {there_is_something}, observable.name
 
 
 @pytest.mark.parametrize("observable", OBSERVABLES, ids=lambda o: o.name)
