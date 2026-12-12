@@ -695,9 +695,14 @@ class InquiryEngine:
         coverage = q.source_check_pending and bool(q.local_reads) and all(
             read.get("status") in ("complete", "empty") for read in q.local_reads
         )
+        retry_check = False
         try:
             answer = await off_the_loop(checked_answer, question)
             if answer is None or not answer.matches(question):
+                if q.source_check_pending:
+                    # A previous checkpoint write may have failed and left the
+                    # receipts only in memory. Make them durable before use.
+                    await off_the_loop(self._save, require_durable=True)
                 held = await off_the_loop(_held_publications, question)
                 witnesses = tuple(q.local_publication_witnesses)
                 publications = await off_the_loop(_local_publications, witnesses) if witnesses else []
@@ -721,7 +726,7 @@ class InquiryEngine:
                             :OF_EACH * self.MAX_RESEARCH_ATTEMPTS
                         ]
                         q.source_check_pending = True
-                        await off_the_loop(self._save)
+                        await off_the_loop(self._save, require_durable=True)
                         if self._get_by_id(q.id) is not q or q.question != question:
                             return
                         combined = tuple(q.local_publication_witnesses)
@@ -735,11 +740,12 @@ class InquiryEngine:
                 extra={"question_id": q.id},
             )
             coverage, answer = False, None
+            retry_check = q.source_check_pending
         if self._get_by_id(q.id) is not q or q.question != question:
             return
         q.research_rounds = max(q.research_attempts, q.research_rounds) + 1
         q.last_research_at = time.time()
-        q.source_check_pending = False
+        q.source_check_pending = retry_check
         if answer is not None and answer.matches(question):
             self._settle_checked_question(q, answer)
             if q.id.startswith(_WONDERED_ID_PREFIX):
@@ -748,11 +754,12 @@ class InquiryEngine:
             q.research_attempts += 1
         if q.status != "settled" and q.research_rounds >= self.MAX_RESEARCH_ATTEMPTS:
             q.status = "suspended"
-            q.suspension_reason = (
-                "The independent sources did not establish a checked answer."
-                if coverage
-                else "The research budget ended with source observations unavailable."
-            )
+            if retry_check:
+                q.suspension_reason = "The research budget ended before the retained observations could be checked."
+            elif coverage:
+                q.suspension_reason = "The independent sources did not establish a checked answer."
+            else:
+                q.suspension_reason = "The research budget ended with source observations unavailable."
         await off_the_loop(self._save)
 
     # ─── Seeding ─────────────────────────────────────────────────────────────
@@ -931,7 +938,7 @@ class InquiryEngine:
                 extra={"path": str(self._db_path)},
             )
 
-    def _save(self):
+    def _save(self, *, require_durable: bool = False) -> None:
         try:
             with self._journal_writer:
                 data = {
@@ -942,6 +949,8 @@ class InquiryEngine:
                 }
                 atomic_write_text(self._db_path, json.dumps(data, indent=2))
         except (OSError, TypeError, ValueError) as e:
+            if require_durable:
+                raise
             _record_inquiry_degradation(
                 e,
                 action="kept in-memory inquiries after durable save failed",

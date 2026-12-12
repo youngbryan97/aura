@@ -393,7 +393,8 @@ def test_active_inquiry_uses_exact_readings_already_retrieved_from_the_web(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("replace_note", [False, True])
-async def test_interrupted_inquiry_rechecks_retained_library_evidence(monkeypatch, tmp_path, replace_note):
+@pytest.mark.parametrize("interrupt_at", ["cancel", "check", "checkpoint"])
+async def test_interrupted_inquiry_rechecks_retained_library_evidence(monkeypatch, tmp_path, replace_note, interrupt_at):
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, SourceRead, Told
     from core.epistemics import inquiry_engine as module
     from core.epistemics import what_she_has_verified as verified
@@ -424,6 +425,10 @@ async def test_interrupted_inquiry_rechecks_retained_library_evidence(monkeypatc
 
     def interrupted(_claim, readings):
         if readings:
+            if interrupt_at == "checkpoint":
+                pytest.fail("the checker received observations before they were made durable")
+            if interrupt_at == "check":
+                raise OSError("publication checker unavailable")
             raise asyncio.CancelledError
         return None
 
@@ -434,13 +439,30 @@ async def test_interrupted_inquiry_rechecks_retained_library_evidence(monkeypatc
     monkeypatch.setattr(module, "read_local_sources", read_locally)
     check = module.checked_passage_answer
     monkeypatch.setattr(module, "checked_passage_answer", interrupted)
-    with pytest.raises(asyncio.CancelledError):
+    if interrupt_at == "checkpoint":
+        write = module.atomic_write_text
+        failed = False
+
+        def fail_checkpoint_once(path, content):
+            nonlocal failed
+            if not failed and json.loads(content)["questions"][0]["source_check_pending"]:
+                failed = True
+                raise OSError("durable store unavailable")
+            return write(path, content)
+
+        monkeypatch.setattr(module, "atomic_write_text", fail_checkpoint_once)
+    if interrupt_at == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await engine._research_question(question)
+    else:
         await engine._research_question(question)
 
     restored = _blank_engine(tmp_path)
     restored._load()
     [pending] = restored._questions
-    assert pending.source_check_pending and pending.research_rounds == 0
+    rounds_before_resume = int(interrupt_at != "cancel")
+    assert pending.source_check_pending and pending.research_rounds == rounds_before_resume
+    assert pending.research_attempts == 0
     assert pending.local_publication_witnesses == [(hit.doc_id, digest(note))]
     if replace_note:
         with store._connect_rw() as conn:
@@ -454,7 +476,7 @@ async def test_interrupted_inquiry_rechecks_retained_library_evidence(monkeypatc
     monkeypatch.setattr(module, "_held_publications", lambda _: [web])
     await restored._research_question(pending)
 
-    assert pending.research_rounds == 1 and not pending.source_check_pending
+    assert pending.research_rounds == rounds_before_resume + 1 and not pending.source_check_pending
     if replace_note:
         assert pending.status == "open" and pending.answer_evidence is None
     else:
