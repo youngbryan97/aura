@@ -10191,6 +10191,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     semantically), 2 of 2 linked continuations completed, and zero model generation or network
     attempts, while failing the strict 100% gate on 6 remaining unseen-phrasing misses.
     Outside-author 100% blind transfer remains open.
+  - The [fourth outside-author Gemini strict audit (v4)](F25_SYMBOLIC_REASONING_PLAN.md#fourth-outside-author-gemini-strict-audit-v4-11-december-2026)
+    ran 40 brand-new unseen requests (32 specified stages + 10 typed open gaps, 2 linked
+    continuations) under the frozen `--audit` contract (`01490a8d3` / `e41e71154`) and reached
+    28 of 32 specified stages exact (87.5%), 10 of 10 typed open gaps (100%), and 2 of 2 linked
+    continuations (100%) with zero blocked network/process attempts or model generation, while
+    failing the strict audit gate (exit 1) on 3 short cases (inline contrastive exclusions `#05`,
+    `#17`; PP-attachment `#14`) and 1 real wrong dispatch (`#35`: comma attached to `fog` caused
+    `512 pixels wide and 768 pixels high` to be swallowed into `prompt` at default `1024x1024`).
+    Outside-author 100% strict audit remains open.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

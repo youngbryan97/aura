@@ -1591,3 +1591,47 @@ first receipt from a clean checkout. A choice notice receives credit only
 when the turn records the same owner, request and choices that the suite
 expects. The strict grader checks effect selectors and counts blocked
 process attempts as failures.
+
+### Fourth outside-author Gemini strict audit (v4), 11 December 2026
+
+The [fourth outside-author Gemini suite](../tests/fixtures/binder_ingress_outside_author_gemini_v4_20261211.json)
+was committed and pushed at `d51b58713e00e397d04e032685bf3054887119e5` before
+its first execution, pinning `e41e71154226978a18ad111ea0d0bdb13fa3e419` (same
+audit-ready runtime as `01490a8d3`) and the installed parser assets. The suite
+SHA-256 is
+`b5082fe1227c0ea42e7a72c92a2771688e7472edb03227ecf37f8bf1ca30b0e4`.
+Gemini (Antigravity) authored 40 brand-new unseen requests across all ten
+capability families under the frozen `--audit` procedure (30 specified + 10
+intentionally open with typed `open_binding` contracts + 2 linked clarification
+continuations = 32 specified stages, 10 open stages), including inverted
+competing operands, inline contrastive exclusions, multi-word pre-nominal
+styles, and fronted paths, without reading binder diffs `f58a38393` or
+`98f82aff2`.
+
+The [first-run audit receipt](evidence/F25_BINDER_OUTSIDE_AUTHOR_GEMINI_V4_2026-12-11.json)
+has SHA-256 `75bf005770a82c8390996084efaabd0146097d801e19e1cb2868fc2ee162e9a8`
+(exit status `1`). The strict `--audit` gate failed. Of 32 specified stages,
+28 bound exactly (87.5%), 3 stayed short, and 1 was graded wrong. All 10
+intentionally open stages matched their declared typed gaps (10/10), and both
+linked clarification continuations passed (2/2). Seven of ten capability
+families (`file`, `package`, `notify`, `speak`, `email`, `terminal`, plus all
+10 open gaps) swept 100%. There were zero blocked network attempts, zero
+blocked process attempts, zero timeouts, and zero missing zero-generation
+receipts.
+
+The 4 misses exposed 3 distinct structural gaps:
+1. `#35` (`wrong` — silent parameter swallowing): `"Generate an image of a
+   glass greenhouse in winter fog, 512 pixels wide and 768 pixels high"`
+   swallowed `, 512 pixels wide and 768 pixels high` into `prompt` and
+   dispatched default `1024x1024`, because `en_core_web_md` attached the
+   comma to `fog` and `artifact_property_clauses.py:trailing_named_sequence`
+   skips any comma whose head is not `root` or `artifact`.
+2. `#14` (`short`): `"Find 5 web results on why autumn leaves turn red"` fell
+   through solely because spaCy attached `on` to `Find` rather than `results`.
+3. `#05` and `#17` (`short`): inline contrastive exclusions (`"Send a GET
+   request, not POST, to ..."`, `"Check your local library, not the web, for
+   ..."`) attached `not` as a `neg` child of the chosen head and triggered
+   blanket denial rejection instead of confirming exclusion of a competing
+   option.
+
+Outside-author 100% strict `--audit` pass remains open.
