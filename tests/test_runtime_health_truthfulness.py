@@ -551,9 +551,10 @@ def test_stability_guardian_initializing_summary_is_not_healthy():
     summary = guardian.get_health_summary()
 
     assert summary["status"] == "initializing"
-    assert summary["healthy"] is False
+    assert summary["healthy"] is None
+    assert summary["required_probe_missing"] is True and summary["checks"] == {}
     assert summary["active_issues"]
-    assert "no stability report yet" in summary["message"]
+    assert "has not produced a health report yet" in summary["message"]
 
 
 def test_lock_watchdog_snapshot_survives_concurrent_mutation():

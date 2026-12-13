@@ -178,3 +178,46 @@ def test_the_bicameral_advisory_reads_its_own_health_from_its_bookkeeping():
     advisory._reliability[perspective] = float("nan")
     assert probe() == 0.75
     assert resilience.uninstrumented_services() == {}
+
+
+def test_instrumentation_gaps_belong_to_current_health_registrations(tmp_path):
+    from core.adaptation.autonomous_resilience import AutonomousResilienceMesh
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+
+    class Part:
+        healthy = None
+
+        def get_status(self):
+            return {} if self.healthy is None else {"healthy": self.healthy}
+
+    engine = AutopoiesisEngine()
+    services = {"autopoiesis": engine, "first": Part(), "second": Part(), "undeclared": object()}
+
+    class Container:
+        _services = services
+        @staticmethod
+        def peek(name, default=None):
+            return services.get(name, default)
+
+    mesh = AutonomousResilienceMesh(base_dir=tmp_path, service_resolver=services.get, container_cls=Container)
+    mesh.integration.auto_wire_autopoiesis()
+    old = engine.component_health_provider("first")
+    assert old().score is None
+    assert engine.component_health_provider("second")().score is None
+    assert mesh.get_status()["uninstrumented_services"] == {
+        "first": "get_status exposes no recognised health field",
+        "second": "get_status exposes no recognised health field",
+        "undeclared": "the service declares no component health probe",
+    }
+
+    services["second"].healthy = True
+    assert engine.component_health_provider("second")() == 1.0
+    assert set(mesh.get_status()["uninstrumented_services"]) == {"first", "undeclared"}
+
+    services["first"] = Part()
+    services["first"].healthy = False
+    assert old().score is None
+    assert set(mesh.get_status()["uninstrumented_services"]) == {"undeclared"}
+    mesh.integration.auto_wire_autopoiesis()
+    assert engine.component_health_provider("first")() == 0.35
+    assert set(mesh.get_status()["uninstrumented_services"]) == {"undeclared"}

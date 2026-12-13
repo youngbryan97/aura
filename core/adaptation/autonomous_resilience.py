@@ -380,6 +380,7 @@ class _WiredService:
     source: str
     instance: Any
     probe: Callable[[], Any] | None = None
+    missing_instrumentation: str = ""
     repairs: dict[RepairStrategy, tuple[RecoveryAction, Callable[[], Any]]] = field(default_factory=dict)
 
 
@@ -467,16 +468,20 @@ class IntegrationAuditor:
         for name, instance in ready.items():
             wire = self._wires.setdefault((name, name), _WiredService(name, instance))
             if autopoiesis.component_health_provider(name) is None:
-                probe = self._health_probe_for(instance)
-                if probe is not None:
-                    try:
-                        probe = self._guarded_probe(autopoiesis, wire, probe)
-                        autopoiesis.register_component(name, probe)
-                        wire.probe = probe
-                        health_added.append(name)
-                    except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                        record_degradation('autonomous_resilience', exc)
-                        logger.debug("Auto-wire health probe skipped for %s: %s", name, exc)
+                probe = self._health_probe_for(
+                    instance, report_gap=lambda reason, wire=wire: self._instrumentation_gap(wire, reason),
+                )
+                if probe is None:
+                    self._instrumentation_gap(wire, "the service declares no component health probe")
+                    continue
+                try:
+                    probe = self._guarded_probe(autopoiesis, wire, probe, component_probe=True)
+                    autopoiesis.register_component(name, probe)
+                    wire.probe = probe
+                    health_added.append(name)
+                except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                    record_degradation('autonomous_resilience', exc)
+                    logger.debug("Auto-wire health probe skipped for %s: %s", name, exc)
 
         declared: dict[tuple[str, RepairStrategy], list[tuple[str, RecoveryAction]]] = {}
         for name, instance in ready.items():
@@ -506,6 +511,24 @@ class IntegrationAuditor:
                             for (target, strategy), owners in declared.items() if len(owners) > 1),
         }
 
+    def _instrumentation_gap(self, wire: _WiredService, reason: str) -> ComponentHealth:
+        if self._wire_is_current(self._wire_owner, wire) and wire.missing_instrumentation != reason:
+            wire.missing_instrumentation = reason
+            logger.info("Health of %s is unobserved (%s).", wire.source, reason)
+        return ComponentHealth(None, reason)
+
+    def uninstrumented_services(self) -> dict[str, str]:
+        """Return missing instrumentation for each current service registration."""
+        owner = self._wire_owner
+        if owner is None:
+            return {}
+        return {
+            wire.source: wire.missing_instrumentation
+            for (source, target), wire in tuple(self._wires.items())
+            if source == target and wire.missing_instrumentation and self._wire_is_current(owner, wire)
+            and owner.component_health_provider(source) in (None, wire.probe)
+        }
+
     def _peek(self, name: str) -> Any:
         # Never build a lazy service from the audit loop or a measurement worker.
         peek = getattr(self._container_cls, "peek", None)
@@ -525,24 +548,32 @@ class IntegrationAuditor:
     def _wire_is_current(self, owner: Any, wire: _WiredService) -> bool:
         return self._peek("autopoiesis") is owner and self._peek(wire.source) is wire.instance
 
-    def _guarded_probe(self, owner: Any, wire: _WiredService, probe: HealthProbe) -> HealthProbe:
+    def _guarded_probe(
+        self, owner: Any, wire: _WiredService, probe: HealthProbe, *, component_probe: bool = False,
+    ) -> HealthProbe:
+        def keep(observed: Any) -> Any:
+            if not self._wire_is_current(owner, wire):
+                return ComponentHealth(None, "service registration changed during observation")
+            if component_probe and ComponentHealth.from_score(observed).current().score is not None:
+                wire.missing_instrumentation = ""
+            return observed
+
         if inspect.iscoroutinefunction(probe):
             async def read_async() -> ComponentHealth:
                 if self._wire_is_current(owner, wire):
                     observed = await probe()
-                    if self._wire_is_current(owner, wire):
-                        if isinstance(observed, ComponentHealth):
-                            return observed
-                        return _report_uninstrumented(wire.instance, "async health requires a typed observation")
+                    if isinstance(observed, ComponentHealth):
+                        return keep(observed)
+                    if component_probe:
+                        return self._instrumentation_gap(wire, "async health requires a typed observation")
+                    return ComponentHealth(None, "async repair measurement requires a typed observation")
                 return ComponentHealth(None, "service registration changed during observation")
 
             return read_async
 
         def read() -> Any:
             if self._wire_is_current(owner, wire):
-                observed = probe()
-                if self._wire_is_current(owner, wire):
-                    return observed
+                return keep(probe())
             return ComponentHealth(None, "service registration changed during observation")
 
         return read
@@ -572,19 +603,24 @@ class IntegrationAuditor:
         return True
 
     @staticmethod
-    def _health_probe_for(instance: Any) -> HealthProbe | None:
+    def _health_probe_for(
+        instance: Any, *, report_gap: Callable[[str], ComponentHealth] | None = None,
+    ) -> HealthProbe | None:
+        diagnostic = report_gap or (lambda reason: _report_uninstrumented(instance, reason))
         if _readable(instance, "observe_health", asynchronous=True):
             return instance.observe_health
 
         def _number(value: object) -> float | ComponentHealth:
             if inspect.iscoroutine(value):
                 value.close()
-                return _report_uninstrumented(instance, "the health reader returned a coroutine")
+                return diagnostic("the health reader returned a coroutine")
             observation = ComponentHealth.from_score(value)
             if observation.score is None:
-                _report_uninstrumented(instance, observation.reason)
+                if not isinstance(value, ComponentHealth):
+                    diagnostic(observation.reason)
                 return observation
-            _reported_uninstrumented.pop(type(instance).__name__, None)
+            if report_gap is None:
+                _reported_uninstrumented.pop(type(instance).__name__, None)
             return observation if isinstance(value, ComponentHealth) else observation.score
 
         if _readable(instance, "health_score"):
@@ -600,7 +636,7 @@ class IntegrationAuditor:
                     return _number(1.0 if result else 0.30)
                 if inspect.iscoroutine(result):
                     result.close()
-                return _report_uninstrumented(instance, "the health predicate returned no boolean observation")
+                return diagnostic("the health predicate returned no boolean observation")
 
             return _boolean_probe
 
@@ -609,9 +645,9 @@ class IntegrationAuditor:
                 status = instance.get_status()
                 if inspect.iscoroutine(status):
                     status.close()
-                    return _report_uninstrumented(instance, "get_status returned a coroutine, which a probe cannot await")
+                    return diagnostic("get_status returned a coroutine, which a probe cannot await")
                 if not isinstance(status, dict):
-                    return _report_uninstrumented(instance, "get_status did not return a dict")
+                    return diagnostic("get_status did not return a dict")
                 if "health_score" in status:
                     return _number(status["health_score"])
                 if "health" in status:
@@ -622,14 +658,12 @@ class IntegrationAuditor:
                     return _number(1.0 if status["overall_healthy"] else 0.35)
                 if isinstance(status.get("integrity_ok"), bool):
                     return _number(1.0 if status["integrity_ok"] else 0.30)
-                return _report_uninstrumented(
-                    instance, "get_status exposes no recognised health field"
-                )
+                return diagnostic("get_status exposes no recognised health field")
 
             return _status_probe
 
         if any(inspect.iscoroutinefunction(getattr(instance, name, None)) for name in _HEALTH_READINGS):
-            return lambda instance=instance: _report_uninstrumented(instance, "its health is read only by a coroutine")
+            return lambda: diagnostic("its health is read only by a coroutine")
         return None
 
     @staticmethod
@@ -1276,7 +1310,7 @@ class AutonomousResilienceMesh:
         )
 
     def get_status(self) -> dict[str, Any]:
-        return {**(self._last_report or {}), "uninstrumented_services": uninstrumented_services()}
+        return {**(self._last_report or {}), "uninstrumented_services": self.integration.uninstrumented_services()}
 
     @staticmethod
     def _default_container_cls() -> Any:
