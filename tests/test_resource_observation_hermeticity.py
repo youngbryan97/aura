@@ -526,8 +526,8 @@ def test_lane_decisions_are_order_and_thread_invariant(resource_observer):
 
 
 class _UnavailableObserver(SimulatedResourceObserver):
-    def memory(self, *, root_pid: int | None = None):
-        del root_pid
+    def memory(self, *, root_pid: int | None = None, include_process_tree: bool = True):
+        del root_pid, include_process_tree
         raise RuntimeError("memory-probe-failed")
 
     def thermal(self, *, max_age_s: float = 5.0):
@@ -553,7 +553,11 @@ def test_policy_surfaces_fail_closed_when_observation_raises():
     assert "memory_observation_unavailable" in pressure["red_zones"]
     assert "thermal_observation_unavailable" in pressure["red_zones"]
     assert pressure["observation_source"] == ObservationSource.SIMULATED.value
-    assert governor.memory_percent == 100.0
+    assert governor.memory_percent is None
+    assert governor.to_dict()["memory_percent"] is None
+    assert governor.memory_observation_error == "RuntimeError: memory-probe-failed"
+    assert governor.throttle_active
+    assert governor.eviction_tier.value == "none"
     assert governor.thermal_state is ThermalState.CRITICAL
     assert governor.observation_available is False
     assert observer.process_table().available is False

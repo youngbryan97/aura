@@ -13,6 +13,7 @@ import pytest
 
 from core.resource.resource_governor import EvictionTier, ResourceGovernor
 from core.runtime.oom_policy import register_organ, reset_oom_policy_for_test
+from core.runtime.resource_observation import MemoryObservation, ObservationProvenance, ObservationSource
 
 pytestmark = pytest.mark.unit
 
@@ -25,10 +26,12 @@ class _Observer:
         self.available = 1 * 2**30
 
     def memory(self, **_kw):
-        import types
-
-        return types.SimpleNamespace(
-            total_bytes=self.total, available_bytes=self.available
+        used = self.total - self.available
+        return MemoryObservation(
+            ObservationProvenance(ObservationSource.SIMULATED, "eviction-test"),
+            total_bytes=self.total, available_bytes=self.available, used_bytes=used,
+            free_bytes=self.available, active_bytes=used, percent=100 * used / self.total,
+            process_rss_bytes=0, process_tree_rss_bytes=0,
         )
 
 

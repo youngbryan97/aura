@@ -469,7 +469,7 @@ class MetabolicCoordinator(_TriggersTheImpulses):
                 try:
                     from core.resource.resource_governor import get_resource_governor
                     gov = get_resource_governor()
-                    snap = gov.sample()
+                    snap = await asyncio.to_thread(gov.sample)
                     if snap.eviction_tier.value != "none":
                         # Off the loop: shedding asks her model's worker to
                         # clear its cache and waits up to ten seconds for the
@@ -486,7 +486,7 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             if cycle_count > 0 and cycle_count % 60 == 0:
                 try:
                     from core.autonomy.initiative_overflow import get_initiative_overflow
-                    get_initiative_overflow().adjust_cap()
+                    await asyncio.to_thread(get_initiative_overflow().adjust_cap)
                 except _METABOLIC_BOUNDARY_ERRORS as exc:
                     _record_metabolic_degradation(exc, action="initiative overflow cap adjustment skipped")
                     logger.debug("Initiative overflow cap adjustment unavailable: %s", exc)

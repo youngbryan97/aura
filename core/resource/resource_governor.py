@@ -70,8 +70,8 @@ class EvictionOutcome:
 class ResourceSnapshot:
     """Point-in-time resource state."""
     timestamp: float = field(default_factory=lambda: time.time())
-    memory_percent: float = 0.0
-    memory_rss_mb: float = 0.0
+    memory_percent: float | None = None
+    memory_rss_mb: float | None = None
     cpu_percent: float = 0.0
     thermal_state: ThermalState = ThermalState.NOMINAL
     thermal_pressure_raw: float = 0.0
@@ -83,12 +83,13 @@ class ResourceSnapshot:
     observation_scenario_id: str = ""
     observation_available: bool = False
     thermal_provider: str = "blind"
+    memory_observation_error: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "timestamp": self.timestamp,
-            "memory_percent": round(self.memory_percent, 1),
-            "memory_rss_mb": round(self.memory_rss_mb, 1),
+            "memory_percent": round(self.memory_percent, 1) if self.memory_percent is not None else None,
+            "memory_rss_mb": round(self.memory_rss_mb, 1) if self.memory_rss_mb is not None else None,
             "cpu_percent": round(self.cpu_percent, 1),
             "thermal_state": self.thermal_state.value,
             "thermal_pressure_raw": round(self.thermal_pressure_raw, 3),
@@ -100,6 +101,7 @@ class ResourceSnapshot:
             "observation_scenario_id": self.observation_scenario_id,
             "observation_available": self.observation_available,
             "thermal_provider": self.thermal_provider,
+            "memory_observation_error": self.memory_observation_error,
         }
 
 
@@ -303,12 +305,16 @@ class ResourceGovernor:
 
         # Memory
         try:
-            memory = observer.memory()
-            snap.memory_percent = float(memory.percent) if memory.available else 100.0
-            snap.memory_rss_mb = float(memory.process_rss_bytes) / float(1024**2)
-            snap.observation_available = bool(memory.available)
-        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
-            snap.memory_percent = 100.0
+            memory = observer.memory(include_process_tree=False)
+            if (memory.available and memory.total_bytes > 0 and 0 <= memory.percent <= 100
+                    and 0 <= memory.available_bytes <= memory.total_bytes):
+                snap.memory_percent = float(memory.percent)
+                snap.memory_rss_mb = float(memory.process_rss_bytes) / float(1024**2)
+                snap.observation_available = True
+            else:
+                snap.memory_observation_error = memory.error or "invalid memory reading"
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            snap.memory_observation_error = f"{type(exc).__name__}: {exc}"
 
         # CPU
         try:
@@ -316,6 +322,7 @@ class ResourceGovernor:
             snap.cpu_percent = float(compute.cpu_percent)
             snap.observation_available = snap.observation_available and compute.cpu_percent_readable
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as _exc:
+            snap.observation_available = False
             logger.debug("Suppressed %s in core.resource.resource_governor: %s", type(_exc).__name__, _exc)
 
         # Thermal
@@ -386,7 +393,8 @@ class ResourceGovernor:
     def _compute_eviction_tier(self, snap: ResourceSnapshot) -> EvictionTier:
         """Determine memory eviction tier from current snapshot."""
         mem = snap.memory_percent
-
+        if mem is None:
+            return EvictionTier.NONE
         if mem >= self.MEMORY_AGGRESSIVE_THRESHOLD:
             return EvictionTier.AGGRESSIVE
         elif mem >= self.MEMORY_MODERATE_THRESHOLD:
@@ -397,7 +405,7 @@ class ResourceGovernor:
 
     def _should_throttle(self, snap: ResourceSnapshot) -> bool:
         """Determine if background processing should be throttled."""
-        if snap.thermal_state in (ThermalState.SERIOUS, ThermalState.CRITICAL):
+        if snap.memory_percent is None or snap.thermal_state in (ThermalState.SERIOUS, ThermalState.CRITICAL):
             self._consecutive_pressure_samples += 1
             return True
         if snap.eviction_tier in (EvictionTier.MODERATE, EvictionTier.AGGRESSIVE):
@@ -565,8 +573,9 @@ class ResourceGovernor:
                 get_incident_manager().report(
                     source="resource_governor",
                     title=f"Memory eviction: {tier.value}",
-                    detail=f"mem={self._last_snapshot.memory_percent:.1f}%"
-                    if self._last_snapshot else "unknown",
+                    detail=f"mem={memory_percent:.1f}%" if (memory_percent := (
+                        self._last_snapshot.memory_percent if self._last_snapshot else None
+                    )) is not None else "memory reading unavailable",
                     severity="critical",
                 )
             except (ImportError, AttributeError, RuntimeError) as _exc:
