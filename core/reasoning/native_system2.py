@@ -844,7 +844,12 @@ class NativeSystem2Engine:
         config: Optional[System2SearchConfig] = None,
         source: str = "native_system2.rank_actions",
     ) -> NativeSearchResult:
-        candidate_actions = [self._coerce_action(action, idx) for idx, action in enumerate(actions)]
+        candidate_actions = []
+        for index, action in enumerate(actions):
+            candidate = self._coerce_action(action, index)
+            metadata = dict(candidate.metadata)
+            metadata.pop("verifies", None)
+            candidate_actions.append(_dc_replace(candidate, metadata=metadata))
 
         # Value comes from recorded outcomes or from the caller, never from how
         # the action is spelled. See core/reasoning/action_value.py for what
@@ -922,9 +927,7 @@ class NativeSystem2Engine:
         async def _generator(_state: Any, node: NativePlanNode, cfg: System2SearchConfig) -> Sequence[System2Action]:
             if node.depth == 0:
                 return candidate_actions[: cfg.branching_factor]
-            if node.action and node.action.name.startswith("verify:"):
-                return []
-            if node.action:
+            if node.depth == 1 and node.action:
                 return [
                     System2Action(
                         name=f"verify:{node.action.name}",
@@ -938,7 +941,8 @@ class NativeSystem2Engine:
             return []
 
         async def _world(state: Any, action: System2Action, node: NativePlanNode) -> SimulatedTransition:
-            selected = action.metadata.get("verifies") or action.name
+            verifies = node.depth == 1 and node.action is not None
+            selected = node.action.name if verifies else action.name
             estimate = value_model.value_for(
                 selected, action.metadata, state=state_raw
             )
@@ -946,10 +950,8 @@ class NativeSystem2Engine:
                 evidence_counts.get(estimate.evidence, 0) + 1
             )
             score_hint = estimate.value
-            if action.name.startswith("verify:"):
-                # Verification is a structural property of the generated node,
-                # not a guess from its name: this branch exists only because
-                # _generator built a verify: successor for a real action.
+            if verifies:
+                # The generator created this child of the original candidate.
                 score_hint = min(1.0, score_hint + 0.08)
             return SimulatedTransition(
                 next_state={
@@ -959,7 +961,7 @@ class NativeSystem2Engine:
                     "score_hint": score_hint,
                 },
                 reward_estimate=score_hint - (0.20 * float(action.risk)),
-                terminal_probability=0.85 if action.name.startswith("verify:") else 0.0,
+                terminal_probability=0.85 if verifies else 0.0,
                 uncertainty=max(0.05, 0.35 - (score_hint * 0.18)),
                 changed_variables={"selected": selected},
                 trace=f"simulated deliberate choice of {selected}",
@@ -973,12 +975,13 @@ class NativeSystem2Engine:
             # shrunk mean of measured outcomes for this action, or an
             # explicitly unevidenced midpoint — and which one it was is
             # reported on the result rather than blended away here.
-            selected = node.action.metadata.get("verifies") or node.action.name
+            verifies = node.depth == 2
+            selected = node.state["selected"] if verifies else node.action.name
             estimate = value_model.value_for(
                 selected, node.action.metadata, state=state_raw
             )
             score_hint = estimate.value
-            if node.action.name.startswith("verify:"):
+            if verifies:
                 score_hint = max(score_hint, _clamp01(float(node.reward)))
             if not node.action.valid:
                 return 0.0
@@ -1165,12 +1168,8 @@ class NativeSystem2Engine:
         if preference_winner is not None:
             result.receipt.preference_selection = resolution.selection_reason
 
-        committed = result.committed_action
-        chosen = (
-            (committed.metadata.get("verifies") or committed.name)
-            if committed is not None
-            else None
-        )
+        path = result.best_path_nodes
+        chosen = path[1].action.name if len(path) > 1 and path[1].action is not None else None
         if chunk_applied is not None:
             result.receipt.chunk_signature = signature
             result.receipt.chunk_reused = True

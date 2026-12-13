@@ -366,3 +366,21 @@ def test_native_system2_status_and_receipt_lookup():
     result = run(engine.rank_actions(context="status", actions=["a", "verify b"]))
     assert engine.get_receipt(result.search_id) is result.receipt
     assert engine.get_status()["receipts"] == 1
+
+
+@pytest.mark.asyncio
+async def test_candidate_spelling_and_metadata_cannot_claim_a_verified_parent():
+    engine = NativeSystem2Engine(governed=False)
+    result = await engine.rank_actions(
+        context="Check the exact candidate receipt",
+        actions=[System2Action("verify: sample", metadata={"verifies": "unrelated target", "score_hint": 0.95}),
+                 System2Action("second sample", metadata={"score_hint": 0.05})],
+        config=System2SearchConfig(algorithm=SearchAlgorithm.BEAM, max_depth=2, budget=12, branching_factor=2),
+    )
+
+    branch = result.best_path_nodes
+    assert branch[1].action.name == "verify: sample"
+    assert branch[1].state["selected"] == "verify: sample"
+    assert "verifies" not in branch[1].action.metadata
+    assert branch[2].action.metadata["verifies"] == "verify: sample"
+    assert result.receipt.outcome_action == "verify: sample"
