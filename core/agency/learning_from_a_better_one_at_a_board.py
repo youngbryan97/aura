@@ -30,6 +30,7 @@ the position is worth to the side to move in units of its own.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -84,12 +85,11 @@ HER_FIRST_LOOK = "her first look"
 #: What a judge says of a position whose end is forced: her own search says so with 999,999.
 A_FORCED_END = 1_000_000.0
 #: The positions a better one judged, kept at most, by size once packed: at some ten bytes a position (12 December
-#: 2026) about seventeen million. What is learned from them goes on improving as far as it has been measured, in
-#: matches at 30,000 positions a move: from 4.6 million it won 0.531 +- 0.020 a game against what was learned from 2.9
-#: million. Told 1,300 a second she would have filled the 64 MB this was in a day. MEASURED the same day with it full:
-#: 0.4 seconds to save after a round and 0.2 to read back, and for a fit 92 MB in her process and 2.3 GB in the
-#: child's.
-TAUGHT_HELD_AT_MOST_BYTES = 160 * 2 ** 20
+#: 2026) about fifty million. What is learned from them goes on improving as far as it has been measured, 32 Elo each
+#: time they doubled from half a million to 4.6 million in matches at 30,000 positions a move. Told as many as five
+#: million an hour of practice, she would have filled the 160 MB this was in an evening. A fit on them all takes some
+#: hundred bytes a position in a process of its own, about 5 GB, and well under its two hours (FIT_WORKER_BUDGET_S).
+TAUGHT_HELD_AT_MOST_BYTES = 480 * 2 ** 20
 #: Positions packed into a sheet together. Kept open, a position takes some three hundred bytes of Python's, and half a
 #: million of them were as much as a sheet of them all takes packed at six million.
 A_SHEET = 50_000
@@ -196,11 +196,33 @@ class ALesson:
 
 @dataclass
 class Sheet:
-    """Positions taught earlier, packed (``Taught.as_bytes``), with how many they are and from how many rounds."""
+    """Positions taught earlier, packed (``Taught.as_bytes``), with how many they are and from how many rounds. Kept in
+    a file of its own, a sheet lets its bytes go and reads them back when asked (``kept_apart``): a sheet never changes,
+    and is named by what it holds."""
 
-    packed: bytes
+    held: bytes | None
     positions: int
     rounds: int
+    size: int = 0
+    name: str = ""
+    read: Callable[[str], bytes | None] | None = None
+
+    def __post_init__(self) -> None:
+        if self.held is not None:
+            self.size = len(self.held)
+            self.name = self.name or hashlib.sha256(self.held).hexdigest()[:24]
+
+    def packed(self) -> bytes | None:
+        """The sheet as it was packed; None where the file it was kept in is gone or holds something else."""
+        if self.held is not None or self.read is None:
+            return self.held
+        found = self.read(self.name)
+        if found is None or hashlib.sha256(found).hexdigest()[:24] != self.name:
+            return None
+        return found
+
+    def kept_apart(self, read: Callable[[str], bytes | None]) -> None:
+        self.held, self.read = None, read
 
 
 @dataclass
@@ -232,7 +254,12 @@ class ABetterOne:
     def every_position(self) -> Iterator[Taught]:
         """Every position taught, oldest first, a sheet of them at a time."""
         for sheet in self.sheets:
-            yield Taught.from_bytes(sheet.packed)
+            packed = sheet.packed()
+            if packed is None:
+                logger.warning("a sheet of %d positions she was taught (%s) could not be read back", sheet.positions,
+                               sheet.name)
+                continue
+            yield Taught.from_bytes(packed)
         if self.taught.parts:
             yield self._latest()
 
@@ -272,6 +299,9 @@ class ABetterOne:
                 and all(len(labels) == len(store.parts) for labels in self.said.values())):
             return ["the positions a better one judged, their first looks, what each judge said and their games are not "
                     "as many as each other"]
+        unread = sum(1 for sheet in self.sheets if sheet.packed() is None)
+        if unread:
+            wrong.append(f"{unread} sheets of the positions taught could not be read back")
         for some in self.every_position():
             if not all(len(column) == len(some.pieces) for column in (some.glance, some.game, *some.said.values())):
                 wrong.append("a sheet of the positions taught holds more or fewer judgements than positions")
@@ -279,8 +309,17 @@ class ABetterOne:
                 wrong.append("a position a better one judged names a part outside its kinds and squares")
         return wrong
 
+    def kept_with(self, keep: Callable[[str, bytes], bool], read: Callable[[str], bytes | None]) -> bytes:
+        """These as bytes, each sheet put by ``keep`` in a file of its own and named here, and read back by ``read`` when
+        it is asked for. A sheet that could not be kept apart is kept within. MEASURED 12 December 2026, 4.5 million
+        positions were 48 MB written again after every round of some four minutes."""
+        for sheet in self.sheets:
+            if sheet.held is not None and keep(sheet.name, sheet.held):
+                sheet.kept_apart(read)
+        return self.as_bytes()
+
     def as_bytes(self) -> bytes:
-        names = sorted(self.said)
+        names, within = sorted(self.said), [sheet for sheet in self.sheets if sheet.held is not None]
         return arrays_as_bytes(learning=np.array(json.dumps(self.learning.as_dict())),
                                taught=np.frombuffer(self.taught.as_bytes(), dtype=np.uint8),
                                said_by=np.array(json.dumps(names)),
@@ -288,13 +327,17 @@ class ABetterOne:
                                    len(names), len(self.taught.parts)),
                                games=np.array(self.games), rounds=np.array(self.rounds),
                                against=np.array(self.against, dtype=np.float64).reshape(-1, 2),
-                               sheets=np.frombuffer(b"".join(sheet.packed for sheet in self.sheets), dtype=np.uint8),
-                               sheets_hold=np.array([(len(sheet.packed), sheet.positions, sheet.rounds)
-                                                     for sheet in self.sheets], dtype=np.int64).reshape(-1, 3),
-                               scales=np.array(self.taught.scales, dtype=np.float32), packed_already=("sheets",))
+                               sheets_within=np.frombuffer(b"".join(sheet.held or b"" for sheet in within),
+                                                           dtype=np.uint8),
+                               # Each sheet, and its name where it is kept in a file of its own.
+                               every_sheet=np.array(json.dumps([
+                                   {"size": sheet.size, "positions": sheet.positions, "rounds": sheet.rounds,
+                                    "apart": "" if sheet.held is not None else sheet.name} for sheet in self.sheets])),
+                               scales=np.array(self.taught.scales, dtype=np.float32), packed_already=("sheets_within",))
 
     @classmethod
-    def from_bytes(cls, data: bytes | None) -> ABetterOne:
+    def from_bytes(cls, data: bytes | None, read: Callable[[str], bytes | None] | None = None) -> ABetterOne:
+        """As ``as_bytes`` wrote them; ``read`` reads back a sheet kept in a file of its own by its name."""
         if not data:
             return cls()
         held = np.load(io.BytesIO(data), allow_pickle=False)
@@ -315,11 +358,22 @@ class ABetterOne:
                 taught = LookedAtLonger()
         against = [(float(s), float(p)) for s, p in held["against"]] if "against" in held.files else []
         sheets, at = [], 0
-        if "sheets" in held.files:
+        many: list[dict[str, Any]] | None = None
+        if "every_sheet" in held.files:
+            packed, many = held["sheets_within"].tobytes(), json.loads(str(held["every_sheet"]))
+        elif "sheets" in held.files:
+            # As they were kept until 12 December 2026, every sheet within.
             packed = held["sheets"].tobytes()
-            for size, positions, rounds in held["sheets_hold"].tolist():
-                sheets.append(Sheet(packed[at:at + size], positions, rounds))
-                at += size
+            many = [{"size": size, "positions": positions, "rounds": rounds}
+                    for size, positions, rounds in held["sheets_hold"].tolist()]
+        if many is not None:
+            for one in many:
+                if one.get("apart"):
+                    sheets.append(Sheet(None, one["positions"], one["rounds"], size=one["size"], name=one["apart"],
+                                        read=read))
+                    continue
+                sheets.append(Sheet(packed[at:at + one["size"]], one["positions"], one["rounds"]))
+                at += one["size"]
             # ``taught`` read by itself keeps the scales of its own positions' rounds alone.
             taught.scales = [float(x) for x in held["scales"]]
         return cls(learning=LearningFromABetterOne.from_dict(json.loads(str(held["learning"]))), taught=taught,
@@ -396,7 +450,7 @@ def _held_within(better: ABetterOne) -> None:
     """The positions taught packed into sheets as they fill one, the oldest sheets let go where they hold more than
     TAUGHT_HELD_AT_MOST_BYTES, and the scales of no more rounds than positions are kept of."""
     better.packed_away()
-    while better.sheets and sum(len(sheet.packed) for sheet in better.sheets) > TAUGHT_HELD_AT_MOST_BYTES:
+    while better.sheets and sum(sheet.size for sheet in better.sheets) > TAUGHT_HELD_AT_MOST_BYTES:
         del better.sheets[0]
     rounds = _rounds_of(better.taught.game) + sum(sheet.rounds for sheet in better.sheets)
     del better.taught.scales[:-max(1, rounds)]

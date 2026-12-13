@@ -334,7 +334,7 @@ def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(
     assert len(better.sheets) == 3 and not whole.sheets
     assert len(better.taught.parts) < 100 and better.positions() == whole.positions() == better.learning.asked
     again = ABetterOne.from_bytes(better.as_bytes())
-    assert [sheet.packed for sheet in again.sheets] == [sheet.packed for sheet in better.sheets]
+    assert [sheet.packed() for sheet in again.sheets] == [sheet.packed() for sheet in better.sheets]
     assert again.what_does_not_hold() == [] == better.what_does_not_hold()
     # What each judge said is read on the scale her rounds gave, those of the positions packed among them.
     assert len(better.taught.scales) == 4 and again.taught.scales == pytest.approx(better.taught.scales)
@@ -357,16 +357,58 @@ def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(
     again = ABetterOne.from_bytes(better.as_bytes())
     # A judge's word for a position is never read as another judge's, nor one it counts settled.
     assert not list(better.told_by("nobody", 1.0)) and not list(better.told_by("outside", 1e9))
-    damaged = board.Taught.from_bytes(again.sheets[1].packed)
+    damaged = board.Taught.from_bytes(again.sheets[1].packed())
     damaged.pieces[5, 0] = 2 * len(ORDER) * SQUARES
     again.sheets[1] = board.Sheet(damaged.as_bytes(), 100, 1)
     assert again.what_does_not_hold() == ["a position a better one judged names a part outside its kinds and squares"]
     # More than may be held: the oldest sheets go, and the latest positions stay.
-    monkeypatch.setattr(board, "TAUGHT_HELD_AT_MOST_BYTES", len(better.sheets[-1].packed) + 1)
-    latest, open_still = better.sheets[-1].packed, len(better.taught.parts)
+    monkeypatch.setattr(board, "TAUGHT_HELD_AT_MOST_BYTES", len(better.sheets[-1].packed()) + 1)
+    latest, open_still = better.sheets[-1].packed(), len(better.taught.parts)
     monkeypatch.setattr(board, "A_SHEET", 100)
     board._held_within(better)
-    assert [sheet.packed for sheet in better.sheets] == [latest] and len(better.taught.parts) == open_still
+    assert [sheet.packed() for sheet in better.sheets] == [latest] and len(better.taught.parts) == open_still
+
+
+def test_each_sheet_is_kept_in_a_file_of_its_own_once_and_read_back_when_asked_for(practice, monkeypatch, tmp_path):
+    from functools import partial
+
+    from core.runtime import what_she_learned as record
+
+    monkeypatch.setattr(record, "_KEPT_IN", tmp_path)
+    monkeypatch.setattr(board, "A_SHEET", 100)
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(4):
+        a_round(CHESS, rehearsal, better, {"outside": _judge(practice, 0.05)}, seed=seed)
+    whole = ABetterOne.from_bytes(better.as_bytes())
+    said, read = _all_told_by(whole, "outside", 0.5), partial(record.gathered, "a board")
+    written = []
+
+    def keep(name: str, packed: bytes) -> bool:
+        written.append(name)
+        return record.gather("a board", name, packed)
+
+    data = better.kept_with(keep, read)
+    assert len(written) == len(better.sheets) == 3 and all(sheet.held is None for sheet in better.sheets)
+    # What is left is as much smaller as the sheets were, the names they go by aside.
+    assert len(data) < len(whole.as_bytes()) - sum(sheet.size for sheet in better.sheets) + 600
+    assert better.kept_with(keep, read) == data and len(written) == 3, "a sheet kept is not written again"
+    for kept in (better, ABetterOne.from_bytes(data, read)):
+        assert kept.what_does_not_hold() == [] and kept.positions() == whole.positions()
+        told = _all_told_by(kept, "outside", 0.5)
+        for name, column in said.items():
+            assert told[name] == pytest.approx(column)
+    # Let go of with the record that no longer names it, and never while it is named.
+    oldest = better.sheets.pop(0)
+    assert record.gathered_and_not_named("a board", {sheet.name for sheet in better.sheets}) == 1
+    assert read(oldest.name) is None and all(read(sheet.name) for sheet in better.sheets)
+    # One whose file is gone, or holds something else, is missing and said to be; the rest still teach.
+    again = ABetterOne.from_bytes(data, read)
+    (tmp_path / "gathered" / f"a-board.{again.sheets[1].name}").write_bytes(b"something else")
+    assert again.what_does_not_hold() == ["2 sheets of the positions taught could not be read back"]
+    assert sum(len(games) for *_seen, games in again.told_by("outside", 0.5)) == whole.positions() - 200
+    # Where none can be kept apart they are kept within, as they are.
+    within = whole.kept_with(lambda _name, _packed: False, read)
+    assert ABetterOne.from_bytes(within).what_does_not_hold() == []
 
 
 def test_every_judge_said_is_kept_row_for_row_and_a_judge_asked_later_said_nothing_before(practice):

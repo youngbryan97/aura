@@ -17,6 +17,7 @@ import json
 import logging
 import time
 from collections.abc import Iterable, Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from core.runtime.what_she_learned_still_holds import replays
@@ -947,7 +948,7 @@ def _kept_under(record: str) -> dict[str, Any]:
     from core.agency.searching_by_kind import Weights
     from core.agency.what_a_kind_is_worth import RESULTS, LookedAtLonger, Rehearsal
     from core.perception.pieces_by_their_look import Looks
-    from core.runtime.what_she_learned import recall, recall_beside
+    from core.runtime.what_she_learned import gathered, recall, recall_beside
 
     held = recall(record)
     kept: dict[str, Any] = {"app": str(held.get("app") or "")}
@@ -1031,7 +1032,7 @@ def _kept_under(record: str) -> dict[str, Any]:
             if better:
                 from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
 
-                rehearsal.better_one = ABetterOne.from_bytes(better)
+                rehearsal.better_one = ABetterOne.from_bytes(better, partial(gathered, record))
             kept["rehearsal"] = rehearsal
         except (TypeError, ValueError, KeyError, OSError) as why:
             logger.info("what she measured at this board could not be read back (%s)", why)
@@ -1158,12 +1159,12 @@ def _what_no_longer_holds_of_what_a_better_one_taught(world: str) -> list[str]:
     every undertaking judged has an ending, and the positions taught are as many as their first looks, each judge's
     judgements and their games, each part a piece of a kind it names on a square of the board."""
     from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
-    from core.runtime.what_she_learned import recall_beside
+    from core.runtime.what_she_learned import gathered, recall_beside
 
     kept = recall_beside(world, _BETTER_ONE)
     if not kept:
         return []
-    better = ABetterOne.from_bytes(kept)
+    better = ABetterOne.from_bytes(kept, partial(gathered, world))
     wrong = []
     record = better.learning.record
     if set(record.judged) - set(record.ended):
@@ -1251,6 +1252,9 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
     from core.cognition.when_more_thought_changes_the_answer import settled
     from core.runtime.what_she_learned import (
         as_it_held,
+        gather,
+        gathered,
+        gathered_and_not_named,
         keep_as_it_held,
         put_back_as_it_held,
         recall,
@@ -1334,7 +1338,10 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
             remember_beside(_her_record(target_app), _CAME_TO, came_to.as_bytes())
         better = getattr(rehearsal, "better_one", None)
         if better is not None:
-            remember_beside(_her_record(target_app), _BETTER_ONE, better.as_bytes(), packed_already=True)
+            kept_at = _her_record(target_app)
+            if remember_beside(kept_at, _BETTER_ONE, better.kept_with(partial(gather, kept_at), partial(gathered, kept_at)),
+                               packed_already=True):
+                gathered_and_not_named(kept_at, {sheet.name for sheet in better.sheets})
         record["worth"] = {"weights": weights, "earned": list(rehearsal.earned),
                            "royal": rehearsal.royal, "tries": dict(rehearsal.tries),
                            "lengths": list(rehearsal.lengths)[-400:],

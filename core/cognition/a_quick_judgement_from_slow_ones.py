@@ -164,11 +164,11 @@ def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: 
                   glance_of_image: np.ndarray | None = None) -> tuple[float, list[np.ndarray]]:
     seen_too = {} if across is None else {"across": across.astype(np.int32)}
     if image is not None and glance_of_image is not None:
-        fitted_on = np.concatenate([fitted_on, fitted_on + len(parts)])
-        seen_too |= {"image": image.astype(np.int32), "glance_of_image": glance_of_image.astype(np.float32)}
+        fitted_on = np.concatenate([fitted_on, fitted_on + np.int32(len(parts))])
+        seen_too |= {"image": image.astype(np.int32), "glance_of_image": glance_of_image.astype(np.float32, copy=False)}
     _before, best, flat, _came = compiled(
-        parts, parts.shape[1], glance.astype(np.float32), target.astype(np.float32), fitted_on.astype(np.int64),
-        held.astype(np.int64), inputs=inputs, hidden=hidden, scale=scale, unit=UNIT, batch=BATCH, rate=RATE, pull=PULL,
+        parts, parts.shape[1], glance.astype(np.float32, copy=False), target.astype(np.float32, copy=False), fitted_on,
+        held, inputs=inputs, hidden=hidden, scale=scale, unit=UNIT, batch=BATCH, rate=RATE, pull=PULL,
         passes=PASSES_AT_MOST, patience=PATIENCE, seed=int(rng.integers(1 << 62)), threads=threads, smaller=SMALLER,
         times=MADE_SMALLER, **seen_too)
     w = np.frombuffer(flat, dtype=np.float32)
@@ -239,7 +239,7 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
 #: where the things have images, what the glance says of each one's.
 Block = tuple[np.ndarray, ...]
 _BLOCK = ("parts", "glance", "slow", "occasions", "glance_of_image")
-_KINDS = (np.int32, np.float64, np.float64, np.int64, np.float64)
+_KINDS = (np.int32, np.float32, np.float32, np.int64, np.float32)
 
 
 def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
@@ -387,13 +387,16 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
     if len(parts) < 2:
         return None
     is_held = held_back(occasions, seed)
-    held, fitted_on = np.where(is_held)[0], np.where(~is_held)[0]
+    # Each thing costs the fit some hundred bytes, most of it the parts it is made of, so the rest is kept small.
+    held, fitted_on = (np.flatnonzero(which).astype(np.int32) for which in (is_held, ~is_held))
     if not len(held) or not len(fitted_on):
         return None
     rng = np.random.default_rng(seed)
     parts = np.ascontiguousarray(parts, dtype=np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32)
-    glance = np.asarray(glance, dtype=np.float64)
-    target = chance_of(slow, scale)
+    glance = np.asarray(glance, dtype=np.float32)
+    target = np.empty(len(parts), dtype=np.float32)
+    for at in range(0, len(parts), 1 << 20):
+        target[at:at + (1 << 20)] = chance_of(slow[at:at + (1 << 20)], scale)
     before = float(np.mean((chance_of(glance[held], scale) - target[held]) ** 2))
     compiled = _compiled_fit()
     best: tuple[float, list[np.ndarray]] | None = None

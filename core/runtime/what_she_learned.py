@@ -22,7 +22,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from contextvars import copy_context
 from dataclasses import dataclass
@@ -41,7 +41,7 @@ from core.runtime.kept_smaller import as_it_was, smaller
 from core.runtime.lockdep import checked_lock
 from core.verify import invariant
 
-__all__ = ["as_it_held", "as_it_held_beside", "forget", "keep_as_it_held", "kept_worlds", "named",
+__all__ = ["as_it_held", "as_it_held_beside", "forget", "gather", "gathered", "gathered_and_not_named", "keep_as_it_held", "kept_worlds", "named",
            "put_back_as_it_held", "recall", "remember", "validate_indexed_state", "TRUST_CARRIED_OVER"]
 
 logger = logging.getLogger("Aura.WhatSheLearned")
@@ -926,6 +926,65 @@ def _read_binary(directory: Path, world: str, what: str) -> bytes | None:
         return None
     note_evidence(retained_roots(data, ancestry, record=key))
     return data
+
+
+#: Beside her records: what she gathered about a thing that never changes once gathered, each in a file named for what
+#: it holds (``gather``). Her record of the thing says which are its own, and copies of the record hold none of them.
+_GATHERED = "gathered"
+
+
+def gather(world: str, name: str, payload: bytes) -> bool:
+    """Keep ``payload``, packed already by its caller, for good under ``name``, which says what it holds: the same name
+    is never another payload, so what is there already is left as it is. The record it is gathered for names it."""
+    if not payload or not re.fullmatch(r"[a-z0-9-]+", name or ""):
+        return False
+    from core.governance_context import local_internal_governed_scope
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    path = _kept_in() / _GATHERED / f"{named(world)}.{name}"
+    try:
+        if path.is_file() and path.stat().st_size == len(payload):
+            return True
+        with _mutating_records(), local_internal_governed_scope("what_she_learned.gather", domain="state_mutation",
+                                                                 constraints={"world": named(world), "what": name}):
+            get_file_write_gateway().ensure_directory(path.parent, source="what_she_learned")
+            get_file_write_gateway().write_bytes(path, payload, source="what_she_learned")
+        return True
+    except Exception as exc:  # noqa: BLE001 - what could not be gathered apart is kept with the record by its caller
+        record_degradation("what_she_learned", exc, severity="info", action=f"kept {name!r} with its record")
+        return False
+
+
+def gathered(world: str, name: str) -> bytes | None:
+    """What was gathered for ``world`` under ``name``, or None."""
+    if not re.fullmatch(r"[a-z0-9-]+", name or ""):
+        return None
+    try:
+        return (_kept_in() / _GATHERED / f"{named(world)}.{name}").read_bytes()
+    # not a failure: what is not there was never gathered, and its caller says what is missing.
+    except OSError:
+        return None
+
+
+def gathered_and_not_named(world: str, names: Collection[str]) -> int:
+    """Let go of everything gathered for ``world`` that is not among ``names``: for a caller that has just kept the
+    record which names all it still holds. How many were let go."""
+    from core.governance_context import local_internal_governed_scope
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    directory, gone = _kept_in() / _GATHERED, 0
+    wanted = {f"{named(world)}.{name}" for name in names}
+    try:
+        with _mutating_records(), local_internal_governed_scope("what_she_learned.gathered_and_not_named",
+                                                                 domain="state_mutation",
+                                                                 constraints={"world": named(world)}):
+            for name, path in _files_of(directory, world).items():
+                if name not in wanted:
+                    get_file_write_gateway().delete_file(path, source="what_she_learned")
+                    gone += 1
+    except Exception as exc:  # noqa: BLE001 - a file too many costs its room and nothing else
+        record_degradation("what_she_learned", exc, severity="info", action="left what no record names where it was")
+    return gone
 
 
 def kept_worlds() -> list[str]:
