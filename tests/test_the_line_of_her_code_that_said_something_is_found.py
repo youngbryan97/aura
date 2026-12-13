@@ -1,12 +1,17 @@
 """Which line of her code said something is found from the code. Everything said here is made up."""
 from __future__ import annotations
 
+import itertools
+import random
+import re
 import textwrap
+import time
 
 import pytest
 
 from core.self_modification.where_her_code_says_it import (
     Said,
+    _could_have_said,
     who_said,
     words_to_look_for,
 )
@@ -87,3 +92,29 @@ def test_words_too_few_to_tell_a_line_by_are_not_taken_to_say_it():
 def test_only_a_file_with_some_of_the_words_could_have_said_it():
     assert words_to_look_for("the shed  could\nnot") == ["the shed could", "shed could not"]
     assert words_to_look_for("the shed") == [] and words_to_look_for("a a a a") == ["a a a"]
+
+
+def test_what_is_written_is_found_in_its_order_as_a_pattern_with_gaps_would_find_it():
+    """Against the pattern it replaced, on short made-up lines, where that one is quick."""
+    def by_pattern(parts, said):
+        pattern = "".join(".*?" if part is None else r"\s+".join(re.escape(word) for word in re.split(r"\s+", part)) for part in parts)
+        return re.search(pattern.removeprefix(r"\s+").removesuffix(r"\s+"), said, re.S) is not None
+
+    rng = random.Random(13)
+    pieces = [None, None, "a", " a", "a ", " ", "", "b a", " a b ", "a\n b", "b", "(a", "a."]
+    seen = {True: 0, False: 0}
+    for _ in range(20_000):
+        parts = [rng.choice(pieces) for _ in range(rng.randint(1, 6))]
+        said = " ".join("".join(rng.choice("ab(. ") for _ in range(rng.randint(0, 14))).split())
+        found = _could_have_said(parts, said)
+        assert found == by_pattern(parts, said), (parts, said)
+        seen[found] += 1
+    assert min(seen.values()) > 2_000, seen
+
+
+def test_a_long_reason_that_nearly_fits_a_line_with_many_gaps_takes_no_time():
+    """Four gaps and an ending that is never there. The pattern shared 3,000 words out among them in every way there is."""
+    parts = list(itertools.chain.from_iterable((None, " of ") for _ in range(4))) + [None, " and that was all of it"]
+    began = time.perf_counter()
+    assert not _could_have_said(parts, " ".join(["one of two"] * 1_000))
+    assert time.perf_counter() - began < 0.1

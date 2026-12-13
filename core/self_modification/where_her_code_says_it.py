@@ -71,6 +71,32 @@ def _said_in(tree: ast.Module) -> Iterator[tuple[ast.expr, str]]:
     yield from inside(tree, (), True)
 
 
+def _could_have_said(parts: list[str | None], said: str) -> bool:
+    """Whether what is written in ``parts`` is in ``said``, in its order, with anything or nothing where it is filled in.
+    ``said`` has one space between its words.
+
+    Each run of what is written is looked for once, from where the one before it ended: the first place it is found leaves
+    the most room for what follows. It was a pattern with a gap for each thing filled in, and one that nearly fits a long
+    reason tries every way to share that reason out among its gaps. LIVE 13 December 2026 that held everything else she
+    does for five seconds at a time, since Python lets nothing else run while it looks for a pattern."""
+    runs = [""]
+    for part in parts:
+        if part is None:
+            runs.append("")
+        else:
+            runs[-1] += re.sub(r"\s+", " ", part)
+    # A space at an end of what is written may have gone as it was kept.
+    runs[0] = runs[0].removeprefix(" ")
+    runs[-1] = runs[-1].removesuffix(" ")
+    at = 0
+    for run in runs:
+        found = said.find(run, at)
+        if found < 0:
+            return False
+        at = found + len(run)
+    return True
+
+
 def who_said(said: str, sources: Mapping[str, str]) -> Said | None:
     """The line of ``sources``, by their files, that said it; None where none did, or it cannot be told which."""
     said = " ".join(said.split())
@@ -85,9 +111,7 @@ def who_said(said: str, sources: Mapping[str, str]) -> Said | None:
             written = " ".join(" ".join(part.split()) for part in parts if part)
             if len(written.split()) < AT_LEAST:
                 continue
-            pattern = "".join(".*?" if part is None else r"\s+".join(re.escape(word) for word in re.split(r"\s+", part)) for part in parts)
-            # A space at an end of what is written may have gone as it was kept.
-            if re.search(pattern.removeprefix(r"\s+").removesuffix(r"\s+"), said, re.S):
+            if _could_have_said(parts, said):
                 found.append(Said(file, qualname, node.lineno, len(written)))
     if not found:
         return None
