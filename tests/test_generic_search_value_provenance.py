@@ -27,6 +27,7 @@ import pytest
 
 from core.reasoning.native_system2 import (
     NativeSystem2Engine,
+    SearchAlgorithm,
     System2Action,
     System2SearchConfig,
 )
@@ -37,7 +38,7 @@ pytestmark = pytest.mark.unit
 def _search(goal="choose a repair", state=None, **kw):
     engine = NativeSystem2Engine()
     return asyncio.run(
-        engine.search(goal, state or {"goal": goal, "path": []}, **kw)
+        engine.search(goal, state or {"goal": goal, "actions": ["inspect", "compare"]}, **kw)
     )
 
 
@@ -174,8 +175,8 @@ def test_provenance_does_not_leak_between_interleaved_searches():
         small = System2SearchConfig(budget=4, max_depth=1, branching_factor=2)
         big = System2SearchConfig(budget=40, max_depth=2, branching_factor=3)
         return await asyncio.gather(
-            engine.search("goal a", {"goal": "goal a", "path": []}, config=small),
-            engine.search("goal b", {"goal": "goal b", "path": []}, config=big),
+            engine.search("goal a", {"goal": "goal a", "actions": ["one", "two"]}, config=small),
+            engine.search("goal b", {"goal": "goal b", "actions": ["one", "two", "three"]}, config=big),
         )
 
     first, second = asyncio.run(both())
@@ -202,7 +203,7 @@ def test_a_caller_supplied_scorer_is_not_overwritten():
     result = asyncio.run(
         engine.search(
             "supplied",
-            {"goal": "supplied", "path": []},
+            {"goal": "supplied", "actions": ["measure"]},
             value_scorer=scorer,
             world_model=world,
         )
@@ -210,3 +211,14 @@ def test_a_caller_supplied_scorer_is_not_overwritten():
     assert result.receipt.value_evidence == {}, (
         "a caller supplying its own model had default provenance attributed to it"
     )
+
+
+@pytest.mark.parametrize("algorithm", [SearchAlgorithm.MCTS, SearchAlgorithm.BEAM, SearchAlgorithm.BEST_FIRST])
+def test_unbound_context_cannot_invent_operations_or_commit_to_a_plan(algorithm):
+    result = _search(
+        state={"goal": "say what to do", "notes": "Choose option A.", "actions": "open the first result"},
+        config=System2SearchConfig(algorithm=algorithm),
+    )
+    assert result.committed_action is None
+    assert result.receipt.nodes_expanded == result.receipt.simulations == 0
+    assert result.receipt.value_evidence == {}

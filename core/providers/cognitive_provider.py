@@ -295,8 +295,7 @@ def register_cognitive_services(container, is_proxy: bool = False):
         """Aura-native deliberate search, governed through UnifiedWill."""
         try:
             from core.reasoning.native_system2 import NativeSystem2Engine
-            llm = container.get("llm_interface", default=None)
-            return NativeSystem2Engine(llm=llm, governed=True)
+            return NativeSystem2Engine(governed=True)
         except _COGNITIVE_PROVIDER_RECOVERABLE_ERRORS:
             logger.exception("Failed to create native_system2")
             return None

@@ -605,14 +605,12 @@ class NativeSystem2Engine:
     def __init__(
         self,
         *,
-        llm: Any = None,
         governed: bool = True,
         action_generator: Optional[ActionGenerator] = None,
         world_model: Optional[WorldModel] = None,
         value_scorer: Optional[ValueScorer] = None,
         reflection_scorer: Optional[ReflectionScorer] = None,
     ) -> None:
-        self.llm = llm
         self.governed = governed
         self.action_generator = action_generator or self._default_action_generator
         self.world_model = world_model or self._default_world_model
@@ -641,35 +639,34 @@ class NativeSystem2Engine:
         search_id = "s2_" + uuid.uuid4().hex[:12]
         t0 = time.monotonic()
         # Scoped to this search, so interleaved searches cannot inherit each
-        # other's provenance. Reset in _finish.
+        # other's provenance. Reset on every exit.
         evidence_token = _VALUE_EVIDENCE.set({})
-        will_receipt_id = self._consult_will(goal, source, algorithm, config, context or {})
-
-        tree = NativeSearchTree()
-        root = tree.create_root(initial_state, summary=str(goal)[:160])
-
-        generator = action_generator or self.action_generator
-        model = world_model or self.world_model
-        scorer = value_scorer or self.value_scorer
-
-        simulations = 0
-        if config.budget == 0:
-            result = self._finish(search_id, algorithm, tree, root.id, None, config, will_receipt_id, simulations)
-            return result
-
-        if algorithm == SearchAlgorithm.BEAM:
-            simulations = await self._beam_search(goal, tree, root, config, generator, model, scorer, t0)
-        elif algorithm == SearchAlgorithm.BEST_FIRST:
-            simulations = await self._best_first_search(goal, tree, root, config, generator, model, scorer, t0, rng)
-        else:
-            simulations = await self._mcts_search(goal, tree, root, config, generator, model, scorer, t0, rng)
-
-        by_visits = algorithm == SearchAlgorithm.MCTS
-        best_path = tree.best_path(by_visits=by_visits)
-        selected_id = best_path[-1] if len(best_path) > 1 else None
-        if selected_id and selected_id in tree.nodes:
-            tree.nodes[selected_id].commitment_status = CommitmentStatus.SELECTED
         try:
+            will_receipt_id = self._consult_will(goal, source, algorithm, config, context or {})
+
+            tree = NativeSearchTree()
+            root = tree.create_root(initial_state, summary=str(goal)[:160])
+
+            generator = action_generator or self.action_generator
+            model = world_model or self.world_model
+            scorer = value_scorer or self.value_scorer
+
+            simulations = 0
+            if config.budget == 0:
+                return self._finish(search_id, algorithm, tree, root.id, None, config, will_receipt_id, simulations)
+
+            if algorithm == SearchAlgorithm.BEAM:
+                simulations = await self._beam_search(goal, tree, root, config, generator, model, scorer, t0)
+            elif algorithm == SearchAlgorithm.BEST_FIRST:
+                simulations = await self._best_first_search(goal, tree, root, config, generator, model, scorer, t0, rng)
+            else:
+                simulations = await self._mcts_search(goal, tree, root, config, generator, model, scorer, t0, rng)
+
+            by_visits = algorithm == SearchAlgorithm.MCTS
+            best_path = tree.best_path(by_visits=by_visits)
+            selected_id = best_path[-1] if len(best_path) > 1 else None
+            if selected_id and selected_id in tree.nodes:
+                tree.nodes[selected_id].commitment_status = CommitmentStatus.SELECTED
             result = self._finish(
                 search_id, algorithm, tree, root.id, selected_id, config,
                 will_receipt_id, simulations,
@@ -1341,6 +1338,8 @@ class NativeSystem2Engine:
 
             if not node.terminal and node.depth < config.max_depth:
                 await self._expand_node(tree, node, goal, config, generator, model, scorer)
+                if node is root and not root.children_ids:
+                    break
                 expandable = [tree.nodes[cid] for cid in node.children_ids if tree.nodes[cid].visits == 0]
                 if expandable:
                     node = max(expandable, key=lambda child: (child.prior, -child.uncertainty))
@@ -1365,7 +1364,7 @@ class NativeSystem2Engine:
         frontier = [root]
         simulations = 0
         for _depth in range(config.max_depth):
-            if simulations >= config.budget or self._timed_out(started_at, config):
+            if not frontier or simulations >= config.budget or self._timed_out(started_at, config):
                 break
             next_frontier: List[NativePlanNode] = []
             for node in frontier:
@@ -1552,31 +1551,13 @@ class NativeSystem2Engine:
         node: NativePlanNode,
         config: System2SearchConfig,
     ) -> Sequence[System2Action]:
-        if node.depth >= config.max_depth:
-            return []
-        if isinstance(state, dict) and state.get("actions"):
-            return [self._coerce_action(action, idx) for idx, action in enumerate(state["actions"])]
-        if self.llm is not None and node.depth == 0:
-            try:
-                prompt = (
-                    "Propose diverse next planning actions for this goal. "
-                    "Return one action per line, no numbering.\n\n"
-                    f"STATE: {state}\nPATH: {node.action_sequence}"
-                )
-                raw = await self.llm.generate(prompt, temperature=0.5, priority=0.4)
-                lines = [line.strip(" -0123456789.\t") for line in str(raw).splitlines() if line.strip()]
-                return [
-                    System2Action(name=line[:220], prior=1.0 / max(1, len(lines)), action_type="llm_latent_step")
-                    for line in lines[: config.branching_factor]
-                ]
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                record_degradation("native_system2", exc)
-        return [
-            System2Action("decompose the problem", 0.34, "decompose"),
-            System2Action("simulate the most likely consequence", 0.26, "simulate"),
-            System2Action("verify constraints before acting", 0.24, "verify"),
-            System2Action("backtrack to an alternate plan", 0.16, "backtrack"),
-        ][: config.branching_factor]
+        if node.depth >= config.max_depth or not isinstance(state, dict):
+            return ()
+        declared = state.get("actions")
+        if not isinstance(declared, (tuple, list)):
+            return ()
+        return tuple(self._coerce_action(action, idx) for idx, action in enumerate(declared)
+                     if isinstance(action, (str, System2Action, dict)))
 
     @staticmethod
     def _estimate(action: System2Action, goal: str) -> "ActionValueEstimate":
@@ -1757,8 +1738,8 @@ class NativeSystem2Engine:
         if context.get("stochastic") or context.get("partial_observability"):
             return SearchAlgorithm.MCTS
         action_count = int(context.get("candidate_count") or 0)
-        if isinstance(state, dict):
-            action_count = action_count or len(state.get("actions") or [])
+        if isinstance(state, dict) and isinstance(declared := state.get("actions"), (tuple, list)):
+            action_count = action_count or len(declared)
         if action_count and action_count <= config.beam_width and not context.get("stochastic"):
             return SearchAlgorithm.BEAM
         if action_count > config.beam_width * 3:

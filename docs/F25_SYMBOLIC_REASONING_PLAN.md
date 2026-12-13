@@ -591,6 +591,30 @@ The argument binder uses the same bound when a whole class of possible inputs ru
 claimed result. A test excluded a rival over \((10^{20}+1)^2\) assignments when it could never return
 the requested count. A count inside the proved envelope remained possible.
 
+The payoff solver recognizes independent sign changes when the legal choices
+are closed under negation, every corresponding polynomial exponent is even,
+and the original evaluation stays within its integer limits. One coupled test
+evaluates 60 representatives of 315 continuations and returns the same action
+for every history as exhaustive search. A directional term on one axis raises
+the count to 100 representatives. Signs on the other axes still reuse the proof.
+Zero has one image on an independently reflected axis.
+
+When an affine remainder repeats, the Floor classifies one residue and uses the
+full progression of its copies. Exact counts include incomplete cycles at the
+edges and subtract retained exclusions. Joint observation planning uses
+congruence to skip pairs of classes that cannot intersect. The unified chat
+handler verifies a 127-residue joint distribution over \(127 \cdot 10^{25}+1\)
+positions without a model generation.
+
+Line-placement search measures a board once and carries its line counts to each
+child, updating only windows that contain the changed square. The same lattice
+offset formula accounts for signed and strided directions. Desktop drag
+coverage reuses verified segment intervals after coordinate translation,
+positive scaling, or axis exchange. Its intervals preserve open and closed
+faces. Walking checks interior terrain even when the two endpoints have equal
+support heights. These checks exercised isolated runtime and ordinary handler
+entry points.
+
 ## Discover and certify invariants
 
 - **Accept a typed transition specification.** It declares state fields, legal actions, when environment choices are made, disturbances, entry and exit predicates, bad states and valuation. Each claim names the transition model and its version. An alternating or simultaneous game specifies when the policy can observe the environment. For an intermediate regime, check all entries, including re-entry. A transition that exits can require a separate postcondition or remain outside the claim's scope.
