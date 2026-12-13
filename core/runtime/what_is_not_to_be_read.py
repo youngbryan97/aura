@@ -66,10 +66,13 @@ def may_be_read_during(at: float | None, times: tuple[tuple[float, float], ...])
     return not any(start <= at < until for start, until in times)
 
 
-def in_a_time_not_to_be_read(column: str) -> tuple[str, list[float]]:
+def in_a_time_not_to_be_read(
+    column: str, *, times: tuple[tuple[float, float], ...] | None = None,
+) -> tuple[str, list[float]]:
     """An SQL condition true of each row that may not be read, by the time in ``column``, and its values: for a query to
     leave out what those rows hold. ``column`` is the caller's own. Raises where the times cannot be told."""
-    times = times_not_to_be_read()
+    if times is None:
+        times = times_not_to_be_read()
     if not times:
         return "0", []
     within = " OR ".join(f"({column} >= ? AND {column} < ?)" for _ in times)

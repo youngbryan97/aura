@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import sqlite3
 import sys
 import types
@@ -92,6 +93,44 @@ def test_delayed_reader_keeps_a_contiguous_suffix_within_its_budget(tmp_path):
     assert store.get_delivered_exchange_window(**arguments, max_context_chars=10) == window[-1:]
     assert store.get_delivered_exchange_window(**arguments, max_context_chars=2) == window[-1:]
     assert store.get_delivered_exchange_window(**{**arguments, "reply": "Older"}, max_context_chars=2) == ()
+
+
+def test_delayed_learning_cannot_reopen_a_withheld_period(tmp_path, monkeypatch):
+    from core.runtime import state_ownership
+
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    settings = tmp_path / "self" / "not_to_be_read.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps([{"from": 150, "until": 250}]))
+    store = ConversationPersistence(tmp_path / "delivered.db")
+    scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    for identity, at in (("before", 100), ("withheld", 200), ("after", 300), ("anchor", 400)):
+        store.record_exchange(identity, f"Reply {identity}", cid=identity, **scope)
+        with connecting(store._connect()) as con:
+            con.execute("UPDATE turns SET created_at=? WHERE cid=?", (at, f"{identity}:user"))
+            con.execute("UPDATE turns SET created_at=? WHERE cid=?", (at + 1, f"{identity}:aura"))
+
+    def read(identity, revision=1, reply=None):
+        return store.get_delivered_exchange_window(
+            exchange_id=identity, revision=revision, user=identity, reply=reply or f"Reply {identity}",
+            limit=8, **scope,
+        )
+
+    assert [pair.exchange_id for pair in read("anchor")] == ["after", "anchor"]
+    assert not read("withheld")
+    store.replace_aura_turn(
+        exchange_id="before", expected_revision=1,
+        expected_content_sha256=hashlib.sha256(b"Reply before").hexdigest(),
+        replacement_content="A withheld revision", **scope,
+    )
+    with connecting(store._connect()) as con:
+        con.execute("UPDATE turn_revisions SET updated_at=151 WHERE revision=2")
+        turn_id, = con.execute("SELECT id FROM turns WHERE cid='before:user'").fetchone()
+    assert not read("before", revision=2, reply="A withheld revision")
+    assert store.reply_to_statement(turn_id, before=149, **scope) == "Reply before"
+    assert store.reply_to_statement(turn_id, before=251, **scope) is None
+    settings.write_text("{")
+    assert not read("anchor")
 
 
 def test_terminal_notices_are_scoped_to_the_exact_user_turn(tmp_path):

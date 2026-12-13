@@ -406,24 +406,32 @@ class ConversationPersistence:
         self, turn_id: str, *, session_id: str, principal_id: str, principal_surface: str, before: float,
     ) -> str | None:
         """Read the reply to one utterance by its exchange identity and admitted revision."""
-        from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
+        from core.runtime.what_is_not_to_be_read import (
+            in_a_time_not_to_be_read,
+            times_not_to_be_read,
+        )
 
         principal, surface = _principal_binding(principal_id, principal_surface)
         if not turn_id or not session_id or not principal or not math.isfinite(before):
             return None
-        denied_reply, reply_times = in_a_time_not_to_be_read("t.created_at")
-        denied_user, user_times = in_a_time_not_to_be_read("u.created_at")
+        policy = times_not_to_be_read()
+        denied_reply, reply_times = in_a_time_not_to_be_read("t.created_at", times=policy)
+        denied_user, user_times = in_a_time_not_to_be_read("u.created_at", times=policy)
+        denied_revision, revision_times = in_a_time_not_to_be_read("COALESCE(r.updated_at, t.created_at)", times=policy)
         with connecting(self._connect()) as con:
             owner = self._transcript_filter(con, principal, surface, None)
             where = (
                 f"{owner} AND t.session_id = ? AND t.role = 'aura' AND t.created_at < ? AND NOT ({denied_reply}) "
+                f"AND NOT ({denied_revision}) "
                 "AND EXISTS (SELECT 1 FROM turns u WHERE u.id = ? AND u.session_id = t.session_id "
                 f"AND u.role = 'user' AND u.created_at < ? AND NOT ({denied_user}) AND u.rowid < t.rowid "
                 "AND substr(u.cid, -5) = ':user' AND length(u.cid) > 5 "
                 "AND t.cid = substr(u.cid, 1, length(u.cid) - 5) || ':aura')"
             )
-            rows = self._read_turn_history(con, where, (session_id, before, *reply_times, turn_id, before, *user_times),
-                                           limit=2, before=before)
+            rows = self._read_turn_history(
+                con, where, (session_id, before, *reply_times, *revision_times, turn_id, before, *user_times),
+                limit=2, before=before,
+            )
         if len(rows) != 1:
             return None
         return str(rows[0]["content"]).strip() or None
@@ -1583,10 +1591,20 @@ class ConversationPersistence:
 
         Keep the suffix the user could have seen before asking, in the
         revisions then delivered. The verified anchor is always returned,
-        even if it alone exceeds the context budget.
+        when readable, even if it alone exceeds the context budget.
         """
+        from core.runtime.what_is_not_to_be_read import (
+            CannotTellError,
+            may_be_read_during,
+            times_not_to_be_read,
+        )
+
         principal, surface = _principal_binding(principal_id, principal_surface)
         if not all((principal, surface, session_id, exchange_id, user, reply)) or revision < 1:
+            return ()
+        try:
+            policy = times_not_to_be_read()
+        except CannotTellError:
             return ()
         limit = _safe_limit(limit, 8)
         with connecting(self._connect()) as con:
@@ -1595,10 +1613,13 @@ class ConversationPersistence:
             if session is None or _metadata_principal_binding(session["metadata"]) != (principal, surface):
                 return ()
             anchor = con.execute(
-                "SELECT a.rowid AS answer_position, u.rowid AS question_position, u.created_at AS asked_at, "
+                "SELECT a.rowid AS answer_position, u.rowid AS question_position, "
+                "u.created_at AS asked_at, a.created_at AS answered_at, "
                 "(a.content = ? AND u.content = ?) AS matches, "
-                "COALESCE((SELECT MAX(revision) FROM turn_revisions WHERE turn_id = a.id), 1) AS revision "
+                "COALESCE(r.revision, 1) AS revision, COALESCE(r.updated_at, a.created_at) AS revised_at "
                 "FROM turns a JOIN turns u ON u.session_id = a.session_id AND u.cid = ? AND u.role = 'user' "
+                "LEFT JOIN turn_revisions r ON r.turn_id = a.id AND r.revision = "
+                "(SELECT MAX(revision) FROM turn_revisions WHERE turn_id = a.id) "
                 "WHERE a.session_id = ? AND a.cid = ? AND a.role = 'aura' LIMIT 2",
                 (reply, user, f"{exchange_id}:user", session_id, f"{exchange_id}:aura"),
             ).fetchall()
@@ -1608,8 +1629,15 @@ class ConversationPersistence:
             position = current["answer_position"]
             if not current["matches"] or current["revision"] != revision or current["question_position"] >= position:
                 return ()
+            if not all(may_be_read_during(current[column], policy) for column in ("asked_at", "answered_at", "revised_at")):
+                return ()
+            if any(start <= current["answered_at"] and current["asked_at"] < end for start, end in policy):
+                return ()
             if limit == 1 or (max_context_chars is not None and len(user) + len(reply) >= max_context_chars):
                 return (DeliveredExchange(exchange_id, revision, user, reply),)
+            # A deliberately withheld period is a boundary for a contiguous
+            # context window. Do not join episodes across it as one interaction.
+            boundary = max((end for _, end in policy if end <= current["asked_at"]), default=-math.inf)
             rows = con.execute(
                 "WITH recent AS ("
                 "SELECT a.rowid AS answer_position, substr(a.cid, 1, length(a.cid) - 5) AS exchange_id, "
@@ -1619,7 +1647,9 @@ class ConversationPersistence:
                 "LEFT JOIN turn_revisions r ON r.turn_id = a.id AND r.revision = "
                 "CASE WHEN a.rowid = ? THEN ? ELSE "
                 "(SELECT MAX(pr.revision) FROM turn_revisions pr WHERE pr.turn_id = a.id AND pr.updated_at <= ?) END "
-                "WHERE a.session_id = ? AND (a.rowid = ? OR (a.rowid < ? AND a.created_at <= ?)) "
+                "WHERE a.session_id = ? AND (a.rowid = ? OR ("
+                "a.rowid < ? AND a.created_at <= ? AND u.created_at >= ? "
+                "AND a.created_at >= ? AND COALESCE(r.updated_at, a.created_at) >= ?)) "
                 "AND a.role = 'aura' AND a.cid GLOB '*:aura' AND u.rowid < a.rowid "
                 "AND a.content <> '' AND u.content <> '' "
                 "ORDER BY a.rowid DESC LIMIT ?"
@@ -1632,7 +1662,7 @@ class ConversationPersistence:
                 "WHERE ? IS NULL OR total <= ? ORDER BY answer_position DESC",
                 (
                     position, revision, current["asked_at"], session_id, position,
-                    current["question_position"], current["asked_at"], limit,
+                    current["question_position"], current["asked_at"], boundary, boundary, boundary, limit,
                     max_context_chars, max_context_chars, max_context_chars,
                 ),
             ).fetchall()
