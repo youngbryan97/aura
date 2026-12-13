@@ -5374,6 +5374,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "self_condition_serialization",
         "observed_self_condition",
     ),
+    "observed_previous_reply": (
+        "transcript_reply_serialization",
+        "admitted_conversation_reply",
+    ),
     "verified_integer_arithmetic": (
         "exact_computation_serialization",
         "complete_numeric_expression",
@@ -8823,10 +8827,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             native_answer: _chat_preflight._NativeChatAnswer | None = None,
         ):
             nonlocal pending_exchange_id
-            closed_floor_request = (native_answer is not None and native_answer.closed_floor_request
-                                    and native_answer.text == reply_text and native_answer.status == status)
-            final_text = reply_text if closed_floor_request else _never_an_ellipsis(reply_text)
-            if not closed_floor_request:
+            owns_text = native_answer is not None and native_answer.text == reply_text and native_answer.status == status
+            closed_floor_request = owns_text and native_answer.closed_floor_request
+            keep_text = closed_floor_request or (owns_text and native_answer.transcript_quote)
+            final_text = reply_text if keep_text else _never_an_ellipsis(reply_text)
+            if not keep_text:
                 try:
                     from core.reasoning.symbolic_bridge import SymbolicBridge
 
@@ -8853,11 +8858,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             # each of them. Only the deterministic arithmetic verdict is used:
             # it is the one judgement that is right or wrong rather than a
             # matter of style, so it can be applied to every path safely.
-            if not closed_floor_request:
+            if not keep_text:
                 final_text, status = _hold_a_reasoning_answer_to_its_contract(
                     _semantic_user_message=_semantic_user_message, final_text=final_text, status=status,
                 )
-            if _grounded_recall_context and not closed_floor_request:
+            if _grounded_recall_context and not keep_text:
                 from core.conversation.grounded_recall import (
                     grounded_quote_from_context,
                     repair_grounded_recall_speaker_attribution,

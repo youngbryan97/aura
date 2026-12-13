@@ -2255,6 +2255,7 @@ class _NativeChatAnswer:
     text: str
     status: str
     closed_floor_request: bool = False
+    transcript_quote: bool = False
 
 
 @dataclasses.dataclass
@@ -2402,6 +2403,38 @@ async def _read_native_chat_answer(
     return _NativeChatAnswer(report, status) if report else None
 
 
+async def _read_previous_transcript_reply(message: str) -> _NativeChatAnswer | None:
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.transcript_scope import same_transcript
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
+    from core.language.transcript_question import asks_for_previous_reply
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_memory_state
+
+    scope = current_shared_past_scope()
+    if scope is None or not scope.principal_id or not scope.session_id:
+        return None
+    if not await asyncio.to_thread(asks_for_previous_reply, message):
+        return None
+    exchanges = await chat_memory_state._recent_completed_conversation_exchanges(
+        current_user_message=message, session_id=scope.session_id,
+        allow_cross_session=False, desktop_host=scope.desktop_host,
+    )
+    for exchange in reversed(exchanges):
+        if not same_transcript(str(exchange.get("session_id") or ""), scope.session_id, desktop_host=scope.desktop_host):
+            continue
+        said = str(exchange.get("aura") or "").strip()
+        if not said or chat_memory_state._is_non_answer_surface(said) or not exchange.get("exchange_id"):
+            continue
+        if scope.exchange_id and exchange["exchange_id"] == scope.exchange_id:
+            continue
+        answer = _NativeChatAnswer("My previous reply was:\n\n" + said, "observed_previous_reply", transcript_quote=True)
+        record_complete_runtime_answer(CompleteRuntimeAnswer(message, answer.text, answer.status, "observed"))
+        record_response_path(answer.status, model_generation=False)
+        return answer
+    return None
+
+
 async def _run_chat_preflight(
     body: Any,
     request: Any,
@@ -2492,6 +2525,8 @@ async def _run_chat_preflight(
         if not (is_benchmark or conversation_only_surface or body.attachments):
             native_answer = await _read_native_chat_answer(_original_user_message, calculation,
                                                            floor_only=_state_native_owner, floor_input=floor_input)
+            if native_answer is None and not _state_native_owner:
+                native_answer = await _read_previous_transcript_reply(_original_user_message)
             if native_answer is not None:
                 _finish_timing("native_answer")
                 _timing_ms["total"] = _timing_ms["native_answer"]

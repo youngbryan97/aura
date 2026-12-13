@@ -21,6 +21,17 @@ def _condition_clause(message: str, *, recover: bool = False):
     questions = the_questions_put_to_her(message)
     if questions is None or len(questions) != 1 or the_acts_asked_of_her(message) != []:
         return None
+    if recover:
+        text = message.strip()
+        prefix = text.removesuffix(questions[0])
+        if prefix == text:
+            return None
+        if prefix.strip():
+            lead = parse(prefix)
+            if lead is None or any(
+                word.pos_ not in {"ADV", "INTJ", "PART"} and not word.is_punct and not word.is_space for word in lead
+            ):
+                return None
     clauses = asking_clauses(questions[0])
     if len(clauses) != 1:
         return None

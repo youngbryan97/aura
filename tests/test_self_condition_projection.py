@@ -762,6 +762,8 @@ def test_current_condition_baseline_binds_both_sides_and_the_whole_request(quest
     ("How did you feel?", False),
     ("How would you feel?", False),
     ("How are you feeling? Can you open the project?", False),
+    ("How are you feeling? Open Notes.", False),
+    ("Open Notes. How are you feeling?", False),
     ('She asked, "How are you feeling?"', False),
 ])
 def test_present_condition_requires_a_whole_unqualified_question(question, admitted):
