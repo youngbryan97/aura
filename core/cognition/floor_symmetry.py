@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import combinations, product
 from math import gcd
 
@@ -204,6 +205,71 @@ def cyclic_payoff_key(
         meter.step()
         relative.append((later - earlier) % gcd(earlier_period, later_period))
     return tuple(canonical), tuple(relative)
+
+
+@dataclass(frozen=True, slots=True)
+class PayoffRepresentatives:
+    """A product of proved exchanges and disjoint cyclic subgroups."""
+
+    exchanges: tuple[tuple[int, ...], ...]
+    cycles: tuple[tuple[tuple[int, ...], tuple[tuple[int, ...], ...]], ...]
+
+    @property
+    def has_reuse(self) -> bool:
+        return bool(self.exchanges or self.cycles)
+
+    def key(self, prefix: tuple[int, ...], *, meter: _Meter) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        # A symmetry of the full payoff can identify histories only on axes
+        # the future cannot touch. Restrict exchanges to the observed prefix.
+        representatives = list(prefix)
+        relative_phases = []
+        meter.step(len(self.exchanges) + len(self.cycles))
+        for group in self.exchanges:
+            past = tuple(index for index in group if index < len(prefix))
+            if len(past) > 1:
+                meter.step(len(past) * len(past).bit_length())
+                values = sorted(prefix[index] for index in past)
+                for index, value in zip(past, values, strict=True):
+                    representatives[index] = value
+        for axes, decomposition in self.cycles:
+            if axes[-1] < len(prefix):
+                values = tuple(prefix[index] for index in axes)
+                canonical, phases = cyclic_payoff_key(values, decomposition, meter=meter)
+                for index, value in zip(axes, canonical, strict=True):
+                    representatives[index] = value
+                relative_phases.extend(phases)
+        return tuple(representatives), tuple(relative_phases)
+
+
+def payoff_representatives(
+    generators: Sequence[CoordinatePermutation], dimension: int, *, meter: _Meter,
+) -> PayoffRepresentatives:
+    """Use transposition closures and keep cyclic generators on separate axes."""
+    membership = {index: {index} for index in range(dimension)}
+    moved_axes = []
+    for permutation in generators:
+        meter.step(dimension)
+        moved = tuple(index for index, source in enumerate(permutation) if index != source)
+        moved_axes.append(moved)
+        if len(moved) == 2:
+            left, right = moved
+            together = membership[left] | membership[right]
+            meter.step(len(together))
+            for index in together:
+                membership[index] = together
+    exchanges = tuple(tuple(sorted(group)) for index, group in membership.items()
+                      if len(group) > 1 and index == min(group))
+    occupied = {index for group in exchanges for index in group}
+    cycles = []
+    for permutation, axes in zip(generators, moved_axes, strict=True):
+        if len(axes) <= 2 or occupied.intersection(axes):
+            continue
+        meter.step(len(axes))
+        positions = {axis: index for index, axis in enumerate(axes)}
+        cycle = tuple(positions[permutation[axis]] for axis in axes)
+        cycles.append((axes, coordinate_cycles(cycle)))
+        occupied.update(axes)
+    return PayoffRepresentatives(exchanges, tuple(cycles))
 
 
 def payoff_counterexample(

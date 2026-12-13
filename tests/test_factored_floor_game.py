@@ -548,6 +548,31 @@ def test_rotated_terminal_positions_share_checked_payoffs(directional_cost):
         assert solved.next_action((a, b)) == ("southwest", expected_c)
 
 
+def test_only_orbit_payoffs_are_held_when_a_dense_factor_cannot_fit():
+    names = ("a", "b", "c")
+    a, b, c = map(V, names)
+    cyclic = PLUS(PLUS(TIMES(TIMES(a, a), b), TIMES(TIMES(b, b), c)), TIMES(TIMES(c, c), a))
+    gap = MINUS(cyclic, N(18))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(gap, gap)), names)
+    choices = frozenset(range(7))
+    decisions = tuple(FloorDecision(name, objective, choices)
+                      for name, objective in zip(names, ("max", "min", "max"), strict=True))
+    dense = solve_factored_floor_game(decisions, payoff, max_table_entries=1_000, fuel=100_000)
+    compact = solve_factored_floor_game(decisions, payoff, max_table_entries=230, fuel=100_000)
+    assert compact.unresolved is None and compact.value == dense.value == -36
+    assert compact.payoff_evaluations == dense.payoff_evaluations == 119
+    assert compact.peak_table_entries == 217 < dense.peak_table_entries
+    assert compact.symmetry_reused_rows == dense.symmetry_reused_rows == 224
+    for prefix in ((), *((value,) for value in range(7)), *product(range(7), repeat=2)):
+        assert compact.next_action(prefix) == dense.next_action(prefix)
+
+    # A directional term without the same symmetry cannot get space credit.
+    changed = MINUS(PLUS(cyclic, a), N(18))
+    asymmetric = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(changed, changed)), names)
+    held = solve_factored_floor_game(decisions, asymmetric, max_table_entries=230, fuel=100_000)
+    assert held.unresolved and held.value is None
+
+
 def test_rotational_payoff_reuse_preserves_limits_on_original_intermediates():
     names = ("a", "b")
     a, b = tuple(map(V, names))

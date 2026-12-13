@@ -4,7 +4,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
@@ -24,7 +24,12 @@ from core.cognition.floor_monotonicity import (
     piecewise_integer_extremum,
     separable_polynomial_assignment,
 )
-from core.cognition.floor_symmetry import coordinate_cycles, cyclic_payoff_key, payoff_orbit, proved_payoff_rotations
+from core.cognition.floor_symmetry import (
+    PayoffRepresentatives,
+    payoff_orbit,
+    payoff_representatives,
+    proved_payoff_rotations,
+)
 from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import (
     ENOUGH_STEPS,
@@ -102,10 +107,21 @@ def _observed_choices(decisions: Sequence[FloorDecision], prefix: Sequence[int])
     return bound
 
 
+type _FactorKey = tuple[int, ...] | tuple[tuple[int, ...], tuple[int, ...]]
+
+
 @dataclass(slots=True)
 class _Factor:
     positions: tuple[int, ...]
-    values: dict[tuple[int, ...], int]
+    values: dict[_FactorKey, int]
+    representatives: PayoffRepresentatives | None = None
+    evaluate: Callable[[tuple[int, ...]], int] | None = None
+
+    def read(self, row: tuple[int, ...], *, meter: _Meter) -> int:
+        key = self.representatives.key(row, meter=meter) if self.representatives is not None else row
+        if self.evaluate is not None and key not in self.values:
+            self.values[key] = self.evaluate(row)
+        return self.values[key]
 
 
 def _ordered(choices: IntegerChoices) -> Iterable[int]:
@@ -308,9 +324,11 @@ def solve_factored_floor_game(
             total = meter.check_value(total + meter.check_value(term.value))
             return None
         count = math.prod(sizes[position] for position in positions)
-        if table_entries + count > max_table_entries:
+        compact = table_entries + count > max_table_entries
+        program = OpenFloorProgram(term, payoff.scope)
+        if compact:
             partition = classify_floor_program(
-                OpenFloorProgram(term, payoff.scope),
+                program,
                 {name: domains[position_by_name[name]] if name in needed else (fixed.get(name, 0),)
                  for name in payoff.scope},
                 fuel=max(1, meter.limit - meter.used), max_cells=1, integer_bits=integer_bits,
@@ -361,28 +379,48 @@ def solve_factored_floor_game(
                     )
                     if piecewise is not None:
                         return whole_result(*piecewise)
-            if len(positions) > 1 and reduce_last_axis(OpenFloorProgram(term, payoff.scope), positions):
+            if len(positions) > 1 and reduce_last_axis(program, positions):
                 return None
-            raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
-        reserve(count)
-        table = {}
+            if len(positions) <= 1 or count > meter.limit - meter.used:
+                raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
+        table: dict[_FactorKey, int] = {}
         input_names = tuple(names[index] for index in positions)
         rotations = proved_payoff_rotations(
-            OpenFloorProgram(term, payoff.scope),
+            program,
             {name: domain_by_name[name] if name in needed else frozenset({fixed.get(name, 0)})
              for name in payoff.scope},
             input_names, meter=meter,
         ) if len(input_names) > 1 else ()
-        for row in rows(positions):
-            meter.step()
-            if row in table:
-                symmetry_reused_rows += 1
-                continue
+        def evaluate(row: tuple[int, ...]) -> int:
+            nonlocal payoff_evaluations
             assignment = fixed | dict(zip(input_names, row, strict=True))
             outcome = run(term, tuple(assignment.get(name, 0) for name in reversed(payoff.scope)), meter=meter)
             payoff_evaluations += 1
             if type(outcome) is not int:
                 raise Stuck("the payoff factor does not have an integer value")
+            return outcome
+
+        if compact:
+            representatives = payoff_representatives(rotations, len(positions), meter=meter)
+            if not representatives.has_reuse:
+                raise FloorResourceLimit("no proved symmetry compresses the payoff factor within its entry budget")
+
+            def evaluate_once(row: tuple[int, ...]) -> int:
+                reserve(1)
+                return evaluate(row)
+
+            # Variable elimination must visit these rows to produce a policy.
+            # Compute each orbit when first needed and keep just one payoff.
+            buckets[positions[-1]].append(_Factor(positions, table, representatives, evaluate_once))
+            return None
+
+        reserve(count)
+        for row in rows(positions):
+            meter.step()
+            if row in table:
+                symmetry_reused_rows += 1
+                continue
+            outcome = evaluate(row)
             for image in payoff_orbit(row, rotations, meter=meter):
                 table[image] = outcome
         store(_Factor(positions, table))
@@ -457,12 +495,16 @@ def solve_factored_floor_game(
                     for action in options:
                         meter.step(len(bucket))
                         assignment[index] = action
-                        amount = sum(factor.values[tuple(assignment[p] for p in factor.positions)] for factor in bucket)
+                        amount = sum(factor.read(tuple(assignment[p] for p in factor.positions), meter=meter)
+                                     for factor in bucket)
                         reduction_rows += 1
                         yield meter.check_value(amount), action
 
                 values[row], picked[row] = choose(scored(), key=lambda pair: pair[0])
-            table_entries -= sum(len(factor.values) for factor in bucket)
+            for factor in bucket:
+                table_entries -= len(factor.values)
+                if factor.representatives is not None:
+                    symmetry_reused_rows += math.prod(sizes[position] for position in factor.positions) - len(factor.values)
             bucket.clear()
             store(_Factor(earlier, values))
             observes = tuple(names[position] for position in earlier)
@@ -544,38 +586,13 @@ def prove_floor_turn(
         if bounds is not None:
             lower, upper = bounds
             root_bound = upper if game.decisions[len(game.observed_prefix)].objective == "max" else lower
-        exchanges: list[tuple[int, ...]] = []
-        cycles: list[tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]] = []
+        representatives = None
 
         def discover_reuse() -> None:
-            nonlocal exchanges
+            nonlocal representatives
             free = tuple(decision.name for decision in game.decisions[origin:])
             generators = proved_payoff_rotations(game.payoff, domains, free, meter=meter)
-            # Transpositions generate all exchanges in their connected classes.
-            membership = {index: {index} for index in range(origin, len(game.decisions))}
-            for permutation in generators:
-                changed = [index + origin for index, source in enumerate(permutation) if index != source]
-                if len(changed) != 2:
-                    continue
-                left, right = changed
-                together = membership[left] | membership[right]
-                meter.step(len(together))
-                for index in together:
-                    membership[index] = together
-            exchanges = [tuple(sorted(group)) for index, group in membership.items()
-                         if len(group) > 1 and index == min(group)]
-            # Independent cycles can also share a value once all of their
-            # axes are in the past. An overlapping generator leaves the
-            # already proved exchange classes available on their own.
-            occupied = {index for group in exchanges for index in group}
-            for permutation in generators:
-                axes = tuple(index + origin for index, source in enumerate(permutation) if index != source)
-                if len(axes) <= 2 or occupied.intersection(axes):
-                    continue
-                positions = {axis: index for index, axis in enumerate(axes)}
-                cycle = tuple(positions[permutation[axis - origin] + origin] for axis in axes)
-                cycles.append((axes, coordinate_cycles(cycle)))
-                occupied.update(axes)
+            representatives = payoff_representatives(generators, len(free), meter=meter)
 
         first_action: int | None = None
         attempted = False
@@ -592,26 +609,10 @@ def prove_floor_turn(
                     return None
                 attempted = True
                 discover_reuse()
-            if not (exchanges or cycles):
+            if representatives is None or not representatives.has_reuse:
                 return None
-            representatives = list(prefix)
-            relative_phases = []
-            meter.step(len(exchanges) + len(cycles))
-            for group in exchanges:
-                past = tuple(index for index in group if index < len(prefix))
-                if len(past) > 1:
-                    meter.step(len(past) * len(past).bit_length())
-                    values = sorted(prefix[index] for index in past)
-                    for index, value in zip(past, values, strict=True):
-                        representatives[index] = value
-            for axes, decomposition in cycles:
-                if axes[-1] < len(prefix):
-                    values = tuple(prefix[index] for index in axes)
-                    canonical, phases = cyclic_payoff_key(values, decomposition, meter=meter)
-                    for index, value in zip(axes, canonical, strict=True):
-                        representatives[index] = value
-                    relative_phases.extend(phases)
-            return tuple(representatives), tuple(relative_phases)
+            canonical, phases = representatives.key(prefix[origin:], meter=meter)
+            return (*prefix[:origin], *canonical), phases
 
         reuse = symbolic_coverage and max_cache_entries > 0 and depth > 1
         found = search_choices(
