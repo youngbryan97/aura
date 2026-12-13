@@ -7892,6 +7892,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     #    chat-AI prose on substrate-aware questions).
     _chat_session_id: str = "default"
     _original_user_message: str = body.message
+    # What was typed of it, by where the page says each paste stands in the message as sent: read before the preflight
+    # puts what she knows of them in front of it, which moves every place and makes it no longer what they said. LIVE 13
+    # December 2026 "Continue on. Keep playing" was read as going on with her game and never matched the message after.
+    _typed_by_them: str = _chat_carrying_out.typed_by_them(body)
     from core.conversation.interlocutor_identity import (
         parse_interlocutor_introduction,
     )
@@ -9342,7 +9346,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             and not _qualified_state_serialization_owner
             and await take_up_what_is_asked(
                 _semantic_user_message, session_id=str(_chat_session_id),
-                attachments=[str(item) for item in (body.attachments or [])], typed=_chat_carrying_out.typed_by_them(body),
+                attachments=[str(item) for item in (body.attachments or [])], typed=_typed_by_them,
                 on_admitted=watch_work_delivery,
             )
         )
@@ -9376,7 +9380,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             })
         if (not taken_up and not is_benchmark and not conversation_only_surface
                 and not _qualified_state_serialization_owner and not body.attachments
-                and _chat_carrying_out.typed_by_them(body) == _semantic_user_message.strip()):
+                and _typed_by_them == _semantic_user_message.strip()):
             resumed = await asyncio.to_thread(_chat_desktop_objective._interrupted_board_for, _semantic_user_message)
             if resumed is not None:
                 app, goal = resumed
