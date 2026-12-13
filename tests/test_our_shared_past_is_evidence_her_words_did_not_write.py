@@ -182,7 +182,22 @@ async def test_dated_recall_recovers_the_path_after_inactivity_and_reopen(monkey
     monkeypatch.setattr(persistence.time, "time", lambda: now - 5)
     reopened.record_exchange("Nacre now has a paper draft", "I saw it on Mars", session_id=third_epoch,
                              principal_id="owner-a", principal_surface="owner")
+
+    backfill = reopened._backfill_speech_page
+    attempts = 0
+
+    def temporarily_busy() -> bool:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            error = sqlite3.OperationalError("database is locked")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            raise error
+        return backfill()
+
+    monkeypatch.setattr(reopened, "_backfill_speech_page", temporarily_busy)
     await reopened._index_retained_speech()
+    assert attempts > 1
 
     persisted = persistence.ConversationPersistence(path)
     monkeypatch.setattr(persistence, "get_persistence", lambda: persisted)

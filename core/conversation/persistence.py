@@ -430,9 +430,17 @@ class ConversationPersistence:
 
     async def _index_retained_speech(self) -> None:
         try:
-            while await asyncio.to_thread(self._backfill_speech_page):
-                # Each worker page yields the loop and releases the SQLite writer.
-                continue
+            for attempt in range(3):
+                try:
+                    while await asyncio.to_thread(self._backfill_speech_page):
+                        # Each worker page yields the loop and releases the SQLite writer.
+                        continue
+                    return
+                except sqlite3.OperationalError as exc:
+                    code = getattr(exc, "sqlite_errorcode", 0) & 0xff
+                    if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or attempt == 2:
+                        raise
+                    await asyncio.sleep(0.05 * 2**attempt)
         except _PERSISTENCE_ERRORS as exc:
             _record_persistence_degradation(
                 exc, action="kept transcript recall available while the historical index awaits another pass",
@@ -1896,7 +1904,6 @@ class ConversationPersistence:
                 )
             )
             self._maintenance_registered = True
-            get_task_tracker().create_task(self._index_retained_speech(), name="ConversationTranscriptRecallBackfill")
         except _PERSISTENCE_ERRORS as exc:
             self._last_persist_error_at = time.time()
             _record_persistence_degradation(
@@ -1908,6 +1915,15 @@ class ConversationPersistence:
                 "ConversationPersistence maintenance registration failed: %s",
                 exc,
             )
+            return
+        indexing = self._index_retained_speech()
+        try:
+            get_task_tracker().create_task(indexing, name="ConversationTranscriptRecallBackfill")
+        except _PERSISTENCE_ERRORS as exc:
+            indexing.close()
+            self._last_persist_error_at = time.time()
+            _record_persistence_degradation(exc, action="kept transcript writes available without starting index backfill",
+                                            severity="warning")
 
     def get_retention_status(self) -> dict[str, float | bool]:
         return {
