@@ -1,6 +1,6 @@
 {
-  "total": 258,
-  "files": 120,
+  "total": 257,
+  "files": 119,
   "by_file": {
     "tests/conversation/test_choice_consistency.py": 2,
     "tests/conversation/test_claimed_write_effects.py": 4,
@@ -45,7 +45,6 @@
     "tests/test_composite_projection_covers_every_neuron.py": 1,
     "tests/test_constitutional_spine_fails_closed.py": 1,
     "tests/test_continuity_survives_depth.py": 1,
-    "tests/test_credit_is_not_paid_for_looking_like_an_answer.py": 1,
     "tests/test_curiosity_does_not_lock_the_user_out.py": 1,
     "tests/test_deferred_shard_is_not_a_failure.py": 1,
     "tests/test_distinct_keys_are_not_distinct_actors.py": 19,
@@ -158,7 +157,6 @@
     "tests/test_asking_for_it_is_consenting_to_it.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
     "tests/test_backpressure_is_not_a_fault.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",
     "tests/test_chat_reads_the_address_it_was_given.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",
-    "tests/test_credit_is_not_paid_for_looking_like_an_answer.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
     "tests/test_curiosity_does_not_lock_the_user_out.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",
     "tests/test_distinct_keys_are_not_distinct_actors.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
     "tests/test_failopen_batch_execution.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
