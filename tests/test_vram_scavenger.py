@@ -47,10 +47,10 @@ class _FakeProc:
 
 
 class _Snap:
-    def __init__(self, *, warning: bool):
+    def __init__(self, *, warning: bool, critical: bool = False):
         self.warning = warning
         self.available_gb = 4.0 if warning else 64.0
-        self.level = "warning" if warning else "normal"
+        self.level = ("critical" if critical else "warning") if warning else "normal"
         self.reason = "test"
 
 
@@ -95,8 +95,19 @@ def test_idle_age_tracks_latest_anchor():
     c = MLXLocalClient(model_path=_TEST_MODEL_PATH)
     now = time.time()
     c._last_generation_completed_at = now - 300.0
-    c._last_progress_at = now - 10.0  # most recent activity
+    c._active_generation_started_at = now - 10.0  # the latest request, begun and given up on
     assert 8.0 <= c.idle_age(now=now) <= 12.0
+
+
+def test_a_workers_heartbeat_is_no_work(monkeypatch):
+    """LIVE 12 December 2026: the heartbeat marked progress every few seconds, idleness was counted from progress, and
+    so no loaded lane was ever let go."""
+    c = _make_alive_client(monkeypatch, idle_s=1000.0)
+    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=True))
+    asyncio.run(c._response_listener_loop_part_2(0, {"status": "heartbeat", "timestamp": time.time()}))
+    assert time.time() - c._last_heartbeat < 60.0 and time.time() - c._last_progress_at < 60.0
+    assert c.idle_age() > 900.0
+    assert asyncio.run(c.maybe_unload_idle())["unloaded"] is True
 
 
 def test_safety_blocker_refuses_busy_lane(monkeypatch):
@@ -197,8 +208,9 @@ def test_driver_iterates_clients_and_counts(monkeypatch):
 # The citizenship (hard-idle) unload evicted the serving cortex during a quiet
 # afternoon at 34% system RAM; the next turn paid a 120-150s cold start and
 # (pre-fix) seeded the 20260708 gate-orphan cascade. Without pressure, the
-# PRIMARY lane stays resident; the 90s pressure path still reclaims it the
-# moment RAM matters. Small lanes keep the citizenship unload.
+# PRIMARY lane stays resident, and a warning is not pressure enough: it begins
+# at 78% of memory, where this host spends most of its day. Critical memory
+# still reclaims it after the hard idle. Small lanes keep the citizenship unload.
 
 def _make_primary_client(monkeypatch, *, idle_s: float) -> MLXLocalClient:
     """A client the runtime recognises as the primary lane.
@@ -220,22 +232,33 @@ def _make_primary_client(monkeypatch, *, idle_s: float) -> MLXLocalClient:
     return c
 
 
-def test_primary_lane_stays_resident_without_pressure(monkeypatch):
+def test_primary_lane_stays_resident_below_critical_memory(monkeypatch):
     monkeypatch.delenv("AURA_VRAM_SCAVENGE_PRIMARY_HARD", raising=False)
     c = _make_primary_client(monkeypatch, idle_s=10_000.0)  # way past hard idle
     monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=False))
     out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
     assert out["unloaded"] is False
-    assert out["reason"] == "primary_lane_stays_resident_without_pressure"
+    assert out["reason"] == "primary_lane_stays_resident_below_critical_memory"
     assert c._rebooted == []
 
 
 def test_primary_lane_still_unloads_under_real_pressure(monkeypatch):
-    c = _make_primary_client(monkeypatch, idle_s=120.0)
-    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=True))
+    monkeypatch.delenv("AURA_VRAM_SCAVENGE_PRIMARY_HARD", raising=False)
+    c = _make_primary_client(monkeypatch, idle_s=1000.0)
+    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=True, critical=True))
     out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
     assert out["unloaded"] is True
     assert out["under_pressure"] is True
+
+
+@pytest.mark.parametrize(("idle_s", "critical"), [(10_000.0, False), (120.0, True)],
+                         ids=["a warning", "critical, between two messages"])
+def test_the_lane_that_answers_people_outlasts_a_warning_and_a_pause(monkeypatch, idle_s, critical):
+    monkeypatch.delenv("AURA_VRAM_SCAVENGE_PRIMARY_HARD", raising=False)
+    c = _make_primary_client(monkeypatch, idle_s=idle_s)
+    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=True, critical=critical))
+    out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
+    assert out["unloaded"] is False and c._rebooted == []
 
 
 def test_primary_hard_unload_restorable_by_env(monkeypatch):
@@ -272,4 +295,4 @@ def test_the_lane_that_answers_people_stays_where_her_own_memory_puts_off_her_wo
     monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=False))
     monkeypatch.setattr(mc, "hers_puts_off_what_she_does", lambda: True)
     out = asyncio.run(c.maybe_unload_idle(pressure_idle_s=90.0, hard_idle_s=900.0))
-    assert out["unloaded"] is False and out["reason"] == "primary_lane_stays_resident_without_pressure"
+    assert out["unloaded"] is False and out["reason"] == "primary_lane_stays_resident_below_critical_memory"

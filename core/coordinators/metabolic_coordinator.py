@@ -1402,6 +1402,14 @@ class MetabolicCoordinator(_TriggersTheImpulses):
                     "Metabolism: idle VRAM scavenge unloaded %d model lane(s).",
                     outcome["unloaded"],
                 )
+            # Said when it changes: that a lane was kept for the same reason through every sweep is how one that
+            # could never go is found.
+            kept = {str(lane.get("lane")): str(lane.get("reason")) for lane in outcome.get("lanes", ())
+                    if not lane.get("unloaded")}
+            if kept != getattr(self, "_models_kept", None):
+                self._models_kept = kept
+                logger.info("Metabolism: models kept loaded or not there: %s",
+                            "; ".join(f"{lane} ({why})" for lane, why in sorted(kept.items())) or "none")
         except _METABOLIC_BOUNDARY_ERRORS as exc:
             _record_metabolic_degradation(exc, action="idle VRAM scavenge skipped")
             logger.debug("Idle VRAM scavenge skipped: %s", exc)

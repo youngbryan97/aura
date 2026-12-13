@@ -11464,18 +11464,23 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
 
 
     def idle_age(self, now: float | None = None) -> float:
-        """Seconds since this lane last did anything meaningful.
+        """Seconds since this lane last did any work.
 
-        Anchored on the most recent of: generation completion, user-facing
-        completion, token/stream progress, or worker start. Returns 0.0 when
-        the lane has no activity anchor yet (freshly spawned, never used) so a
-        brand-new worker is never treated as idle.
+        Counted from the latest of: a request begun or completed, a token, or
+        the worker's start. Returns 0.0 when there is none of them, so a
+        brand-new lane is never treated as idle.
+
+        ``_last_progress_at`` is not among them. A worker's heartbeat marks it
+        every few seconds, so while it was, no loaded lane was ever idle and
+        none was ever let go here. LIVE 12 December 2026 one 12 GB lane, asked
+        for one short thought that its caller gave up on, stayed for 45 minutes
+        after it and held up all she does in the background.
         """
         now = float(now if now is not None else time.time())
         anchors = (
             self._last_generation_completed_at,
             self._last_user_facing_completed_at,
-            self._last_progress_at,
+            self._active_generation_started_at,
             self._last_token_progress_at,
             self._process_started_at,
         )
@@ -11621,6 +11626,9 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
           - regardless of pressure → unload after ``hard_idle_s`` of idle (be a
             good citizen during long quiet periods).
 
+        The lane that answers people goes only where memory is critical, and
+        after ``hard_idle_s``.
+
         The next request transparently respawns the worker via
         ``_ensure_worker_alive``. This is a normal lifecycle event, not a
         failure, so it records no degradation. Returns a telemetry dict.
@@ -11647,26 +11655,30 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         if age <= 0.0:
             return {"unloaded": False, "reason": "no_idle_anchor"}
 
-        under_pressure = False
+        under_pressure = critical = False
         try:
             snapshot = get_memory_pressure_snapshot()
             under_pressure = bool(getattr(snapshot, "warning", False))
+            critical = getattr(snapshot, "level", "") in {"critical", "emergency"}
         except (RuntimeError, OSError, ValueError, AttributeError) as exc:
             logger.debug("Idle scavenge pressure probe unavailable: %s", exc)
         # A lane other than the one that answers people goes as soon where her own memory is what puts off her work.
         under_pressure = under_pressure or (not self._is_primary_lane() and hers_puts_off_what_she_does())
 
-        # The PRIMARY lane stays resident when there is no memory pressure.
+        # The PRIMARY lane stays resident while memory is not critical.
         # The 20260708-final soak started against a cortex the citizenship
         # unload had evicted during a quiet afternoon at 34% system RAM —
         # the first turn then paid a 120-150s cold start (and, pre-fix,
         # seeded the gate-orphan cascade). A resident 20GB cortex on an
-        # unpressured 64GB machine is what the machine is FOR; the 90s
-        # pressure path still reclaims it the moment RAM actually matters.
+        # unpressured 64GB machine is what the machine is FOR. A warning is no
+        # reason either: it begins at 78% of memory, where this host spends
+        # most of its day, and 90 s is a pause between two messages. Critical
+        # memory still reclaims it, once it has been idle as long as any lane
+        # may be.
         # Small lanes (brainstem/reflex, seconds to reload) keep the
         # citizenship unload. AURA_VRAM_SCAVENGE_PRIMARY_HARD=1 restores
         # the old behavior.
-        if not under_pressure and self._is_primary_lane():
+        if not critical and self._is_primary_lane():
             if os.environ.get("AURA_VRAM_SCAVENGE_PRIMARY_HARD", "0").strip().lower() not in {
                 "1",
                 "true",
@@ -11675,11 +11687,11 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             }:
                 return {
                     "unloaded": False,
-                    "reason": "primary_lane_stays_resident_without_pressure",
+                    "reason": "primary_lane_stays_resident_below_critical_memory",
                     "idle_age_s": round(age, 1),
                 }
 
-        threshold = pressure_idle_s if under_pressure else hard_idle_s
+        threshold = pressure_idle_s if under_pressure and not self._is_primary_lane() else hard_idle_s
         if age < threshold:
             return {
                 "unloaded": False,
