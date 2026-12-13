@@ -190,6 +190,34 @@ async def test_information_credit_comes_from_new_observations_of_that_step(fake_
 
 
 @pytest.mark.asyncio
+async def test_checked_action_reaches_the_real_episode_store_with_source_receipts(fake_adapter, tmp_path, monkeypatch):
+    from core.memory.episodic_memory import EpisodicMemory
+
+    memory = EpisodicMemory(db_path=str(tmp_path / "environment-episodes.sqlite"))
+    # Use the real disk path and idempotent record writer under a permitted test policy.
+    monkeypatch.setattr(memory, "_approve_memory_write", lambda *args, **kwargs: (True, None))
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    kernel.advanced_cognition = None
+    kernel.episodic_memory = memory
+    context = kernel.environment_id
+    kernel.state_compiler = StateCompilerRecorder([
+        ParsedState(context, context_id="landing", sequence_id=0),
+        ParsedState(context, context_id="landing", sequence_id=1, observed_ids={"new-object"}),
+    ])
+    await kernel.start(run_id="retained-environment")
+
+    frame = await kernel.step(ActionIntent(name="probe", expected_effect="clearance_measured"))
+
+    [stored] = await asyncio.to_thread(memory._fetch_by_ids, [frame.metadata["outcome_episode_id"]])
+    assert stored.context.endswith(": landing") and stored.action == "probe"
+    assert stored.outcome == "new_object_or_entity_observed"
+    assert stored.source_metadata["observation_after_id"] == frame.post_observation.stable_hash()
+    assert stored.source_metadata["transition_receipt_id"] == frame.receipt.receipt_id
+
+
+@pytest.mark.asyncio
 async def test_concurrent_steps_see_only_their_own_action_interval(fake_adapter, monkeypatch):
     entered = asyncio.Event()
     release = asyncio.Event()

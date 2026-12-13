@@ -543,12 +543,26 @@ class EnvironmentKernel:
         # 4. Episodic memory: record notable events (deaths, surprises, milestones)
         if self.episodic_memory and (outcome.is_death or outcome.surprise > 0.5):
             try:
-                self.episodic_memory.store(
-                    content=f"Action {intent.name} resulted in {', '.join(observed_events)}",
+                episode_id = await self.episodic_memory.record_episode_async(
+                    context=f"{self.environment_id}: {parsed.context_id or 'default'}",
+                    action=intent.name,
+                    outcome=", ".join(observed_events) or "The expected effect was not observed.",
+                    success=outcome.success_score > 0.5,
+                    lessons=[outcome.lesson] if outcome.lesson else None,
                     importance=1.0 if outcome.is_death else outcome.surprise,
-                    tags=[self.environment_id, intent.name] + observed_events[:3],
+                    source="environment_kernel",
+                    metadata={
+                        "environment_id": self.environment_id,
+                        "run_id": receipt.run_id,
+                        "transition_receipt_id": receipt.receipt_id,
+                        "observation_before_id": receipt.observation_id,
+                        "observation_after_id": receipt.observation_after_id,
+                    },
+                    idempotency_key=f"{self.environment_id}:{receipt.receipt_id}",
                 )
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                if episode_id:
+                    frame.metadata["outcome_episode_id"] = episode_id
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("environment_kernel", exc, severity="warning", action="continued after episodic memory write failed")
 
         # 5. HTN planner: feed semantic events as completion signals
