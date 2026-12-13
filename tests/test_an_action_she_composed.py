@@ -8,7 +8,11 @@ world.
 
 from __future__ import annotations
 
+import pytest
+
 from core.cognition.an_action_she_composed import (
+    ActionCycle,
+    ActionWorkLimit,
     Doing,
     World,
     an_action_she_composed,
@@ -123,16 +127,29 @@ def test_a_primitive_is_not_a_new_action():
             assert doing.value in board.can_do
 
 
-def test_repetition_that_never_settles_is_refused_rather_than_hung():
-    """A state that keeps changing forever cannot be reached by waiting."""
-    forever = World(can_do={"on": lambda at: at + 1}, can_tell={})
+def test_long_repetition_and_convergence_share_one_measured_path():
+    calls = []
+
+    def advance(at):
+        calls.append(at)
+        return min(at + 1, 257)
+
+    world = World(can_do={"on": advance}, can_tell={})
     doing = Doing(head="until", parts=(Doing(head="do", value="on"),))
-    try:
-        what_it_does(doing, 0, forever)
-    except ValueError as exc:
-        assert "never stopped" in str(exc)
-    else:  # pragma: no cover - the guard is the point
-        raise AssertionError("it should have refused")
+    assert what_it_does(doing, 0, world) == 257
+    assert how_many_acts(doing, 0, world) == 258
+    assert calls == list(range(258))
+
+
+def test_running_out_of_work_and_proving_a_cycle_are_distinct():
+    forever = World(can_do={"on": lambda at: at + 1}, can_tell={})
+    flips = World(can_do={"on": lambda at: 1 - at}, can_tell={})
+    doing = Doing(head="until", parts=(Doing(head="do", value="on"),))
+    for interpret in (what_it_does, how_many_acts):
+        with pytest.raises(ActionWorkLimit):
+            interpret(doing, 0, forever, max_work=17)
+        with pytest.raises(ActionCycle):
+            interpret(doing, 0, flips, max_work=17)
 
 
 def test_acts_are_counted_in_key_presses():
@@ -210,3 +227,32 @@ def test_a_world_can_refuse_to_remember():
     world = World(can_do={"on": moves}, can_tell={}, remembers=None)
     doing = Doing(head="do", value="on")
     assert what_it_does(doing, 0, world) != what_it_does(doing, 0, world)
+
+
+def test_transpositions_keep_world_identity_and_do_not_use_display_text():
+    class State(list):
+        def __repr__(self):
+            return "A state"
+
+    shared = {}
+    plus = World(can_do={"step": lambda state: state[0] + 1}, can_tell={}, remembers=shared)
+    times = World(can_do={"step": lambda state: state[0] * 2}, can_tell={}, remembers=shared)
+    doing = Doing(head="do", value="step")
+    assert what_it_does(doing, State([5]), plus) == 6
+    assert what_it_does(doing, State([9]), plus) == 10
+    assert what_it_does(doing, (5,), plus) == 6
+    assert what_it_does(doing, (5,), times) == 10
+
+
+def test_composition_cannot_upgrade_a_partial_held_out_match_or_an_open_search():
+    from core.cognition.an_action_she_composed import _one_plan_for_all
+
+    line = _a_line()
+    shown = [(3, 9), (7, 9), (0, 9)]
+    assert an_action_she_composed(line, shown, held_out=[(1, 9), (5, 10)]) is None
+    assert an_action_she_composed(line, shown, held_out=[(1, 9)], max_work=2) is None
+
+    structured = World(can_do={"step": lambda state: {"position": state["position"] + 1}}, can_tell={})
+    assert _one_plan_for_all(structured, [({"position": 0}, {"position": 2})], within=3) == 2
+    with pytest.raises(ActionWorkLimit):
+        _one_plan_for_all(line, [(0, 9), (1, 9)], within=9, max_work=1)

@@ -64,11 +64,16 @@ something no arrangement of primitives reaches, which is the whole search.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
+from core.runtime.what_is_left_to_spend import ABudget, a_budget_of
+
 __all__ = [
+    "ActionCycle",
+    "ActionWorkLimit",
     "Doing",
     "World",
     "an_action_she_composed",
@@ -90,15 +95,20 @@ class World:
     """
 
     #: The actions she was given, by name.
-    can_do: dict[str, Callable[[Any], Any]]
+    can_do: Mapping[str, Callable[[Any], Any]]
     #: What she can tell about a state, by name. Each answers yes or no.
-    can_tell: dict[str, Callable[[Any], bool]]
+    can_tell: Mapping[str, Callable[[Any], bool]]
     #: Answers already worked out, kept for as long as this world is. None
     #: means do not remember, which is right for a world whose actions are not
     #: pure functions of the state.
-    remembers: dict[tuple[int, Any], Any] | None = field(
+    remembers: dict[tuple[object, int, Any], tuple[Doing, _Forecast]] | None = field(
         default_factory=dict, compare=False, repr=False
     )
+    _cache_identity: object = field(default_factory=object, init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "can_do", MappingProxyType(dict(self.can_do)))
+        object.__setattr__(self, "can_tell", MappingProxyType(dict(self.can_tell)))
 
     def act(self, state: Any, named: str) -> Any:
         return self.can_do[named](state)
@@ -139,128 +149,117 @@ class Doing:
         return 1 + sum(part.how_long() for part in self.parts)
 
 
-#: How many times a repetition may go round before she calls it a loop.
-#:
-#: Not a budget on how long she may try. It is the point past which "while it
-#: still changes anything" has stopped being a description of a world that
-#: settles: a state that keeps changing forever cannot be reached by waiting,
-#: and treating it as though it could is how a plan hangs instead of failing.
-_A_LOOP_RATHER_THAN_A_SETTLING = 64
+_EVALUATION_STEPS = 16_384
+_MEMO_ENTRIES = 16_384
+_PLAN_SEARCH_STEPS = 100_000
+_SYNTHESIS_STEPS = 250_000
 
 
-def what_it_does(doing: Doing, state: Any, world: World, depth: int = 0) -> Any:
-    """Where this action leaves the world, from here.
+class ActionWorkLimit(ValueError):
+    """The action has not settled within the computation available."""
 
-    Remembered, because an action is a function of the state and nothing else.
-    Without that, an action she composed out of one she composed out of one she
-    composed is a repetition inside a repetition inside a repetition, and each
-    layer multiplies by however many turns the innermost takes: six kept
-    actions on a line took 194 seconds for six problems. Every one of those
-    turns asks the same question of the same state, and asking it once is the
-    same answer.
-    """
-    if depth > 32:
-        raise ValueError("an action that will not settle")
+
+class ActionCycle(ValueError):
+    """A deterministic action returned to an earlier state before settling."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Forecast:
+    state: Any
+    acts: int
+
+
+def _work(max_work: int) -> ABudget:
+    if type(max_work) is not int or max_work <= 0:
+        raise ValueError("a composed action needs a positive step budget")
+    return a_budget_of("action simulation steps", max_work)
+
+
+def what_it_does(doing: Doing, state: Any, world: World, depth: int = 0, *, max_work: int = _EVALUATION_STEPS) -> Any:
+    """Where this action leaves the world, from this state."""
+    return _forecast(doing, state, world, depth, _work(max_work)).state
+
+
+def how_many_acts(
+    doing: Doing, state: Any, world: World, depth: int = 0, *, max_work: int = _EVALUATION_STEPS,
+) -> int:
+    """Count the primitive acts on the same path that gives the final state."""
+    return _forecast(doing, state, world, depth, _work(max_work)).acts
+
+
+def _forecast(doing: Doing, state: Any, world: World, depth: int, budget: ABudget) -> _Forecast:
+    if depth > 32 or not budget.spend():
+        raise ActionWorkLimit("the action did not settle within its simulation budget")
     remembered = world.remembers
-    if remembered is not None:
-        mark = (id(doing), _key(state))
-        if mark in remembered:
-            return remembered[mark]
-        answer = _what_it_does(doing, state, world, depth)
-        remembered[mark] = answer
-        return answer
-    return _what_it_does(doing, state, world, depth)
+    state_key = _key(state) if remembered is not None else None
+    if remembered is None or state_key is None:
+        return _follow(doing, state, world, depth, budget)
+    mark = (world._cache_identity, id(doing), state_key)
+    if mark in remembered:
+        return remembered[mark][1]
+    answer = _follow(doing, state, world, depth, budget)
+    # The entry holds the instruction alive while its identity is in use.
+    remembered[mark] = doing, answer
+    if len(remembered) > _MEMO_ENTRIES:
+        remembered.pop(next(iter(remembered)))
+    return answer
 
 
-def _what_it_does(doing: Doing, state: Any, world: World, depth: int) -> Any:
+def _follow(doing: Doing, state: Any, world: World, depth: int, budget: ABudget) -> _Forecast:
     head = doing.head
     if head == "do":
-        return world.act(state, str(doing.value))
+        return _Forecast(world.act(state, str(doing.value)), 1)
     if head == "then":
-        return what_it_does(
-            doing.parts[1],
-            what_it_does(doing.parts[0], state, world, depth + 1),
-            world,
-            depth + 1,
-        )
+        first = _forecast(doing.parts[0], state, world, depth + 1, budget)
+        second = _forecast(doing.parts[1], first.state, world, depth + 1, budget)
+        return _Forecast(second.state, first.acts + second.acts)
     if head == "until":
-        here = state
-        for _turn in range(_A_LOOP_RATHER_THAN_A_SETTLING):
-            went = what_it_does(doing.parts[0], here, world, depth + 1)
-            if went == here:
-                return here
-            here = went
-        raise ValueError("it never stopped changing")
+        here, acts = state, 0
+        visited = _VisitedStates()
+        while True:
+            if world.remembers is not None and not visited.admit(here, budget):
+                raise ActionCycle("the repeated action returned to an earlier state")
+            next_step = _forecast(doing.parts[0], here, world, depth + 1, budget)
+            acts += next_step.acts
+            if next_step.state == here:
+                return _Forecast(here, acts)
+            here = next_step.state
     if head == "if it":
         which = 0 if world.tells(state, str(doing.value)) else 1
-        return what_it_does(doing.parts[which], state, world, depth + 1)
+        return _forecast(doing.parts[which], state, world, depth + 1, budget)
     if head == "instead":
-        went = what_it_does(doing.parts[0], state, world, depth + 1)
-        if went != state:
-            return went
-        return what_it_does(doing.parts[1], state, world, depth + 1)
+        first = _forecast(doing.parts[0], state, world, depth + 1, budget)
+        if first.state != state:
+            return first
+        second = _forecast(doing.parts[1], state, world, depth + 1, budget)
+        return _Forecast(second.state, first.acts + second.acts)
     raise ValueError(f"nothing in the grammar called {head!r}")
 
 
-def how_many_acts(doing: Doing, state: Any, world: World, depth: int = 0) -> int:
-    """Primitive acts this costs from here. The unit everything is weighed in."""
-    if depth > 32:
-        return 0
-    head = doing.head
-    if head == "do":
-        return 1
-    if head == "then":
-        first = doing.parts[0]
-        return how_many_acts(first, state, world, depth + 1) + how_many_acts(
-            doing.parts[1],
-            what_it_does(first, state, world, depth + 1),
-            world,
-            depth + 1,
-        )
-    if head == "until":
-        here, spent = state, 0
-        for _turn in range(_A_LOOP_RATHER_THAN_A_SETTLING):
-            went = what_it_does(doing.parts[0], here, world, depth + 1)
-            spent += how_many_acts(doing.parts[0], here, world, depth + 1)
-            if went == here:
-                return spent
-            here = went
-        return spent
-    if head == "if it":
-        which = 0 if world.tells(state, str(doing.value)) else 1
-        return how_many_acts(doing.parts[which], state, world, depth + 1)
-    if head == "instead":
-        first = doing.parts[0]
-        spent = how_many_acts(first, state, world, depth + 1)
-        if what_it_does(first, state, world, depth + 1) != state:
-            return spent
-        return spent + how_many_acts(doing.parts[1], state, world, depth + 1)
-    return 0
-
-
 def every_doing(world: World, deepest: int = 2) -> Iterator[Doing]:
-    """Every action the grammar admits, shortest first.
-
-    Shortest first is not a preference. It is what makes the first thing found
-    the cheapest thing that works, so nothing has to be compared afterwards.
-    """
+    """Grow the grammar by nesting depth and yield each new action as it is formed."""
     given = [Doing(head="do", value=name) for name in sorted(world.can_do)]
     yield from given
     standing = list(given)
-    for _round in range(max(0, int(deepest))):
-        made: list[Doing] = []
-        for one in standing:
-            made.append(Doing(head="until", parts=(one,)))
-            for other in standing:
-                made.append(Doing(head="then", parts=(one, other)))
+    seen = set(given)
+
+    def make(parts: list[Doing]) -> Iterator[Doing]:
+        for one in parts:
+            yield Doing(head="until", parts=(one,))
+            for other in parts:
+                yield Doing(head="then", parts=(one, other))
                 if one != other:
-                    made.append(Doing(head="instead", parts=(one, other)))
+                    yield Doing(head="instead", parts=(one, other))
                     for telling in sorted(world.can_tell):
-                        made.append(
-                            Doing(head="if it", parts=(one, other), value=telling)
-                        )
-        fresh = [one for one in made if one not in standing]
-        yield from fresh
+                        yield Doing(head="if it", parts=(one, other), value=telling)
+
+    for _round in range(max(0, int(deepest))):
+        fresh = []
+        for candidate in make(standing):
+            if candidate not in seen:
+                seen.add(candidate)
+                fresh.append(candidate)
+                yield candidate
         standing.extend(fresh)
 
 
@@ -296,6 +295,8 @@ def an_action_she_composed(
     *,
     held_out: Sequence[tuple[Any, Any]] = (),
     deepest: int = 2,
+    max_candidates: int = 16_384,
+    max_work: int = _SYNTHESIS_STEPS,
 ) -> tuple[Doing, WhatItWasWorth] | None:
     """An action that takes each of these states to the one beside it.
 
@@ -303,15 +304,23 @@ def an_action_she_composed(
     consulted but the grammar: what she can arrive at is not a list of useful
     macros but anything the algebra can say.
     """
-    if not shown:
+    from itertools import islice
+
+    if not shown or world.remembers is None:
         return None
-    for doing in every_doing(world, deepest=deepest):
+    if type(max_candidates) is not int or max_candidates <= 0:
+        raise ValueError("an action search needs a positive candidate budget")
+    budget = _work(max_work)
+    for doing in islice(every_doing(world, deepest=deepest), max_candidates):
+        if not budget.spend():
+            return None
         if doing.head == "do":
             # A primitive is not a new action. It is already hers.
             continue
-        if not _takes_each_there(doing, shown, world):
+        trial = budget.under("candidate simulation steps", at_most=_EVALUATION_STEPS)
+        if not _takes_each_there(doing, shown, world, trial):
             continue
-        worth = _what_it_was_worth(doing, world, held_out or shown)
+        worth = _what_it_was_worth(doing, world, held_out or shown, budget)
         if not worth.keep_it:
             logger.info("not keeping %r — %s", doing.name, worth.describes())
             continue
@@ -320,10 +329,10 @@ def an_action_she_composed(
     return None
 
 
-def _takes_each_there(doing: Doing, shown: Sequence[tuple[Any, Any]], world: World) -> bool:
+def _takes_each_there(doing: Doing, shown: Sequence[tuple[Any, Any]], world: World, trial: ABudget) -> bool:
     for state, wanted in shown:
         try:
-            if what_it_does(doing, state, world) != wanted:
+            if _forecast(doing, state, world, 0, trial).state != wanted:
                 return False
         # not a failure: a candidate that refuses has not solved it, which is the verdict
         # this search is here to reach.
@@ -333,7 +342,7 @@ def _takes_each_there(doing: Doing, shown: Sequence[tuple[Any, Any]], world: Wor
 
 
 def _what_it_was_worth(
-    doing: Doing, world: World, held_out: Sequence[tuple[Any, Any]]
+    doing: Doing, world: World, held_out: Sequence[tuple[Any, Any]], budget: ABudget,
 ) -> WhatItWasWorth:
     """Weighed on states it was not built from, in plans she does not walk.
 
@@ -345,24 +354,30 @@ def _what_it_was_worth(
     """
     from core.cognition.what_it_costs_to_say import how_many_expressions
 
+    rejected = WhatItWasWorth(doing=doing, removes=0, adds=1, tried=len(held_out))
     fits: list[tuple[Any, Any, int]] = []
+    validation = budget.under("held-out simulation steps", at_most=_EVALUATION_STEPS)
     for state, wanted in held_out:
         try:
-            if what_it_does(doing, state, world) != wanted:
-                continue
-            fits.append((state, wanted, how_many_acts(doing, state, world)))
+            forecast = _forecast(doing, state, world, 0, validation)
+            if forecast.state != wanted:
+                return rejected
+            fits.append((state, wanted, forecast.acts))
         except (ArithmeticError, KeyError, RecursionError, TypeError, ValueError):
-            continue
+            return rejected
     if not fits:
-        return WhatItWasWorth(doing=doing, removes=0, adds=1, tried=len(held_out))
+        return rejected
 
     actions = max(1, len(world.can_do))
     deepest = max(acts for _s, _w, acts in fits)
 
     # One plan of primitives that works for all of them, or none.
-    uniform = _one_plan_for_all(
-        world, [(state, wanted) for state, wanted, _a in fits], within=max(1, deepest)
-    )
+    try:
+        uniform = _one_plan_for_all(
+            world, [(state, wanted) for state, wanted, _a in fits], within=deepest, parent_budget=budget,
+        )
+    except ActionWorkLimit:
+        return rejected
     if uniform is None:
         # Nothing the primitives can be arranged into covers this set, so what
         # it stands in for is every plan she would walk looking for one.
@@ -388,7 +403,8 @@ def _what_it_was_worth(
 
 
 def _one_plan_for_all(
-    world: World, pairs: Sequence[tuple[Any, Any]], *, within: int
+    world: World, pairs: Sequence[tuple[Any, Any]], *, within: int, max_work: int = _PLAN_SEARCH_STEPS,
+    parent_budget: ABudget | None = None,
 ) -> int | None:
     """Length of the shortest primitive plan that works for EVERY pair.
 
@@ -405,15 +421,23 @@ def _one_plan_for_all(
     """
     if not pairs:
         return None
+    budget = (_work(max_work) if parent_budget is None
+              else parent_budget.under("primitive comparison steps", at_most=max_work))
     names = sorted(world.can_do)
     wanted = tuple(want for _state, want in pairs)
-    edge = {tuple(state for state, _want in pairs)}
-    seen = set(edge)
-    for length in range(1, max(1, int(within)) + 1):
-        nxt = set()
+    start = tuple(state for state, _want in pairs)
+    if start == wanted:
+        return 0
+    edge = [start]
+    seen = _VisitedStates()
+    seen.admit(start, budget)
+    for length in range(1, within + 1):
+        nxt = []
         for here in edge:
             for name in names:
                 went = []
+                if not budget.spend(len(here)):
+                    raise ActionWorkLimit("the primitive comparison exhausted its search budget")
                 for one in here:
                     try:
                         went.append(world.act(one, name))
@@ -425,10 +449,8 @@ def _one_plan_for_all(
                 there = tuple(went)
                 if there == wanted:
                     return length
-                mark = tuple(_key(one) for one in there)
-                if mark not in seen:
-                    seen.add(mark)
-                    nxt.add(there)
+                if seen.admit(there, budget):
+                    nxt.append(there)
         edge = nxt
         if not edge:
             return None
@@ -450,34 +472,35 @@ def _shortest_way_there(
     world: World, state: Any, wanted: Any, *, within: int
 ) -> int | None:
     """Acts the primitives alone need, or None if they cannot inside that many."""
-    seen = {_key(state)}
-    edge = [state]
-    for step in range(1, max(1, int(within)) + 1):
-        nxt = []
-        for here in edge:
-            for named in sorted(world.can_do):
-                try:
-                    went = world.act(here, named)
-                except (ArithmeticError, KeyError, TypeError, ValueError):
-                    continue
-                if went == wanted:
-                    return step
-                mark = _key(went)
-                if mark not in seen:
-                    seen.add(mark)
-                    nxt.append(went)
-        edge = nxt
-        if not edge:
-            return None
-    return None
+    return _one_plan_for_all(world, [(state, wanted)], within=within)
 
 
-def _key(state: Any) -> Any:
+def _key(state: Any) -> tuple[type, Any] | None:
     try:
         hash(state)
     except TypeError:
-        return repr(state)
-    return state
+        return None
+    return type(state), state
+
+
+@dataclass(slots=True)
+class _VisitedStates:
+    hashed: set[tuple[type, Any]] = field(default_factory=set)
+    unhashed: list[Any] = field(default_factory=list)
+
+    def admit(self, state: Any, budget: ABudget) -> bool:
+        key = _key(state)
+        if key is not None:
+            if key in self.hashed:
+                return False
+            self.hashed.add(key)
+            return True
+        if not budget.spend(1 + len(self.unhashed)):
+            raise ActionWorkLimit("state comparisons exhausted the computation budget")
+        if any(state == earlier for earlier in self.unhashed):
+            return False
+        self.unhashed.append(state)
+        return True
 
 
 def written_down(doing: Doing) -> dict[str, Any]:

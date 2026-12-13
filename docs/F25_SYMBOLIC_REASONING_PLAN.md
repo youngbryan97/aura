@@ -867,6 +867,17 @@ inquiry journal retains the sealed Floor receipt and checks it against the origi
 completion after a restart. The task engine consumes the recorded completion and evidence addresses. A narrow passage checker can resolve a direct assertion when independent publications carry it and retained evidence does not contradict it. The procedure planner exposes missing observations and incompatible inputs of partial plans. During execution a measured goal obligation constrains the next step, including at the exit of a nested procedure. The result retains the measurement if it contradicts the plan. Composition with the experiment chooser, repurposing tools from observed effects, learning higher-level strategies across domains, and iterative consultation through an explicitly authorized resource still need end-to-end evidence. Evaluate the closed loop by removing the easiest resource, changing available tools during pursuit, and comparing the selected actions and eventual goal outcome with a fixed procedure under the same budget.
 
 
+In action composition, the same simulation now determines the endpoint
+and the number of primitive steps. Cached simulations are bound to the
+world, instruction and state. A repeated state proves a cycle in a
+deterministic world. A depleted work budget leaves the outcome open. The
+learner rejects a candidate when any supplied holdout fails and records
+benefit only after the primitive comparison finishes. It now generates
+candidates as it needs them. Tests cover a 257-step approach to a fixed
+point, exact comparisons over structured states, and a partially successful
+candidate the older learner would have kept. The retained-world readers
+also checked 1,332 saved worlds with zero failures.
+
 ### Signed desktop library reconciliation
 
 The signed desktop at `fe03034df` displayed and durably completed the
