@@ -98,7 +98,7 @@ DEFAULT_BASES: dict[str, str] = {
     "phrase_model": Basis.TEMPLATE.value,
     "conceptual_bridge": Basis.TEMPLATE.value,
     "mental_canvas": Basis.TEMPLATE.value,
-    "associative_links": Basis.TEMPLATE.value,
+    "associative_links": Basis.PARSED.value,
     "novel_thoughts": Basis.TEMPLATE.value,
     "simulation_steps": Basis.TEMPLATE.value,
     "counterfactuals": Basis.TEMPLATE.value,
@@ -214,7 +214,7 @@ class ImaginationFrame:
                 if isinstance(link, dict)
             ]
             if rendered_links:
-                lines.append("- Association map: " + " | ".join(rendered_links))
+                lines.append("- Grammatical links in the request: " + " | ".join(rendered_links))
         if self.counterfactuals:
             lines.append("- Counterfactual probes: " + " | ".join(
                 _prompt_safe(c) for c in self.counterfactuals[:3]))
@@ -729,7 +729,7 @@ class ImaginationEngine:
             counterfactual=counterfactual,
             creative=creative,
         )
-        associative_links = self._build_associative_links(keywords, memories, text)
+        associative_links = self._build_associative_links(text) if not objective_truncated else []
         thought_signals = self._thought_signals(
             curiosity=curiosity,
             confusion=confusion,
@@ -1487,43 +1487,28 @@ class ImaginationEngine:
         }
 
     @staticmethod
-    def _build_associative_links(
-        keywords: list[str], memories: list[str], text: str
-    ) -> list[dict[str, str]]:
+    def _build_associative_links(text: str) -> list[dict[str, str]]:
+        """Read links in the request, keeping the clause that gives them meaning."""
+        from core.language.english_grammar import parse
+
+        doc = parse(text)
+        if doc is None:
+            return []
+        nominal_phrases = {chunk.root.i: chunk.text for chunk in doc.noun_chunks}
         links: list[dict[str, str]] = []
-        if len(keywords) >= 2:
-            links.append(
-                {
-                    "source": keywords[0],
-                    "relation": "constrains",
-                    "target": keywords[1],
-                }
-            )
-        if len(keywords) >= 3:
-            links.append(
-                {
-                    "source": keywords[2],
-                    "relation": "reframes",
-                    "target": keywords[0],
-                }
-            )
-        if memories and keywords:
-            links.append(
-                {
-                    "source": "recent_memory",
-                    "relation": "anchors",
-                    "target": keywords[0],
-                }
-            )
-        if "tool" in text.lower() and keywords:
-            links.append(
-                {
-                    "source": keywords[0],
-                    "relation": "requires_verification_through",
-                    "target": "governed_tools",
-                }
-            )
-        return links[:4]
+        for sentence in doc.sents:
+            for token in sentence.root.children:
+                if token.is_punct or token.is_space or not token.dep_:
+                    continue
+                links.append({
+                    "source": nominal_phrases.get(token.i, token.text),
+                    "relation": token.dep_,
+                    "target": sentence.root.text,
+                    "clause": sentence.text,
+                })
+                if len(links) == 4:
+                    return links
+        return links
 
     _RECENCY_PENALTY = 0.55
 

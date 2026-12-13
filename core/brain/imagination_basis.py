@@ -37,6 +37,8 @@ class Basis(str, enum.Enum):
     #: Fixed phrases assembled from the first few keywords. No world state
     #: was transitioned, no candidate executed, no consequence propagated.
     TEMPLATE = "template"
+    #: A dependency in the supplied text. It carries no claim about the world.
+    PARSED = "parsed"
     #: The caller said so. Carries exactly the caller's authority.
     CALLER_ASSERTED = "caller_asserted"
     #: Read from a real monitor, counter or clock at a known time.
@@ -52,6 +54,7 @@ class Basis(str, enum.Enum):
 BASIS_RANK: dict[Basis, int] = {
     Basis.LEXICAL: 0,
     Basis.TEMPLATE: 0,
+    Basis.PARSED: 1,
     Basis.CALLER_ASSERTED: 1,
     Basis.MEASURED: 2,
     Basis.LEARNED: 3,

@@ -522,7 +522,7 @@ def test_imagination_prompt_block_exports_canvas_without_claiming_perception():
 
     assert "Mental canvas" in block
     assert "Novel thought candidates" in block
-    assert "Association map" in block
+    assert "Grammatical links in the request" in block
     assert "Causal effects" in block
     assert "not as evidence" in block
     assert frame.mental_canvas["externalization_path"].endswith("otherwise keep it private.")
@@ -624,6 +624,17 @@ def test_receipt_distinguishes_alternatives_and_full_request():
     assert start == issue("Keep export open.", "What if a smaller file works?")
     assert start != issue("Keep export open.", "What if the recipient has no disk space?")
     assert start != issue("Keep export closed.", "What if a smaller file works?")
+
+
+def test_imagination_maps_grammatical_links_without_asserting_relations():
+    text = "The storm did not damage the antenna."
+    frame = ImaginationEngine().imagine(text)
+    links = frame.associative_links
+    assert frame.bases["associative_links"] == "parsed"
+    assert any(link["source"] == "The storm" and link["target"] == "damage" for link in links)
+    assert any(link["source"] == "not" and link["relation"] == "neg" for link in links)
+    assert all(link["clause"] == text for link in links)
+    assert ImaginationEngine().imagine("Name another possible shape. " * 80).associative_links == []
 
 
 def test_prompt_block_neutralises_injected_structure():
