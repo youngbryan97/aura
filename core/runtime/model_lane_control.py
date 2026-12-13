@@ -1710,6 +1710,37 @@ class ModelLaneController(LockedLaneSteps):
                 changed = True
         return changed
 
+    def _owners_holding_again_locked(self, state: dict[str, Any], now: float) -> bool:
+        """Owners pending restore that hold their lane again, admitted after the reservation that evicted them ended,
+        taken as restored: what a restore was to bring back is back. An owner that loads itself again when next used,
+        and gives no callback to restore it, otherwise stays pending for as long as its process lives, and every other
+        reservation is refused. LIVE 12 December 2026 the reader of her record was evicted for her brainstem model and
+        loaded itself again 23 s later; each restore asked of it reported failure, and her brainstem and reflex lanes
+        were refused for eleven minutes. Whether anything was taken as restored."""
+        changed = False
+        owners = state.get("owners") or {}
+        for request_id, record in state["reservations"].items():
+            pending = [str(owner_id) for owner_id in record.get("compensation_pending_owner_ids") or ()]
+            ended = float(record.get("terminal_at") or 0.0)
+            if not pending or ended <= 0.0:
+                continue
+            claims = record.get("compensation_claims") or {}
+            for owner_id in pending:
+                holding = owners.get(owner_id)
+                if owner_id in claims or not isinstance(holding, Mapping):
+                    continue
+                if float(holding.get("registered_at") or 0.0) <= ended:
+                    continue
+                record.setdefault("compensation", {})[owner_id] = True
+                record["compensation_pending_owner_ids"] = [
+                    candidate for candidate in record.get("compensation_pending_owner_ids") or ()
+                    if str(candidate) != owner_id
+                ]
+                self._append_event(state, "expired_compensation_finished", at=now, request_id=str(request_id),
+                                   owner_id=owner_id, restored=True, reason="owner_holds_its_lane_again")
+                changed = True
+        return changed
+
     def _held_in_a_process_that_is_gone(self, record: Mapping[str, Any]) -> bool:
         """Whether ``record`` is an owner held inside one process, that process seen ended. A process whose start time
         was never read is not taken for ended: unknown is not dead."""
@@ -2320,6 +2351,7 @@ class ModelLaneController(LockedLaneSteps):
             state = self._load_locked()
             changed = self._prune_locked(state, now)
             changed = self._let_go_of_owners_gone_locked(state, now) or changed
+            changed = self._owners_holding_again_locked(state, now) or changed
             for request_id, record in state["reservations"].items():
                 if request_id_filter and str(request_id) != str(request_id_filter):
                     continue
@@ -2560,6 +2592,7 @@ class ModelLaneController(LockedLaneSteps):
             state = self._load_locked()
             self._prune_locked(state, now)
             self._let_go_of_owners_gone_locked(state, now)
+            self._owners_holding_again_locked(state, now)
             pending_compensation = {
                 str(request_id)
                 for request_id, record in state["reservations"].items()

@@ -958,6 +958,40 @@ async def test_an_owner_held_in_a_process_still_running_is_not_let_go(tmp_path: 
 
 
 @pytest.mark.asyncio
+async def test_an_owner_that_holds_its_lane_again_is_restored_and_the_lanes_reserve_again(tmp_path: Path) -> None:
+    """LIVE 12 December 2026 the reader of her record was evicted for her brainstem model, gave no callback to restore
+    it, and loaded itself again 23 s later. Each restore asked of it reported failure, the owner stayed pending, and her
+    brainstem and reflex lanes were refused for eleven minutes."""
+    alive = AliveTable(459, 460)
+    held_inside = LaneOwnerObservation(
+        owner_id="in-process-sync:460:what-her-record-refutes", model_path="/m/nli-reader", declared_gb=25.0,
+        process=ProcessIdentity(460, 460.0), metadata={"in_process_model_owner": True},
+    )
+    controller, decision = await _cancelled_with_owner_pending(tmp_path, alive, held_inside, "held-again")
+    assert _reservation(controller, decision.request_id)["compensation_pending_owner_ids"] == [held_inside.owner_id]
+    controller.release_owner_sync(held_inside.owner_id)
+    again = controller.reserve_sync(LaneClaim(owner_id=held_inside.owner_id, model_path="/m/nli-reader", request_gb=25.0,
+                                              request_id="loads-itself-again"))
+    controller.commit_sync(again, process=ProcessIdentity(460, 460.0), observed_gb=25.0)
+    asked: list[str] = []
+
+    def compensate(owner: LaneOwnerObservation, _reason: str) -> bool:
+        asked.append(owner.owner_id)
+        return False
+
+    await controller.reconcile_expired_compensations(compensate=compensate)
+    reservation = _reservation(controller, decision.request_id)
+    assert reservation["compensation_pending_owner_ids"] == []
+    assert reservation["compensation"][held_inside.owner_id] is True
+    assert asked == [], "what a restore was to bring back is back: nothing is asked to restore it"
+    brainstem = controller.reserve_sync(
+        LaneClaim(owner_id="mlx:brainstem", model_path="/m/brainstem", request_gb=4.0, request_id="brainstem-after"),
+        observations=[_owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459)],
+    )
+    assert brainstem.request_id == "brainstem-after"
+
+
+@pytest.mark.asyncio
 async def test_a_restore_that_failed_is_not_asked_again_in_the_same_drain(tmp_path: Path) -> None:
     alive = AliveTable(459, 460)
     trainer = _owner("trainer:retry-restore", "/m/trainer", 25.0, 460, purpose="train")
