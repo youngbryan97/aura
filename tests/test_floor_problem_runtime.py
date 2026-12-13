@@ -554,6 +554,17 @@ async def test_own_time_routes_and_settles_an_exact_problem_without_language_mod
     assert witness.address == "program:floor/" + witness.digest
     assert witness.artifact["value"] == 19
     kept = inquiry.kept()
+    proof = kept["questions"][0]["evidence"]
+    proof["answer"] = proof["readings"][0]["excerpt"] = "A summary kept by an older renderer."
+    proof["claim_value"] = "holds"
+    restored = Inquiry.of(kept).questions[0].evidence
+    assert restored is not None and restored.matches(text)
+    assert restored.answer == restored.readings[0].excerpt == answer.answer
+    assert restored.claim_value is None
+
+    from dataclasses import replace
+
+    assert not replace(answer, answer="The exact maximum is 20.").matches(text)
     kept["questions"][0]["evidence"]["readings"][0]["artifact"]["value"] = 20
     assert not Inquiry.of(kept).is_done
     evidence = inquiry.kept()["questions"][0]["evidence"]

@@ -14,6 +14,8 @@ from core.epistemics.what_she_has_verified import _ARITHMETIC_SOURCE
 if TYPE_CHECKING:
     from core.epistemics.what_she_has_verified import SourceReading
 
+_FLOOR_ADDRESS = "program:floor/"
+
 
 @dataclass(frozen=True, slots=True)
 class Reading:
@@ -24,25 +26,36 @@ class Reading:
     artifact: dict[str, Any] | None = None
 
     def supports(self, question: str) -> bool:
-        if not self.address or not self.digest:
-            return False
-        if not self.address.startswith("program:floor/"):
-            return True
-        from core.cognition.floor_problem import FloorProblemRequest, floor_proof_outcome, floor_receipt_matches
+        return bool(self.address and self.digest) and (
+            not self.address.startswith(_FLOOR_ADDRESS) or self._floor_answer(question) is not None
+        )
+
+    def _floor_answer(self, question: str) -> str | None:
+        from core.cognition.floor_problem import (
+            FloorProblemRequest,
+            floor_proof_outcome,
+            floor_receipt_matches,
+        )
+        from core.cognition.floor_result_text import floor_result_text
         from core.cognition.floor_source import floor_problem_from_message
 
         artifact = self.artifact
         if (not isinstance(artifact, dict) or artifact.get("receipt_sha256") != self.digest
-                or self.address != f"program:floor/{self.digest}" or artifact.get("status") not in {"proved", "refuted"}):
-            return False
+                or not self.digest or self.address != _FLOOR_ADDRESS + self.digest
+                or artifact.get("status") not in ("proved", "refuted")):
+            return None
         source = floor_problem_from_message(question)
         if source is None:
-            return False
+            return None
         try:
             request = FloorProblemRequest.model_validate_json(source.data)
-            return floor_receipt_matches(artifact, request) and floor_proof_outcome(request, artifact).complete
-        except (TypeError, ValueError, RecursionError):
-            return False
+            if floor_receipt_matches(artifact, request):
+                outcome = floor_proof_outcome(request, artifact)
+                if outcome.complete:
+                    return floor_result_text(request, artifact, outcome)
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return None
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +74,8 @@ class AnswerEvidence:
         if (self.question != question or not self.answer.strip() or not self.readings
                 or self.valid_on and self.valid_on != time.strftime("%Y-%m-%d")):
             return False
+        if any(reading.address.startswith(_FLOOR_ADDRESS) for reading in self.readings):
+            return self == self._project_floor_answer()
         if any(reading.address == _ARITHMETIC_SOURCE for reading in self.readings):
             from core.epistemics.what_she_has_verified import SUPPORTED, _arithmetic_attestation
 
@@ -70,10 +85,18 @@ class AnswerEvidence:
             )
         return all(reading.supports(question) for reading in self.readings)
 
+    def _project_floor_answer(self) -> AnswerEvidence | None:
+        if len(self.readings) == 1 and (answer := self.readings[0]._floor_answer(self.question)) is not None:
+            return AnswerEvidence(self.question, answer, (replace(self.readings[0], excerpt=answer),))
+        return None
+
     @staticmethod
     def of(kept: dict[str, Any]) -> AnswerEvidence:
-        return AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
-                              kept.get("valid_on", ""), kept.get("candidate", ""), kept.get("claim_value"))
+        evidence = AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
+                                  kept.get("valid_on", ""), kept.get("candidate", ""), kept.get("claim_value"))
+        if len(evidence.readings) == 1 and evidence.readings[0].address.startswith(_FLOOR_ADDRESS):
+            return evidence._project_floor_answer() or evidence
+        return evidence
 
 
 def _arithmetic_answer(question: str, excerpt: str, *, supported: bool) -> AnswerEvidence:
