@@ -1605,6 +1605,11 @@ def _no_test_moves_the_real_pointer(monkeypatch):
             return False
 
         monkeypatch.setattr(window_server, "post_click", _not_posted)
+        # What she types and the shortcuts she presses likewise.
+        stand_in.posted_keys = []
+        monkeypatch.setattr(window_server, "post_chord",
+                            lambda key, held=(): stand_in.posted_keys.append((key, tuple(held))) and False)
+        monkeypatch.setattr(window_server, "post_text", lambda text: stand_in.posted_keys.append(text) and False)
         # Her drags and scrolls are posted the same way, a step each frame; here they are recorded and refused too.
         stand_in.posted_motions = []
         def _drag_not_started(path, **_k):

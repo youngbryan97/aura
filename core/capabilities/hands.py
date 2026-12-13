@@ -154,24 +154,26 @@ class QuartzHands:
             return False
         if name in _FLAGS:
             (self._modifiers.add if down else self._modifiers.discard)(name)
-        event = self._window_server._key_event(quartz, name, code, down)
+        quartz.CGEventPost(quartz.kCGHIDEventTap,
+                           self._window_server._key_event(quartz, name, code, down, self._held_by_her()))
+        self._window_server.her_hands_posted()
+        return True
+
+    def _held_by_her(self) -> int:
+        """What she is holding down, for each event of hers to carry: that, and nothing held on the keyboard."""
         flags = 0
         for held in self._modifiers:
             flags |= _FLAGS[held]
-        if flags:
-            quartz.CGEventSetFlags(event, quartz.CGEventGetFlags(event) | flags)
-        quartz.CGEventPost(quartz.kCGHIDEventTap, event)
-        self._window_server.her_hands_posted()
-        return True
+        return flags
 
     def move_by(self, dx: int, dy: int) -> bool:
         quartz = self._quartz
         if quartz is None:
             return False
         at = quartz.CGEventGetLocation(quartz.CGEventCreate(None))
-        event = quartz.CGEventCreateMouseEvent(
+        event = self._window_server._carrying(quartz, quartz.CGEventCreateMouseEvent(
             None, quartz.kCGEventMouseMoved, (at.x + dx, at.y + dy), quartz.kCGMouseButtonLeft
-        )
+        ), self._held_by_her())
         # What a game turning its camera reads.
         quartz.CGEventSetIntegerValueField(event, quartz.kCGMouseEventDeltaX, int(dx))
         quartz.CGEventSetIntegerValueField(event, quartz.kCGMouseEventDeltaY, int(dy))
@@ -188,9 +190,8 @@ class QuartzHands:
         ups = quartz.kCGEventRightMouseUp if right else quartz.kCGEventLeftMouseUp
         which = quartz.kCGMouseButtonRight if right else quartz.kCGMouseButtonLeft
         for kind in (downs, ups):
-            quartz.CGEventPost(
-                quartz.kCGHIDEventTap, quartz.CGEventCreateMouseEvent(None, kind, (x, y), which)
-            )
+            quartz.CGEventPost(quartz.kCGHIDEventTap, self._window_server._carrying(
+                quartz, quartz.CGEventCreateMouseEvent(None, kind, (x, y), which), self._held_by_her()))
         self._window_server.her_hands_posted()
         return True
 
@@ -198,7 +199,8 @@ class QuartzHands:
         quartz = self._quartz
         if quartz is None:
             return False
-        event = quartz.CGEventCreateScrollWheelEvent(None, quartz.kCGScrollEventUnitLine, 2, int(dy), int(dx))
+        event = self._window_server._carrying(quartz, quartz.CGEventCreateScrollWheelEvent(
+            None, quartz.kCGScrollEventUnitLine, 2, int(dy), int(dx)), self._held_by_her())
         quartz.CGEventPost(quartz.kCGHIDEventTap, event)
         self._window_server.her_hands_posted()
         return True

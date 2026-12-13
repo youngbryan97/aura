@@ -29,6 +29,7 @@ def _a_quartz(*, makes_events: bool = True):
         event["fields"][field] = value
 
     quartz.CGEventSetIntegerValueField = set_field
+    quartz.CGEventSetFlags = lambda event, flags: event.update(flags=flags)
     quartz.CGEventPost = lambda tap, event: posted.append((tap, event))
     return quartz
 

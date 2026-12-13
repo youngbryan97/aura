@@ -1132,8 +1132,19 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
                 logger.debug("Clipboard paste failed, falling back to keystroke: %s", e)
                 # Fall through to keystroke method
 
-        # Keystroke method — for short text or when clipboard fails. Chunk the
-        # RAW text; _as_applescript_string() below does the escaping (a manual
+        # Keystroke method — for short text or when clipboard fails. Typed from
+        # her own process first, where no key held on the keyboard joins what
+        # she types (window_server.post_text).
+        from core.capabilities import window_server
+
+        if await asyncio.to_thread(window_server.post_text, text):
+            await asyncio.sleep(0.05)
+            receipt = AutomationReceipt(action="type_text", target=f"[keystroke, {len(text)} chars]", adapter="quartz",
+                                        success=True, duration_ms=(time.time() - start) * 1000)
+            self._log_receipt(receipt)
+            return receipt
+
+        # Where that cannot be done, through System Events. Chunk the RAW text; _as_applescript_string() below does the escaping (a manual
         # pre-escape here would double-escape backslashes/quotes).
         chunk_size = 200
         chunks = [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
@@ -1374,6 +1385,18 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
                 adapter="applescript", success=False, error="No main key specified",
             )
 
+        # From her own process first, where the press carries the keys named here and none held on the keyboard.
+        from core.capabilities import window_server
+
+        began = time.time()
+        held = [k.lower().strip() for k in key_parts if k.lower().strip() in modifiers]
+        if await asyncio.to_thread(window_server.post_chord, main_key, held):
+            await asyncio.sleep(0.05)
+            receipt = AutomationReceipt(action="hotkey", target="+".join(keys), adapter="quartz", success=True,
+                                        duration_ms=(time.time() - began) * 1000)
+            self._log_receipt(receipt)
+            return receipt
+
         mod_str = " using {" + ", ".join(mods) + "}" if mods else ""
         # Handle special keys
         special_keys = {
@@ -1446,6 +1469,25 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
                 success=False,
                 error=f"not plain keys: {', '.join(unknown)}",
             )
+
+        # From her own process first, each key carrying nothing held on the keyboard.
+        from core.capabilities import window_server
+
+        began, sent = time.time(), 0
+        for key in wanted:
+            if sent and await self._refuse_if_not_frontmost(expect_app, "hotkeys") is not None:
+                break
+            if not await asyncio.to_thread(window_server.post_chord, key):
+                break
+            sent += 1
+        if sent:
+            short = "" if sent == len(wanted) else (
+                f"only {sent} of {len(wanted)} keys reached {expect_app or 'the window'}")
+            receipt = AutomationReceipt(action="hotkeys", target=" ".join(wanted), adapter="quartz",
+                                        success=not short, error=short, duration_ms=(time.time() - began) * 1000,
+                                        evidence={"keys_sent": sent, "keys_asked": len(wanted)})
+            self._log_receipt(receipt)
+            return receipt
 
         # Each key is counted as it is sent, and the window is checked before
         # each one.

@@ -46,11 +46,13 @@ __all__ = [
     "front_owner",
     "key_code",
     "pixels_per_line",
+    "post_chord",
     "post_click",
     "post_drag",
     "post_drag_delivery",
     "post_keys",
     "post_scroll",
+    "post_text",
     "window_of",
     "windows",
 ]
@@ -295,11 +297,92 @@ _ARROW_FLAGS = 0x00200000 | 0x00800000
 _ARROWS = frozenset({"up", "down", "left", "right"})
 
 
-def _key_event(quartz: Any, name: str, code: int, down: bool) -> Any:
-    event = quartz.CGEventCreateKeyboardEvent(None, code, down)
-    if str(name or "").strip().lower() in _ARROWS:
-        quartz.CGEventSetFlags(event, _ARROW_FLAGS)
+#: What a key carries while each of these is held with it, by the names a shortcut is written with.
+_CARRIED_WITH = {
+    "command": 0x00100000, "cmd": 0x00100000, "shift": 0x00020000, "option": 0x00080000, "alt": 0x00080000,
+    "control": 0x00040000, "ctrl": 0x00040000,
+}
+#: How many of a keyboard's key positions print a character: the codes below the named keys'.
+_PRINTING_CODES = 51
+
+
+def _carrying(quartz: Any, event: Any, flags: int = 0) -> Any:
+    """``event``, carrying the keys named in ``flags`` held with it and no others.
+
+    An event made without saying so carries whatever is held on the keyboard when it is made. LIVE 13 December 2026
+    something lay on the Command key from 12:54: the "24" she typed for the other player's strength went as two
+    shortcuts and the field kept its 4, and a click posted in a window of a test's own came as a Command-click."""
+    if event is not None:
+        quartz.CGEventSetFlags(event, flags)
     return event
+
+
+def _key_event(quartz: Any, name: str, code: int, down: bool, flags: int = 0) -> Any:
+    arrow = _ARROW_FLAGS if str(name or "").strip().lower() in _ARROWS else 0
+    return _carrying(quartz, quartz.CGEventCreateKeyboardEvent(None, code, down), flags | arrow)
+
+
+def _code_that_prints(quartz: Any, character: str) -> int | None:
+    """The key that prints ``character`` on the keyboard layout in use, with nothing held; None where no key does."""
+    for code in range(_PRINTING_CODES):
+        event = _carrying(quartz, quartz.CGEventCreateKeyboardEvent(None, code, True))
+        if quartz.CGEventKeyboardGetUnicodeString(event, 4, None, None)[1] == character:
+            return code
+    return None
+
+
+def post_chord(key: str, held: Sequence[str] = ()) -> bool:
+    """One press of ``key``, a named key or a character, with ``held`` held with it and nothing else, whatever is held
+    on the keyboard. It goes to what is in front, as a person's does. False where it was not sent, for the caller to
+    send it another way."""
+    quartz = _quartz()
+    name = str(key or "").strip().lower()
+    if quartz is None or not name or any(one not in _CARRIED_WITH for one in held):
+        return False
+    flags = 0
+    for one in held:
+        flags |= _CARRIED_WITH[one]
+    try:
+        code = key_code(name)
+        if code is None:
+            code = _code_that_prints(quartz, name)
+        if code is None:
+            return False
+        events = [_key_event(quartz, name, code, down, flags) for down in (True, False)]
+        if any(event is None for event in events):
+            return False
+        for event in events:
+            quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+    except (AttributeError, IndexError, RuntimeError, TypeError, ValueError) as why:
+        logger.info("%s was not posted: %s", "+".join([*held, name]), why)
+        return False
+    her_hands_posted()
+    return True
+
+
+def post_text(text: str) -> bool:
+    """``text`` typed where typing goes, a character at a time, each carrying itself and no key held on the keyboard.
+    False where none of it was sent, for the caller to type it another way."""
+    quartz = _quartz()
+    if quartz is None or not text or not text.isprintable():
+        return False
+    try:
+        events = []
+        for character in text:
+            for down in (True, False):
+                event = _carrying(quartz, quartz.CGEventCreateKeyboardEvent(None, 0, down))
+                if event is None:
+                    return False
+                # A character past the first 65,536 is two of the units an event counts by.
+                quartz.CGEventKeyboardSetUnicodeString(event, len(character.encode("utf-16-le")) // 2, character)
+                events.append(event)
+        for event in events:
+            quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as why:
+        logger.info("%d character(s) were not typed: %s", len(text), why)
+        return False
+    her_hands_posted()
+    return True
 
 
 def type_keys(keys: Sequence[str], *, between_s: float = 0.0) -> int:
@@ -359,7 +442,7 @@ def _post_click(quartz: Any, x: float, y: float, button: str) -> bool:
              quartz.kCGEventRightMouseDown if right else quartz.kCGEventLeftMouseDown,
              quartz.kCGEventRightMouseUp if right else quartz.kCGEventLeftMouseUp)
     try:
-        events = [quartz.CGEventCreateMouseEvent(None, kind, (x, y), which) for kind in kinds]
+        events = [_carrying(quartz, quartz.CGEventCreateMouseEvent(None, kind, (x, y), which)) for kind in kinds]
         if any(event is None for event in events):
             return False
         for event in events[1:]:
@@ -475,7 +558,7 @@ def post_drag_delivery(path: Sequence[tuple[float, float]], *, between_s: float)
         end_x, end_y = path[-1]
         end = (float(end_x), float(end_y))
         # Reserve the release before any press, even if allocation later fails.
-        release = quartz.CGEventCreateMouseEvent(None, up, end, left)
+        release = _carrying(quartz, quartz.CGEventCreateMouseEvent(None, up, end, left))
         if release is None:
             return DragDelivery.NOT_STARTED
         quartz.CGEventSetIntegerValueField(release, quartz.kCGMouseEventClickState, 1)
@@ -483,7 +566,7 @@ def post_drag_delivery(path: Sequence[tuple[float, float]], *, between_s: float)
                  *((quartz.kCGEventLeftMouseDragged, point) for point in path[1:])]
         for step, (kind, (x, y)) in enumerate(moves):
             point = (float(x), float(y))
-            event = quartz.CGEventCreateMouseEvent(None, kind, point, left)
+            event = _carrying(quartz, quartz.CGEventCreateMouseEvent(None, kind, point, left))
             if event is None:
                 return DragDelivery.INTERRUPTED if button_may_be_down else DragDelivery.NOT_STARTED
             if kind == down:
@@ -545,7 +628,8 @@ def post_scroll(at: tuple[float, float] | None, steps: Sequence[tuple[float, flo
         for index, (across, down) in enumerate(steps):
             dy, dx = int(round(down)) - posted_y, int(round(across)) - posted_x
             if dx or dy:
-                event = quartz.CGEventCreateScrollWheelEvent(None, quartz.kCGScrollEventUnitPixel, 2, dy, dx)
+                event = _carrying(quartz, quartz.CGEventCreateScrollWheelEvent(
+                    None, quartz.kCGScrollEventUnitPixel, 2, dy, dx))
                 if event is None:
                     return False
                 quartz.CGEventSetIntegerValueField(event, quartz.kCGScrollWheelEventIsContinuous, 1)

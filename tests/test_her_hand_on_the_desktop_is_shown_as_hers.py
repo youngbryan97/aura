@@ -113,6 +113,9 @@ class _Quartz(types.SimpleNamespace):
     def CGEventCreateScrollWheelEvent(self, _source, _units, _wheels, down, across):  # noqa: N802
         return ["scroll", (across, down)]
 
+    def CGEventSetFlags(self, _event, _flags):  # noqa: N802
+        return None
+
     def CGEventSetIntegerValueField(self, _event, _field, _value):  # noqa: N802
         return None
 

@@ -37,6 +37,9 @@ class _Quartz:
     def CGEventSetLocation(self, event, point):  # noqa: N802
         event[1] = point
 
+    def CGEventSetFlags(self, _event, _flags):  # noqa: N802
+        return None
+
     def CGEventSetIntegerValueField(self, _event, _field, _value):  # noqa: N802
         pass
 

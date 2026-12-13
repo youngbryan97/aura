@@ -106,7 +106,7 @@ def test_an_arrow_carries_what_a_keyboard_arrow_carries():
     quartz = _Quartz()
     window_server._key_event(quartz, "up", 126, True)
     window_server._key_event(quartz, "return", 36, True)
-    assert quartz.flags == [(126, window_server._ARROW_FLAGS)]
+    assert quartz.flags == [(126, window_server._ARROW_FLAGS), (36, 0)]
 
 
 def test_the_loop_tells_the_delivery_whether_the_world_answered():
