@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1074,
+ "count": 1073,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -47,7 +47,6 @@
   "core/agency/blocked_task_manager.py",
   "core/agency/canvas_manager.py",
   "core/agency/capability_system.py",
-  "core/agency/cognitive_loop_pathway.py",
   "core/agency/commitment_engine.py",
   "core/agency/compute_orchestrator.py",
   "core/agency/her_reasoning.py",
