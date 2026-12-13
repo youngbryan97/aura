@@ -69,6 +69,31 @@ class OpenFloorProgram:
         return OpenFloorProgram(Code("same as", (self.code, Code("a number", value=expected))), self.scope)
 
 
+def commutative_floor_key(code: Code, *, meter: _Meter) -> tuple | None:
+    """Name the same pure computation after exchanges of strict integer operands.
+
+    Grouping, fixed input positions, partial operators, and unevaluated code
+    stay intact. This proves equality of values and defined inputs, not equal
+    cost or the identity of the original syntax.
+    """
+    def visit(term: Code, quoted: bool = False) -> tuple[tuple, int]:
+        meter.step()
+        if term.value is not None and type(term.value) is not int:
+            raise TypeError("the Floor operand key requires integral values")
+        children = [visit(part, quoted or term.head == "as it is written") for part in term.parts]
+        if not quoted and term.head in ("plus", "times", "same as") and len(children) == 2:
+            meter.step(min(children[0][1], children[1][1]))
+            if children[1][0] < children[0][0]:
+                children.reverse()
+        key = (term.head, term.value is not None, term.value or 0, tuple(item for item, _ in children))
+        return key, 1 + sum(size for _, size in children)
+
+    try:
+        return visit(code)[0]
+    except (OutOfFuel, RecursionError, TypeError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class FloorClass:
     domain: Domain

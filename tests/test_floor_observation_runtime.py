@@ -233,6 +233,8 @@ async def test_chat_reuses_rotated_joint_counts_with_distinct_sensor_costs(monke
     from core.cognition import floor_problem
 
     raw = _rotated_instruments()
+    raw["problem"]["probes"]["first"]["measure"] = _operation("plus", _given(1), _number(2))
+    raw["problem"]["probes"]["second"]["measure"] = _operation("plus", _number(2), _given(0))
     unrotated = {"schema": raw["schema"], "problem": dict(raw["problem"])}
     unrotated["problem"].pop("generator")
     plain = solve_floor_problem(FloorProblemRequest.model_validate(unrotated))

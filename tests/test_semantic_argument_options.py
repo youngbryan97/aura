@@ -957,3 +957,43 @@ def test_operation_proof_refutes_coupled_effect_outside_its_certified_envelope()
     assert evidence.unique_option(("confirmed", "rival")) == "confirmed"
     possible = RequestedEffects(required=(Precondition("count", "integer", 12),))
     assert not rival.assess(possible, {}).refuted
+
+
+def test_effect_proofs_share_commutative_computation_without_moving_input_custody(monkeypatch):
+    from core.cognition import semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import MINUS, N, PLUS, QUOTE, SAME, V
+
+    original = options.classify_floor_program
+    calls = []
+
+    def measured(*args, **kwargs):
+        calls.append(args[0])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(options, "classify_floor_program", measured)
+    evaluation = options._EffectEvaluation()
+    extent = 10**32
+    worlds = IntegerPossibilities({"a": [1, 3], "b": [1, 3], "context": range(extent)})
+    worlds.exclude_products((({"a": [1], "b": [1]}, "pair ruled out"),))
+    scope = ("a", "b")
+    a, b = V("a"), V("b")
+
+    def evaluate(term):
+        program = OpenFloorProgram.from_expression(term, scope)
+        return evaluation.evaluate(program, worlds).counts
+
+    assert evaluate(SAME(N(4), PLUS(a, b))) == ((0, extent), (1, 2 * extent))
+    assert evaluate(SAME(PLUS(b, a), N(4))) == ((0, extent), (1, 2 * extent))
+    assert len(calls) == 1
+    assert evaluate(SAME(MINUS(a, b), N(2))) == ((0, 2 * extent), (1, extent))
+    assert evaluate(SAME(MINUS(b, a), N(2))) == ((0, 2 * extent), (1, extent))
+    assert len(calls) == 3
+
+    # The normalization applies to computation, and may never rewrite code data.
+    from core.cognition.floor_classes import commutative_floor_key
+    from core.cognition.the_floor_she_stands_on import _Meter, build
+
+    quoted = [build(QUOTE(build(term, scope)), scope) for term in (PLUS(a, b), PLUS(b, a))]
+    assert commutative_floor_key(quoted[0], meter=_Meter(100)) != commutative_floor_key(quoted[1], meter=_Meter(100))

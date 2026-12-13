@@ -25,6 +25,7 @@ from core.cognition.floor_classes import (
     OpenFloorProgram,
     bound_integer_floor_program,
     classify_floor_program,
+    commutative_floor_key,
     integer_choices,
     prove_floor_constant,
 )
@@ -590,14 +591,17 @@ class OperationEffectEvidence:
         return None
 
 
+type _FloorEffectKey = OpenFloorProgram | tuple[tuple[str, ...], tuple]
+
+
 class _EffectEvaluation:
     """Share actual floor executions within one call and charge them to one work budget."""
 
     def __init__(self) -> None:
         self.remaining = ENOUGH_STEPS
-        self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...] | RetainedWorldsKey], FloorPartition] = {}
-        self.constants: dict[OpenFloorProgram, list[tuple[tuple[IntegerChoices, ...], int]]] = {}
-        self.correlated_constants: dict[OpenFloorProgram, list[tuple[IntegerPossibilities, int]]] = {}
+        self.proofs: dict[tuple[_FloorEffectKey, tuple[IntegerChoices, ...] | RetainedWorldsKey], FloorPartition] = {}
+        self.constants: dict[_FloorEffectKey, list[tuple[tuple[IntegerChoices, ...], int]]] = {}
+        self.correlated_constants: dict[_FloorEffectKey, list[tuple[IntegerPossibilities, int]]] = {}
 
     def count(self, worlds: IntegerPossibilities, /, **bindings: int) -> int | None:
         count, work = worlds.count_within(self.remaining, **bindings)
@@ -621,10 +625,12 @@ class _EffectEvaluation:
         self.remaining -= meter.used
         return bounds
 
-    def _specialize(self, program: OpenFloorProgram, current: tuple[IntegerChoices, ...]) -> FloorPartition | None:
+    def _specialize(
+        self, program: OpenFloorProgram, identity: _FloorEffectKey, current: tuple[IntegerChoices, ...],
+    ) -> FloorPartition | None:
         """Reuse a constant proof only by exact inclusion on every axis."""
         started = self.remaining
-        for domain, answer in self.constants.get(program, ()):
+        for domain, answer in self.constants.get(identity, ()):
             if not current:
                 return FloorPartition((FloorClass((), answer, "computed"),), 0)
             for narrower, wider in zip(current, domain, strict=True):
@@ -639,8 +645,10 @@ class _EffectEvaluation:
                 return FloorPartition((FloorClass(narrowed, answer, "computed"),), started - self.remaining)
         return None
 
-    def _specialize_retained(self, program: OpenFloorProgram, current: IntegerPossibilities) -> FloorPartition | None:
-        priors = self.correlated_constants.get(program, ())
+    def _specialize_retained(
+        self, program: OpenFloorProgram, identity: _FloorEffectKey, current: IntegerPossibilities,
+    ) -> FloorPartition | None:
+        priors = self.correlated_constants.get(identity, ())
         if not priors:
             return None
         started = self.remaining
@@ -690,7 +698,11 @@ class _EffectEvaluation:
             choices = tuple(map(integer_choices, inputs))
             key_domain = choices
             evidence = dict(zip(program.scope, choices, strict=True))
-        key = program, key_domain
+        normalize = _Meter(self.remaining // 16, integer_bits=4096)
+        structure = commutative_floor_key(program.code, meter=normalize)
+        self.remaining -= normalize.used
+        identity = (program.scope, structure) if structure is not None else program
+        key = identity, key_domain
         try:
             cached = self.proofs.get(key)
         except RecursionError:
@@ -701,9 +713,9 @@ class _EffectEvaluation:
             return cached
         if key is not None:
             if isinstance(inputs, IntegerPossibilities):
-                narrowed = self._specialize_retained(program, inputs)
+                narrowed = self._specialize_retained(program, identity, inputs)
             else:
-                narrowed = self._specialize(program, choices)
+                narrowed = self._specialize(program, identity, choices)
             if narrowed is not None:
                 self.proofs[key] = narrowed
                 return narrowed
@@ -720,9 +732,9 @@ class _EffectEvaluation:
                 if isinstance(inputs, IntegerPossibilities):
                     snapshot = self.condition(inputs, {})
                     if snapshot is not None:
-                        self.correlated_constants.setdefault(program, []).append((snapshot, counts[0][0]))
+                        self.correlated_constants.setdefault(identity, []).append((snapshot, counts[0][0]))
                 else:
-                    self.constants.setdefault(program, []).append((choices, counts[0][0]))
+                    self.constants.setdefault(identity, []).append((choices, counts[0][0]))
         return prediction
 
     def evaluate_partial(

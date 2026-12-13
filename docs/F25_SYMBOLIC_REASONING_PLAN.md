@@ -132,6 +132,13 @@ original position's frame.
   own cost and name. An isolated chat test ranked two instruments over
   `64 * 10**64` possibilities with one joint computation. A directional
   reading or hypothesis broke the equivalence and retained both tables.
+- [Binding effect proofs](../core/cognition/semantic_argument_options.py)
+  reuse a completed computation for exchanged operands of addition,
+  multiplication, and integer equality. The proof stays attached to
+  the original input identities and the exact retained support. The
+  same operation key lets two rotated measurement programs share a
+  table when they express the same calculation in different operand order.
+  Subtraction and quoted programs retain operand order.
 
 Remaining uses need witnesses at the owning system. A regime quotient needs
 entry, exit, legality, transitions, and objectives to commute with the

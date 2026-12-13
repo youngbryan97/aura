@@ -9,6 +9,7 @@ from core.cognition.floor_classes import (
     OpenFloorProgram,
     bound_integer_floor_program,
     compare_floor_programs,
+    commutative_floor_key,
 )
 from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork
 from core.cognition.floor_polynomial import polynomial_floor_form
@@ -188,9 +189,16 @@ def rotated_observation_representatives(
         inside = depth + (term.head == "given a thing")
         return Code(term.head, tuple(rotate(part, inside) for part in term.parts), term.value)
 
+    def equivalent_key(code: Code) -> Code | tuple:
+        normalization = _Meter(meter.remaining // 4, integer_bits=integer_bits)
+        key = commutative_floor_key(code, meter=normalization)
+        meter.charge(normalization.used)
+        return key if key is not None else code
+
     try:
         rotated_hypothesis = rotate(hypothesis.code)
-        if rotated_hypothesis != hypothesis.code:
+        if (rotated_hypothesis != hypothesis.code
+                and equivalent_key(rotated_hypothesis) != equivalent_key(hypothesis.code)):
             checked = compare_floor_programs(
                 hypothesis, OpenFloorProgram(rotated_hypothesis, scope), worlds,
                 fuel=meter.remaining, max_cells=space,
@@ -199,9 +207,13 @@ def rotated_observation_representatives(
             if not checked.complete or dict(checked.counts).get(0):
                 return {}, support.work + meter.spent
         by_program = {program.code: name for name, program in reversed(tuple(probes.items()))}
+        by_computation = {equivalent_key(code): name for code, name in by_program.items()}
         links = {name: set() for name in probes}
         for name, program in probes.items():
-            target = by_program.get(rotate(program.code))
+            image = rotate(program.code)
+            target = by_program.get(image)
+            if target is None:
+                target = by_computation.get(equivalent_key(image))
             if target is not None:
                 links[name].add(target)
                 links[target].add(name)
