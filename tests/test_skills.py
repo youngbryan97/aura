@@ -429,8 +429,10 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     assert captured == {"task_name": "slow_skill", "timeout_seconds": 57.0}
     if bypass:
         assert result["status"] == "bypassed"
+        assert result["input_dispatched"] is False
     else:
         assert result["ok"] is adapter_output.get("ok", True)
+        assert result.get("input_dispatched") is not False
     if expected is None:
         assert semantic.observation_count == 0
         return
@@ -494,6 +496,7 @@ async def test_capability_engine_blocks_when_permission_model_check_fails(monkey
 
     assert result["ok"] is False
     assert result["status"] == "blocked_by_permission_model_failure"
+    assert result["input_dispatched"] is False
     assert execute_with_retry.calls == []
 
 

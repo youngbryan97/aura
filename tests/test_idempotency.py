@@ -289,6 +289,7 @@ async def test_execute_refuses_remote_mutation_without_a_key(monkeypatch):
 
     assert result["ok"] is False
     assert result["status"] == "idempotency_key_required"
+    assert result["input_dispatched"] is False
 
 
 @pytest.mark.asyncio
@@ -316,6 +317,7 @@ async def test_execute_replays_instead_of_running_twice():
         )
 
         assert first.get("idempotent_replay") is None, "first call was not an execution"
+        assert first["input_dispatched"] is False
         assert second.get("idempotent_replay") is True, "second call re-entered the body"
         assert second.get("idempotency_key") == "abc-123"
         # Same outcome, not a fresh decision.

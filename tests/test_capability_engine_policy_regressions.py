@@ -1315,6 +1315,7 @@ async def test_engine_blocks_invalid_or_conflicting_params_before_a_skill_can_ru
     ):
         result = await engine.execute(name, params, {"source": "test"})
         assert result["ok"] is False and result["status"] == "invalid_arguments", result
+        assert result["input_dispatched"] is False
 
 
 def test_declared_params_field_is_not_mistaken_for_an_outer_wrapper():

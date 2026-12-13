@@ -4933,7 +4933,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         skill_name = self.resolve_skill_name(skill_name)
 
         if not isinstance(params, dict) or "_error" in params:
-            return {"ok": False, "status": "invalid_arguments", "error": "The supplied arguments were rejected."}
+            return {"ok": False, "input_dispatched": False, "status": "invalid_arguments",
+                    "error": "The supplied arguments were rejected."}
         declared = self.skills.get(skill_name)
         schema = getattr(declared, "schema_def", {})
         fields = frozenset(schema.get("properties") or {})
@@ -4942,7 +4943,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 params, _declared_text_fields(declared), declared_fields=fields,
             )
         except ValueError as exc:
-            return {"ok": False, "status": "invalid_arguments", "error": str(exc)}
+            return {"ok": False, "input_dispatched": False, "status": "invalid_arguments", "error": str(exc)}
         _note_double_nested_params(self.logger, skill_name, params, normalized_params)
         params = normalized_params
 
@@ -4950,9 +4951,11 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         tool_handle = None
         result: dict[str, Any] | None = None
 
+        invocation_entered = False
+
         @self.error_boundary
         async def _execute_wrapped() -> dict[str, Any]:
-            nonlocal constitution, tool_handle, result, params
+            nonlocal constitution, tool_handle, result, params, invocation_entered
             start_time = time.monotonic()
             ctx = self._augment_execution_context(context)
             exec_source = self._resolve_execution_source(ctx)
@@ -5095,6 +5098,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     self.logger.info(
                         "Tool '%s' missing. Engaging Hephaestus forge...", skill_name
                     )
+                    invocation_entered = True
                     forge_result = await hephaestus.synthesize_skill(skill_name, objective)
                     if forge_result.get("ok"):
                         # Skill should now be registered via discovery in synthesize_skill
@@ -5851,6 +5855,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     }
                 self.logger.info("Executing FORGED skill '%s' in Sandbox 2.0", skill_name)
                 try:
+                    invocation_entered = True
                     result = await self._execute_forged(meta, skill_name, exec_params, sandbox)
                 except (
                     ArtifactError,
@@ -6071,7 +6076,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
 
                 # Execute safely via the Governor to prevent cascading API failures
                 async def resilient_call() -> dict[str, Any]:
-                    nonlocal completed_call
+                    nonlocal completed_call, invocation_entered
+                    invocation_entered = True
                     completed_call = await self._execute_with_retry(
                         skill_instance,
                         skill_name,
@@ -6295,6 +6301,14 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
 
             return result
 
+        async def execute_and_record_dispatch() -> dict[str, Any]:
+            outcome = await _execute_wrapped()
+            # Only the run that owns the call can certify non-dispatch. Its
+            # observation travels with its result, including on replay.
+            if not invocation_entered and isinstance(outcome, dict):
+                return {**outcome, "input_dispatched": False}
+            return outcome
+
         try:
             # Two copies of the same request usually arrive concurrently —
             # that is what a client retrying a call it thinks has stalled
@@ -6307,11 +6321,11 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             if idempotency_key:
                 outcome = await get_idempotency_ledger().run_once(
                     f"{skill_name}:{idempotency_key}",
-                    _execute_wrapped,
+                    execute_and_record_dispatch,
                 )
                 wrapped_result = outcome.value_saying_so(idempotency_key)
             else:
-                wrapped_result = await _execute_wrapped()
+                wrapped_result = await execute_and_record_dispatch()
             if not isinstance(wrapped_result, dict):
                 result = {
                     "ok": False,
