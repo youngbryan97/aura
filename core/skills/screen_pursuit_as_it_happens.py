@@ -296,15 +296,15 @@ def _it_goes_on_without_her(reflexes: Any) -> bool:
     # come to rest after its NEXT, and its first round was lost before she looked at it.
     if _signs_may_come(reflexes):
         return True
-    said = " ".join([*reflexes.words[-6:], str(reflexes.keep.get("counsel") or "")])
+    from core.agency.how_a_game_works import RUNS, SEEN_SURE, understood
     from core.cognition.a_guide_to_a_place import THE_GUIDE
 
     guide = THE_GUIDE.get()
-    if guide is None:
-        return _played_in_time(said)
-    from core.agency.how_a_game_works import understood
-
-    return understood(guide, also=said).goes_on_without_her()
+    observed = (getattr(guide, "how_seen", None) or {}).get("tempo")
+    if observed is not None and observed.known(SEEN_SURE):
+        return observed.value == RUNS
+    said = " ".join([*reflexes.words[-6:], str(reflexes.keep.get("counsel") or "")])
+    return _played_in_time(said) if guide is None else understood(guide, also=said).goes_on_without_her()
 
 
 def _signs_may_come(reflexes: Any) -> bool:

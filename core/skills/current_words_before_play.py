@@ -185,7 +185,8 @@ def _current_play_words_invariant() -> tuple:
            owner='core/skills/current_words_before_play.py', observational=False)
 def _menu_preparation_invariant() -> tuple:
     from types import SimpleNamespace
-    from core.cognition.a_guide_to_a_place import THE_GUIDE
+    from core.agency.how_a_game_works import seen_going_on_by_itself
+    from core.cognition.a_guide_to_a_place import Guide, THE_GUIDE
     from core.perception.observed_transfer import ScreenReading, make_snapshot
 
     pixels = np.zeros((64, 64, 3), np.uint8)
@@ -193,8 +194,10 @@ def _menu_preparation_invariant() -> tuple:
     reading = ScreenReading({'layout': [{'text': 'PLAY', 'x': .25, 'y': .25, 'width': .5, 'height': .5}]},
                             picture_snapshot=make_snapshot(pixels))
     reflexes = SimpleNamespace(page=SimpleNamespace(url='canvas://one'), band=(0., 0., 1., 1.),
-        way_on_shown=True, keep={}, words=['Catch the falling fruit before it hits the ground.', 'PLAY'])
-    token = THE_GUIDE.set(None)
+        way_on_shown=True, keep={}, words=['PLAY'])
+    guide = Guide(place='observed running world')
+    seen_going_on_by_itself(guide, True)
+    token = THE_GUIDE.set(guide)
     try:
         assert _menu_preparation_scope(reflexes, reading) == (id(reflexes.page), 'canvas://one', reflexes.band)
         assert _menu_preparation_scope(reflexes, dict(reading)) is None
@@ -202,7 +205,8 @@ def _menu_preparation_invariant() -> tuple:
         assert _menu_preparation_scope(reflexes, active) is None
         reflexes.way_on_shown = False
         assert _menu_preparation_scope(reflexes, reading) is None
-        reflexes.way_on_shown, reflexes.words = True, ['YOUR TURN: move a piece.']
+        reflexes.way_on_shown = True
+        seen_going_on_by_itself(guide, False)
         assert _menu_preparation_scope(reflexes, reading) is None
     finally:
         THE_GUIDE.reset(token)

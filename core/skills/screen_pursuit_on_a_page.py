@@ -209,14 +209,17 @@ def _read_before_scene_wait(reflexes: Any) -> bool:
            owner='core/skills/screen_pursuit_on_a_page.py', observational=False)
 def _read_before_scene_wait_invariant() -> tuple:
     from types import SimpleNamespace
-    from core.cognition.a_guide_to_a_place import THE_GUIDE
+    from core.agency.how_a_game_works import seen_going_on_by_itself
+    from core.cognition.a_guide_to_a_place import Guide, THE_GUIDE
 
-    token = THE_GUIDE.set(None)
+    guide = Guide(place='observed running world')
+    seen_going_on_by_itself(guide, True)
+    token = THE_GUIDE.set(guide)
     try:
-        reflexes = SimpleNamespace(words=['Catch the falling fruit before it hits the ground.', 'PLAY'],
+        reflexes = SimpleNamespace(words=['PLAY'],
                                   keep={}, way_on_shown=True, play_in_sight=False)
         assert _read_before_scene_wait(reflexes)
-        reflexes.words = ['YOUR TURN: move a piece.', 'PLAY']
+        seen_going_on_by_itself(guide, False)
         assert not _read_before_scene_wait(reflexes)
         assert not _read_before_scene_wait(None)
     finally:
