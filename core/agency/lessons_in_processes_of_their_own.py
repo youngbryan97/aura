@@ -34,9 +34,10 @@ from typing import IO, Any
 
 import numpy as np
 
-from core.agency.learning_from_a_better_one_at_a_board import GAMES_A_ROUND, ALesson, a_lesson
+from core.agency.learning_from_a_better_one_at_a_board import GAMES_A_ROUND, a_lesson
 from core.agency.pieces_by_their_kind import FIRST, Family, Kind, Square, Step
 from core.agency.searching_by_kind import Weights
+from core.agency.what_a_better_one_told_her import ALesson
 
 logger = logging.getLogger("Aura.LessonsInProcessesOfTheirOwn")
 

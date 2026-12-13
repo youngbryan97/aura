@@ -17,8 +17,9 @@ import pytest
 
 import core.agency.learning_from_a_better_one_at_a_board as board
 import core.agency.lessons_in_processes_of_their_own as apart
-from core.agency.learning_from_a_better_one_at_a_board import ABetterOne, ALesson
+import core.agency.what_a_better_one_told_her as told_her
 from core.agency.searching_by_kind import first_weights
+from core.agency.what_a_better_one_told_her import ABetterOne, ALesson
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
 pytestmark = pytest.mark.unit
@@ -50,15 +51,15 @@ def test_positions_kept_together_are_kept_as_one_by_one():
     together, singly = ABetterOne(), ABetterOne()
     lessons = [_a_lesson(1), _a_lesson(2, order=ORDER[::-1]), _a_lesson(3, positions=0)]
     for better in (together, singly):
-        board._kept_from(better, {"kind_order": ORDER, "sample_cells": [[3, 70]], "sample_static": [5]}, 0,
+        told_her.kept_from(better, {"kind_order": ORDER, "sample_cells": [[3, 70]], "sample_static": [5]}, 0,
                          {"another": 2.0, board.HER_LONGER_LOOK: 1.0}, 7, 0, SQUARES, CHESS.columns)
     for lesson in lessons:
         numbers = 10_000 + lesson.batch * 8 + lesson.games
-        board._kept_together(together, lesson, "outside", numbers, 1, SQUARES, CHESS.columns)
+        told_her.kept_together(together, lesson, "outside", numbers, 1, SQUARES, CHESS.columns)
         for i in range(len(lesson.said)):
             played = {"kind_order": lesson.order, "sample_cells": [row[row >= 0] for row in lesson.pieces],
                       "sample_static": lesson.glance}
-            board._kept_from(singly, played, i, {"outside": float(lesson.said[i])}, int(numbers[i]), 1, SQUARES,
+            told_her.kept_from(singly, played, i, {"outside": float(lesson.said[i])}, int(numbers[i]), 1, SQUARES,
                              CHESS.columns)
     assert together.what_does_not_hold() == [] and together.positions() == 11
     one, other = together._latest(), singly._latest()
@@ -219,6 +220,6 @@ def test_a_process_of_its_own_asks_the_judge_this_machine_keeps():
     assert {lesson.batch % 2 for lesson in lessons} == {0, 1}, "one of the two processes told nothing"
     better = ABetterOne()
     for lesson in lessons:
-        board._kept_together(better, lesson, teacher, 10_000 + lesson.batch * 8 + lesson.games, 0, SQUARES, CHESS.columns)
+        told_her.kept_together(better, lesson, teacher, 10_000 + lesson.batch * 8 + lesson.games, 0, SQUARES, CHESS.columns)
     assert better.what_does_not_hold() == [] and better.positions() > 100
     assert not any(math.isnan(value) for value in better.said[teacher])

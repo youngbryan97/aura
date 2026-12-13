@@ -66,6 +66,7 @@ core/agency/sandboxed_modifier.py
 core/agency/self_repair_backlog.py
 core/agency/skill_library.py
 core/agency/task_knowledge.py
+core/agency/what_a_better_one_told_her.py
 core/agency_bus.py
 core/agency_core.py
 core/agi/agi_integration.py

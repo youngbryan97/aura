@@ -400,10 +400,10 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     from core.agency.learning_from_a_better_one_at_a_board import (
         A_FORCED_END,
         JUDGES_LOOK_AT,
-        ABetterOne,
         a_round,
     )
     from core.agency.playing_pieces_by_kind import _Rehearsing
+    from core.agency.what_a_better_one_told_her import ABetterOne
     from core.agency.what_a_kind_is_worth import royal_kinds
     from core.skills.a_judge_her_world_keeps import judges_her_world_keeps, players_her_world_keeps
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned

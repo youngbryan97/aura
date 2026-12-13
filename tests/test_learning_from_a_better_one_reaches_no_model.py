@@ -216,8 +216,9 @@ def test_a_whole_round_of_the_faculty_enters_no_function_of_her_model(tmp_path, 
 
     import core.agency.learning_from_a_better_one_at_a_board as board
     import core.skills.a_judge_her_world_keeps as channel
-    from core.agency.learning_from_a_better_one_at_a_board import ABetterOne, a_round
+    from core.agency.learning_from_a_better_one_at_a_board import a_round
     from core.agency.pieces_by_their_kind import moves
+    from core.agency.what_a_better_one_told_her import ABetterOne
     from core.agency.what_a_kind_is_worth import royal_kinds
     from tests.fixtures.a_game_of_pieces_to_learn import CHESS
     from tests.test_a_practice_round_learns_from_the_judge_her_record_shows_better import (

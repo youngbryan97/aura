@@ -11,8 +11,10 @@ import numpy as np
 import pytest
 
 import core.agency.learning_from_a_better_one_at_a_board as board
-from core.agency.learning_from_a_better_one_at_a_board import HER_FIRST_LOOK, ABetterOne, a_round
+import core.agency.what_a_better_one_told_her as told_her
+from core.agency.learning_from_a_better_one_at_a_board import HER_FIRST_LOOK, a_round
 from core.agency.searching_by_kind import first_weights
+from core.agency.what_a_better_one_told_her import ABetterOne
 from core.agency.what_a_kind_is_worth import HER_LONGER_LOOK
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
@@ -322,13 +324,13 @@ def test_lessons_last_as_long_as_they_are_given(practice, monkeypatch):
 
 
 def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(practice, monkeypatch):
-    monkeypatch.setattr(board, "A_SHEET", 100)
+    monkeypatch.setattr(told_her, "A_SHEET", 100)
     better, rehearsal = ABetterOne(), _Rehearsal()
     whole, other = ABetterOne(), _Rehearsal()
     for seed in range(4):
         a_round(CHESS, rehearsal, better, {"outside": _judge(practice, 0.05)}, seed=seed)
     practice.rng, practice.standing, practice.sampled = random.Random(3), {}, 0
-    monkeypatch.setattr(board, "A_SHEET", 10 ** 9)
+    monkeypatch.setattr(told_her, "A_SHEET", 10 ** 9)
     for seed in range(4):
         a_round(CHESS, other, whole, {"outside": _judge(practice, 0.05)}, seed=seed)
     assert len(better.sheets) == 3 and not whole.sheets
@@ -348,7 +350,7 @@ def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(
     # No more than a sheet of them is ever in hand.
     assert max(len(games) for _pieces, _glance, _slow, games in better.told_by("outside", 0.5)) == 100
     # Packed to the last position, with none left open.
-    monkeypatch.setattr(board, "A_SHEET", len(again.taught.parts))
+    monkeypatch.setattr(told_her, "A_SHEET", len(again.taught.parts))
     again.packed_away()
     emptied = ABetterOne.from_bytes(again.as_bytes())
     assert not emptied.taught.parts and emptied.positions() == better.positions()
@@ -357,15 +359,15 @@ def test_positions_taught_are_packed_as_they_fill_a_sheet_and_read_as_they_were(
     again = ABetterOne.from_bytes(better.as_bytes())
     # A judge's word for a position is never read as another judge's, nor one it counts settled.
     assert not list(better.told_by("nobody", 1.0)) and not list(better.told_by("outside", 1e9))
-    damaged = board.Taught.from_bytes(again.sheets[1].packed())
+    damaged = told_her.Taught.from_bytes(again.sheets[1].packed())
     damaged.pieces[5, 0] = 2 * len(ORDER) * SQUARES
-    again.sheets[1] = board.Sheet(damaged.as_bytes(), 100, 1)
+    again.sheets[1] = told_her.Sheet(damaged.as_bytes(), 100, 1)
     assert again.what_does_not_hold() == ["a position a better one judged names a part outside its kinds and squares"]
     # More than may be held: the oldest sheets go, and the latest positions stay.
-    monkeypatch.setattr(board, "TAUGHT_HELD_AT_MOST_BYTES", len(better.sheets[-1].packed()) + 1)
+    monkeypatch.setattr(told_her, "TAUGHT_HELD_AT_MOST_BYTES", len(better.sheets[-1].packed()) + 1)
     latest, open_still = better.sheets[-1].packed(), len(better.taught.parts)
-    monkeypatch.setattr(board, "A_SHEET", 100)
-    board._held_within(better)
+    monkeypatch.setattr(told_her, "A_SHEET", 100)
+    told_her.held_within(better)
     assert [sheet.packed() for sheet in better.sheets] == [latest] and len(better.taught.parts) == open_still
 
 
@@ -375,7 +377,7 @@ def test_each_sheet_is_kept_in_a_file_of_its_own_once_and_read_back_when_asked_f
     from core.runtime import what_she_learned as record
 
     monkeypatch.setattr(record, "_KEPT_IN", tmp_path)
-    monkeypatch.setattr(board, "A_SHEET", 100)
+    monkeypatch.setattr(told_her, "A_SHEET", 100)
     better, rehearsal = ABetterOne(), _Rehearsal()
     for seed in range(4):
         a_round(CHESS, rehearsal, better, {"outside": _judge(practice, 0.05)}, seed=seed)
@@ -532,7 +534,7 @@ def test_the_positions_her_test_games_came_to_are_taught_by_each_teacher_outside
     assert len(from_the_test) == 3 and better.learning.asked == asked_before + did["told"]
     assert all(better.said["quick"][i] == better.said["slow"][i] == 100.0 for i in from_the_test)
     assert all(math.isnan(better.taught.slow[i]) for i in from_the_test)
-    first = 7 * board._GAMES_NUMBERED_A_ROUND + board.GAMES_A_ROUND
+    first = 7 * told_her.GAMES_NUMBERED_A_ROUND + board.GAMES_A_ROUND
     assert [better.taught.game[i] for i in from_the_test] == [first, first, first + 2]
     # Called away, nothing the test met is taught.
     better.learning.to_be_tested({teacher: {"hidden": 8} for teacher in teachers})

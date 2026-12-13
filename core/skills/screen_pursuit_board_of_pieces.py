@@ -1030,7 +1030,7 @@ def _kept_under(record: str) -> dict[str, Any]:
                 rehearsal.came_to = WhatGamesCameTo.from_bytes(came_to)
             better = recall_beside(record, _BETTER_ONE)
             if better:
-                from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
+                from core.agency.what_a_better_one_told_her import ABetterOne
 
                 rehearsal.better_one = ABetterOne.from_bytes(better, partial(gathered, record))
             kept["rehearsal"] = rehearsal
@@ -1158,7 +1158,7 @@ def _what_no_longer_holds_of_what_a_better_one_taught(world: str) -> list[str]:
     """Her record of judges and what better ones taught her, kept beside the record, as this code reads them back:
     every undertaking judged has an ending, and the positions taught are as many as their first looks, each judge's
     judgements and their games, each part a piece of a kind it names on a square of the board."""
-    from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
+    from core.agency.what_a_better_one_told_her import ABetterOne
     from core.runtime.what_she_learned import gathered, recall_beside
 
     kept = recall_beside(world, _BETTER_ONE)

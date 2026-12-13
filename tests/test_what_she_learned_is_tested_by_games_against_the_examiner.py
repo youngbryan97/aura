@@ -12,9 +12,9 @@ import pytest
 
 import core.agency.learning_from_a_better_one_at_a_board as board
 from core.agency.games_against_another_player import a_game, an_opening, paired_games, place_of
-from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
 from core.agency.pieces_by_their_kind import Move, moves
 from core.agency.searching_by_kind import first_weights
+from core.agency.what_a_better_one_told_her import ABetterOne
 from core.cognition.learning_from_a_better_one import LearningFromABetterOne
 from core.skills.a_judge_her_world_keeps import Notation, players_her_world_keeps
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
