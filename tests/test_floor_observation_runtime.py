@@ -540,6 +540,82 @@ def test_third_modular_reading_conflicting_only_with_prior_readings_is_refuted()
     assert [reading["probe"] for reading in result["readings"]] == ["first", "second"]
 
 
+@pytest.mark.asyncio
+async def test_chat_counts_coupled_residues_without_visiting_the_retained_positions():
+    side = 60 * 10**34
+    x, y, z = (_given(index) for index in (2, 1, 0))
+
+    def remainder(expression, modulus):
+        return _operation("left over", expression, _number(modulus))
+
+    def scaled(coefficient, axis):
+        return _operation("times", _number(coefficient), axis)
+
+    hypothesis = remainder(_operation("minus", _operation("plus", x, scaled(2, y)), z), 5)
+    first = remainder(_operation("plus", x, y), 4)
+    second = remainder(_operation("plus", _operation("minus", scaled(2, x), y), z), -3)
+    measurement = remainder(_operation("plus", _operation("minus", x, y), scaled(3, z)), 5)
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "fuel": 150_000,
+        "space": 2,
+        "problem": {
+            "kind": "observation",
+            "state_space": {name: {"start": 0, "stop": side} for name in ("x", "y", "z")},
+            "refutations": [{"where": {"x": [2], "y": [0], "z": [1]}, "because": "one excluded state"}],
+            "hypothesis": hypothesis,
+            "probes": {
+                "first": {"measure": first, "cost_in_bits": 0.0},
+                "second": {"measure": second, "cost_in_bits": 0.0},
+                "next": {"measure": measurement, "cost_in_bits": 0.0},
+                "identical": {"measure": hypothesis, "cost_in_bits": 0.0},
+            },
+            "readings": [{"probe": "first", "value": 2}, {"probe": "second", "value": -1}],
+        },
+    }
+    with recording_turn("coupled lattice measurements", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved", reply
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    # The mod-4 and mod-3 choices are independent by CRT. The two mod-5
+    # measurements are independent because their coefficient rows have rank two.
+    cell = side**3 // (4 * 3 * 5 * 5)
+    assert receipt["counting_method"] == "cyclic_residue_distribution"
+    assert receipt["readings"][-1]["remaining"] == str(side**3 // 12 - 1)
+    assert receipt["joint_counts"]["next"] == {
+        str(reading): {str(value): str(cell - (reading == 0 and value == 1)) for value in range(5)}
+        for reading in range(5)
+    }
+    assert receipt["joint_counts"]["identical"]["1"] == {"1": str(5 * cell - 1)}
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert not turn.model_generation
+
+
+def test_residue_distributions_match_enumeration_for_signed_and_strided_regions():
+    from collections import Counter
+    from itertools import product
+
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+    from core.cognition.integer_residue_count import AffineResidue, count_integer_residues
+
+    domains = (
+        (range(-6, 6), range(-9, 3)),
+        (range(-6, 7, 2), range(-9, 6, 3)),
+        (IntegerProgressions((range(-6, -2, 2), range(1, 8, 2))), {-9, 0, 4}),
+    )
+    for (xs, ys), (a, b) in product(domains, ((4, -3), (2, 6), (-7, 5))):
+        worlds = IntegerPossibilities({"x": xs, "y": ys})
+        worlds.exclude_products((({"x": {next(iter(xs))}, "y": {next(iter(ys))}}, "one observed exclusion"),))
+        forms = (AffineResidue(AffineExpression((("x", -2), ("y", 3)), -1), a),
+                 AffineResidue(AffineExpression((("x", 1), ("y", -1)), 3), b))
+        expected = Counter(
+            ((-2 * x + 3 * y - 1) % a, (x - y + 3) % b)
+            for x, y in product(xs, ys) if worlds.count(x=x, y=y)
+        )
+        assert count_integer_residues(worlds, forms, work=AffineWork(15_000, 128)) == expected
+
+
 @pytest.mark.parametrize("scale,modulus", [(-6, 12), (5, -7), (0, -9), (6, 9)])
 def test_modular_reading_matches_literal_floor_across_strides_and_exclusions(scale, modulus):
     from core.cognition.floor_affine_observation import restrict_modular_reading

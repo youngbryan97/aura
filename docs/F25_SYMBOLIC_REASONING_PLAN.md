@@ -2438,6 +2438,19 @@ against direct enumeration. Unaffordable coefficient or support work
 leaves the result open.
 [Bostan and Mori's coefficient algorithm](https://arxiv.org/abs/2008.08822).
 
+Coupled modular measurements can also be counted on the signed support.
+Each axis contributes a finite periodic histogram of the residues it can
+change. Full cycles contribute uniformly over their cosets, so the counter
+can sum each coset once and multiply by the number of complete cycles.
+Joint counts retain correlations between measurements and apply the exact
+signed correction for each excluded product. The native chat regression
+conditions three ranges on two coupled congruences and verifies the joint
+table for two other measurements over more than 10¹⁰⁷ positions. It used
+11,675 charged steps and zero model generations. A warm in-process solve
+took a median 2.24 ms over seven runs. Disabling the residue counter left
+the same request unresolved at its two-cell partition budget. Unsupported
+measurements and over-budget distributions still use the existing proof path.
+
 Repeated affine transitions compose algebraically before the specified
 endpoint observation is applied. An isolated owner `/api/chat` run composed
 10⁶⁵ + 1 updates, checked a measurement in the resulting frame, and

@@ -20,6 +20,7 @@ from core.cognition.integer_possibilities import (
     IntegerProjection,
     affine_congruence,
 )
+from core.cognition.integer_residue_count import AffineResidue, count_integer_residues
 from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, _Meter
 
 _Bound = tuple[AffineExpression, int]
@@ -47,7 +48,7 @@ class _Comparison:
 
 
 @dataclass(frozen=True, slots=True)
-class AffineObservations:
+class CountedObservations:
     hypotheses: Counter[int]
     joints: dict[str, Counter[tuple[int, int]]]
     readings: tuple[tuple[str, int, int], ...]
@@ -86,6 +87,27 @@ def _comparison_difference(code: Code, meter: _Meter) -> tuple[Code, bool] | Non
     return _in_input_frame(Code("minus", body.parts), arguments), body.head == "same as"
 
 
+def _residue_form(program: OpenFloorProgram, worlds: IntegerPossibilities, meter: _Meter) -> AffineResidue | None:
+    frame = _body_in_input_frame(program.code, meter)
+    if frame is None:
+        return None
+    body, arguments = frame
+    if body.head != "left over" or len(body.parts) != 2:
+        return None
+    if bound_integer_floor_program(program, worlds.unknowns, meter=meter) is None:
+        return None
+    dividend, divisor = (
+        unbounded_affine_form(OpenFloorProgram(_in_input_frame(part, arguments), program.scope), meter=meter)
+        for part in body.parts
+    )
+    if dividend is None or divisor is None or divisor[1] or not divisor[0]:
+        return None
+    offset, coefficients = dividend
+    modulus = divisor[0]
+    terms = tuple((axis, reduced) for axis, weight in sorted(coefficients.items()) if (reduced := weight % modulus))
+    return AffineResidue(AffineExpression(terms, offset % modulus), modulus)
+
+
 def restrict_modular_reading(
     program: OpenFloorProgram, reading: int, worlds: IntegerPossibilities, *, fuel: int, integer_bits: int,
 ) -> tuple[IntegerProjection | None, int]:
@@ -94,30 +116,19 @@ def restrict_modular_reading(
         return None, 0
     meter = _Meter(fuel // 8, integer_bits=integer_bits)
     try:
-        frame = _body_in_input_frame(program.code, meter)
-        if frame is None:
-            return None, meter.used
-        body, arguments = frame
-        if body.head != "left over" or len(body.parts) != 2:
-            return None, meter.used
-        if bound_integer_floor_program(program, worlds.unknowns, meter=meter) is None:
-            return None, meter.used
-        dividend, divisor = (
-            unbounded_affine_form(OpenFloorProgram(_in_input_frame(part, arguments), program.scope), meter=meter)
-            for part in body.parts
-        )
-        if dividend is None or divisor is None or divisor[1] or not divisor[0] or len(dividend[1]) > 1:
+        measure = _residue_form(program, worlds, meter)
+        if measure is None or len(measure.expression.terms) > 1:
             return None, meter.used
 
-        offset, coefficients = dividend
-        modulus = divisor[0]
+        offset, terms = measure.expression.offset, measure.expression.terms
+        modulus = measure.modulus
         # A remainder has the divisor's sign, including for a negative divisor.
         if reading % modulus == reading:
-            if not coefficients:
+            if not terms:
                 if offset % modulus == reading:
                     return IntegerProjection(worlds, 0), meter.used
             else:
-                (axis, factor), = coefficients.items()
+                (axis, factor), = terms
                 meter.step()
                 residue = affine_congruence(factor, reading - offset, abs(modulus))
                 if residue is not None:
@@ -198,7 +209,7 @@ def prove_constant_affine_comparison(
 def count_affine_observations(
     hypothesis: OpenFloorProgram, probes: Mapping[str, OpenFloorProgram], worlds: IntegerPossibilities,
     readings: Sequence[tuple[str, int]], *, fuel: int, integer_bits: int,
-) -> tuple[AffineObservations | None, int]:
+) -> tuple[CountedObservations | None, int]:
     """Condition and count without splitting diagonal regions into smaller boxes."""
     if any(program.code.head != "of" and program.code.head not in _COMPARISONS
            for program in (hypothesis, *probes.values())):
@@ -223,7 +234,7 @@ def count_affine_observations(
     try:
         for name, value in readings:
             if value not in (0, 1) or (name in prior and prior[name] != value):
-                return AffineObservations(Counter(), {}, tuple(retained), (name, value)), meter.used + work.spent
+                return CountedObservations(Counter(), {}, tuple(retained), (name, value)), meter.used + work.spent
             if name in prior:
                 continue
             comparison = observed[name]
@@ -237,7 +248,7 @@ def count_affine_observations(
                         conditioned.append(candidate)
                         population += count
             if not population:
-                return AffineObservations(Counter(), {}, tuple(retained), (name, value)), meter.used + work.spent
+                return CountedObservations(Counter(), {}, tuple(retained), (name, value)), meter.used + work.spent
             regions = conditioned
             prior[name] = value
             retained.append((name, value, population))
@@ -262,4 +273,75 @@ def count_affine_observations(
             joints[name] = Counter({pair: count for pair, count in values.items() if count})
     except AffineProofLimit:
         return None, meter.used + work.spent
-    return AffineObservations(hypotheses, joints, tuple(retained)), meter.used + work.spent
+    return CountedObservations(hypotheses, joints, tuple(retained)), meter.used + work.spent
+
+
+def count_modular_observations(
+    hypothesis: OpenFloorProgram, probes: Mapping[str, OpenFloorProgram], worlds: IntegerPossibilities,
+    readings: Sequence[tuple[str, int]], *, fuel: int, integer_bits: int,
+) -> tuple[CountedObservations | None, int]:
+    """Count coupled residues without separating their coordinates into state cells."""
+    if any(program.code.head not in {"of", "left over"} for program in (hypothesis, *probes.values())):
+        return None, 0
+    meter = _Meter(fuel // 4, integer_bits=integer_bits)
+    forms: dict[OpenFloorProgram, AffineResidue] = {}
+    try:
+        for program in dict.fromkeys((hypothesis, *probes.values())):
+            measure = _residue_form(program, worlds, meter)
+            if measure is None:
+                return None, meter.used
+            forms[program] = measure
+    except (OutOfFuel, FloorResourceLimit):
+        return None, meter.used
+    if all(len(measure.expression.terms) < 2 for measure in forms.values()):
+        return None, meter.used
+
+    work = AffineWork(fuel - meter.used, integer_bits)
+    observed = {name: forms[probe] for name, probe in probes.items()}
+    known = forms[hypothesis]
+    base = tuple(dict.fromkeys((known, *(observed[name] for name, _ in readings))))
+    retained: list[tuple[str, int, int]] = []
+    admitted: dict[AffineResidue, int] = {}
+    read: set[str] = set()
+    try:
+        support = count_integer_residues(worlds, base, work=work)
+        for name, value in readings:
+            measure = observed[name]
+            work.charge(1 + len(support))
+            if measure not in admitted:
+                position = base.index(measure)
+                support = Counter({row: count for row, count in support.items() if row[position] == value})
+            elif admitted[measure] != value:
+                support.clear()
+            if not support:
+                return CountedObservations(Counter(), {}, tuple(retained), (name, value)), meter.used + work.spent
+            admitted[measure] = value
+            if name not in read:
+                retained.append((name, value, sum(support.values())))
+                read.add(name)
+
+        hypotheses: Counter[int] = Counter()
+        work.charge(len(support))
+        for residues, count in support.items():
+            hypotheses[residues[0]] += count
+        by_measure: dict[AffineResidue, Counter[tuple[int, int]]] = {}
+        for name, measure in observed.items():
+            if name in read or measure in by_measure:
+                continue
+            joint: Counter[tuple[int, int]] = Counter()
+            if measure in base:
+                position = base.index(measure)
+                work.charge(len(support))
+                for row, count in support.items():
+                    joint[row[0], row[position]] += count
+            else:
+                predicted = count_integer_residues(worlds, (*base, measure), work=work)
+                work.charge(len(predicted) * (1 + len(admitted)))
+                for row, count in predicted.items():
+                    if row[:-1] in support:
+                        joint[row[0], row[-1]] += count
+            by_measure[measure] = joint
+    except AffineProofLimit:
+        return None, meter.used + work.spent
+    joints = {name: by_measure[measure] for name, measure in observed.items() if name not in read}
+    return CountedObservations(hypotheses, joints, tuple(retained)), meter.used + work.spent
