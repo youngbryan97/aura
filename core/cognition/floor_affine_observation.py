@@ -101,6 +101,26 @@ class _RegionCounts:
         return exact
 
 
+def prove_constant_affine_comparison(
+    program: OpenFloorProgram, worlds: IntegerPossibilities, *, fuel: int, integer_bits: int,
+) -> tuple[tuple[int, int] | None, int]:
+    """Return the Boolean value and exact population when all retained states agree."""
+    if (program.code.head != "of" and program.code.head not in _COMPARISONS) or len(program.scope) < 2:
+        return None, 0
+    meter = _Meter(fuel // 3, integer_bits=integer_bits)
+    comparison = _predicate(program, worlds, meter)
+    if comparison is None or len(comparison.expression.terms) < 2:
+        return None, meter.used
+    population, spent = worlds.count_within(fuel - meter.used)
+    used = meter.used + spent
+    if not population:
+        return None, used
+    work = AffineWork(fuel - used, integer_bits)
+    true = count_affine_region(comparison.holds(), worlds, work=work)
+    value = (int(true == population), population) if true in (0, population) else None
+    return value, used + work.spent
+
+
 def count_affine_observations(
     hypothesis: OpenFloorProgram, probes: Mapping[str, OpenFloorProgram], worlds: IntegerPossibilities,
     readings: Sequence[tuple[str, int]], *, fuel: int, integer_bits: int,

@@ -347,3 +347,23 @@ def test_reorder_preserves_binder_ownership_sharing_and_quoted_syntax():
         reorder_floor_inputs(program, ("west", "east"), meter=_Meter(100))
     with pytest.raises(OutOfFuel):
         reorder_floor_inputs(program, new, meter=_Meter(1))
+
+
+def test_a_coupled_comparison_proves_one_class_over_an_exactly_retained_support():
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    extent = 10**38
+    worlds = IntegerPossibilities({"spent": range(2 * extent), "reserved": range(2 * extent),
+                                   "unrelated": range(extent)})
+    for axis in ("spent", "reserved"):
+        cut = worlds.exclude_product_within(((axis, range(extent, 2 * extent)),), "a measured cap", max_work=1000)
+        assert not cut.reason
+    total = PLUS(V("spent"), V("reserved"))
+    guaranteed = OpenFloorProgram.from_expression(BELOW(total, N(2 * extent - 1)), ("spent", "reserved"))
+    checked = classify_floor_program(guaranteed, worlds, fuel=5000, max_cells=1)
+    assert checked.complete and checked.counts == ((1, extent**3),)
+    assert checked.steps < 600
+
+    can_vary = OpenFloorProgram.from_expression(BELOW(total, N(extent)), ("spent", "reserved"))
+    opened = classify_floor_program(can_vary, worlds, fuel=5000, max_cells=1)
+    assert not opened.complete

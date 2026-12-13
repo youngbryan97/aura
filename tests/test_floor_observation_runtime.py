@@ -78,7 +78,9 @@ def test_observation_counts_are_bound_to_a_canonical_named_scope_and_budget():
     raw["problem"]["state_space"] = dict(reversed(list(axes.items())))
     assert solve_floor_problem(FloorProblemRequest.model_validate(raw)) == receipt
 
-    raw["fuel"] = receipt["work"] - 1
+    # Optional proof strategies can be skipped under smaller budgets. A
+    # budget below state admission tests the refusal without depending on them.
+    raw["fuel"] = 1
     limited = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert limited["status"] == "unresolved" and limited["work"] <= raw["fuel"]
     assert "best_measurement" not in limited

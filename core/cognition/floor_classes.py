@@ -656,6 +656,15 @@ def classify_floor_program(
     cell_indices = tuple(positions.get(name) for name in reversed(program.scope))
     meter = _Meter(fuel, integer_bits=integer_bits)
     restriction_terms = 0
+    if restricted is not None and restricted.term_count > 1 and len(program.scope) > 1 and set(program.scope) <= axes.keys():
+        from core.cognition.floor_affine_observation import prove_constant_affine_comparison
+
+        uniform, spent = prove_constant_affine_comparison(program, restricted, fuel=fuel // 8, integer_bits=integer_bits)
+        meter.step(spent)
+        if uniform is not None:
+            value, population = uniform
+            return FloorPartition((FloorClass(domain, value, "computed", population),), meter.used,
+                                  2 * restricted.term_count)
 
     def size_within(cell: Domain) -> int | None:
         nonlocal restriction_terms
