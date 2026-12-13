@@ -1910,6 +1910,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                             "past the horizon, its best move changed at %d of %d depths", game.made, found.depth,
                             looked.get("seldepth"), looked.get("tt_hits"), found.nodes, looked.get("qnodes"),
                             sum(1 for step in steps if step[2]), len(steps))
+                took = looked.get("took") or {}
+                if took:
+                    logger.info("her look at turn %d had %d searchers for %.1f s and %d MB for what they found: %.1f s of "
+                                "processor time of its own and %.1f s of the system's, %d pages of memory waited for",
+                                game.made, took["threads"], took["ms"] / 1000.0, took["room_mb"], took["own_s"],
+                                took["system_s"], took["pages_waited_for"])
         if not made:
             game.untaken.append((game.believed, move, family))
             if game.unlooked:

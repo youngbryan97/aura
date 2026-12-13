@@ -127,3 +127,20 @@ def test_a_host_whose_memory_cannot_be_read_gives_the_least(monkeypatch) -> None
 
     monkeypatch.setattr(room, "_KEPT_A_SECOND", 1e9)
     assert room.megabytes_for(60.0, 12, observer=_Blind()) == room.LEAST
+
+
+def test_a_look_says_what_it_had_and_what_it_took(monkeypatch) -> None:
+    """Two looks of hers seven minutes apart used as many cores, and one went through a thirteenth of the positions: what
+    each was given, how long it had the processors and what it waited for is kept with what it found."""
+    from core.agency import room_for_a_look
+    from core.agency.searching_by_kind import search
+    from tests.fixtures.a_game_of_pieces_to_learn import CHESS, from_fen
+
+    monkeypatch.setattr(room_for_a_look, "megabytes_for", lambda *_asked, **_more: 64)
+    position = from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ -")
+
+    found = search(CHESS, position, seconds=0.3, threads=2)
+
+    took = found.accounting["took"]
+    assert took["threads"] == 2 and took["room_mb"] == 64 and took["ms"] >= 250
+    assert took["own_s"] > 0.0 and took["system_s"] >= 0.0 and took["pages_waited_for"] >= 0

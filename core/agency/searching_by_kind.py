@@ -208,6 +208,17 @@ def described(family: Family) -> str:
                        "start_count": len(family.start)})
 
 
+def _used_so_far() -> dict[str, float]:
+    """What this process has used: processor time of its own and the system's on its behalf, and the pages of its
+    memory it had to wait for. Read either side of a look, they say whether it thought or waited. LIVE 13 December
+    2026, two looks seven minutes apart used 12 and 13 cores, and went through 4.0 and 0.3 million positions a second: how
+    many searchers she had, which was all that could be asked of them, told nothing."""
+    import resource
+
+    used = resource.getrusage(resource.RUSAGE_SELF)
+    return {"own_s": used.ru_utime, "system_s": used.ru_stime, "pages_waited_for": used.ru_minflt + used.ru_majflt}
+
+
 def _position_data(position: Position) -> dict[str, Any]:
     return {"cells": [[r, c, side, letter] for (r, c), (side, letter) in sorted(position.cells.items())],
             "turn": position.turn, "unmoved": [list(sq) for sq in sorted(position.unmoved)],
@@ -342,6 +353,7 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         threaded = {"threads": int(threads)} if threads > 1 else {}
         known = _endings_held(engine, family, endings)
         timed = {} if nodes else {"hash_mb": room_for_a_look.megabytes_for(float(soft or seconds), int(threads))}
+        before = _used_so_far()
         try:
             result = engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded, **timed,
                                    **({"soft": float(soft)} if soft else {}), **({"endings": known} if known else {}))
@@ -371,8 +383,12 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         return Found(first, int(result["score"]), int(result["depth"]), int(result["nodes"]), line,
                      mate=bool(result.get("mate")), ms=int(result.get("ms", 0)), by="compiled",
                      unsteady=int(result.get("unsteady", 0)),
-                     accounting={key: result[key] for key in ("tt_hits", "qnodes", "seldepth", "iterations", "margin")
-                                 if key in result})
+                     accounting={**{key: result[key] for key in ("tt_hits", "qnodes", "seldepth", "iterations",
+                                                                 "margin") if key in result},
+                                 "took": {"threads": int(threads), "room_mb": int(timed.get("hash_mb", 0)),
+                                          "ms": int(result.get("ms", 0)),
+                                          **{key: now - then for (key, now), then in zip(
+                                              _used_so_far().items(), before.values(), strict=True)}}})
     return _search_here(family, position, seconds=seconds, weights=weights, set_aside=aside)
 
 
