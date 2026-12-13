@@ -33,7 +33,7 @@ def proved_payoff_rotations(
     *,
     meter: _Meter,
 ) -> tuple[CoordinatePermutation, ...]:
-    """Find cyclic generators with identical coefficients and admissible domains."""
+    """Find independent exchanges and cycles with identical coefficients and domains."""
     if len(coordinates) < 2:
         return ()
     # Optional proof work cannot exhaust the caller's evaluation budget.
@@ -62,20 +62,38 @@ def proved_payoff_rotations(
         frame_index = {position: index for index, position in enumerate(varying)}
         axes = [frame_index[positions[name]] for name in coordinates]
         identity = tuple(range(len(coordinates)))
+        def preserved(transform: list[int]) -> bool:
+            proof.step(2 * len(coordinates))
+            powers_transform = list(identity)
+            for target, source in enumerate(transform):
+                powers_transform[axes[target]] = axes[source]
+            for powers, coefficient in form.items():
+                proof.step(len(powers) + 1)
+                if form.get(tuple(powers[i] for i in powers_transform)) != coefficient:
+                    return False
+            generators.append(tuple(transform))
+            return True
+
         for group in groups_to_test:
-            for shift in range(1, len(group)):
-                proof.step(len(coordinates))
-                transform = list(identity)
-                powers_transform = list(identity)
-                for target, source in zip(group, group[shift:] + group[:shift], strict=True):
-                    transform[target] = source
-                    powers_transform[axes[target]] = axes[source]
-                for powers, coefficient in form.items():
-                    proof.step(len(powers) + 1)
-                    if form.get(tuple(powers[i] for i in powers_transform)) != coefficient:
+            # A third direction can break a cycle without distinguishing two
+            # of its axes. Prove those exchanges independently. An exchange
+            # with a representative also proves exchange with its whole class.
+            representatives = []
+            for axis in group:
+                for representative in representatives:
+                    swap = list(identity)
+                    swap[axis], swap[representative] = representative, axis
+                    if preserved(swap):
                         break
                 else:
-                    generators.append(tuple(transform))
+                    representatives.append(axis)
+            if len(representatives) == 1 or len(group) == 2:
+                continue
+            for shift in range(1, len(group)):
+                transform = list(identity)
+                for target, source in zip(group, group[shift:] + group[:shift], strict=True):
+                    transform[target] = source
+                if preserved(transform):
                     break
     except OutOfFuel:
         pass

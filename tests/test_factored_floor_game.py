@@ -558,3 +558,25 @@ def test_rotational_payoff_reuse_preserves_limits_on_original_intermediates():
     decisions = tuple(FloorDecision(name, "max", (0, 16)) for name in names)
     solved = solve_factored_floor_game(decisions, payoff, integer_bits=8)
     assert solved.unresolved and "integer" in solved.unresolved
+
+
+def test_a_distinguished_axis_leaves_the_other_two_axes_exchangeable():
+    names = ("left", "right", "height")
+    a, b, c = map(V, names)
+    expression = TIMES(PLUS(PLUS(a, b), c), PLUS(TIMES(a, b), TIMES(N(2), TIMES(c, c))))
+    payoff = OpenFloorProgram.from_expression(expression, names)
+    choices = range(7)
+    decisions = tuple(FloorDecision(name, objective, choices)
+                      for name, objective in zip(names, ("max", "min", "max"), strict=True))
+
+    def value(a, b, c):
+        return (a + b + c) * (a * b + 2 * c * c)
+
+    solved = solve_factored_floor_game(decisions, payoff)
+    assert solved.unresolved is None
+    assert solved.value == max(min(max(value(a, b, c) for c in choices) for b in choices) for a in choices)
+    assert solved.payoff_evaluations == (343 - 49) // 2 + 49
+    assert solved.symmetry_reused_rows == 343 - solved.payoff_evaluations
+    for a, b in product(choices, repeat=2):
+        expected = max(choices, key=lambda c: value(a, b, c))
+        assert solved.next_action((a, b)) == ("height", expected)
