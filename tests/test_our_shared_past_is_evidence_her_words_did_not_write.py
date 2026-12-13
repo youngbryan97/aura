@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -125,6 +126,8 @@ async def test_dated_recall_recovers_the_path_after_inactivity_and_reopen(monkey
     monkeypatch.setattr(persistence.time, "time", lambda: now)
     scope = past.SharedPastScope(third_epoch, "owner-a", "owner", desktop_continuity=True, admitted_at=now)
     result = " ".join(past.our_shared_past(scope, cue='How did Nacre come together?', now=now))
+    earliest = datetime.fromtimestamp(now - 4 * 365 * 86400, UTC).date().isoformat()
+    assert f"Readable user statements in this transcript begin on {earliest}" in result
     assert result.index("first sketch") < result.index("to prototype") < result.index("paper draft")
     assert result.count("paper draft") == 1
     for excluded in ("fictional", "Mars", "off-limits", "private", "paired", "during the question"):

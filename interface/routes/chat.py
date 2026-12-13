@@ -3371,7 +3371,7 @@ async def _run_cognitive_engine_chat_turn(
         if shared_scope is not None and shared_scope.session_id == session_id:
             shared_past = await asyncio.to_thread(read_our_shared_past, shared_scope, cue=visible)
             for shared in shared_past.grounding:
-                if record_turn_grounding(shared) and shared == shared_past.matched_passages:
+                if record_turn_grounding(shared) and shared == shared_past.transcript_evidence:
                     dated_transcript_passages = shared.strip()
             if shared_scope.includes_local_watch_history:
                 record_turn_grounding(await asyncio.to_thread(what_played_lately))

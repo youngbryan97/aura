@@ -101,7 +101,7 @@ def may_read_local_watch_history() -> bool:
     return scope is None or scope.includes_local_watch_history
 
 
-def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[str], list[str]]:
+def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[str], list[str], str]:
     try:
         from core.conversation.persistence import get_persistence
 
@@ -111,13 +111,24 @@ def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[
         recent = store.prior_statements(scope.session_id, before=now, limit=MOST_TURNS, **reader_options)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
         logger.debug("what the person said could not be read: %s", exc)
-        return [], []
+        return [], [], ""
     related = []
     if cue:
         try:
             related = store.prior_statements(scope.session_id, before=now, limit=2 * ITEMS, cue=cue, **reader_options)
         except (sqlite3.Error, OSError, RuntimeError) as exc:
             record_degradation("our_shared_past", exc, action="used recent speech without historical passages")
+    coverage = ""
+    if recent:
+        try:
+            earliest = store.prior_statements(scope.session_id, before=now, limit=1, earliest=True, **reader_options)
+            if earliest and earliest[0].created_at <= recent[0].created_at:
+                start = datetime.fromtimestamp(earliest[0].created_at, UTC).date()
+                stop = datetime.fromtimestamp(recent[0].created_at, UTC).date()
+                coverage = (f"Readable user statements in this transcript begin on {start.isoformat()} "
+                            f"and reach {stop.isoformat()} (UTC). These dates describe the available records.")
+        except (sqlite3.Error, OSError, RuntimeError, ValueError, OverflowError) as exc:
+            record_degradation("our_shared_past", exc, action="returned prior speech without its date bounds")
     related_ids = {turn.turn_id for turn in related}
     dated = [turn for turn in recent if now - SAID_WITHIN_S <= turn.created_at and turn.turn_id not in related_ids]
 
@@ -128,7 +139,7 @@ def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[
         return f"[{at_utc} · turn {turn.turn_id}] {quote}" if cite else f"[{at_utc}] {quote}"
 
     passages = sorted(related, key=lambda turn: (turn.created_at, turn.turn_id))
-    return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages]
+    return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages], coverage
 
 
 def _what_they_watched() -> list[str]:
@@ -180,7 +191,7 @@ def _packed(lines: list[str], *, head: str, items: int) -> list[str]:
 @dataclass(frozen=True, slots=True)
 class SharedPastRead:
     grounding: tuple[str, ...] = ()
-    matched_passages: str = ""
+    transcript_evidence: str = ""
 
 
 def read_our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> SharedPastRead:
@@ -189,13 +200,17 @@ def read_our_shared_past(scope: SharedPastScope, *, now: float | None = None, cu
         return SharedPastRead()
     now = time.time() if now is None else now
     watched = list(dict.fromkeys(_what_they_watched())) if scope.includes_local_watch_history else []
-    said, related = _what_they_said(scope, min(now, scope.admitted_at), cue)
-    passages = _packed(related, head="Dated excerpts in chronological order from this transcript: ", items=1)
+    said, related, coverage = _what_they_said(scope, min(now, scope.admitted_at), cue)
+    excerpt_heading = "Dated excerpts in chronological order from this transcript: "
+    if coverage:
+        excerpt_heading = f"{coverage}\n{excerpt_heading}"
+    excerpts = _packed(related, head=excerpt_heading, items=1)
+    transcript = excerpts[0].strip() if excerpts else coverage
     return SharedPastRead((
         *_packed(watched, head="What we watched together: ", items=1),
-        *passages,
-        *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1 - bool(related)),
-    ), passages[0] if passages else "")
+        *((transcript,) if transcript else ()),
+        *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1 - bool(transcript)),
+    ), transcript)
 
 
 def our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> list[str]:
