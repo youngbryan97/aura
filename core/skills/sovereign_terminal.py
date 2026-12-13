@@ -48,8 +48,8 @@ class TerminalInput(BaseModel):
     literal_property_clauses: ClassVar[bool] = True
     generic_command_operand: ClassVar[str] = "command"
 
-    action: Literal["execute", "open_app", "open_file", "view_file", "cd"] = Field(
-        "execute", description="Run a command, open an app or file, view a text file in the terminal pane, or change directory.",
+    action: Literal["execute", "open_app", "close_app", "open_file", "view_file", "cd"] = Field(
+        "execute", description="Run a command, open or close an app, open a file, view a text file in the terminal pane, or change directory.",
     )
     command: Annotated[
         str | None, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
@@ -72,6 +72,8 @@ class TerminalInput(BaseModel):
         LocatedAction("view", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH,
                       result_format="text"),
         NamedOperation("open", "app", "application", ArgumentType.ENTITY_NAME, "action", "open_app"),
+        NamedOperation("close", "app", "application", ArgumentType.ENTITY_NAME, "action", "close_app"),
+        NamedOperation("quit", "app", "application", ArgumentType.ENTITY_NAME, "action", "close_app"),
     ] = Field(None, description="App name or file path (for 'open' actions).")
     cwd: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, ArgumentRole("working directory"),
@@ -130,6 +132,7 @@ class SovereignTerminalSkill(BaseSkill):
     ACTION_EFFECT_SCOPES = {
         "execute": "privileged_mutation",
         "open_app": "privileged_mutation",
+        "close_app": "privileged_mutation",
         "open_file": "privileged_mutation",
         "view_file": "read_only",
         "cd": "privileged_mutation",
@@ -167,6 +170,8 @@ class SovereignTerminalSkill(BaseSkill):
             elif action in ["open_app", "open_file"]:
                 bound_app = action == "open_app" and (context or {}).get("route") == "chat.bound_operation"
                 return await self._open_target(params.target, action, bound_app=bound_app)
+            elif action == "close_app":
+                return await self._close_app(params.target)
             elif action == "cd":
                 new_path = str(await asyncio.to_thread(_resolve_terminal_path, cwd, params.target or "."))
                 # Security shortcut: Ensure we stay in workspace if it's strictly enforced (optional for sovereign)
@@ -397,6 +402,24 @@ class SovereignTerminalSkill(BaseSkill):
         if signal:
             summary = f"{summary} ({signal[:140]})"
         return summary[:220]
+
+    async def _close_app(self, target: str | None) -> dict[str, Any]:
+        """Close one installed application and say so only when its process has ended."""
+        from core.capabilities.host_automation import get_host_automation
+        from core.runtime.app_target_resolution import exact_installed_app
+        from core.runtime.desktop_action_gateway import _refuse_if_untrusted_context
+
+        refusal = _refuse_if_untrusted_context("close_app", "sovereign_terminal")
+        if refusal is not None:
+            return {**refusal, "status": "refused", "error": refusal["stderr"]}
+        app = await asyncio.to_thread(exact_installed_app, target or "", refresh=True)
+        if app is None:
+            return {"ok": False, "status": "application_not_found", "error": f"No installed application is called {target!r}."}
+        receipt = await get_host_automation().close_app(app.name)
+        if not receipt.success:
+            return {"ok": False, "status": "application_not_closed", "error": receipt.error, "app_path": app.path}
+        return {"ok": True, "effect_verified": True, "message": f"{app.name} is closed.", "closed": app.name,
+                "app_path": app.path}
 
     async def _open_target(self, target: str, action: str, *, bound_app: bool = False) -> dict[str, Any]:
         if not target:

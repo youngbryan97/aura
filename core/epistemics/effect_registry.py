@@ -255,6 +255,25 @@ _SPECS: tuple[EffectSpec, ...] = (
         ),
     ),
     EffectSpec(
+        action="close_app",
+        narrates_in_reply=True,
+        changes_world=True,
+        observable_action=True,
+        render_phrase="closed",
+        # The app is named whether or not it closed: a failed step's record says which app it failed to close.
+        evidence_fields=("closed", "app"),
+        claim_description="closed an application",
+        claim_examples=(
+            'I closed En Croissant.',
+            "Safari is closed now.",
+            "Done, I quit Preview for you.",
+        ),
+        non_claim_examples=(
+            'I will close Safari.',
+            'Do you want me to quit Preview?',
+        ),
+    ),
+    EffectSpec(
         action="open_url",
         narrates_in_reply=True,
         changes_world=True,

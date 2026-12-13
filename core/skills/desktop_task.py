@@ -2549,6 +2549,13 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 if verified
                 else str(result.get("verification") or "missing confirmed folder path"),
             )
+        if action == "close_app":
+            closed = str(result.get("closed") or "").strip()
+            verified = bool(result.get("effect_verified")) and bool(closed)
+            return (
+                verified,
+                f"app_not_running={closed}" if verified else str(result.get("error") or "the application is still running"),
+            )
         if action == "open_app":
             opened = str(result.get("opened") or "").strip()
             frontmost = str(result.get("frontmost_app") or "").strip()
@@ -3338,16 +3345,35 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             if app not in apps:
                 apps.append(app)
 
-        for app in apps[:4]:
-            steps.append(
-                DesktopTaskStep(
-                    action="open_app",
-                    target=app,
-                    reason=f"Open {app} because the objective names that app or surface.",
-                    expect=f"{app} accepts focus or reports a launch error.",
+        from core.skills.what_is_asked_of_an_app import (
+            apps_after_words_of_closing,
+            apps_asked_to_close,
+            what_is_asked_of,
+        )
+
+        unsure = apps_after_words_of_closing(text)
+        closing = apps_asked_to_close(text) if unsure else ()
+        asked = [(app, what_is_asked_of(app, closing, unsure)) for app in apps[:4]]
+        for app, act in asked:
+            if act == "close":
+                steps.append(
+                    DesktopTaskStep(
+                        action="close_app",
+                        target=app,
+                        reason=f"Close {app}, as the objective asks.",
+                        expect=f"{app} has no process running.",
+                    )
                 )
-            )
-        return apps, wants_artifact_file
+            elif act == "open":
+                steps.append(
+                    DesktopTaskStep(
+                        action="open_app",
+                        target=app,
+                        reason=f"Open {app} because the objective names that app or surface.",
+                        expect=f"{app} accepts focus or reports a launch error.",
+                    )
+                )
+        return [app for app, act in asked if act == "open"] + apps[4:], wants_artifact_file
 
     def _derive_single_objective_steps_writing_app(self, apps, body, lowered, steps, text, web_document_url):
         writing_app = "" if web_document_url else self._writing_app_from_apps(apps)
@@ -3791,7 +3817,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             if "run_applescript" not in actions:
                 return False
         if re.search(r"\b(?:focus|switch|close)\b", lowered):
-            if not actions & {"open_app", "hotkey", "run_applescript"}:
+            if not actions & {"open_app", "close_app", "hotkey", "run_applescript"}:
                 return False
         return True
 

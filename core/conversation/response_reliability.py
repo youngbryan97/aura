@@ -2472,6 +2472,37 @@ _INTERNAL_SCAFFOLD_MARKERS: tuple[str, ...] = (
 )
 
 
+#: A block the runtime fences into her context: a name in capitals in square brackets, its lines, and the same name
+#: closed with END. Read by its form, so a block added later needs no entry in a list.
+_FENCED_RUNTIME_BLOCK_RE = re.compile(r"\[(?P<name>[A-Z][A-Z0-9 _'-]{2,})\][^\n]*\n.*?\[END (?P=name)\][^\S\n]*", re.DOTALL)
+#: The close of such a block, at the end of a line.
+_BLOCK_END_RE = re.compile(r"[^\S\n]*\[END [A-Z][A-Z0-9 _'-]{2,}\][^\S\n]*$")
+#: A line of such a block: a field named in lower case and its value ("request: ...", "observation: ...").
+_BLOCK_FIELD_RE = re.compile(r"^[^\S\n]*[a-z][a-z_]*: ")
+
+
+def _without_runtime_blocks(text: str) -> str:
+    """``text`` without the blocks the runtime fenced into her context, whole or as their close and the field lines
+    standing above it. LIVE 13 December 2026 a reply about closing an application went out ending "request: Stop
+    playing and close En Croissant. observation: ... [END FRESH TURN SENSORY EVIDENCE]": a block whose opening was not
+    in the list of openings this module knew."""
+    text = _FENCED_RUNTIME_BLOCK_RE.sub("", text)
+    lines = text.split("\n")
+    at = len(lines) - 1
+    while at >= 0:
+        if _BLOCK_END_RE.search(lines[at]):
+            lines[at] = _BLOCK_END_RE.sub("", lines[at])
+            start = at
+            while start > 0 and _BLOCK_FIELD_RE.match(lines[start - 1]):
+                start -= 1
+            if _BLOCK_FIELD_RE.match(lines[at]):
+                lines[at] = ""
+            del lines[start:at]
+            at = start
+        at -= 1
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
 def strip_internal_scaffold(reply_text: Any) -> str:
     """Cut internal scaffolding out of a user-visible reply, keeping the reply.
 
@@ -2483,6 +2514,8 @@ def strip_internal_scaffold(reply_text: Any) -> str:
     text = str(reply_text or "")
     if not text:
         return ""
+    if "[" in text and "]" in text:
+        text = apply_outside_fenced_code(text, _without_runtime_blocks)
     earliest = min(
         (text.find(marker) for marker in _INTERNAL_SCAFFOLD_MARKERS if marker in text),
         default=-1,

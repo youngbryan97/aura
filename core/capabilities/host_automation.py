@@ -162,6 +162,11 @@ class AutomationReceipt:
             self.receipt_id = hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
+#: How long an application asked to quit is given to end. Most end within a second; one that asks about unsaved work
+#: is waiting for a person, and is said to be still open.
+_AN_APP_TAKES_TO_CLOSE_S = 8.0
+
+
 # ---------------------------------------------------------------------------
 # Script Safety Guard
 # ---------------------------------------------------------------------------
@@ -942,11 +947,37 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
             )
 
     async def close_app(self, app_name: str) -> AutomationReceipt:
-        """Quit an application gracefully."""
-        script = f'tell application {_as_applescript_string(app_name)} to quit'
+        """Ask an application to quit, and see that it has: it is closed when its process has ended.
+
+        The request came back as done whether or not the application went. One with unsaved work asks what to do with
+        it and stays, and one that was not running was started by being told to quit."""
+        from core.runtime.app_target_resolution import (
+            exact_installed_app,
+            processes_of_installed_app,
+        )
+
+        app = await asyncio.to_thread(exact_installed_app, app_name)
+        running = await asyncio.to_thread(processes_of_installed_app, app) if app is not None else None
+        if running is not None and not running:
+            receipt = AutomationReceipt(action="close_app", target=app_name, adapter="process_table", success=False,
+                                        error=f"{app_name} was not open.", evidence={"running_before": False})
+            self._log_receipt(receipt)
+            return receipt
+        script = f'tell application {_as_applescript_string(app.name if app is not None else app_name)} to quit'
         receipt = await AppleScriptRunner.run(script, timeout=5.0)
         receipt.action = "close_app"
         receipt.target = app_name
+        if running:
+            until = time.monotonic() + _AN_APP_TAKES_TO_CLOSE_S
+            left = running
+            while left and time.monotonic() < until:
+                await asyncio.sleep(0.1)
+                now = await asyncio.to_thread(processes_of_installed_app, app)
+                left = tuple(pid for pid in running if now is None or pid in now)
+            receipt.success = not left
+            receipt.error = "" if receipt.success else (
+                f"{app_name} was asked to close and is still open" + (f": {receipt.error}" if receipt.error else "."))
+            receipt.evidence = {**receipt.evidence, "running_before": True, "ended": receipt.success}
         self._log_receipt(receipt)
         return receipt
 

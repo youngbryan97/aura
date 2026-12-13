@@ -3675,6 +3675,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             "hotkey",
             "move_aura_bubble",
             "open_app",
+            "close_app",
             "open_url",
             "run_applescript",
             "scroll",

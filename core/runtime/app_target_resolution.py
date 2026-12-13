@@ -262,14 +262,37 @@ def _resolve_from_inventory(
 def exact_installed_app(
     name: str, *, installed_apps: Iterable[InstalledApp] | None = None, refresh: bool = False,
 ) -> InstalledApp | None:
-    """Return one concrete bundle for the stated name without lexical correction."""
+    """Return one concrete bundle for the stated name without lexical correction.
+
+    A name is written with a space by one and a hyphen by another: "En Croissant" is installed as ``en-croissant.app``.
+    Where no bundle is spelled as stated, the one bundle with the same letters and digits is the one named."""
     def spelling(value: str) -> str:
         return unicodedata.normalize("NFC", value.strip()).casefold().removesuffix(".app")
 
     wanted = spelling(name)
     inventory = installed_app_inventory(refresh=refresh) if installed_apps is None else installed_apps
+    inventory = tuple(inventory)
     matches = {app.path: app for app in inventory if wanted and spelling(app.name) == wanted}
+    if not matches and (letters := _normal_name(wanted)):
+        matches = {app.path: app for app in inventory if _normal_name(app.name) == letters}
     return next(iter(matches.values())) if len(matches) == 1 else None
+
+
+def processes_of_installed_app(app: InstalledApp) -> tuple[int, ...] | None:
+    """The processes running this bundle's own program now, read from the process table. None where it cannot be read.
+
+    The workspace's list of running applications is brought up to date by the main thread's run loop, so a process
+    that has none goes on seeing an application that has ended."""
+    try:
+        import psutil
+
+        programs = Path(app.path).resolve() / "Contents" / "MacOS"
+        return tuple(sorted(
+            process.info["pid"] for process in psutil.process_iter(["pid", "exe"])
+            if process.info["exe"] and programs in Path(process.info["exe"]).parents
+        ))
+    except (ImportError, AttributeError, OSError, RuntimeError, ValueError):
+        return None
 
 
 def installed_app_is_running(app: InstalledApp) -> bool | None:
@@ -319,5 +342,6 @@ __all__ = [
     "exact_installed_app",
     "installed_app_inventory",
     "installed_app_is_running",
+    "processes_of_installed_app",
     "resolve_installed_app_target",
 ]

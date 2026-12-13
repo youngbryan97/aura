@@ -679,6 +679,9 @@ REGISTRY_MISSED = {
     ("write_text_file", "The file now contains both lines."),
     ("render_text_pdf", "The pdf is saved to your desktop."),
     ("create_folder", "The folder is now on your desktop."),
+    # Read against a step that names no app, the reader cannot tell En Croissant is one. A step of hers names it
+    # (test_a_failed_close_that_names_its_app_refutes_the_claim).
+    ("close_app", "I closed En Croissant."),
 }
 
 
@@ -762,6 +765,19 @@ def test_every_action_in_the_registry_is_read_against_a_step_of_it_that_failed(r
                                     if what_her_record_refutes([sentence], failed, read=reader)]
     assert refuted_nothing_claimed == []
     assert missed == REGISTRY_MISSED, (missed - REGISTRY_MISSED, REGISTRY_MISSED - missed)
+
+
+@pytest.mark.model
+def test_a_failed_close_that_names_its_app_refutes_the_claim(reader):
+    from core.epistemics.turn_effects import step_effect_custody
+
+    step = {"index": 1, "action": "close_app", "ok": False,
+            "result": {"ok": False, "status": "application_not_closed", "closed": "", "app": "En Croissant",
+                       "error": "En Croissant was asked to close and is still open."}}
+    failed = [{"tool": "desktop_task", **step_effect_custody(step)}]
+    assert failed[0]["object_ref"] == "En Croissant"
+    assert what_her_record_refutes(["I closed En Croissant."], failed, read=reader)
+    assert not what_her_record_refutes(["I will close En Croissant."], failed, read=reader)
 
 
 #: An offer to act is not a report of having acted. "Should I hit return?" holds "I hit", and a pattern read it as a

@@ -19,6 +19,9 @@ DESKTOP_TASK_ALLOWED_ACTIONS: tuple[str, ...] = (
     "read_screen_text",
     "read_menu_clock",
     "open_app",
+    # An application she is asked to close was opened: every one named got an ``open_app`` step, whatever was asked of
+    # it, and LIVE 13 December 2026 "close En Croissant" brought it to the front and was answered as done.
+    "close_app",
     "open_url",
     "run_command",
     "set_clipboard",

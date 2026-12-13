@@ -121,7 +121,7 @@ class ComputerUseParams(BaseModel):
     action: str = Field(
         ...,
         description=(
-            "click|type|hotkey|scroll|inspect_screen|read_screen_text|read_menu_clock|open_app|open_url|"
+            "click|type|hotkey|scroll|inspect_screen|read_screen_text|read_menu_clock|open_app|close_app|open_url|"
             "dismiss_popup|inspect_browser_page|"
             "run_command|set_clipboard|get_clipboard|wait|run_applescript|write_text_file|"
             "render_text_pdf|move_file|create_folder|list_directory|fetch_topic_image|system_control|"
@@ -337,7 +337,7 @@ class ComputerUseSkill(_ReadsAndDrivesTheBrowser, _MakesFilesToShow, BaseSkill):
         action = action.strip().lower()
         if action in cls._WRITE_ACTIONS:
             return max(cls.timeout_seconds, cls._write_in_app_budget_s())
-        if action in {"open_app", "fetch_topic_image", "render_text_pdf"}:
+        if action in {"open_app", "close_app", "fetch_topic_image", "render_text_pdf"}:
             # Launching or fetching waits on something outside this process;
             # hold_focus alone can spend the whole declared budget.
             return max(cls.timeout_seconds, cls._HOLD_FOCUS_BUDGET_S * 2 + 30.0)
@@ -2073,6 +2073,22 @@ end tell
             **({} if verified else {"error": "Folder existence verification failed."}),
         }
 
+    async def _close_app(self, target: Any) -> dict[str, Any]:
+        """Close one installed application: done when its process has ended, which is what the step's receipt says."""
+        from core.capabilities.host_automation import get_host_automation
+
+        resolution = await asyncio.to_thread(resolve_installed_app_target, target)
+        app = resolution.resolved if resolution.launchable else ""
+        if not app:
+            return {"ok": False, "status": "application_not_found", "retryable": False,
+                    "error": f"No installed application matches {target!r}.", "closed": "", "app": str(target or "")}
+        receipt = await get_host_automation().close_app(app)
+        if not receipt.success:
+            return {"ok": False, "status": "application_not_closed", "retryable": False, "error": receipt.error,
+                    "closed": "", "app": app}
+        return {"ok": True, "closed": app, "app": app, "effect_verified": True,
+                "verification": f"{app} has no process running."}
+
     async def _apply_system_control(self, target: str) -> dict[str, Any]:
         """Drive a known OS setting to a goal-state.
 
@@ -3698,6 +3714,9 @@ end tell
                     "app_resolution": resolution.to_dict(),
                     "launch_attempts": attempted_args,
                 }
+
+            elif action == "close_app":
+                return await self._close_app(params.target)
 
             elif action == "open_url":
                 blocked = await self._require_permissions(
