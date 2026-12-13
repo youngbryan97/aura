@@ -210,6 +210,16 @@ class Neighbor:
     trust: str = "unverified"
 
 
+@dataclass(frozen=True)
+class ObservedRecall:
+    source_identity: dict[str, Any]
+    identity_scan_bytes: int
+    neighbors: list[Neighbor] | None
+    entries_examined: int
+    centered: bool
+    similarity_gate: float
+
+
 class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
     """Datastore of (key, next-token) pairs + kNN + Φ-adaptive distribution interpolation."""
 
@@ -564,16 +574,39 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
         mean is persisted. A query mix therefore changed future similarity
         decisions for everyone (CP126 ``7a4bfedb``).
         """
+        neighbors, _ = self._query_with_work(key, k, principal=principal, update_mean=update_mean)
+        return neighbors
+
+    def observed_recall(self, key: np.ndarray, k: int, *, principal: str) -> ObservedRecall | None:
+        """Read scoped evidence and its source identity at one store revision."""
+        if not principal.strip():
+            raise ValueError("observed recall requires a principal")
+        with self._lock:
+            if not self._size:
+                return None
+            identity, scanned = self.identity_receipt_with_work()
+            centered = self.similarity_ready()
+            gate = self.min_similarity()
+            try:
+                neighbors, examined = self._query_with_work(key, k, principal=principal, update_mean=False)
+            except (RuntimeError, TypeError, ValueError, FloatingPointError):
+                # Charge the full scan conservatively when the exact work is unavailable.
+                neighbors, examined = None, self._size
+            return ObservedRecall(identity, scanned, neighbors, examined, centered, gate)
+
+    def _query_with_work(
+        self, key: np.ndarray, k: int, *, principal: str, update_mean: bool,
+    ) -> tuple[list[Neighbor], int]:
         q = np.asarray(key, dtype=np.float32).reshape(-1)
         # Reject a non-finite query outright: searching with NaN/inf produces
         # NaN distances and garbage neighbor selection, and must never poison
         # the persisted running mean below.
         if q.shape[0] != self._dim or not np.all(np.isfinite(q)):
-            return []
+            return [], 0
         with self._lock:
             n = self._size
             if n == 0:
-                return []
+                return [], 0
             self._stats["queried"] += 1
             # Every query is a sample of the hidden space: feed the running
             # mean that powers the anisotropy correction (cumulative mean up
@@ -615,7 +648,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                     if self._provenance[i].principal in (principal, _SHARED_PRINCIPAL)
                 ]
                 if not visible:
-                    return []
+                    return [], 0
                 rows = np.asarray(visible, dtype=np.int64)
             else:
                 rows = np.arange(n, dtype=np.int64)
@@ -639,7 +672,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                 self._stats["degenerate_query"] = (
                     int(self._stats.get("degenerate_query", 0)) + 1
                 )
-                return []
+                return [], 0
             sims_all = np.empty(rows.size, dtype=np.float32)
             query_products = np.empty_like(sims_all)
             block_rows = self._key_block_rows()
@@ -681,7 +714,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                     trust=self._provenance[int(i)].trust,
                 )
                 for i, dist, sim in zip(entries, dists, similarities, strict=True)
-            ]
+            ], int(rows.size)
 
     def _similarities_for(self, q: np.ndarray, idx: Any) -> list[float]:
         """Gate-ready similarity per neighbor (caller holds the lock).
@@ -1024,6 +1057,8 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                     "tokens": self._tokens,
                     "weights": self._weights,
                     "timestamps": self._ts,
+                    "provenance": [entry.to_dict() for entry in self._provenance],
+                    "embedding_space": self._identity.to_dict(),
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1031,7 +1066,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
             ).encode("utf-8")
             hasher.update(metadata)
             payload = {
-                "schema": "aura.nonparametric_memory.identity.v1",
+                "schema": "aura.nonparametric_memory.identity.v2",
                 "dimension": self._dim,
                 "entries": self._size,
                 "source_bytes": int(
@@ -1148,7 +1183,9 @@ def validate_nonparametric_memory_identity(value: Any) -> dict[str, Any]:
     ).hexdigest()
     digest = value.get("content_sha256")
     if (
-        value.get("schema") != "aura.nonparametric_memory.identity.v1"
+        value.get("schema") not in {
+            "aura.nonparametric_memory.identity.v1", "aura.nonparametric_memory.identity.v2",
+        }
         or type(value.get("dimension")) is not int
         or value["dimension"] <= 0
         or type(value.get("entries")) is not int

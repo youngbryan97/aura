@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -216,4 +217,60 @@ def test_another_principal_gets_no_clue_from_this_one(active_store):
     )
 
     assert observation is None
-    assert validate_receipt(receipt)["status"] != "admitted"
+    assert validate_receipt(receipt)["status"] == "no_neighbor"
+    assert receipt["resource_accounting"]["entries_examined"] == 0
+
+
+def test_scoped_recall_charges_only_visible_rows_and_leaves_calibration_alone(active_store):
+    active_store.add(
+        np.array([1.0, 0.0, 0.0, 0.0]), 8, "private",
+        provenance=entry_provenance(principal="elsewhere"),
+    )
+    active_store.add(
+        np.array([0.0, 1.0, 0.0, 0.0]), 9, "shared",
+        provenance=entry_provenance(principal="shared"),
+    )
+    active_store._query_mu_n = active_store.MU_READY_N - 1
+    before = active_store.mean_view()
+
+    observation, receipt = retrieve_observation(
+        np.array([1.0, 0.0, 0.0, 0.0]), _Tokenizer(), principal=TEST_PRINCIPAL,
+    )
+    assert observation is not None
+    assert validate_receipt(receipt)["similarity_mode"] == "raw_cosine"
+    assert receipt["source_identity"]["entries"] == 3
+    assert receipt["resource_accounting"]["entries_examined"] == 2
+    after = active_store.mean_view()
+    assert after["mean_generation"] == before["mean_generation"]
+    np.testing.assert_array_equal(after["mu"], before["mu"])
+
+
+def test_source_identity_and_query_share_a_store_revision(active_store, monkeypatch):
+    initial = active_store.identity_receipt()
+    scan = active_store._query_with_work
+
+    def try_concurrent_update():
+        if not active_store._lock.acquire(blocking=False):
+            return False
+        try:
+            active_store.add(
+                np.array([0.0, 1.0, 0.0, 0.0]), 9, "new",
+                provenance=entry_provenance(),
+            )
+            return True
+        finally:
+            active_store._lock.release()
+
+    with ThreadPoolExecutor(1) as pool:
+        def query_under_update(*args, **kwargs):
+            assert not pool.submit(try_concurrent_update).result(timeout=5)
+            return scan(*args, **kwargs)
+
+        monkeypatch.setattr(active_store, "_query_with_work", query_under_update)
+        observation, receipt = retrieve_observation(
+            np.array([1.0, 0.0, 0.0, 0.0]), _Tokenizer(), principal=TEST_PRINCIPAL,
+        )
+        assert pool.submit(try_concurrent_update).result(timeout=5)
+    assert observation is not None
+    assert validate_receipt(receipt)["source_identity"] == initial
+    assert active_store.identity_receipt() != initial

@@ -51,6 +51,16 @@ def test_identity_receipt_is_stable_cached_and_invalidated_by_content(mem):
     assert changed_work == changed["source_bytes"]
 
 
+def test_identity_binds_provenance_even_for_equal_keys_and_tokens(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.brain.nonparametric_memory.time.time", lambda: 123.0)
+    first = NonParametricMemory(dim=4, path=tmp_path / "first")
+    second = NonParametricMemory(dim=4, path=tmp_path / "second")
+    key = np.array([1.0, 0, 0, 0])
+    assert first.add(key, 7, "seven", provenance=entry_provenance(principal="anne"))
+    assert second.add(key, 7, "seven", provenance=entry_provenance(principal="bert"))
+    assert first.identity_receipt()["content_sha256"] != second.identity_receipt()["content_sha256"]
+
+
 def test_identity_receipt_rejects_rehashed_content_lie(mem):
     mem.add(np.array([1.0, 0, 0, 0]), token_id=7, token="seven", provenance=entry_provenance())
     receipt = mem.identity_receipt()

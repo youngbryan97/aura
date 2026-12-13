@@ -45,7 +45,7 @@ def _query_accounting(
     neighbors_returned: int,
     identity_scan_bytes: int,
 ) -> dict[str, int]:
-    """Logical native work performed by NonParametricMemory.query."""
+    """Conservative native work charge for a scoped nearest-neighbor query."""
 
     for name, value in (
         ("dimension", dimension),
@@ -56,9 +56,8 @@ def _query_accounting(
         if type(value) is not int or value < 0:
             raise ValueError(f"{name} must be a non-negative integer")
     selected = min(max(0, neighbors_returned), entries)
-    # Two all-key matrix/vector products select by cosine; selected keys are
-    # read once more to report Euclidean distance. The remaining vector reads,
-    # writes, and arithmetic follow the query implementation one-for-one.
+    # Charge two matrix-vector products for potentially centered scoring and
+    # reserve work to report distances and assemble receipts for selected rows.
     return {
         "identity_scan_bytes": identity_scan_bytes,
         "query_dimension": dimension,
@@ -144,11 +143,8 @@ def retrieve_observation(
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Retrieve one continuation clue and make it context-only recurrent evidence.
 
-    ``principal`` scopes the lookup. This called ``memory.query(key, k=4)``
-    with none, and the store's own docstring says an empty principal
-    searches EVERY entry — so a recurrent step could pull a clue from a
-    different person's memory into this turn's evidence. A turn that names
-    nobody gets no retrieval rather than an unscoped one.
+    The principal determines which rows can enter the search. Retrieval
+    observes the existing similarity calibration without updating it.
     """
 
     if type(enabled) is not bool:
@@ -175,13 +171,13 @@ def retrieve_observation(
     from core.brain.nonparametric_memory import get_nonparametric_memory
 
     memory = get_nonparametric_memory(int(key.shape[0]))
-    if memory is None or len(memory) == 0:
+    recall = memory.observed_recall(key, k=4, principal=principal) if memory is not None else None
+    if recall is None:
         return None, _base_receipt(status="store_unavailable", source_identity={})
-    source_identity, identity_scan_bytes = memory.identity_receipt_with_work()
+    source_identity = recall.source_identity
     query_sha256 = hashlib.sha256(key.tobytes()).hexdigest()
-    try:
-        neighbors = memory.query(key, k=4, principal=principal)
-    except (RuntimeError, TypeError, ValueError, FloatingPointError):
+    neighbors = recall.neighbors
+    if neighbors is None:
         receipt = _base_receipt(
             status="query_failed",
             source_identity=source_identity,
@@ -190,13 +186,13 @@ def retrieve_observation(
         payload["query_sha256"] = query_sha256
         payload["resource_accounting"] = _query_accounting(
             dimension=int(key.shape[0]),
-            entries=int(source_identity["entries"]),
+            entries=recall.entries_examined,
             neighbors_returned=0,
-            identity_scan_bytes=identity_scan_bytes,
+            identity_scan_bytes=recall.identity_scan_bytes,
         )
         return None, _finalize(payload)
-    mode = "centered_cosine" if memory.similarity_ready() else "raw_cosine"
-    gate = float(memory.min_similarity())
+    mode = "centered_cosine" if recall.centered else "raw_cosine"
+    gate = recall.similarity_gate
     if not neighbors:
         payload = {
             key: value
@@ -213,9 +209,9 @@ def retrieve_observation(
                 "similarity_gate": gate,
                 "resource_accounting": _query_accounting(
                     dimension=int(key.shape[0]),
-                    entries=int(source_identity["entries"]),
+                    entries=recall.entries_examined,
                     neighbors_returned=0,
-                    identity_scan_bytes=identity_scan_bytes,
+                    identity_scan_bytes=recall.identity_scan_bytes,
                 ),
             }
         )
@@ -266,7 +262,7 @@ def retrieve_observation(
                 "evidence_kind": "one_shot_nonparametric_memory",
                 "evidence_origin": "core.brain.nonparametric_memory",
                 "source_version": (
-                    "nonparametric-v1:"
+                    "nonparametric-v2:"
                     f"{source_identity['content_sha256'][:32]}"
                 ),
             }
@@ -287,9 +283,9 @@ def retrieve_observation(
         "observation_sha256": observation_sha256,
         "resource_accounting": _query_accounting(
             dimension=int(key.shape[0]),
-            entries=int(source_identity["entries"]),
+            entries=recall.entries_examined,
             neighbors_returned=len(neighbors),
-            identity_scan_bytes=identity_scan_bytes,
+            identity_scan_bytes=recall.identity_scan_bytes,
         ),
     }
     return observation, _finalize(payload)
@@ -380,12 +376,15 @@ def validate_receipt(value: Any) -> dict[str, Any]:
         not source
         or not _is_sha256(value["query_sha256"])
         or accounting["query_dimension"] != source["dimension"]
-        or accounting["entries_examined"] != source["entries"]
+        or not 0 <= accounting["entries_examined"] <= source["entries"]
+        or accounting["neighbors_returned"] > accounting["entries_examined"]
+        or accounting["identity_scan_bytes"] not in {0, source["source_bytes"]}
     ):
         raise ValueError("nonparametric query identity is unproven")
     if status == "query_failed":
         if (
-            value["similarity_mode"]
+            accounting["neighbors_returned"]
+            or value["similarity_mode"]
             or value["similarity"] is not None
             or value["similarity_gate"] is not None
             or value["neighbor_index"] is not None
@@ -395,7 +394,8 @@ def validate_receipt(value: Any) -> dict[str, Any]:
             raise ValueError("failed nonparametric query carries a verdict")
     elif status == "no_neighbor":
         if (
-            value["similarity_mode"] not in {"raw_cosine", "centered_cosine"}
+            accounting["neighbors_returned"]
+            or value["similarity_mode"] not in {"raw_cosine", "centered_cosine"}
             or value["similarity"] is not None
             or not isinstance(value["similarity_gate"], (int, float))
             or isinstance(value["similarity_gate"], bool)
@@ -423,7 +423,8 @@ def validate_receipt(value: Any) -> dict[str, Any]:
             or not isinstance(gate, (int, float))
             or not math.isfinite(float(gate))
             or type(value["neighbor_index"]) is not int
-            or value["neighbor_index"] < 0
+            or not 0 <= value["neighbor_index"] < source["entries"]
+            or accounting["neighbors_returned"] == 0
             or type(value["token_id"]) is not int
             or value["token_id"] < 0
         ):
