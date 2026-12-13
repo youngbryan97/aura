@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from core.resilience import memory_watchdog as mw
+from core.runtime import subprocess_gateway
 
 #: Verbatim from the live process (pid 31863, 18.3GB) on 2026-07-29.
 _REAL_WORKER_CMD = (
@@ -84,7 +85,8 @@ def live_tree(monkeypatch):
         _FakeChild(32604, 1.6, _REAL_WORKER_CMD, role="coordinator"),
         _FakeChild(24822, 0.03, _SENTINEL_CMD, role=None),
     ]
-    monkeypatch.setattr(mw.mp, "active_children", lambda: children)
+    # Where her workers are asked for: the parent that started them, by the role each was declared with.
+    monkeypatch.setattr(subprocess_gateway.mp, "active_children", lambda: children)
     monkeypatch.setattr(
         mw,
         "_phys_footprint_mb",
