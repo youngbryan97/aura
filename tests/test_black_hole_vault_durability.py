@@ -1,6 +1,7 @@
 """Concurrent vault mutations retain durable ordering."""
 import json
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 
 import pytest
@@ -50,7 +51,6 @@ def test_vault_insert_prepares_records_and_serializes_outside_the_mutation_lock(
 def test_vault_read_credit_cannot_change_an_in_flight_snapshot(monkeypatch):
     vault = _vault(monkeypatch)
     vault.memories = [{"id": "a", "text": "an observation", "created": 1, "metadata": {"evidence": ["original"]}}]
-    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
     monkeypatch.setattr(black_hole_vault, "retrieve_memories",
                         lambda _query, memories, **kwargs: [{**memories[0], "score": 1.0}])
     snapshot_taken = threading.Event()
@@ -84,7 +84,6 @@ def test_vault_read_credit_cannot_change_an_in_flight_snapshot(monkeypatch):
 def test_vault_does_not_return_a_ranked_record_deleted_during_recall(monkeypatch):
     vault = _vault(monkeypatch)
     vault.memories = [{"id": "a", "text": "an observation", "created": 1}]
-    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
     monkeypatch.setattr(vault, "_save_vault", lambda: None)
 
     def rank(_query, memories, **kwargs):
@@ -197,7 +196,6 @@ def test_episode_recall_filters_vault_candidates_before_budget_and_rehearsal(mon
         {"id": str(number), "text": "storm records", "metadata": {"type": kind}, "created": 1}
         for number, kind in enumerate(("knowledge", "knowledge", "episode", "episode", "episode"))
     ]
-    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
 
     def rank(_query, memories, *, top_k, threshold):
         assert top_k == 2
@@ -223,7 +221,6 @@ async def test_facade_gives_vault_the_custody_boundary_before_scoring(monkeypatc
         {"id": "mine", "text": "Requested project", "metadata": own, "created": 1},
     ]
     vault.memories = rows.copy()
-    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
 
     def rank(_query, memories, *, top_k, threshold):
         assert top_k == 1
@@ -244,3 +241,21 @@ async def test_facade_gives_vault_the_custody_boundary_before_scoring(monkeypatc
     )
     assert [result["content"] for result in results] == ["Requested project"]
     assert [row.get("access_count", 0) for row in vault.memories] == [0, 0, 1]
+
+
+def test_encrypted_vault_recalls_retained_decades_old_evidence_on_reopen(monkeypatch, tmp_path):
+    from core.memory import rag
+
+    vault = black_hole_vault.BlackHoleVault(str(tmp_path / "vault"))
+    monkeypatch.setattr(rag, "_semantic_scores", lambda *_args, **_kwargs: None)
+    old = time.time() - 25 * 365 * 86400
+    current_time = time.time
+    monkeypatch.setattr(black_hole_vault.time, "time", lambda: old)
+    assert vault.add_memory("The shared nacre design began as an attic sketch.")
+    monkeypatch.setattr(black_hole_vault.time, "time", current_time)
+    assert vault.add_memory("Ordered new gaskets for the kitchen tap.")
+    reopened = black_hole_vault.BlackHoleVault(str(tmp_path / "vault"))
+    [match] = reopened.search("attic sketch", limit=1)
+    assert match["content"] == "The shared nacre design began as an attic sketch."
+    assert match["metadata"]["timestamp"] == pytest.approx(old, abs=0.001)
+    assert reopened.get(match["id"])["access_count"] == 1

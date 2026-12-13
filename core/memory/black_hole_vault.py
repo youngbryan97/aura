@@ -17,7 +17,6 @@ from core.governance_context import local_internal_governed_scope
 from core.memory import embedding_model
 from core.memory.black_hole import BlackHoleDecodeError, decode_payload, encode_payload
 from core.memory.horcrux import HorcruxManager
-from core.memory.physics import hawking_decay
 from core.memory.retention_policy import MemoryRetentionPolicy, black_hole_retention_policy
 from core.runtime.errors import record_degradation
 from core.runtime.executors import submit_blocking_io
@@ -437,12 +436,10 @@ class BlackHoleVault(_LetsMemoriesGo):
             snapshot = eligible
         if not snapshot:
             return []
+        # Authentication and retention determine what the vault holds.
+        # Age and key material cannot make unchanged source text less faithful.
         results = retrieve_memories(query, snapshot, top_k=limit, threshold=0.01)
-        candidates = {}
-        for result in results:
-            decay = hawking_decay(result["created"], self.key)["fidelity"]
-            if decay >= 0.1:
-                candidates[self._memory_id(result)] = (result, decay)
+        candidates = {self._memory_id(result): result for result in results}
         if not candidates:
             return []
 
@@ -451,11 +448,10 @@ class BlackHoleVault(_LetsMemoriesGo):
         with self._mutation_guard():
             for index, record in enumerate(self.memories):
                 identity = self._memory_id(record)
-                match = candidates.get(identity)
-                if match is None:
+                result = candidates.get(identity)
+                if result is None:
                     continue
-                result, decay = match
-                if (record["text"] != result["text"] or record["created"] != result["created"]
+                if (record["text"] != result["text"] or record.get("created") != result.get("created")
                         or record.get("metadata") is not result.get("metadata")
                         or record.get("vec") is not result.get("vec")):
                     continue
@@ -465,7 +461,7 @@ class BlackHoleVault(_LetsMemoriesGo):
                 count = previous + 1 if isinstance(previous, int) else 1
                 self.memories[index] = {**record, "access_count": count}
                 self._dirty = True
-                accepted[identity] = (record, result["score"] * decay)
+                accepted[identity] = (record, result["score"])
                 pulses += count > 10
 
         if pulses:
@@ -483,7 +479,11 @@ class BlackHoleVault(_LetsMemoriesGo):
         for identity in candidates:
             if identity in accepted:
                 record, score = accepted[identity]
-                presented.append({"content": record["text"], "metadata": deepcopy(record.get("metadata", {})), "score": score})
+                metadata = deepcopy(record.get("metadata") or {})
+                created = _safe_float(record.get("created"), math.nan)
+                if math.isfinite(created) and created > 0:
+                    metadata.setdefault("timestamp", created / 1000.0)
+                presented.append({"id": identity, "content": record["text"], "metadata": metadata, "score": score})
         return presented
 
     # --- Legacy Compatibility Aliases ---
