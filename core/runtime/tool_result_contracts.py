@@ -23,6 +23,16 @@ def tool_requires_reconciliation(result: object) -> bool:
     return False
 
 
+def tool_effect_can_be_retried(result: object) -> bool:
+    """Require positive evidence that another dispatch is safe."""
+    return (
+        isinstance(result, Mapping)
+        and result.get("effect_verified") is not True
+        and not tool_requires_reconciliation(result)
+        and (result.get("input_dispatched") is False or result.get("retry_safe") is True)
+    )
+
+
 def tool_result_for_expression(result: Any) -> Any:
     """Preserve the recorded transport outcome while exposing unresolved effect status."""
     if tool_requires_reconciliation(result):

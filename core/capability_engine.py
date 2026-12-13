@@ -22,7 +22,11 @@ from core.runtime.errors import record_degradation
 from core.runtime.lockdep import CheckedLock, LockRank, checked_lock
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.subprocess_gateway import get_subprocess_gateway
-from core.runtime.tool_result_contracts import observed_adapter_return
+from core.runtime.tool_result_contracts import (
+    observed_adapter_return,
+    tool_effect_can_be_retried,
+    tool_requires_reconciliation,
+)
 from core.utils.task_tracker import get_task_tracker
 
 from .capabilities.user_advocate import _AsksWhetherThePersonWouldWantThis
@@ -5209,8 +5213,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 skill_name, meta, params, ctx
             )
             risk = self._edi_risk_for(skill_name, meta, params, effect_scope)
-            if effect_scope and effect_scope != "unknown":
-                ctx["effect_scope"] = effect_scope
+            ctx["effect_scope"] = effect_scope
             if risk:
                 ctx["risk_level"] = risk
 
@@ -6075,6 +6078,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                         exec_params,
                         ctx,
                         execution_timeout=timeout_budget,
+                        effect_scope=effect_scope,
                         record_adapter_return=record_adapter_return if semantic_trial is not None else None,
                     )
                     return completed_call
@@ -6383,9 +6387,15 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         context: dict[str, Any],
         *,
         execution_timeout: float | None = None,
+        effect_scope: str | None = None,
         record_adapter_return: Callable[[bool | None], None] | None = None,
     ) -> dict[str, Any]:
         """Executes a skill method with a retry loop for transient failures."""
+        from core.skills.action_scope import within_scope
+
+        if effect_scope is not None:
+            context["effect_scope"] = effect_scope
+        require_effect_evidence = effect_scope is not None and not within_scope(effect_scope, "read_only")
         last_error = "Unknown"
         attempt = 0
         output: Any = None
@@ -6431,6 +6441,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         safe_execute = getattr(skill, "safe_execute", None)
         uses_base_wrapper = getattr(safe_execute, "__func__", None) is BaseSkill.safe_execute
         for attempt in range(max(1, max_attempts)):
+            output = None
             observed_return = None
             try:
                 if attempt > 0:
@@ -6480,21 +6491,27 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     return result
 
                 last_error = self._extract_error(output)
+                if tool_requires_reconciliation(output):
+                    break
                 declared_retryability = _declared_retryability(output)
                 if declared_retryability is False:
                     break
+                if require_effect_evidence:
+                    if declared_retryability is not True or not tool_effect_can_be_retried(output):
+                        break
+                    continue
                 if declared_retryability is not True and not _is_transient(last_error):
                     break
             except (OSError, ConnectionError, TimeoutError) as e:
                 observed_return = None
                 _record_capability_degradation(
                     e,
-                    action="retried transient skill execution failure or returned retry exhaustion",
+                    action="recorded a terminated skill attempt",
                 )
                 last_error = str(e).strip()
                 if not last_error and isinstance(e, TimeoutError):
                     last_error = f"{skill_name} timed out after {timeout_s:.1f}s"
-                if not _is_transient(last_error):
+                if require_effect_evidence or not _is_transient(last_error):
                     break
 
         failure: dict[str, Any] = {"ok": False, "error": last_error, "retries": attempt}
@@ -6504,6 +6521,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             # erased the receipts reply surfaces need and reduced every
             # structured failure to 'unknown' / 'Completed 0/0 steps'.
             failure = {**output, **failure}
+        if require_effect_evidence and not tool_effect_can_be_retried(output):
+            failure.update(retryable=False, manual_reconciliation_required=True)
         if record_adapter_return is not None:
             record_adapter_return(observed_return)
         return failure

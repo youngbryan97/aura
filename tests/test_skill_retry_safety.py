@@ -44,11 +44,12 @@ class _DestructiveSkill(_CountingSkill):
 
 
 @pytest.mark.asyncio
-async def test_idempotent_skill_retries_transient():
+@pytest.mark.parametrize(("scope", "calls"), [("read_only", 3), ("state_mutation", 1)])
+async def test_only_the_read_action_can_retry_without_an_effect_receipt(scope, calls):
     s = _IdempotentSkill()
-    out = await s.safe_execute({})
+    out = await s.safe_execute({}, {"effect_scope": scope})
     assert out["ok"] is False
-    assert s.calls == 3, "read-only/idempotent skills should retry transient errors"
+    assert s.calls == calls
 
 
 @pytest.mark.asyncio

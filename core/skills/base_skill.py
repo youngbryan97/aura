@@ -406,7 +406,8 @@ class BaseSkill(ABC):
             self._total_failures += 1
             return self._error_result(
                 f"Ungoverned skill execution blocked: {e}",
-                time.monotonic() - start
+                time.monotonic() - start,
+                input_dispatched=False,
             )
         # not a failure: governance is not booted yet, which the comment beside it says.
         except (ImportError, AttributeError, RuntimeError):
@@ -420,7 +421,8 @@ class BaseSkill(ABC):
                 _record_skill_degradation(e, action="returned invalid input error result to skill execution caller", severity="error")
                 return self._error_result(
                     f"Invalid input: {e}",
-                    time.monotonic() - start
+                    time.monotonic() - start,
+                    input_dispatched=False,
                 )
 
         from infrastructure.resilience import _get_or_create_breaker
@@ -432,14 +434,19 @@ class BaseSkill(ABC):
             self._total_failures += 1
             return self._error_result(
                 f"Circuit tripped: {self.name} is currently failing consistently.",
-                time.monotonic() - start
+                time.monotonic() - start,
+                input_dispatched=False,
             )
 
-        # Only retry when it is safe to re-run this skill's side effects.
-        # requires_approval implies a destructive/consequential action that
-        # must never double-fire; retry_safe is the explicit opt-out for
-        # non-destructive-but-side-effectful skills (send/post/notify).
-        retryable = bool(self.retry_safe) and not bool(self.requires_approval)
+        from core.skills.action_scope import within_scope
+
+        # A governed effect can be retried by the engine after it receives
+        # evidence from this attempt. An exception here supplies no such evidence.
+        scope = context.get("effect_scope")
+        retryable = (
+            bool(self.retry_safe) and not bool(self.requires_approval)
+            and (scope is None or within_scope(scope, "read_only"))
+        )
         max_attempts = 3 if retryable else 1
         base_delay = 1.0
         result: Any = None
@@ -612,14 +619,17 @@ class BaseSkill(ABC):
             record_adapter_return(observed_adapter_return(result))
         return normalized_result
 
-    def _error_result(self, error: str, elapsed: float) -> dict[str, Any]:
+    def _error_result(
+        self, error: str, elapsed: float, *, input_dispatched: bool | None = None,
+    ) -> dict[str, Any]:
         """Build a standardized error result. The cause is never empty."""
         stated = str(error or "").strip()
         return {
             "ok": False,
             "skill": self.name,
             "error": stated or f"{self.name} failed without reporting a cause",
-            "duration_ms": round(elapsed * 1000, 1)
+            "duration_ms": round(elapsed * 1000, 1),
+            **({"input_dispatched": input_dispatched} if input_dispatched is not None else {}),
         }
 
     def get_schema(self) -> dict[str, Any]:
