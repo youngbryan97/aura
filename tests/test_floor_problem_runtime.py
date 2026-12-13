@@ -437,16 +437,22 @@ async def test_whole_value_question_reaches_the_exact_chat_owner():
 
 async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatch):
     import json
-    from types import SimpleNamespace
     from uuid import uuid4
 
+    from starlette.requests import Request
+
     from core.security.defensive_runtime import IngressDecision
-    from interface.routes import chat, chat_floor_analysis, chat_what_is_asked
+    from interface.routes import chat, chat_bound_self, chat_floor_analysis, chat_registered_binding, chat_what_is_asked
 
     def no_model(*_args, **_kwargs):
         pytest.fail("A typed Floor request does not require model generation.")
 
+    async def no_other_reader(*_args, **_kwargs):
+        pytest.fail("A complete Floor request reached another registered reader.")
+
     monkeypatch.setattr(chat_what_is_asked, "her_client", no_model)
+    monkeypatch.setattr(chat_bound_self, "run_bound_self_description", no_other_reader)
+    monkeypatch.setattr(chat_registered_binding, "run_registered_binding", no_other_reader)
     monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     problem = "max x in [0, 2] min y in [0, 1]: 3*x - y"
@@ -455,7 +461,14 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
         assert admitted is not None and not admitted.show_receipt
         session = f"floor-command-{uuid4().hex}"
         body = chat.ChatRequest(message=question, session_id=session)
-        request = SimpleNamespace(headers={"X-Idempotency-Key": session}, client=SimpleNamespace(host="test"))
+        request = Request({
+            "type": "http", "method": "POST", "path": "/api/chat", "scheme": "http",
+            "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+            "headers": [
+                (b"host", b"127.0.0.1:8000"), (b"origin", b"http://127.0.0.1:8000"),
+                (b"x-aura-surface", b"desktop-ui"), (b"x-idempotency-key", session.encode()),
+            ],
+        })
         answer = json.loads((await chat.api_chat(body, request, None, None)).body)
         assert answer["status"] == "floor_proved"
         assert "exact minimax value is 5" in answer["response"]

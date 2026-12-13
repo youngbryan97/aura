@@ -7947,7 +7947,16 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
     _owner_text_turn = (_trusted_local_origin and not conversation_only_surface and not is_benchmark
                         and not body.attachments and _semantic_user_message == _original_user_message)
-    if _owner_text_turn and body.binding_reply_to is None:
+    floor_input = None
+    if not (is_benchmark or conversation_only_surface or body.attachments or body.binding_reply_to is not None):
+        from interface.routes.chat_floor_analysis import read_floor_input
+
+        # A whole formal request already has an input reader.
+        # Its terms belong to the proof and can contain arbitrary public labels.
+        floor_read_started = time.monotonic()
+        floor_input = await read_floor_input(_semantic_user_message)
+        record_latency("preparation", time.monotonic() - floor_read_started)
+    if _owner_text_turn and body.binding_reply_to is None and floor_input is None:
         from interface.routes.chat_bound_self import run_bound_self_description
 
         # A complete question about the runtime can use its own records even
@@ -7956,7 +7965,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
             return self_description
 
-    if _owner_text_turn and not body.pasted:
+    if _owner_text_turn and not body.pasted and floor_input is None:
         from core.cognition.what_each_input_is import share_held_observations
         from interface.routes.chat_registered_binding import run_registered_binding
 
@@ -7985,14 +7994,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
     read_started = time.monotonic()
     calculation = None
-    floor_input = None
-    if not (is_benchmark or conversation_only_surface or body.attachments):
+    if floor_input is None and not (is_benchmark or conversation_only_surface or body.attachments):
         from core.conversation.computable_math import complete_integer_arithmetic
-        from interface.routes.chat_floor_analysis import read_floor_input
 
-        floor_input = await read_floor_input(_semantic_user_message)
-        if floor_input is None:
-            calculation = complete_integer_arithmetic(_semantic_user_message)
+        calculation = complete_integer_arithmetic(_semantic_user_message)
     # A complete expression already establishes the whole requested effect.
     # Everything else still needs its ordinary reading beside the conversation.
     _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
