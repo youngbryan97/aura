@@ -13,11 +13,14 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.factored_floor_game import FloorDecision, prove_floor_turn, solve_factored_floor_game
-from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, joint_floor_outcomes, reorder_floor_inputs
+from core.cognition.floor_classes import (
+    OpenFloorProgram, classify_floor_program, joint_floor_outcomes, reorder_floor_inputs,
+)
 from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.cognition.floor_transport import affine_arguments, prove_floor_transport
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
 )
@@ -185,10 +188,21 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
     result_observation: FloorObservationPlan | None = None
 
 
+class FloorTransportProblem(_FloorState):
+    kind: Literal["transport"]
+    coordinates: dict[_Name, FloorAffineCombination] = Field(min_length=1, max_length=16)
+    target_space: dict[_Name, _Choices] = Field(default_factory=dict, max_length=16)
+    source: FloorTerm
+    target: FloorTerm
+    source_scale: int = 1
+    correction: FloorTerm | None = None
+
+
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
-        FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem,
+        FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
+        | FloorTransportProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -727,6 +741,33 @@ def _transition_symmetry(
     }, budget.spent + result.work
 
 
+def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, compiler: _Compiler) -> dict[str, Any]:
+    """Prove that one checked formula supplies the other after changing coordinates."""
+    inputs = tuple(sorted(problem.state_space))
+    outputs = tuple(sorted(problem.coordinates))
+    if problem.target_space.keys() - problem.coordinates.keys():
+        raise ValueError("target domains must name mapped coordinates")
+    if any(change.coefficients.keys() - problem.state_space.keys() for change in problem.coordinates.values()):
+        raise ValueError("coordinate maps must read source fields")
+    source = compiler.program(problem.source, inputs)
+    target = compiler.program(problem.target, outputs)
+    expected = compiler.program(problem.correction, inputs) if problem.correction is not None else None
+    worlds, spent, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
+    if worlds is None:
+        return {"status": "unresolved", "reason": reason, "work": spent}
+    coordinates = {name: AffineExpression(tuple(sorted((axis, weight) for axis, weight in change.coefficients.items()
+                                                     if weight)), change.offset)
+                   for name, change in problem.coordinates.items()}
+    checked = prove_floor_transport(
+        source, target, worlds, coordinates, {name: _choices(axis) for name, axis in problem.target_space.items()},
+        source_scale=problem.source_scale, expected=expected, fuel=request.fuel - spent,
+        space=request.space, integer_bits=_MAX_BITS,
+    )
+    if (population := checked.get("population")) is not None:
+        checked["population"] = _population(population) or hex(population)
+    return {**checked, "work": spent + checked["work"]}
+
+
 def _transition_observation(
     request: FloorProblemRequest, plan: FloorObservationPlan, worlds: IntegerPossibilities,
     visible: Mapping[str, AffineExpression] | None, *, scope: tuple[str, ...], work: int, compiler: _Compiler,
@@ -741,23 +782,12 @@ def _transition_observation(
 
     retained_scope = tuple(sorted(worlds.unknowns))
     meter = AffineWork(request.fuel - work, _MAX_BITS)
-    arguments = []
     try:
         meter.charge(2 * len(scope) * (1 + len(probes)))
-        for name in scope:
-            expression = visible[name]
-            code = Code("a number", value=expression.offset)
-            for axis, weight in expression.terms:
-                meter.charge(4)
-                term = build(V(axis), retained_scope)
-                if weight != 1:
-                    term = Code("times", (Code("a number", value=weight), term))
-                code = Code("plus", (code, term))
-            arguments.append(code)
+        given = affine_arguments(visible, scope, retained_scope, meter)
     except AffineProofLimit as exc:
         return {"status": "unresolved", "reason": str(exc), "work": work + meter.spent}
 
-    given = tuple(arguments)
     hypothesis = OpenFloorProgram(_call(hypothesis, given), retained_scope)
     probes = {name: OpenFloorProgram(_call(program, given), retained_scope) for name, program in probes.items()}
     return _measure_support(request, plan, hypothesis, probes, worlds, work=work + meter.spent)
@@ -1319,6 +1349,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _symmetry(request, problem, compiler)
     elif isinstance(problem, FloorObservationProblem):
         answer = _observations(request, problem, compiler)
+    elif isinstance(problem, FloorTransportProblem):
+        answer = _transport(request, problem, compiler)
     else:
         answer = _regime(request, problem, compiler, memory)
     return seal_floor_result(request, answer)

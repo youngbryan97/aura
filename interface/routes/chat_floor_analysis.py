@@ -176,6 +176,17 @@ async def work_out_floor_problem(
             summary += " This count covers the proved group. Some other coordinate exchanges remain unresolved."
     elif receipt["kind"] == "symmetry" and status == "refuted":
         summary = "The proposed symmetry does not hold. " + receipt["reason"].capitalize() + "."
+    elif receipt["kind"] == "transport" and status == "proved":
+        correction = receipt["correction"]
+        summary = "The shifted calculation follows from the original over every retained source position."
+        if correction == "supplied":
+            summary += " The supplied correction holds throughout."
+        elif receipt.get("correction_terms"):
+            summary += " The receipt gives the polynomial correction in the original coordinates."
+        elif len(correction) <= 80:
+            summary += f" Multiply the original result by {receipt['source_scale']} and add {correction}."
+    elif receipt["kind"] == "transport" and status == "refuted":
+        summary = "The retained source positions include a case where " + receipt["reason"] + "."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

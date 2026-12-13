@@ -472,7 +472,7 @@ def record_floor_problem_outcome(*, kind: str, status: str, work: int | None = N
                                  subproofs: Sequence[tuple[str, str]] = ()) -> None:
     """Count the whole invocation and retain any separately checked obligation."""
     receipt = _CURRENT.get()
-    if receipt is None or kind not in ("minimax", "regime", "transition", "observation", "symmetry") or status not in (
+    if receipt is None or kind not in ("minimax", "regime", "transition", "observation", "symmetry", "transport") or status not in (
         "proved", "refuted", "unresolved", "invalid", "unavailable",
     ):
         return
