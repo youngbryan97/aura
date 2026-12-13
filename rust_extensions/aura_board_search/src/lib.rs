@@ -33,7 +33,7 @@ const MATE: i32 = 1_000_000;
 const INF: i32 = 2_000_000;
 const MAX_PLY: usize = 128;
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq, Eq)]
 struct StepD {
     offsets: Vec<(i32, i32)>,
     rides: i32,
@@ -640,7 +640,7 @@ struct Game {
     endings: Option<Arc<Vec<EndingHeld>>>,
     endings_most: usize,
     /// Each kind's ways as whole boards of bits, where the board and kinds allow (``Lines``).
-    lines: Option<Lines>,
+    lines: Option<Arc<Lines>>,
 }
 
 /// One ending worked out to the end (core/agency/what_a_small_ending_comes_to.py): its pieces by side and kind in the
@@ -742,6 +742,9 @@ impl Game {
         for k in &f.kinds {
             for s in &k.steps {
                 for (a, b) in &s.offsets {
+                    if (*a, *b) == (0, 0) {
+                        return Err("a movement offset must change coordinates".into());
+                    }
                     border = border.max(a.abs()).max(b.abs());
                 }
             }
@@ -882,6 +885,9 @@ impl Game {
             }
         }
         let learned = w.learned.as_ref().map(|l| layer_read(f, l)).transpose()?;
+        let rays = [Ray::lines(&kinds, 0), Ray::lines(&kinds, 1)];
+        let span = f.rows.max(f.columns);
+        let through = [Ray::through(&rays[0], size, span), Ray::through(&rays[1], size, span)];
         Ok(Game {
             rows: f.rows,
             cols: f.columns,
@@ -919,16 +925,12 @@ impl Game {
                 place
             },
             on_board,
-            through: {
-                let span = f.rows.max(f.columns);
-                [Ray::through(&Ray::lines(&kinds, 0), size, span), Ray::through(&Ray::lines(&kinds, 1), size, span)]
-            },
-            rays: [Ray::lines(&kinds, 0), Ray::lines(&kinds, 1)],
+            through,
+            rays,
             taking_over: kinds.iter().enumerate().filter(|(_, k)| k.takes_over).map(|(i, _)| i).collect(),
             endings: None,
             endings_most: 0,
-            lines: Lines::of(&kinds, &f.kinds.iter().map(|k| k.steps.iter().map(|s| s.offsets.clone()).collect())
-                             .collect::<Vec<_>>(), f.rows, f.columns),
+            lines: Lines::held(f, &kinds),
             kinds,
         })
     }
@@ -1009,12 +1011,45 @@ struct Lines {
     far: [u64; 2],
 }
 
+struct HeldLines {
+    rows: i32,
+    columns: i32,
+    steps: Vec<Vec<StepD>>,
+    lines: Arc<Lines>,
+}
+
+static GEOMETRIC_LINES: OnceLock<Mutex<Option<HeldLines>>> = OnceLock::new();
+
 impl Lines {
-    fn of(kinds: &[Kind], offsets: &[Vec<Vec<(i32, i32)>>], rows: i32, cols: i32) -> Option<Lines> {
-        let n = (rows * cols) as usize;
-        if n > 64 || kinds.iter().any(|k| k.takes_over) {
+    fn held(family: &FamilyD, kinds: &[Kind]) -> Option<Arc<Lines>> {
+        if i64::from(family.rows) * i64::from(family.columns) > 64 || kinds.iter().any(|kind| kind.takes_over) {
             return None;
         }
+        let cache = GEOMETRIC_LINES.get_or_init(|| Mutex::new(None));
+        if let Ok(held) = cache.lock() {
+            if let Some(previous) = held.as_ref() {
+                if previous.rows == family.rows && previous.columns == family.columns
+                    && previous.steps.len() == family.kinds.len()
+                    && previous.steps.iter().zip(&family.kinds).all(|(steps, kind)| steps == &kind.steps)
+                {
+                    return Some(Arc::clone(&previous.lines));
+                }
+            }
+        }
+        let lines = Arc::new(Self::of(family));
+        if let Ok(mut held) = cache.lock() {
+            *held = Some(HeldLines {
+                rows: family.rows,
+                columns: family.columns,
+                steps: family.kinds.iter().map(|kind| kind.steps.clone()).collect(),
+                lines: Arc::clone(&lines),
+            });
+        }
+        Some(lines)
+    }
+
+    fn of(family: &FamilyD) -> Lines {
+        let (rows, cols) = (family.rows, family.columns);
         let walk = |r0: i32, c0: i32, dr: i32, dc: i32, rides: i32| -> u64 {
             let (mut r, mut c, mut k, mut bits) = (r0 + dr, c0 + dc, 1, 0u64);
             while r >= 0 && r < rows && c >= 0 && c < cols && (rides == 0 || k <= rides) {
@@ -1028,12 +1063,12 @@ impl Lines {
         let mut lines: Vec<(i32, i32, i32)> = Vec::new();
         let mut directions: Vec<(i32, i32)> = Vec::new();
         let mut ways = Vec::new();
-        for (ki, k) in kinds.iter().enumerate() {
+        for kind in &family.kinds {
             let mut per_side: [Vec<(u16, u16)>; 2] = [Vec::new(), Vec::new()];
-            for (si, step) in k.steps.iter().enumerate() {
+            for (si, step) in kind.steps.iter().enumerate() {
                 for side in 0..2 {
                     let ahead = if side == 0 { 1 } else { -1 };
-                    for &(fw, rt) in &offsets[ki][si] {
+                    for &(fw, rt) in &step.offsets {
                         let key = (fw * ahead, rt * ahead, step.rides);
                         let at = lines.iter().position(|l| *l == key).unwrap_or_else(|| {
                             lines.push(key);
@@ -1062,14 +1097,14 @@ impl Lines {
             }
         }
         let row = |r: i32| (0..cols).fold(0u64, |bits, c| bits | 1u64 << (r * cols + c));
-        Some(Lines {
+        Lines {
             ways,
             ahead,
             rising: lines.iter().map(|&(dr, dc, _)| dr * cols + dc > 0).collect(),
             direction: lines.iter().map(|&(dr, dc, _)| directions.iter().position(|d| *d == (dr, dc)).unwrap() as u16).collect(),
             past,
             far: [row(rows - 1), row(0)],
-        })
+        }
     }
 }
 

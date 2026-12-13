@@ -17,7 +17,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from core.agency.pieces_by_their_kind import FIRST, _forward, _inside
+from core.agency.pieces_by_their_kind import FIRST, _forward
+from core.cognition.lattice_motion import lattice_ray
 from core.cognition.what_can_still_change import could_reach, staying
 
 __all__ = ["WhatCanChange", "what_can_change"]
@@ -43,17 +44,8 @@ def _lines(family: Any, square: tuple, side: int, step: Any) -> Iterator[list[tu
     board."""
     ahead = _forward(side)
     for forward, right in step.offsets:
-        dr, dc = forward * ahead, right * ahead
-        line, (r, c), times = [], square, 0
-        while True:
-            r, c = r + dr, c + dc
-            times += 1
-            if not _inside(family, (r, c)):
-                break
-            line.append((r, c))
-            if step.rides and times >= step.rides:
-                break
-        yield line
+        direction = (forward * ahead, right * ahead)
+        yield list(lattice_ray(square, direction, (family.rows, family.columns), limit=step.rides))
 
 
 def what_can_change(family: Any, position: Any) -> WhatCanChange:

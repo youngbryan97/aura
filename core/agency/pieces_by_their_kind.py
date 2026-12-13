@@ -30,6 +30,8 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
+from core.cognition.lattice_motion import lattice_ray
+
 __all__ = ["FIRST", "SECOND", "Family", "Kind", "Move", "Position", "Step", "after", "all_ways", "in_check", "moves",
            "outcome"]
 
@@ -171,19 +173,11 @@ def _reach(family: Family, position: Position, square: Square, side: int, kind: 
         for forward, right in step.offsets:
             dr, dc = forward * ahead, right * ahead
             passed: list[Square] = []
-            r, c = square
-            times = 0
-            while True:
-                r, c = r + dr, c + dc
-                times += 1
-                if not _inside(family, (r, c)):
+            for end in lattice_ray(square, (dr, dc), (family.rows, family.columns), limit=step.rides):
+                yield end, step, list(passed)
+                if end in position.cells:
                     break
-                yield (r, c), step, list(passed)
-                if (r, c) in position.cells:
-                    break
-                passed.append((r, c))
-                if step.rides and times >= step.rides:
-                    break
+                passed.append(end)
 
 
 def _hops(family: Family, position: Position, origin: Square, at: Square, side: int, kind: Kind,
@@ -200,31 +194,25 @@ def _hops(family: Family, position: Position, origin: Square, at: Square, side: 
         for forward, right in step.offsets:
             length = math.gcd(abs(forward), abs(right)) or 1
             dr, dc = forward // length * ahead, right // length * ahead
+            shape = (family.rows, family.columns)
             if step.rides == 1:
-                # One leap of ``length`` squares: exactly one piece of the other side among those between, the end empty.
-                end = (at[0] + dr * length, at[1] + dc * length)
-                if not _inside(family, end) or not empty(end):
+                # A leap lands after exactly this many lattice steps.
+                path = tuple(lattice_ray(at, (dr, dc), shape, limit=length))
+                if len(path) != length or not empty(path[-1]):
                     continue
-                standing = [sq for sq in ((at[0] + dr * k, at[1] + dc * k) for k in range(1, length)) if not empty(sq)]
+                standing = [square for square in path[:-1] if not empty(square)]
                 if len(standing) == 1 and position.cells[standing[0]][0] != side and standing[0] not in taken:
-                    yield end, standing[0]
+                    yield path[-1], standing[0]
                 continue
-            # Along the line: empty squares, one piece of the other side, then each empty square beyond it.
-            r, c = at
             victim: Square | None = None
-            times = 0
-            while True:
-                r, c = r + dr, c + dc
-                times += 1
-                if not _inside(family, (r, c)) or (step.rides and times > step.rides):
-                    break
-                if not empty((r, c)):
-                    if victim is not None or position.cells[(r, c)][0] == side or (r, c) in taken:
+            for square in lattice_ray(at, (dr, dc), shape, limit=step.rides):
+                if not empty(square):
+                    if victim is not None or position.cells[square][0] == side or square in taken:
                         break
-                    victim = (r, c)
+                    victim = square
                     continue
                 if victim is not None:
-                    yield (r, c), victim
+                    yield square, victim
 
 
 def _takes_over(family: Family, position: Position, origin: Square, side: int, kind: Kind) -> list[Move]:

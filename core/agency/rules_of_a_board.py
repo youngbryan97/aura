@@ -26,6 +26,9 @@ the board; core/agency/playing_a_board.py plays it).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
+
+from core.cognition.lattice_motion import lattice_ray
 
 __all__ = ["KING", "MAN", "SPECIAL", "Draughts", "Move", "Placing", "Position"]
 
@@ -178,6 +181,20 @@ class Draughts:
         return replace(self, **changes)
 
 
+@lru_cache(maxsize=32)
+def _placing_lines(rows: int, columns: int, length: int) -> tuple[tuple[Square, ...], ...]:
+    lines = []
+    for row in range(rows):
+        for column in range(columns):
+            origin = (row, column)
+            for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+                end = (row + dr * (length - 1), column + dc * (length - 1))
+                if 0 <= end[0] < rows and 0 <= end[1] < columns:
+                    path = tuple(lattice_ray(origin, (dr, dc), (rows, columns), limit=length - 1)) if length > 1 else ()
+                    lines.append((origin, *path))
+    return tuple(lines)
+
+
 @dataclass(frozen=True)
 class Placing:
     """A family where a move puts one piece of one's own on an empty place, and a line of so many of one side wins:
@@ -231,15 +248,8 @@ class Placing:
         return Position(tuple(tuple(row) for row in cells), self.other(position.turn))
 
     def _lines(self, position: Position) -> list[list[str]]:
-        rows, columns, n = position.rows, position.columns, self.line
-        found = []
-        for r in range(rows):
-            for c in range(columns):
-                for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
-                    end_r, end_c = r + dr * (n - 1), c + dc * (n - 1)
-                    if 0 <= end_r < rows and 0 <= end_c < columns:
-                        found.append([position.cells[r + dr * k][c + dc * k] for k in range(n)])
-        return found
+        return [[position.cells[row][column] for row, column in line]
+                for line in _placing_lines(position.rows, position.columns, self.line)]
 
     def winner(self, position: Position) -> str:
         for cells in self._lines(position):
