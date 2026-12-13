@@ -287,8 +287,7 @@ def register_cognitive_services(container, is_proxy: bool = False):
 
     def create_deliberator():
         from core.brain.deliberation import DeliberationController
-        llm = container.get("llm_interface")
-        return DeliberationController(llm)
+        return DeliberationController()
     container.register('deliberator', create_deliberator, lifetime=SERVICE_LIFETIME_SINGLETON, required=True)
 
     def create_native_system2():

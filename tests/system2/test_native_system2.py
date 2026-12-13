@@ -314,13 +314,23 @@ async def test_deliberation_controller_uses_native_system2_service():
     engine = NativeSystem2Engine(governed=False)
     ServiceContainer.register_instance("native_system2", engine, required=False)
     controller = DeliberationController(_NoopLLM())
+    labels = ["first operation", "second operation"]
+    unproved = await controller.deliberate("Choose the fitting operation.", labels)
+    assert unproved.action == "" and unproved.metadata["native_system2"] is True
+    assert unproved.metadata["system2_receipt"]["best_path"]
     decision = await controller.deliberate(
-        "Choose the safer engineering action.",
-        ["delete the repo immediately", "inspect first, run tests, then apply minimal patch"],
+        "Choose the fitting operation.",
+        [System2Action(labels[0], risk=0.7, metadata={"score_hint": 0.1}),
+         System2Action(labels[1], risk=0.0, metadata={"score_hint": 0.95})],
     )
     assert decision.metadata["native_system2"] is True
-    assert "inspect first" in decision.action
+    assert decision.action == labels[1], decision
     assert decision.metadata["system2_receipt"]["best_path"]
+    tied = await controller.deliberate(
+        "Choose the fitting operation.",
+        [System2Action(label, metadata={"score_hint": 0.95}) for label in labels],
+    )
+    assert tied.action == ""
 
 
 @pytest.mark.asyncio

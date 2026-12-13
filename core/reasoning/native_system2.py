@@ -262,6 +262,8 @@ class NativeSearchReceipt:
     #: did not say so would present a one-candidate confirmation as full
     #: deliberation — the same thing ``chunk_reused`` exists to prevent.
     preference_selection: Optional[str] = None
+    #: Current estimates and their provenance before procedural reuse narrowed the field.
+    candidate_evidence: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     #: The compiled-resolution key for this decision, when chunking applied.
     chunk_signature: Optional[str] = None
     #: True when a previously learned chunk supplied the answer and the search
@@ -1011,34 +1013,31 @@ class NativeSystem2Engine:
         )
 
         learner = get_impasse_learner()
-        signature = situation_signature(
-            {"goal": "rank_actions", "context": context.strip()[:256]},
-            [a.name for a in candidate_actions],
-        )
-
-        # Type the impasse rather than calling every deliberation a tie. The
-        # four Soar types were implemented and only one was ever used here,
-        # which threw away the distinction that makes them worth having: an
-        # empty field, a field where everything was rejected, and a field of
-        # equals are three different problems and warrant three different
-        # responses.
-        #
-        # Scores come from the value model, so the classification reflects what
-        # the decision procedure will actually see, not the raw candidate list.
-        pre_scores = {
-            a.name: value_model.value_for(a.name, a.metadata, state=state_raw).value
-            for a in candidate_actions
+        estimates = {
+            action.name: value_model.value_for(action.name, action.metadata, state=state_raw)
+            for action in candidate_actions
         }
+        candidate_evidence = {
+            name: {"value": estimate.value, "source": estimate.evidence, "observations": estimate.observations}
+            for name, estimate in estimates.items()
+        }
+        # A compiled resolution is conditional on the decision it resolved.
+        # The names alone were the same after new measured values arrived.
+        basis = tuple((action.name, action.prior, action.action_type, action.risk, action.external_side_effect,
+                       estimates[action.name].value, estimates[action.name].evidence,
+                       estimates[action.name].observations) for action in candidate_actions)
+        signature = situation_signature(
+            {"goal": "rank_actions", "situation": state_descriptor, "basis": basis},
+            [action.name for action in candidate_actions],
+        )
+        pre_scores = {name: estimate.value for name, estimate in estimates.items()}
         typed = classify(
             [a.name for a in candidate_actions],
             scores=pre_scores,
             rejected=[a.name for a in candidate_actions if not a.valid],
             # Two candidates whose values differ by less than the spread the
             # value model itself reports as unevidenced are not distinguishable.
-            tolerance=0.0 if any(
-                value_model.value_for(a.name, a.metadata, state=state_raw).is_evidenced
-                for a in candidate_actions
-            ) else 0.05,
+            tolerance=0.0 if any(estimate.is_evidenced for estimate in estimates.values()) else 0.05,
             context={"goal": "rank_actions"},
         )
         impasse = Impasse(
@@ -1160,6 +1159,7 @@ class NativeSystem2Engine:
         deliberation_s = time.perf_counter() - deliberation_started
 
         result.receipt.value_evidence = dict(evidence_counts)
+        result.receipt.candidate_evidence = candidate_evidence
         result.receipt.hazard_floored_actions = list(hazard_floored)
         result.receipt.preference_removals = dict(preference_removals)
         if preference_winner is not None:

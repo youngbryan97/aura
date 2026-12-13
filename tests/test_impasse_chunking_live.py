@@ -118,6 +118,20 @@ def test_reuse_cost_is_flat_in_the_number_of_candidates():
     )
 
 
+def test_a_compiled_choice_cannot_skip_competing_evidence_that_arrived_later():
+    engine = NativeSystem2Engine()
+    context = "competing measurements changed after planning"
+    before = _rank(engine, ACTIONS, context=context)
+    old_name = before.receipt.outcome_action
+    target = next(name for name in ACTIONS if name != old_name)
+    updated = _rank(engine, [{"name": name, "metadata": {"score_hint": 0.9 if name == target else 0.1}}
+                             for name in ACTIONS], context=context)
+
+    assert updated.receipt.chunk_reused is False
+    assert updated.receipt.chunk_signature != before.receipt.chunk_signature
+    assert updated.receipt.outcome_action == target
+
+
 def test_a_different_candidate_set_does_not_reuse():
     """The signature includes the options, so a chunk cannot answer another question."""
     engine = NativeSystem2Engine()
