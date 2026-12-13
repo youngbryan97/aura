@@ -23,7 +23,7 @@ from core.runtime.service_access import resolve_orchestrator
 
 logger = logging.getLogger("Aura.RAGBridge")
 
-temporal_retriever = TimeWeightedRetriever(decay_rate=0.012)
+temporal_retriever = TimeWeightedRetriever()
 _FORMATTED_MEMORIES = 4
 
 
@@ -154,8 +154,6 @@ async def fetch_deep_context(
             _record(len(candidates.rows), 0, skipped_reason=candidates.unavailable)
             return ""
 
-        # 2. [NEW] Apply Temporal Decay Math and format
-        # This filters out stale memories and applies seasonal tags like [2 months ago]
         temporal_context = await temporal_retriever.rerank_and_format(raw_results, limit=_FORMATTED_MEMORIES)
 
         # Pull any ecosystem context cached by the orchestrator

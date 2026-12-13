@@ -1,39 +1,21 @@
-"""core/memory/temporal_rag.py
+"""Date and order retrieved evidence for conversation."""
 
-Applies mathematical decay and seasonal weighting to vector similarity scores.
-"""
-import time
-import math
+from __future__ import annotations
+
 import asyncio
-import logging
-from typing import List, Dict, Any
+import math
+import time
+from datetime import UTC, datetime
+from typing import Any
 
-logger = logging.getLogger("Aura.TemporalRAG")
 
 class TimeWeightedRetriever:
-    def __init__(self, decay_rate: float = 0.012):
-        self.decay_rate = decay_rate
-
-    def _calculate_score(self, base_sim: float, timestamp: float, hits: int) -> float:
-        """
-        Formula: (Base Similarity) * exp(-decay * days_old) + (Reinforcement Bonus)
-        """
-        current_time = time.time()
-        days_old = max(0, current_time - timestamp) / 86400.0
-
-        time_penalty = math.exp(-self.decay_rate * days_old)
-        reinforcement_bonus = min(0.20, hits * 0.02)
-
-        return min(1.0, (base_sim * time_penalty) + reinforcement_bonus)
-
-    def _apply_seasonal_context(self, text: str, timestamp: float) -> str:
-        """Translates bare timestamps into relative human intuition.
-
-        Within a day, in minutes or hours: "Today" put a sitting three hours gone beside the one going on. LIVE 8
-        November 2026, dress rehearsal: asked "So what did you think of all three?", she gave word for word her answer
-        to the same question three hours before, of three other videos.
-        """
-        seconds_old = max(0.0, time.time() - timestamp)
+    def _apply_seasonal_context(self, text: str, timestamp: float, *, now: float | None = None) -> str:
+        """Keep recent times distinct and preserve the dates of older records."""
+        now = time.time() if now is None else now
+        seconds_old = now - timestamp
+        if timestamp <= 0 or seconds_old < 0 or not math.isfinite(seconds_old):
+            return f"[Time unknown] {text}"
         days_old = int(seconds_old / 86400)
         if seconds_old < 3600:
             minutes = max(1, int(seconds_old / 60))
@@ -41,52 +23,36 @@ class TimeWeightedRetriever:
         if days_old == 0:
             hours = int(seconds_old / 3600)
             return f"[{hours} hour{'s' if hours != 1 else ''} ago] {text}"
-        elif days_old < 30:
-            return f"[{days_old} days ago] {text}"
-        elif days_old < 365:
-            months = days_old // 30
-            return f"[{months} months ago] {text}"
-        else:
-            years = round(days_old / 365, 1)
-            return f"[{years} years ago] {text}"
+        if days_old < 30:
+            return f"[{days_old} day{'s' if days_old != 1 else ''} ago] {text}"
+        return f"[{datetime.fromtimestamp(timestamp, UTC).date().isoformat()}] {text}"
 
-    async def rerank_and_format(self, raw_results: List[Dict[Any, Any]], limit: int = 4) -> str:
-        """Asynchronously recalculates FAISS scores and formats the subconscious prompt."""
+    async def rerank_and_format(self, raw_results: list[dict[Any, Any]], limit: int = 4) -> str:
+        """Keep relevance primary and use known evidence times to break ties."""
         if not raw_results:
             return ""
 
-        def _process():
-            scored = []
+        def _process() -> str:
+            reference = time.time()
+            scored: list[tuple[float, float | None, str]] = []
             for res in raw_results:
                 metadata = res.get("metadata") or {}
                 if not isinstance(metadata, dict):
                     metadata = {}
-                base = res.get("similarity_score", res.get("score", 0.5))
-                ts = res.get("timestamp", metadata.get("timestamp"))
-                hits = res.get("reinforcement_count", metadata.get("reinforcement_count", 0))
-                # The facade keeps provenance in metadata. Missing time must
-                # not become a claim that the memory was recorded today.
-                known_time = isinstance(ts, (int, float)) and math.isfinite(ts) and ts > 0
-                ranked = dict(res)
-                ranked["recall_timestamp"] = ts if known_time else None
-                ranked["temporal_score"] = self._calculate_score(
-                    float(base or 0.0), ts if known_time else time.time(), int(hits or 0)
-                )
-                scored.append(ranked)
+                relevance = res.get("similarity_score", res.get("score"))
+                timestamp = res.get("timestamp", metadata.get("timestamp"))
+                known_time = type(timestamp) in (float, int) and 0 < timestamp <= reference
+                text = str(res.get("text") or res.get("content") or "").strip()
+                if text:
+                    finite_score = type(relevance) in (float, int) and -math.inf < relevance < math.inf
+                    scored.append((relevance if finite_score else -math.inf, timestamp if known_time else None, text))
 
-            scored.sort(key=lambda x: x["temporal_score"], reverse=True)
-            
-            fragments = []
-            for r in scored[:limit]:
-                text = r.get("text", "")
-                ts = r["recall_timestamp"]
-                fragments.append(
-                    self._apply_seasonal_context(text, ts)
-                    if ts is not None else f"[Time unknown] {text}"
-                )
-            
-            return "\n".join(f"• {f}" for f in fragments)
+            scored.sort(key=lambda row: (row[0], row[1] or 0.0), reverse=True)
+            return "\n".join(
+                f"• {self._apply_seasonal_context(text, timestamp, now=reference)}" if timestamp is not None
+                else f"• [Time unknown] {text}"
+                for _, timestamp, text in scored[:limit]
+            )
 
-        # Protect event loop during heavy list sorting and math operations
         formatted_text = await asyncio.to_thread(_process)
-        return f"\n[SUBCONSCIOUS TEMPORAL RECALL]\n{formatted_text}\n"
+        return f"\n[SUBCONSCIOUS TEMPORAL RECALL]\n{formatted_text}\n" if formatted_text else ""

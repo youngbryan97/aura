@@ -1,4 +1,5 @@
 import copy
+from datetime import UTC, datetime
 
 import pytest
 
@@ -15,19 +16,33 @@ async def test_facade_score_and_provenance_drive_recall(monkeypatch):
     ]
     before = copy.deepcopy(records)
     result = await TimeWeightedRetriever().rerank_and_format(records, limit=1)
-    assert "[1 days ago] episode" in result
+    assert "[1 day ago] episode" in result
     assert "weak" not in result
     assert records == before
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("timestamp", [None, 0, float("nan"), "unknown"])
+@pytest.mark.parametrize("timestamp", [None, 0, float("nan"), "unknown", 253402300799])
 async def test_unknown_time_is_not_today(timestamp):
     result = await TimeWeightedRetriever().rerank_and_format([
         {"text": "remembered", "metadata": {"timestamp": timestamp}},
     ])
     assert "[Time unknown] remembered" in result
     assert "[Today]" not in result
+
+
+@pytest.mark.asyncio
+async def test_age_and_rehearsal_do_not_displace_the_most_relevant_passage(monkeypatch):
+    now = 2_000_000_000.0
+    earlier = datetime(2001, 5, 3, tzinfo=UTC).timestamp()
+    monkeypatch.setattr("core.memory.temporal_rag.time.time", lambda: now)
+    rows = [
+        {"text": "recent weak association", "timestamp": now - 20, "score": 0.38, "reinforcement_count": 30},
+        {"content": "first record of the shared place", "metadata": {"timestamp": earlier}, "score": 0.92},
+    ]
+    result = await TimeWeightedRetriever().rerank_and_format(rows, limit=1)
+    assert "[2001-05-03] first record of the shared place" in result
+    assert "weak association" not in result
 
 
 def test_within_a_day_a_memory_says_how_many_minutes_or_hours_ago():
