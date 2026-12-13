@@ -19,10 +19,14 @@ class FloorTurnInput:
 
 def has_floor_problem_syntax(message: str) -> bool:
     """Check for a typed document or a formal binder before scheduling a read."""
+    from core.reasoning.integer_divisibility import parse_integer_divisibility
     from core.reasoning.quantified_integer_problem import quantified_integer_problem_start
 
     text = message.strip()
-    return len(text) <= 96_000 and (text.startswith("{") or quantified_integer_problem_start(text) is not None)
+    return len(text) <= 96_000 and (
+        text.startswith("{") or quantified_integer_problem_start(text) is not None
+        or parse_integer_divisibility(text) is not None
+    )
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -107,12 +111,15 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
 
         start = quantified_integer_problem_start(text)
         if start is None:
-            return None
-        row = read_quantified_integer_problem(text[start:])
-        if row is not None and start:
-            frame = text[:start].rstrip()
-            if not (_asks_for_its_value(frame) or _requests_solution(frame)):
-                return None
+            from core.reasoning.integer_divisibility import read_integer_divisibility
+
+            row = read_integer_divisibility(text)
+        else:
+            row = read_quantified_integer_problem(text[start:])
+            if row is not None and start:
+                frame = text[:start].rstrip()
+                if not (_asks_for_its_value(frame) or _requests_solution(frame)):
+                    return None
     if not isinstance(row, dict) or row.get("schema") != _SCHEMA:
         return None
     return FloorTurnInput(json.dumps(row, separators=(",", ":")), hashlib.sha256(message.encode()).hexdigest(),

@@ -9,7 +9,7 @@ from copy import deepcopy
 import pytest
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
-from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
 from core.cognition.floor_procedure import (
     FLOOR_REQUEST, FLOOR_STATUS, analyze_observed_floor_problem, floor_analysis_backend, register_floor_analysis,
 )
@@ -435,6 +435,46 @@ async def test_whole_value_question_reaches_the_exact_chat_owner():
     assert not turn.model_generation
 
 
+def test_typed_divisibility_binds_every_axis_and_respects_its_exact_check_budget():
+    polynomial = PLUS(MINUS(TIMES(TIMES(V("x"), V("x")), V("x")), V("x")),
+                      MINUS(TIMES(TIMES(V("y"), V("y")), V("y")), V("y")))
+    data = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "divisibility", "variables": ["x", "y"], "divisor": 6,
+        "polynomial": written_down(build(polynomial, ("x", "y"))),
+    }}
+    request = FloorProblemRequest.model_validate(data)
+    verified = solve_floor_problem(request)
+    assert floor_receipt_matches(verified, request)
+    assert verified["status"] == "proved" and verified["checked"] == 7
+    assert not floor_receipt_matches(verified, request.model_copy(update={"space": 6}))
+    limited = solve_floor_problem(request.model_copy(update={"space": 6}))
+    assert limited["status"] == "unresolved" and limited["checked"] == 6
+
+    data["problem"]["divisor"] = 7
+    refuted = solve_floor_problem(FloorProblemRequest.model_validate(data))
+    assert refuted["status"] == "refuted"
+    x, y = (refuted["counterexample"][axis] for axis in ("x", "y"))
+    assert (x**3 - x + y**3 - y) % 7 == refuted["remainder"] == 6
+
+    data["problem"]["variables"] = []
+    data["problem"]["polynomial"] = written_down(build(N(10)))
+    constant = solve_floor_problem(FloorProblemRequest.model_validate(data))
+    assert constant["status"] == "refuted" and constant["counterexample"] == {} and constant["remainder"] == 3
+
+
+async def test_native_chat_receives_the_divisibility_worker_receipt():
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    with recording_turn("polynomial-property", phases_available=()) as turn:
+        refuted = await _read_native_chat_answer("Is n^3 - n divisible by 7?", None, floor_only=True)
+    assert refuted is not None and refuted.status == "floor_refuted"
+    assert "At n = 2, it leaves a remainder of 6" in refuted.text
+    [observed] = turn.as_dict()["floor_problem_outcomes"]
+    assert observed["kind"] == "divisibility" and observed["status"] == "refuted" and observed["work"] > 0
+    assert len(observed["receipt_sha256"]) == 64 and not turn.model_generation
+
+
 async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatch):
     import json
     from uuid import uuid4
@@ -456,7 +496,13 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
     monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     problem = "max x in [0, 2] min y in [0, 1]: 3*x - y"
-    for question in (f"Solve {problem}", f"Could you solve {problem}?", f"Please, solve: {problem}"):
+    cases = [
+        (f"Solve {problem}", "exact minimax value is 5"),
+        (f"Could you solve {problem}?", "exact minimax value is 5"),
+        (f"Please, solve: {problem}", "exact minimax value is 5"),
+        ("Is n^5 - n divisible by 30 for all integers n?", "divisible by 30 for every integer assignment"),
+    ]
+    for question, expected in cases:
         admitted = await chat_floor_analysis.read_floor_input(question)
         assert admitted is not None and not admitted.show_receipt
         session = f"floor-command-{uuid4().hex}"
@@ -471,7 +517,7 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
         })
         answer = json.loads((await chat.api_chat(body, request, None, None)).body)
         assert answer["status"] == "floor_proved"
-        assert "exact minimax value is 5" in answer["response"]
+        assert expected in answer["response"]
 
 
 async def test_floor_admission_leaves_the_event_loop_and_skips_nonformal_turns(monkeypatch):
@@ -513,6 +559,10 @@ def test_floor_answer_ownership_requires_every_part_of_the_request():
         "What is max x in [0, 4]: x and min y in [1, 3]: y?",
         "max x in [0, 4]: x # and explain the method",
         "max x in [0, 4]: x\n# Also do something else.",
+        'Repeat "n^3 is divisible by 6"',
+        "n^3 - n is divisible by 6 for positive n",
+        "Is n^3 - n divisible by 6? Also explain my last result.",
+        "Continue on.",
     ):
         assert floor_problem_from_message(text) is None, text
 

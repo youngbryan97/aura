@@ -20,6 +20,7 @@ from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.cognition.floor_polynomial_congruence import prove_polynomial_divisibility
 from core.cognition.floor_transport import affine_arguments, prove_floor_transport
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
@@ -201,11 +202,18 @@ class FloorTransportProblem(_FloorState):
     correction: FloorTerm | None = None
 
 
+class FloorDivisibilityProblem(_Request):
+    kind: Literal["divisibility"]
+    variables: list[_Name] = Field(max_length=48)
+    polynomial: FloorTerm
+    divisor: int = Field(gt=0, lt=1 << _MAX_BITS)
+
+
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
-        | FloorTransportProblem,
+        | FloorTransportProblem | FloorDivisibilityProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -1369,6 +1377,19 @@ def seal_floor_result(request: FloorProblemRequest, answer: dict[str, Any]) -> d
     return {**receipt, "receipt_sha256": _digest(receipt)}
 
 
+def _divisibility(
+    request: FloorProblemRequest, problem: FloorDivisibilityProblem, compiler: _Compiler,
+) -> dict[str, Any]:
+    program = compiler.program(problem.polynomial, tuple(problem.variables))
+    meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
+    check = prove_polynomial_divisibility(program, problem.divisor, meter=meter, space=request.space)
+    answer: dict[str, Any] = {"status": check.status, "checked": check.checked, "work": meter.used}
+    if check.status == "refuted":
+        answer["counterexample"] = dict(check.counterexample)
+        answer["remainder"] = check.remainder
+    return answer
+
+
 def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:
     """Execute the typed problem and bind its result to the supplied input."""
     compiler = _Compiler()
@@ -1383,6 +1404,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _observations(request, problem, compiler)
     elif isinstance(problem, FloorTransportProblem):
         answer = _transport(request, problem, compiler)
+    elif isinstance(problem, FloorDivisibilityProblem):
+        answer = _divisibility(request, problem, compiler)
     else:
         answer = _regime(request, problem, compiler, memory)
     return seal_floor_result(request, answer)

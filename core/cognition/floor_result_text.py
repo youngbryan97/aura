@@ -3,7 +3,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.cognition.floor_problem import FloorGameProblem, FloorProblemRequest, FloorProofOutcome
+from core.cognition.floor_problem import (
+    FloorDivisibilityProblem, FloorGameProblem, FloorProblemRequest, FloorProofOutcome,
+)
+
+
+def _summarize_divisibility(problem: FloorDivisibilityProblem, receipt: dict[str, Any]) -> str:
+    divisor = str(problem.divisor)
+    divisor = divisor if len(divisor) <= 80 else "the supplied divisor"
+    if receipt["status"] == "proved":
+        scope = " for every integer assignment" if problem.variables else ""
+        return f"The polynomial is divisible by {divisor}{scope}."
+    remainder = str(receipt["remainder"])
+    remainder = f"a remainder of {remainder}" if len(remainder) <= 80 else "a nonzero remainder"
+    assignment = ", ".join(f"{name} = {receipt['counterexample'][name]}" for name in problem.variables)
+    if assignment:
+        return f"The polynomial is not always divisible by {divisor}. At {assignment}, it leaves {remainder}."
+    return f"The constant is not divisible by {divisor}. It leaves {remainder}."
 
 
 def _summarize_game_result(problem: FloorGameProblem, receipt: dict[str, Any]) -> str:
@@ -43,6 +59,8 @@ def floor_result_text(
     subproofs = dict(outcome.subproofs)
     if isinstance(request.problem, FloorGameProblem) and status == "proved":
         summary = _summarize_game_result(request.problem, receipt)
+    elif isinstance(request.problem, FloorDivisibilityProblem) and status in {"proved", "refuted"}:
+        summary = _summarize_divisibility(request.problem, receipt)
     elif receipt["kind"] == "transition" and status == "proved":
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."

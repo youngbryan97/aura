@@ -34,7 +34,7 @@ def _box(stops: Monomial) -> Iterator[Monomial]:
 
 
 def prove_polynomial_divisibility(
-    program: OpenFloorProgram, divisor: int, *, meter: _Meter,
+    program: OpenFloorProgram, divisor: int, *, meter: _Meter, space: int | None = None,
 ) -> PolynomialCongruence:
     """Check a polynomial on the integer grid that determines its Newton coefficients.
 
@@ -65,7 +65,8 @@ def prove_polynomial_divisibility(
                 meter.step(1 + len(point))
                 if point in checked:
                     continue
-                checked.add(point)
+                if space is not None and len(checked) >= space:
+                    return PolynomialCongruence("unresolved", len(checked))
                 value = 0
                 for powers, residue in terms.items():
                     meter.step(modulus_cost + len(point))
@@ -74,6 +75,7 @@ def prove_polynomial_divisibility(
                             meter.step(modulus_cost * exponent.bit_length())
                             residue = residue * pow(n, exponent, divisor) % divisor
                     value = (value + residue) % divisor
+                checked.add(point)
                 if value:
                     witness = tuple(zip(program.scope, reversed(point), strict=True))
                     return PolynomialCongruence("refuted", len(checked), witness, value)

@@ -2543,3 +2543,11 @@ sixteen points in its full degree grid. Partial sentences and qualified
 claims stay outside the universal checker. Samples remain in the
 discovery record. Only proved claims with the required authorization
 enter scientific belief as established observations.
+
+Written divisibility questions now take the ordinary chat route to the
+independent Floor worker. The same worker reads a typed proposition with
+any declared integer axes and seals its result against their order, the
+divisor, the polynomial, and the proof budget. The response carries a
+witness on refutation. If the budget runs out, the receipt counts only
+completed checks. The chat replay covers direct admission, an exact
+counterexample, and delivery with generation disabled.

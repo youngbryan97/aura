@@ -315,9 +315,9 @@ class ReasoningStrategies:
 
     def _should_discover(self, query: str) -> bool:
         """Check whether the native prover has a complete proposition to read."""
-        from core.discovery.frontier_discovery_engine import FrontierDiscoveryEngine
+        from core.reasoning.integer_divisibility import parse_integer_divisibility
 
-        return FrontierDiscoveryEngine._parse_claim(query) is not None
+        return parse_integer_divisibility(query) is not None
 
     async def _try_discovery(self, query: str, **kwargs) -> StrategyResult | None:
         """Route a conjecture question to the Frontier Discovery Engine for an exact verdict."""
