@@ -102,6 +102,28 @@ async def test_transcript_as_of_admission_keeps_the_reply_revision_visible_then(
     assert answer["aura"] == original
 
 
+async def test_recent_exchange_read_uses_the_admitted_principal_time_and_conversation(history_store):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    record(history_store, "visible")
+    record(history_store, "different-principal", principal="owner-b", session="127.0.0.1:deadbeef:cafebabe")
+    record(history_store, "another-transcript", session="another-transcript")
+    admitted = time.time()
+    record(history_store, "after-admission")
+    scope = SharedPastScope(DESKTOP, "owner-a", "owner", desktop_continuity=False, admitted_at=admitted)
+    with bind_shared_past_scope(scope):
+        assert await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="What did you say?", session_id="another-transcript",
+        ) == []
+        assert await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="What did you say?", desktop_host="127.0.0.1",
+        ) == []
+        [exchange] = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="What did you say?", before=time.time(),
+        )
+        assert exchange["exchange_id"] == "visible"
+
+
 @pytest.mark.asyncio
 async def test_bootstrap_restores_full_exchange_and_original_identity(history_store):
     answer = "A complete answer.\n\n" + "Still part of the answer. " * 100

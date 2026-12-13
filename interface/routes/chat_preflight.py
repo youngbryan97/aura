@@ -2418,7 +2418,7 @@ async def _read_previous_transcript_reply(message: str) -> _NativeChatAnswer | N
         return None
     exchanges = await chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=message, session_id=scope.session_id,
-        allow_cross_session=scope.desktop_host is not None, desktop_host=scope.desktop_host, before=scope.admitted_at,
+        allow_cross_session=scope.desktop_host is not None,
     )
     for exchange in reversed(exchanges):
         if not same_transcript(str(exchange.get("session_id") or ""), scope.session_id, desktop_host=scope.desktop_host):

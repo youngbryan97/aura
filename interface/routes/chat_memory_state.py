@@ -927,10 +927,13 @@ def _chat_memory_identity(
     principal_id: str = "",
     principal_surface: str = "",
 ) -> tuple[str, str]:
-    principal = " ".join(str(principal_id or _CHAT_REQUEST_PRINCIPAL.get() or "").strip().split())[
-        :160
-    ]
-    surface = str(principal_surface or _CHAT_REQUEST_SURFACE.get() or "").strip().casefold()[:32]
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    bound_principal = scope.principal_id if scope is not None else _CHAT_REQUEST_PRINCIPAL.get()
+    bound_surface = scope.principal_surface if scope is not None else _CHAT_REQUEST_SURFACE.get()
+    principal = " ".join(str(principal_id or bound_principal or "").strip().split())[:160]
+    surface = str(principal_surface or bound_surface or "").strip().casefold()[:32]
     return principal, surface
 
 
@@ -1657,13 +1660,25 @@ async def _recent_completed_conversation_exchanges(
     desktop_host: str | None = None,
     before: float | None = None,
 ) -> list[dict[str, Any]]:
+    from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.transcript_scope import (
         desktop_transcript_host, exchange_completed_before, in_exchange_order, recorded_before,
     )
 
     safe_session_id = str(session_id or "")[:64]
     principal_id, principal_surface = _chat_memory_identity()
-    if safe_session_id and allow_cross_session:
+    scope = current_shared_past_scope()
+    if scope is not None:
+        if (not scope.session_id or not principal_id or not principal_surface
+                or safe_session_id and safe_session_id != scope.session_id):
+            return []
+        if desktop_host is not None and desktop_host != scope.desktop_host:
+            return []
+        safe_session_id = scope.session_id
+        desktop_host = scope.desktop_host if allow_cross_session else None
+        allow_cross_session = desktop_host is not None
+        before = scope.admitted_at if before is None else min(scope.admitted_at, before)
+    elif safe_session_id and allow_cross_session:
         if desktop_host is None and principal_surface != "paired_device":
             desktop_host = desktop_transcript_host(safe_session_id)
         allow_cross_session = desktop_host is not None

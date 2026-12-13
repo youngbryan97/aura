@@ -77,12 +77,8 @@ def _recorded(
 async def _the_exchange_before(session_id: str, said: str) -> dict[str, Any] | None:
     from interface.routes import chat_memory_state
 
-    scope = current_shared_past_scope()
-    if scope is not None and scope.session_id != session_id:
-        return None
     recent = await chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=said, session_id=session_id, limit=1, allow_cross_session=False,
-        before=scope.admitted_at if scope is not None else None,
     )
     return recent[-1] if recent else None
 
@@ -150,12 +146,8 @@ async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
     from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
     from interface.routes import chat_memory_state
 
-    scope = current_shared_past_scope()
-    if scope is not None and scope.session_id != session_id:
-        return []
     recent = await chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=said, session_id=session_id, limit=VISIBLE_CONVERSATION_EXCHANGES, allow_cross_session=False,
-        before=scope.admitted_at if scope is not None else None,
     )
     return [Turn(role, words) for exchange in recent for role, key in (("user", "user"), ("assistant", "aura"))
             if (words := str(exchange.get(key) or "").strip())]
@@ -189,7 +181,6 @@ async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness |
             return current
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=session_id, limit=8, allow_cross_session=scope.desktop_host is not None,
-            desktop_host=scope.desktop_host, before=scope.admitted_at,
         )
         if recent:
             antecedent = recent[-1]
