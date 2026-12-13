@@ -405,6 +405,7 @@ class _DurableConversationWrite:
     writer_finished_at: float | None = None
     wait_budget_exceeded: bool = False
     covers_user_turn: bool = False
+    covered_by_committed_exchange: bool = False
 
     def timings(self) -> dict[str, float]:
         marks = (self.started_at, self.writer_started_at, self.writer_finished_at, self.finished_at)
@@ -451,7 +452,7 @@ def _settle_durable_conversation_write(
     operation_id: str,
     task: asyncio.Task[Any],
 ) -> None:
-    terminal_state = ""
+    exchange_id, separator, operation_kind = operation_id.rpartition(":")
     with _DURABLE_CONVERSATION_WRITES_LOCK:
         record = _DURABLE_CONVERSATION_WRITES.get(operation_id)
         if record is None or record.task is not task or record.state != "pending":
@@ -472,7 +473,17 @@ def _settle_durable_conversation_write(
                     record.revision_receipt = result
                 record.state = "committed"
                 record.error = ""
+        if record.state == "failed" and record.covered_by_committed_exchange:
+            record.state = "superseded"
+            record.error = "superseded_by_committed_exchange"
         terminal_state = record.state
+        if separator and operation_kind == "exchange" and terminal_state == "committed" and record.covers_user_turn:
+            user_record = _DURABLE_CONVERSATION_WRITES.get(f"{exchange_id}:user")
+            if user_record is not None:
+                user_record.covered_by_committed_exchange = True
+                if user_record.state == "failed":
+                    user_record.state = "superseded"
+                    user_record.error = "superseded_by_committed_exchange"
         record.task = None
         timings = record.timings()
         was_delayed = record.wait_budget_exceeded
@@ -481,19 +492,13 @@ def _settle_durable_conversation_write(
     if was_delayed:
         if terminal_state == "committed":
             logger.info("Durable conversation write committed after its response wait: %s %s", operation_id, timings)
-        else:
+        elif terminal_state == "failed":
             logger.warning("Durable conversation write failed after its response wait: %s %s %s",
                            operation_id, record.error, timings)
 
-    exchange_id, separator, operation_kind = operation_id.rpartition(":")
     if not separator or operation_kind not in {"user", "exchange"}:
         return
     if operation_kind == "exchange" and terminal_state == "committed":
-        with _DURABLE_CONVERSATION_WRITES_LOCK:
-            user_record = _DURABLE_CONVERSATION_WRITES.get(f"{exchange_id}:user")
-            if record.covers_user_turn and user_record is not None and user_record.state == "failed":
-                user_record.state = "superseded"
-                user_record.error = "superseded_by_committed_exchange"
         _schedule_chat_turn_memory_log()
     # Completion callbacks execute on the owning event loop. Updating these
     # scalar receipt fields in place lets operators see a late write settle;
@@ -502,8 +507,9 @@ def _settle_durable_conversation_write(
         if str(entry.get("id") or "") != exchange_id:
             continue
         if operation_kind == "user":
-            entry["user_persistence_state"] = terminal_state
-            entry["user_persisted"] = terminal_state == "committed"
+            committed = terminal_state in {"committed", "superseded"}
+            entry["user_persistence_state"] = "committed" if committed else terminal_state
+            entry["user_persisted"] = committed
         else:
             entry["durability_state"] = terminal_state
             if terminal_state == "committed" and record.covers_user_turn:
@@ -600,7 +606,7 @@ def _start_durable_conversation_write(
         if existing is not None:
             if existing.payload_sha256 != payload_sha256:
                 raise ValueError(f"durable conversation operation conflict: {safe_operation_id}")
-            if existing.state in {"pending", "committed"}:
+            if existing.state in {"pending", "committed", "superseded"}:
                 return existing
             attempt = existing.attempt + 1
         else:
@@ -720,7 +726,7 @@ async def _persist_pending_conversation_user(
         state = await _await_durable_conversation_write(record)
         if state == "failed":
             raise RuntimeError(record.error or "pending user-turn write failed")
-        return state
+        return "committed" if state == "superseded" else state
     except asyncio.CancelledError:
         raise
     except _CHAT_RECOVERABLE_ERRORS as exc:

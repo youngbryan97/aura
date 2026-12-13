@@ -100,6 +100,37 @@ async def test_committed_exchange_recovers_failed_pending_user_turn(tmp_path, mo
         ]
 
 
+@pytest.mark.asyncio
+async def test_late_user_write_failure_cannot_undo_a_committed_exchange(monkeypatch):
+    pending = asyncio.get_running_loop().create_future()
+    complete = asyncio.get_running_loop().create_future()
+    complete.set_result(None)
+    entry = {"id": "original", "user_persistence_state": "pending", "user_persisted": False}
+    payload = {"content": "already durable"}
+    digest = chat_preflight._durable_conversation_payload_sha256(payload)
+    user = chat_preflight._DurableConversationWrite("original:user", digest, task=pending)
+    exchange = chat_preflight._DurableConversationWrite(
+        "original:exchange", "answer-digest", task=complete, covers_user_turn=True,
+    )
+    monkeypatch.setattr(chat_preflight, "_DURABLE_CONVERSATION_WRITES", {
+        record.operation_id: record for record in (user, exchange)
+    })
+    monkeypatch.setattr(chat_preflight, "_conversation_log", [entry])
+    monkeypatch.setattr(chat_preflight, "_schedule_chat_turn_memory_log", lambda: None)
+
+    chat_preflight._settle_durable_conversation_write(exchange.operation_id, complete)
+    pending.set_exception(sqlite3.OperationalError("the original write failed after the completed exchange"))
+    chat_preflight._settle_durable_conversation_write(user.operation_id, pending)
+
+    assert user.state == "superseded"
+    assert entry["user_persistence_state"] == "committed"
+    assert entry["user_persisted"] is True
+    retry = chat_preflight._start_durable_conversation_write(
+        operation_id=user.operation_id, payload=payload, operation=lambda: pytest.fail("duplicate write"),
+    )
+    assert retry is user and retry.task is None
+
+
 @pytest.fixture
 def custody(tmp_path, monkeypatch):
     journal = ChatDeliveryJournal(tmp_path / "deliveries.sqlite3", poll_interval_s=0.01)
