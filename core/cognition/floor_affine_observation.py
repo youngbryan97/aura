@@ -1,4 +1,4 @@
-"""Exact joint evidence from comparisons of affine observations."""
+"""Exact evidence from affine comparisons and modular observations."""
 
 from __future__ import annotations
 
@@ -6,12 +6,22 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from core.cognition.floor_classes import OpenFloorProgram, bound_integer_floor_program, unbounded_affine_form
+from core.cognition.floor_classes import (
+    OpenFloorProgram,
+    bound_integer_floor_program,
+    unbounded_affine_form,
+)
 from core.cognition.floor_regime import _call
 from core.cognition.integer_affine_count import count_affine_region
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
-from core.cognition.integer_possibilities import IntegerPossibilities
-from core.cognition.the_floor_she_stands_on import Code, OutOfFuel, _Meter
+from core.cognition.integer_possibilities import (
+    Domain,
+    IntegerPossibilities,
+    IntegerProgressions,
+    IntegerProjection,
+    affine_congruence,
+)
+from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, _Meter
 
 _Bound = tuple[AffineExpression, int]
 _Region = tuple[_Bound, ...]
@@ -45,9 +55,8 @@ class AffineObservations:
     conflict: tuple[str, int] | None = None
 
 
-def _comparison_difference(code: Code, meter: _Meter) -> tuple[Code, bool] | None:
-    # This includes a comparison carried into a prior coordinate frame,
-    # where Floor has applied one pure argument to each bound variable.
+def _body_in_input_frame(code: Code, meter: _Meter) -> tuple[Code, tuple[Code, ...]] | None:
+    """Unwrap the pure coordinate arguments used by transported observations."""
     arguments = []
     while code.head == "of":
         meter.step()
@@ -58,13 +67,77 @@ def _comparison_difference(code: Code, meter: _Meter) -> tuple[Code, bool] | Non
         if code.head != "given a thing":
             return None
         code, = code.parts
-    if code.head not in _COMPARISONS:
+    return code, tuple(reversed(arguments))
+
+
+def _in_input_frame(code: Code, arguments: tuple[Code, ...]) -> Code:
+    if not arguments:
+        return code
+    scope = tuple(map(str, range(len(arguments))))
+    return _call(OpenFloorProgram(code, scope), arguments)
+
+
+def _comparison_difference(code: Code, meter: _Meter) -> tuple[Code, bool] | None:
+    frame = _body_in_input_frame(code, meter)
+    if frame is None:
         return None
-    difference = Code("minus", code.parts)
-    if arguments:
-        scope = tuple(map(str, range(len(arguments))))
-        difference = _call(OpenFloorProgram(difference, scope), tuple(reversed(arguments)))
-    return difference, code.head == "same as"
+    body, arguments = frame
+    if body.head not in _COMPARISONS:
+        return None
+    return _in_input_frame(Code("minus", body.parts), arguments), body.head == "same as"
+
+
+def restrict_modular_reading(
+    program: OpenFloorProgram, reading: int, worlds: IntegerPossibilities, *, fuel: int, integer_bits: int,
+) -> tuple[IntegerProjection | None, int]:
+    """Intersect a unary affine residue reading with the signed retained support."""
+    if program.code.head not in {"of", "left over"}:
+        return None, 0
+    meter = _Meter(fuel // 8, integer_bits=integer_bits)
+    try:
+        frame = _body_in_input_frame(program.code, meter)
+        if frame is None:
+            return None, meter.used
+        body, arguments = frame
+        if body.head != "left over" or len(body.parts) != 2:
+            return None, meter.used
+        if bound_integer_floor_program(program, worlds.unknowns, meter=meter) is None:
+            return None, meter.used
+        dividend, divisor = (
+            unbounded_affine_form(OpenFloorProgram(_in_input_frame(part, arguments), program.scope), meter=meter)
+            for part in body.parts
+        )
+        if dividend is None or divisor is None or divisor[1] or not divisor[0] or len(dividend[1]) > 1:
+            return None, meter.used
+
+        offset, coefficients = dividend
+        modulus = divisor[0]
+        cells: tuple[Domain, ...] = ()
+        # A remainder has the divisor's sign, including for a negative divisor.
+        if reading % modulus == reading:
+            if not coefficients:
+                if offset % modulus == reading:
+                    return IntegerProjection(worlds, 0), meter.used
+            else:
+                (axis, factor), = coefficients.items()
+                meter.step()
+                residue = affine_congruence(factor, reading - offset, abs(modulus))
+                if residue is not None:
+                    first, period = residue
+                    domain = worlds.unknowns[axis]
+                    if isinstance(domain, frozenset):
+                        meter.step(len(domain))
+                        lower, upper = min(domain), max(domain)
+                    else:
+                        meter.step(2)
+                        lower, upper = ((domain.pieces[0][0], domain.pieces[-1][-1])
+                                        if isinstance(domain, IntegerProgressions) else (domain[0], domain[-1]))
+                    start = lower + (first - lower) % period
+                    if start <= upper:
+                        cells = (((axis, range(start, upper + 1, period)),),)
+        return worlds._retain_disjoint_products(cells, max_work=fuel - meter.used), meter.used
+    except (OutOfFuel, FloorResourceLimit):
+        return None, meter.used
 
 
 def _predicate(program: OpenFloorProgram, worlds: IntegerPossibilities, meter: _Meter) -> _Comparison | None:

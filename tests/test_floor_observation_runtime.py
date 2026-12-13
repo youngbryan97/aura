@@ -2,7 +2,11 @@ import json
 
 import pytest
 
-from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
+from core.cognition.floor_problem import (
+    FloorProblemRequest,
+    floor_receipt_matches,
+    solve_floor_problem,
+)
 from core.verify.turn_receipt import recording_turn
 from interface.routes.chat_preflight import _read_native_chat_answer
 
@@ -466,3 +470,82 @@ async def test_unified_chat_counts_joint_residues_across_many_exact_copies():
     }
     assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
     assert not turn.model_generation
+
+
+def _multi_residue_request(extent):
+    x = _given(0)
+    return {
+        "schema": "aura.floor_problem.v1",
+        "fuel": 1000,
+        "space": 2,
+        "problem": {
+            "kind": "observation",
+            "state_space": {"x": {"start": -extent, "stop": extent + 1, "step": 4}, "label": [0, 1]},
+            "refutations": [{"where": {"x": [28], "label": [0]}, "because": "one excluded observation"}],
+            "hypothesis": _given(1),
+            "probes": {
+                "first": {"measure": _operation("left over", _operation("plus", _operation("times", _number(3), x),
+                                                                        _number(1)), _number(18)), "cost_in_bits": 0.0},
+                "second": {"measure": _operation("left over", _operation("minus", x, _number(3)), _number(-10)),
+                           "cost_in_bits": 0.0},
+                "label": {"measure": _given(1), "cost_in_bits": 0.0},
+            },
+            "readings": [{"probe": "first", "value": 13}, {"probe": "second", "value": -5}],
+        },
+    }
+
+
+async def test_native_observation_intersects_two_modular_readings_at_huge_scale():
+    extent = 10**35
+    raw = _multi_residue_request(extent)
+    with recording_turn("combined residue observations", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    # The constraints jointly give x = 28 (mod 60); one surviving x/label
+    # pair was excluded before either measurement.
+    count = (extent - 28) // 60 - (-extent - 1 - 28) // 60
+    assert receipt["hypothesis_counts"] == {"0": str(count - 1), "1": str(count)}
+    assert receipt["readings"][-1]["remaining"] == str(2 * count - 1)
+    assert receipt["work"] < raw["fuel"]
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert not turn.model_generation
+
+
+def test_third_modular_reading_conflicting_only_with_prior_readings_is_refuted():
+    raw = _multi_residue_request(10**35)
+    problem = raw["problem"]
+    problem["probes"]["third"] = {"measure": _operation("left over", _given(0), _number(20)), "cost_in_bits": 0.0}
+    problem["readings"].append({"probe": "third", "value": 0})
+
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "refuted"
+    assert result["conflicting_reading"] == {"probe": "third", "value": 0}
+    assert [reading["probe"] for reading in result["readings"]] == ["first", "second"]
+
+
+@pytest.mark.parametrize("scale,modulus", [(-6, 12), (5, -7), (0, -9), (6, 9)])
+def test_modular_reading_matches_literal_floor_across_strides_and_exclusions(scale, modulus):
+    from core.cognition.floor_affine_observation import restrict_modular_reading
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import Code
+
+    domain = range(-22, 37, 4)
+    worlds = IntegerPossibilities({"x": domain, "other": range(2)})
+    worlds.exclude_products([({"x": [domain[2]], "other": [1]}, "one measured exclusion")])
+    # Applying a term in another coordinate frame must keep the argument's
+    # dependency. The residue sees scale*x - 3 in the original frame.
+    argument = Code("minus", (Code("times", (Code("a number", value=scale),
+                                             Code("the one it was given", value=0))),
+                              Code("a number", value=3)))
+    body = Code("left over", (Code("the one it was given", value=0), Code("a number", value=modulus)))
+    probe = OpenFloorProgram(Code("of", (Code("given a thing", (body,)), argument)), ("x",))
+
+    for value in range(-abs(modulus), abs(modulus) + 1):
+        restriction, spent = restrict_modular_reading(probe, value, worlds, fuel=1500, integer_bits=48)
+        assert restriction is not None and restriction.worlds is not None
+        assert spent + restriction.work <= 1500
+        points = [x for x in domain if (scale * x - 3) % modulus == value]
+        assert restriction.worlds.count() == 2 * len(points) - (domain[2] in points)

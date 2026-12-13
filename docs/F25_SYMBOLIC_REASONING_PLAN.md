@@ -2409,6 +2409,15 @@ recovered the exact count and correction from fewer than 5,000 proof
 steps. Coupled constraints outside the counted forms require the general
 partition solver or return an open proof.
 
+Modular observations can now restrict a unary affine coordinate to one
+integer progression. Consecutive readings intersect their periods by the
+generalized Chinese remainder theorem, including shared factors. Earlier
+exclusions stay in the signed support. The Floor checks that the original
+measurement is defined before applying the shortcut. A chat replay counted
+the surviving states of a 10³⁵-scale interval with two modular readings and
+one excluded state. A third reading was refuted by the retained class.
+[Generalized Chinese remainder theorem](https://archive.nptel.ac.in/content/storage2/courses/111103020/module2_lec4.pdf).
+
 Repeated affine transitions compose algebraically before the specified
 endpoint observation is applied. An isolated owner `/api/chat` run composed
 10⁶⁵ + 1 updates, checked a measurement in the resulting frame, and

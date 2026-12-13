@@ -577,7 +577,7 @@ def _measure_support(
     generators: tuple[dict[str, IntegerAffineCoordinate], ...] = (),
 ) -> dict[str, Any]:
     """Rank measurements over the exact support currently retained."""
-    from core.cognition.floor_affine_observation import count_affine_observations
+    from core.cognition.floor_affine_observation import count_affine_observations, restrict_modular_reading
     from core.cognition.floor_symmetry import rotated_observation_representatives
     from core.perception.expected_information_gain import CountedObservation, choose_counted
 
@@ -611,24 +611,42 @@ def _measure_support(
             continue
         if work >= request.fuel:
             return unresolved("measurement conditioning exhausted its work budget")
-        observed = classify_floor_program(probes[name].matches_integer(value), worlds,
-                                          fuel=request.fuel - work, max_cells=request.space)
-        work += observed.steps
-        if not observed.complete:
-            return unresolved("the supplied reading could not be checked across all retained worlds")
-        compatible = [cell for cell in observed.classes if cell.outcome == 1]
-        if not compatible:
-            return incompatible(reading)
-        if len(compatible) != len(observed.classes):
-            restriction = worlds._retain_disjoint_products(
-                (cell.domain for cell in compatible), max_work=request.fuel - work,
-            )
-            work += restriction.work
-            if restriction.worlds is None:
-                return unresolved(restriction.reason)
-            worlds = restriction.worlds
+        modular, spent = restrict_modular_reading(
+            probes[name], value, worlds, fuel=request.fuel - work, integer_bits=_MAX_BITS,
+        )
+        work += spent
+        if modular is not None:
+            work += modular.work
+        if modular is not None and modular.worlds is not None:
+            worlds = modular.worlds
+            count, counted = worlds.count_within(request.fuel - work)
+            work += counted
+            if count is None:
+                return unresolved("the restricted residue class exceeded its count budget")
+            if not count:
+                return incompatible(reading)
+        else:
+            if work >= request.fuel:
+                return unresolved("measurement conditioning exhausted its work budget")
+            observed = classify_floor_program(probes[name].matches_integer(value), worlds,
+                                              fuel=request.fuel - work, max_cells=request.space)
+            work += observed.steps
+            if not observed.complete:
+                return unresolved("the supplied reading could not be checked across all retained worlds")
+            compatible = [cell for cell in observed.classes if cell.outcome == 1]
+            if not compatible:
+                return incompatible(reading)
+            if len(compatible) != len(observed.classes):
+                restriction = worlds._retain_disjoint_products(
+                    (cell.domain for cell in compatible), max_work=request.fuel - work,
+                )
+                work += restriction.work
+                if restriction.worlds is None:
+                    return unresolved(restriction.reason)
+                worlds = restriction.worlds
+            count = sum(cell.size for cell in compatible)
         measured[name] = value
-        admitted.append({"probe": name, "value": value, "remaining": _population(sum(cell.size for cell in compatible))})
+        admitted.append({"probe": name, "value": value, "remaining": _population(count)})
 
     if work >= request.fuel:
         return unresolved("the hypothesis partition exceeded the computation budget")
