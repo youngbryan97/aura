@@ -29,7 +29,7 @@ from core.agency.pieces_by_their_kind import (
     Family,
     Move,
     Position,
-    _possible,
+    possible,
     _reach,
     after,
     in_check,
@@ -315,7 +315,7 @@ def _the_world_of(family: Family, position: Position, worth: dict[str, float], h
         board, squares = state
         mover = hers if side == HERS else 1 - hers
         moving = replace(board, turn=mover)
-        return [move for move in _possible(family, moving) if move.start in squares
+        return [move for move in possible(family, moving) if move.start in squares
                 and not in_check(family, after(family, moving, move), mover)]
 
     def moved(state: tuple[Position, frozenset[Square]], move: Move) -> tuple[Position, frozenset[Square]]:

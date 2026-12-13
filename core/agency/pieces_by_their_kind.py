@@ -32,8 +32,8 @@ from dataclasses import dataclass, field, replace
 
 from core.cognition.lattice_motion import lattice_ray
 
-__all__ = ["FIRST", "SECOND", "Family", "Kind", "Move", "Position", "Step", "after", "all_ways", "in_check", "moves",
-           "outcome"]
+__all__ = ["FIRST", "SECOND", "Family", "Kind", "Move", "Position", "Step", "after", "all_ways", "in_check",
+           "leaves_its_royal_safe", "moves", "outcome", "possible"]
 
 Square = tuple[int, int]
 #: Each side's forward direction in the rules' frame: the first side moves toward higher rows.
@@ -267,7 +267,9 @@ def in_check(family: Family, position: Position, side: int | None = None) -> boo
     return any(attacked(family, position, sq, 1 - side) for sq in _royal_of(family, position, side))
 
 
-def _possible(family: Family, position: Position) -> list[Move]:
+def possible(family: Family, position: Position) -> list[Move]:
+    """Every move the pieces of the side to move can make, whether or not it leaves their royal where it can be
+    taken."""
     side = position.turn
     far = family.rows - 1 if side == FIRST else 0
     found: list[Move] = []
@@ -370,13 +372,12 @@ def after(family: Family, position: Position, move: Move) -> Position:
 
 def moves(family: Family, position: Position) -> list[Move]:
     """Every move the side to move may make: its possible moves that do not leave its royal where it can be taken."""
-    side = position.turn
-    legal = []
-    for move in _possible(family, position):
-        made = after(family, position, move)
-        if not in_check(family, made, side):
-            legal.append(move)
-    return legal
+    return [move for move in possible(family, position) if leaves_its_royal_safe(family, position, move)]
+
+
+def leaves_its_royal_safe(family: Family, position: Position, move: Move) -> bool:
+    """Whether the side that makes ``move`` is left with its royal where nothing can take it."""
+    return not in_check(family, after(family, position, move), position.turn)
 
 
 def outcome(family: Family, position: Position, legal: list[Move] | None = None) -> str:

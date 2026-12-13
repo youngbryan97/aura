@@ -35,6 +35,7 @@ from core.agency.pieces_by_their_kind import (
     moves,
     outcome,
 )
+from core.agency.searching_by_kind import allowed
 from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST, RANDOM_PLIES
 
 __all__ = ["a_game", "an_opening", "answering_as", "moves_between", "paired_games", "place_of", "position_of"]
@@ -63,7 +64,7 @@ def an_opening(family: Family, seed: int, plies: int = RANDOM_PLIES) -> tuple[Po
     rng = random.Random(int(seed))
     position, earlier = family.the_start(), []
     for _ in range(int(plies)):
-        legal = moves(family, position)
+        legal = allowed(family, position)
         if outcome(family, position, legal):
             return None
         earlier.append(position)
@@ -85,15 +86,15 @@ def a_game(family: Family, position: Position, earlier: Sequence[Position], *, h
     her rules allow. Each position a move was asked for is added to ``met``, where given."""
     earlier = list(earlier)
     for _ in range(int(plies_at_most)):
-        legal = moves(family, position)
+        legal = allowed(family, position)
         ended = outcome(family, position, legal)
         if ended:
             return _points(ended, hers)
         if met is not None:
             met.append(position)
         chosen = her_way(position, earlier) if position.turn == hers else their_way(position, legal)
-        allowed = {(m.start, m.end, m.becomes): m for m in legal}
-        move = None if chosen is None else allowed.get((chosen.start, chosen.end, chosen.becomes))
+        by_squares = {(m.start, m.end, m.becomes): m for m in legal}
+        move = None if chosen is None else by_squares.get((chosen.start, chosen.end, chosen.becomes))
         if move is None:
             return None
         earlier.append(position)

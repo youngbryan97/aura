@@ -126,7 +126,7 @@ class WhatTheGameShowed:
 
         Given ``also_held_by``, other rules of hers, only the answers both can be checked against are: two versions of
         her rules are compared on the same answers, and neither is credited for passing over a board it cannot read."""
-        from core.agency.pieces_by_their_kind import _possible, moves
+        from core.agency.pieces_by_their_kind import moves, possible
 
         found = Checked()
         for answer in self.offers:
@@ -145,7 +145,7 @@ class WhatTheGameShowed:
                 continue
             kind = position.cells[start][1]
             # Each partner's square her rules have the piece crossing with, read as the square the crossing ends on.
-            crossing = {m.partner[0]: m.end for m in _possible(family, position)
+            crossing = {m.partner[0]: m.end for m in possible(family, position)
                         if m.start == start and m.partner is not None and m.partner[0] != m.end}
             theirs = {crossing.get(tuple(sq), tuple(sq)) for sq in answer["to"]}
             mine = {m.end for m in moves(family, position) if m.start == start}

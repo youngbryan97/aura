@@ -366,14 +366,14 @@ class HowThePiecesMove:
         crossing_to = set()
         crossing_ends: set[Square] = set()
         if family is not None:
-            from core.agency.pieces_by_their_kind import _possible
+            from core.agency.pieces_by_their_kind import possible
 
             # A crossing kept as a pair, not yet relied on, is asked of this offer too: the offer is how it comes to be.
             candidate = self.crosses.get(kind)
             if candidate and kind in family.kinds and not family.kinds[kind].crosses_with:
                 family = replace(family, kinds={**family.kinds,
                                                 kind: replace(family.kinds[kind], crosses_with=candidate)})
-            crossings = [move for move in _possible(family, position)
+            crossings = [move for move in possible(family, position)
                          if move.start == square and move.partner is not None and move.partner[0] != move.end]
             crossing_to = {move.partner[0] for move in crossings}
             # The square a crossing of hers lands on, offered, is the crossing offered too, not a plain way that far:
@@ -480,7 +480,7 @@ class HowThePiecesMove:
         offer of nothing may be a piece not picked up, and says nothing. A distance the game has offered this kind only
         unmoved, withheld once it has moved, is one only an unmoved piece of it has; withheld from it unmoved, it is
         counted against nothing, since what such a move needs besides is not in her rules."""
-        from core.agency.pieces_by_their_kind import _possible, after
+        from core.agency.pieces_by_their_kind import after, possible
 
         side, kind = position.cells[square]
         if position.turn != side or not squares:
@@ -490,7 +490,7 @@ class HowThePiecesMove:
             return
         unmoved = square in position.unmoved
         weighed: set[Square] = set()
-        for move in _possible(family, position):
+        for move in possible(family, position):
             swap = move.partner is not None and move.partner[0] == move.end
             if (move.start != square or move.end in squares or move.end in weighed
                     or (move.partner is not None and not swap) or move.via or move.taken_at not in (None, move.end)):
@@ -561,12 +561,12 @@ class HowThePiecesMove:
     def _what_the_offer_says_of_taking_first(self, position: Position, square: Square, squares: set[Square],
                                              family: Family) -> None:
         """Where her side had a take by the rules she holds, whether the game offered this piece a quiet move it has."""
-        from core.agency.pieces_by_their_kind import _possible
+        from core.agency.pieces_by_their_kind import possible
 
         side = position.cells[square][0]
         if position.turn != side:
             return
-        every = _possible(replace(family, takes_first=False), position)
+        every = possible(replace(family, takes_first=False), position)
         # Only a take she has seen made, or offered, counts: one her rules allow on no more than having seen the kind go
         # that way to an empty square may be no take at all, and the game offering a quiet move beside it says nothing.
         if not any(self._seen_taking(position, move) for move in every):
@@ -665,12 +665,12 @@ class HowThePiecesMove:
         where the other side could take them. A kind left open by moves the game withheld, and by none it offered, is one
         the game keeps safe. Pins and attacks on it show this without being looked for; a square withheld for a reason of
         the piece's own (a step it may only take unmoved) leaves nothing of hers newly open and says nothing."""
-        from core.agency.pieces_by_their_kind import _possible, after
+        from core.agency.pieces_by_their_kind import after, possible
 
         side = position.cells[square][0]
         if position.turn != side:
             return
-        for move in _possible(family, position):
+        for move in possible(family, position):
             if move.start != square:
                 continue
             made = after(family, position, move)

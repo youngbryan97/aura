@@ -28,13 +28,15 @@ from core.agency.pieces_by_their_kind import (
     Square,
     after,
     in_check,
+    leaves_its_royal_safe,
     moves,
     outcome,
+    possible,
 )
 
 logger = logging.getLogger("Aura.SearchingByKind")
 
-__all__ = ["Found", "Weights", "described", "first_weights", "placed", "search"]
+__all__ = ["Found", "Weights", "allowed", "described", "first_weights", "placed", "search"]
 
 #: The scale a kind's worth is counted on: the worth of reaching one square.
 PER_SQUARE = 25
@@ -237,11 +239,38 @@ def _compiled() -> Any | None:
 
 
 def _matching(family: Family, position: Position, found: tuple) -> Move | None:
+    """The move of the compiled search's ``found``, which its rules allow. Where two moves share its squares (a piece
+    that takes by leaping may go by either way round), the first her own rules allow."""
     fr, fc, tr, tc, becomes = found
-    for move in moves(family, position):
-        if move.start == (fr, fc) and move.end == (tr, tc) and move.becomes == (becomes or ""):
-            return move
-    return None
+    alike = [move for move in possible(family, position)
+             if move.start == (fr, fc) and move.end == (tr, tc) and move.becomes == (becomes or "")]
+    if len(alike) <= 1:
+        return alike[0] if alike else None
+    return next((move for move in alike if leaves_its_royal_safe(family, position, move)), None)
+
+
+#: The rules last written for the compiled search, by the identity of the family itself, kept so that it stays its own.
+_DESCRIBED: dict[int, tuple[Family, str]] = {}
+
+
+def allowed(family: Family, position: Position) -> list[Move]:
+    """Every move the side to move may make (core/agency/pieces_by_their_kind.py ``moves``, the same moves in the same
+    order), with the compiled search asked which of the possible ones leave their royal safe where it is built.
+    MEASURED 12 December 2026, half of the work of a process giving a lesson was asking that in Python, of every
+    possible move of every position its games came to."""
+    engine = _compiled()
+    if engine is None or not hasattr(engine, "legal_moves"):
+        return moves(family, position)
+    held = _DESCRIBED.get(id(family))
+    if held is None or held[0] is not family:
+        _DESCRIBED.clear()
+        held = _DESCRIBED[id(family)] = (family, described(family))
+    safe = {tuple(found) for found in engine.legal_moves(held[1], json.dumps({**_position_data(position), "history": []}))}
+    found = possible(family, position)
+    squares = [(*move.start, *move.end, move.becomes) for move in found]
+    if len(set(squares)) == len(squares):
+        return [move for move, at in zip(found, squares, strict=True) if at in safe]
+    return [move for move in found if leaves_its_royal_safe(family, position, move)]
 
 
 def _the_one_left(family: Family, position: Position, move: Move, **how: Any) -> Found:

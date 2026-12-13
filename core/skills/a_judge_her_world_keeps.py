@@ -39,8 +39,8 @@ import logging
 import os
 import plistlib
 import queue
+import select
 import subprocess
-import threading
 import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -343,13 +343,49 @@ def _board_of(written: str) -> dict[tuple[int, int], str] | None:
     return board
 
 
+class _ItsWords:
+    """What a program writes, read off its pipe by whoever waits for it, as much at a time as is there.
+
+    A thread of its own used to read it a line at a time and pass each line on. A program asked about one position says
+    some fourteen lines of how its look is going before its answer. MEASURED 12 December 2026, a process that asks
+    about her practice games' positions one after another spent 3.7 thousandths of a second of its own on each, where
+    the program took 1.3 to answer."""
+
+    def __init__(self, pipe: int) -> None:
+        self._pipe = pipe
+        self._there = select.poll()
+        self._there.register(pipe, select.POLLIN | select.POLLHUP)
+        #: What was read past the last whole line, and whole lines nobody has waited for yet.
+        self._begun, self._lines = b"", []
+
+    def until(self, first_word: str, within: float) -> list[str] | None:
+        """Lines until one beginning with ``first_word``, that one last; None where it does not come in time."""
+        deadline, word, said = time.monotonic() + within, first_word.encode(), []
+        while True:
+            for at, line in enumerate(self._lines):
+                if line.split(b" ", 1)[0] == word:
+                    said += self._lines[:at + 1]
+                    del self._lines[:at + 1]
+                    return [one.decode(errors="replace") for one in said]
+            said += self._lines
+            self._lines = []
+            left = deadline - time.monotonic()
+            if left <= 0 or not self._there.poll(1000 * left):
+                return None
+            read = os.read(self._pipe, 1 << 16)
+            if not read:
+                return None
+            *whole, self._begun = (self._begun + read).split(b"\n")
+            self._lines = [line.rstrip(b"\r") for line in whole]
+
+
 class AJudge:
     """One program, started and greeted, asked about positions until it is closed."""
 
-    def __init__(self, program: Path, process: subprocess.Popen, lines: queue.Queue) -> None:
+    def __init__(self, program: Path, process: subprocess.Popen) -> None:
         self.program = program
         self._process = process
-        self._lines = lines
+        self._words = _ItsWords(process.stdout.fileno())
         #: The settings it was last given as the world runs it.
         self._told: tuple[tuple[str, str], ...] = ()
 
@@ -368,15 +404,7 @@ class AJudge:
         except (OSError, ValueError, GovernanceViolation) as exc:
             logger.info("could not start %s: %s", program, exc)
             return None
-        lines: queue.Queue = queue.Queue()
-
-        def read() -> None:
-            for line in process.stdout:
-                lines.put(line.rstrip("\n"))
-            lines.put(None)
-
-        threading.Thread(target=read, daemon=True, name="a-judge-her-world-keeps").start()
-        judge = cls(program, process, lines)
+        judge = cls(program, process)
         judge._say("uci")
         if judge._until("uciok", GREETED_WITHIN_S) is None:
             judge.close()
@@ -398,20 +426,7 @@ class AJudge:
 
     def _until(self, first_word: str, within: float) -> list[str] | None:
         """Lines until one beginning with ``first_word``, that one last; None where it does not come in time."""
-        deadline, said = time.monotonic() + within, []
-        while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return None
-            try:
-                line = self._lines.get(timeout=left)
-            except queue.Empty:
-                return None
-            if line is None:
-                return None
-            said.append(line)
-            if line.split(" ", 1)[0] == first_word:
-                return said
+        return self._words.until(first_word, within)
 
     def start_written(self) -> str | None:
         """How the program writes the position it begins from, where it will say."""
@@ -426,8 +441,7 @@ class AJudge:
 
     def asked(self, written: str, nodes: int) -> Said:
         """What the program makes of a position written in its notation, looking at about ``nodes`` positions."""
-        self._say("position fen " + written)
-        self._say(f"go nodes {int(nodes)}")
+        self._say(f"position fen {written}\ngo nodes {int(nodes)}")
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
             self._say("stop")
@@ -450,8 +464,7 @@ class AJudge:
         stopped, and the move its search held then is its choice: a look cut short still chose. LIVE 4 December 2026
         her preparation sized a look to its time at the program's last pace, a slower position ran over, and the
         answer thrown away ended the round. None where it plays none of them or does not answer even when stopped."""
-        self._say("position fen " + written)
-        self._say(f"go nodes {max(1, int(nodes))} searchmoves " + " ".join(offered))
+        self._say(f"position fen {written}\ngo nodes {max(1, int(nodes))} searchmoves " + " ".join(offered))
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
             self._say("stop")
@@ -498,6 +511,9 @@ class AJudge:
         except subprocess.TimeoutExpired:
             self._process.kill()
             self._process.wait()
+        for pipe in (self._process.stdin, self._process.stdout):
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def _started_side_by_side(program: Path, copies: int) -> list[AJudge | None]:
