@@ -246,43 +246,46 @@ def test_the_gate_tells_homeostasis_which_lane_answered():
 # ─────────────────── the weight update needs evidence to learn from
 
 
-def test_a_missing_reward_signal_is_unknown_not_zero():
-    """Defaulting both signals to 0.0 and updating anyway taught the weights
-    from a number nobody produced."""
-    import inspect
+def _record_delivery_reward(monkeypatch, *, external=None, hedonic=None, surprise=None):
+    from types import SimpleNamespace
 
-    import core.brain.inference_gate as gate_mod
+    from core.consciousness import crsm, hedonic_gradient
+    from core.container import ServiceContainer
 
-    source = inspect.getsource(gate_mod)
+    gate = _gate()
+    calls = []
+    plasticity = SimpleNamespace(post_inference_learn=lambda **reward: calls.append(reward))
+    previous_get = ServiceContainer.get
 
-    assert "_hg_score: float | None = None" in source
-    assert "_surprise: float | None = None" in source
-    assert "_hg_score = _finite(get_hedonic_gradient().score)" in source
+    def get(name, default=None):
+        return plasticity if name == "synaptic_plasticity" else previous_get(name, default)
+
+    axes = {"valence": 0.0, "arousal": 0.35, "curiosity": 0.5, "energy": 0.7}
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(get))
+    monkeypatch.setattr(gate, "_read_living_affect", lambda: (axes, dict.fromkeys(axes, hedonic is not None)))
+    monkeypatch.setattr(gate, "_response_credit_outcome", lambda: (external, "test verdict"))
+    monkeypatch.setattr(crsm, "get_crsm", lambda: SimpleNamespace(surprise=surprise))
+    monkeypatch.setattr(hedonic_gradient, "get_hedonic_gradient", lambda: SimpleNamespace(
+        update=lambda **axes: SimpleNamespace(hedonic_score=hedonic),
+    ))
+    gate._post_inference_update("An answer")
+    return calls
 
 
-def test_no_reward_evidence_means_no_weight_update():
-    import inspect
-
-    import core.brain.inference_gate as gate_mod
-
-    source = inspect.getsource(gate_mod)
-
-    assert (
-        "if _hg_score is None and _surprise is None and _external is None:" in source
-    )
-    assert 'Synaptic plasticity update skipped: no reward evidence' in source
+def test_a_missing_reward_signal_is_unknown_not_zero(monkeypatch):
+    assert _record_delivery_reward(monkeypatch, surprise=0.2) == [
+        {"response_text": "An answer", "hedonic_after": None, "surprise": 0.2},
+    ]
 
 
-def test_an_external_verdict_outranks_the_internal_feeling():
-    """Her own hedonic score rewarding her own answer is a closed loop; a
-    verdict from the turn ledger is the one signal that came from outside."""
-    import inspect
+def test_no_reward_evidence_means_no_weight_update(monkeypatch):
+    assert _record_delivery_reward(monkeypatch) == []
 
-    import core.brain.inference_gate as gate_mod
 
-    source = inspect.getsource(gate_mod)
-
-    assert "_external if _external is not None else (_hg_score or 0.0)" in source
+def test_an_external_verdict_outranks_the_internal_feeling(monkeypatch):
+    assert _record_delivery_reward(monkeypatch, external=0.8, hedonic=0.6) == [
+        {"response_text": "An answer", "hedonic_after": 0.8, "surprise": None},
+    ]
 
 
 def test_the_true_online_learning_claim_is_gone():

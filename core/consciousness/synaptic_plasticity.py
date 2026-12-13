@@ -197,8 +197,9 @@ class SynapticPlasticityEngine:
 
             # 3. Modulate learning rate by surprise magnitude
             # High surprise = larger correction needed
+            surprise_magnitude = 0.0 if surprise is None else abs(surprise)
             self._effective_lr = np.clip(
-                LEARNING_RATE * (1.0 + abs(surprise) * 3.0),
+                LEARNING_RATE * (1.0 + surprise_magnitude * 3.0),
                 MIN_LEARNING_RATE,
                 MAX_LEARNING_RATE,
             )

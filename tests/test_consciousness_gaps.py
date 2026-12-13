@@ -61,6 +61,19 @@ class TestSynapticPlasticity:
         assert max_diff > 1e-6, f"Weights did not update (max_diff={max_diff})"
         assert engine._total_updates == updates_before + 1
 
+    @pytest.mark.parametrize("after,surprise,reward_sign", [(0.7, None, 1), (None, 0.5, -1), (None, None, 0)])
+    def test_missing_reward_channel_contributes_no_invented_signal(self, after, surprise, reward_sign):
+        engine = self._make_engine()
+        engine._reward_baseline = 0.0
+        updates_before = engine._total_updates
+        engine.pre_inference_capture(np.ones(64, dtype=np.float32), hedonic_score=0.4)
+        engine.post_inference_learn("verified response", hedonic_after=after, surprise=surprise)
+        if reward_sign:
+            assert engine._total_updates == updates_before + 1
+            assert engine._last_reward * reward_sign > 0.0
+        else:
+            assert engine._total_updates == updates_before
+
     def test_compute_modulation_returns_deltas(self):
         engine = self._make_engine()
         state = np.random.randn(64).astype(np.float32)
