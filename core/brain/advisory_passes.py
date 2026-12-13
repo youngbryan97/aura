@@ -472,6 +472,7 @@ def learn_imagination_workspace_outcome(
     if not isinstance(frame, dict):
         return None
     try:
+        from core.brain.imagination import get_imagination_engine, imagination_subject_key
         from core.brain.imagination_basis import Basis, meets
 
         try:
@@ -479,11 +480,7 @@ def learn_imagination_workspace_outcome(
         except ValueError:
             basis = Basis.LEXICAL
         frame_id = str(frame.get("frame_id") or "")[:120]
-        subject = str(
-            context.get("user_id")
-            or context.get("principal_id")
-            or "anonymous"
-        )[:64]
+        subject = imagination_subject_key(context)
         if not evidence_id or not meets(basis, Basis.MEASURED):
             # A generation existing is not evidence that imagination made
             # it correct. Keep the eligibility record typed and pending;
@@ -499,8 +496,6 @@ def learn_imagination_workspace_outcome(
                 "applied": False,
                 "refusal": "measured outcome evidence required",
             }
-        from core.brain.imagination import get_imagination_engine
-
         learned = get_imagination_engine().learn_from_feedback(
             frame,
             reward=float(reward),

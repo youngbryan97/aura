@@ -39,7 +39,7 @@ def test_imagination_engine_models_visual_counterfactual_and_connections():
         state=state,
         origin="desktop",
     )
-    replay_frame = engine.imagine(
+    replay_frame = ImaginationEngine().imagine(
         "What would a city made of memory look like, and what novel connection does it suggest?",
         state=state,
         origin="desktop",
@@ -167,6 +167,7 @@ def test_imagination_feedback_updates_future_attractor_bias():
     frame = engine.imagine(
         "Create a novel analogy for memory, curiosity, and tool governance.",
         state=AuraState.default(),
+        context={"user_id": "bryan"},
         origin="desktop",
     )
     selected = frame.attractor_state["selected"]
@@ -585,6 +586,44 @@ def test_frame_ids_separate_materially_different_frames():
                                 origin="desktop", is_background=True)
 
     assert foreground.frame_id != background.frame_id
+
+
+def test_imagination_learning_stays_with_the_exact_subject():
+    from core.runtime.principal_context import relational_principal_scope
+
+    engine = ImaginationEngine()
+    state = AuraState.default()
+    objective = "Compare two possible ways to prototype this"
+    first_subject, second_subject = "device:river", "device_river"
+    with relational_principal_scope(first_subject):
+        first = engine.imagine(objective, state=state, context={"user_id": second_subject})
+    with relational_principal_scope(second_subject):
+        second = engine.imagine(objective, state=state, context={"user_id": first_subject})
+    assert first.frame_id != second.frame_id
+    assert engine.learn_from_feedback(first.frame_id, reward=1, subject=second_subject,
+                                      evidence_basis="measured", evidence_id="test-observation") is None
+    assert engine._attractor_bias == {}
+    first.attractor_state["subject"] = second_subject
+    first.attractor_state["selected"] = "unissued reading"
+    result = engine.learn_from_feedback(first, reward=1, subject=first_subject,
+                                        evidence_basis="measured", evidence_id="test-observation")
+    assert result is not None and result["applied"]
+    assert result["selected_attractor"] != "unissued reading"
+    assert set(engine._attractor_bias) == {first_subject}
+
+
+def test_receipt_distinguishes_alternatives_and_full_request():
+    state = AuraState.default()
+    objective = "Compare possibilities. " + "The audience has a plan. " * 100
+
+    def issue(ending, proposed):
+        return ImaginationEngine().imagine(objective + ending, state=state,
+                                           context={"authored_counterfactuals": [proposed]}).frame_id
+
+    start = issue("Keep export open.", "What if a smaller file works?")
+    assert start == issue("Keep export open.", "What if a smaller file works?")
+    assert start != issue("Keep export open.", "What if the recipient has no disk space?")
+    assert start != issue("Keep export closed.", "What if a smaller file works?")
 
 
 def test_prompt_block_neutralises_injected_structure():

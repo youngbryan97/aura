@@ -12,16 +12,19 @@ sampling, planning, and metacognition through the normal CognitiveEngine path.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 import time
 from collections import deque
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from core.brain.imagination_basis import Basis, describe_bases, meets
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
+from core.runtime.principal_context import current_relational_principal, normalize_relational_principal
 
 # Requires at least one letter, so "76ers", "401k" and "3d" are subjects
 # while bare numbers are not. The old pattern demanded a LEADING letter,
@@ -484,8 +487,13 @@ _ANONYMOUS_SUBJECT = "anonymous"
 
 
 def _subject_key(subject: Any) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", str(subject or "")).strip("_")
-    return cleaned[:64] or _ANONYMOUS_SUBJECT
+    return normalize_relational_principal(subject) or _ANONYMOUS_SUBJECT
+
+
+def imagination_subject_key(context: dict[str, Any] | None) -> str:
+    values = context or {}
+    return _subject_key(current_relational_principal() or values.get("principal_id") or values.get("user_id")
+                        or values.get("subject"))
 
 
 #: A word has to be worth this much before an imagined subject counts as a
@@ -567,9 +575,6 @@ class ImaginationEngine:
         # Without it, concurrent imagine/feedback calls lost updates, replaced
         # each other's frames in the index, and produced inconsistent snapshots.
         self._state_lock = threading.RLock()
-        #: Monotonic per-engine frame counter, part of the frame-id receipt so
-        #: two materially identical requests still get distinct ids.
-        self._frame_seq = 0
         self._history: deque[ImaginationFrame] = deque(maxlen=max(8, history_limit))
         self._frame_index: dict[str, ImaginationFrame] = {}
         self._outcomes: deque[dict[str, Any]] = deque(maxlen=max(8, history_limit))
@@ -607,10 +612,7 @@ class ImaginationEngine:
         # reach the frame and nothing said it had been dropped.
         text = _normalize_text(raw_subject, 500)
         objective_truncated = len(str(raw_subject or '')) > 500
-        subject_key = _subject_key(
-            (context or {}).get('subject') or (context or {}).get('user_id')
-            if isinstance(context, dict) else ''
-        )
+        subject_key = imagination_subject_key(context if isinstance(context, dict) else None)
         lowered = text.lower()
         keywords = _extract_keywords(text)
         memories = _top_memory_fragments(state)
@@ -812,18 +814,16 @@ class ImaginationEngine:
         # collide onto one index entry, so a reward could be applied to the
         # wrong episode and silently overwrite its predecessor.
         #
-        # The id stays a pure CONTENT hash (no clock, no counter): replaying the
-        # same objective in the same state must reproduce the same id, which is
-        # what makes the receipt idempotent. What changed is that the content
-        # now includes the state that actually distinguishes one simulation
-        # from another.
-        seed = "|".join((
-            str(text), str(keywords), str(origin), str(memories), str(mode),
-            str(admission), str(attractor_state.get("selected") or ""),
-            f"{salience:.4f}", f"{novelty_pressure:.4f}", f"{memory_pressure:.4f}",
-            f"{verification_pressure:.4f}", str(bool(is_background)),
-        )).encode("utf-8", errors="ignore")
-        frame_id = hashlib.sha256(seed).hexdigest()[:16]
+        # The receipt identifies the question, owner, and possibilities that
+        # actually reached this frame. Clock readings are outside its identity.
+        seed = json.dumps((
+            str(raw_subject or ""), subject_key, origin, keywords, memories, mode, admission,
+            attractor_state.get("selected"), eligibility_trace, novel_thoughts, simulation_steps, counterfactuals,
+            experiments, associative_links, action_affordances,
+            round(salience, 4), round(novelty_pressure, 4), round(memory_pressure, 4),
+            round(verification_pressure, 4), bool(is_background),
+        ), sort_keys=True, separators=(",", ":")).encode()
+        frame_id = hashlib.sha256(seed).hexdigest()[:32]
         token_factor = 1.0 + min(0.12, salience * 0.10)
         if admission in {"compress_foreground", "thin_frame"}:
             token_factor = min(token_factor, 0.92)
@@ -877,10 +877,11 @@ class ImaginationEngine:
             sampling_bias=sampling_bias,
             routing_bias=routing_bias,
         )
+        recorded = deepcopy(frame)
         with self._state_lock:
             self._frame_count += 1
-            self._history.append(frame)
-            self._frame_index[frame.frame_id] = frame
+            self._history.append(recorded)
+            self._frame_index[recorded.frame_id] = recorded
             if len(self._frame_index) > (self._history.maxlen or 0):
                 # Single pass: history already bounds the live set, so one sweep
                 # always suffices. The previous `while` re-scanned and could spin
@@ -1013,7 +1014,7 @@ class ImaginationEngine:
             # thoughts, counterfactuals, attention targets. Those are the
             # person's content, and a status route is not a place to publish
             # it (CP126 ``566e64ff`` / ``dcc6fd02``).
-            "content_withheld": not include_content,
+            "content_withheld": True,
         }
 
     get_status = snapshot
@@ -1048,8 +1049,17 @@ class ImaginationEngine:
         does not move anything, and everything that does move is keyed by
         subject.
         """
-        materialized = self._coerce_frame(frame, require_issued=True)
+        if isinstance(frame, dict):
+            frame_id = str(frame.get("frame_id") or "")
+        else:
+            frame_id = frame.frame_id if isinstance(frame, ImaginationFrame) else frame
+        with self._state_lock:
+            materialized = self._frame_index.get(frame_id) if isinstance(frame_id, str) else None
         if materialized is None:
+            return None
+        who = _subject_key(subject)
+        bound_subject = current_relational_principal()
+        if (bound_subject and bound_subject != who) or materialized.attractor_state.get("subject") != who:
             return None
         selected = str(
             (materialized.attractor_state or {}).get("selected")
@@ -1057,8 +1067,7 @@ class ImaginationEngine:
         )
         reward_value = max(-1.0, min(1.0, _safe_float(reward, 0.0)))
         basis = Basis(evidence_basis) if evidence_basis in {b.value for b in Basis} else Basis.LEXICAL
-        admitted = meets(basis, LEARNING_EVIDENCE_FLOOR)
-        who = _subject_key(subject)
+        admitted = bool(evidence_id and meets(basis, LEARNING_EVIDENCE_FLOOR))
 
         with self._state_lock:
             bias_map = self._attractor_bias.setdefault(who, {})
@@ -1083,10 +1092,7 @@ class ImaginationEngine:
                 # The honest half. An unadmitted reward is kept as a record
                 # of what a caller believed and changes nothing.
                 "applied": admitted,
-                "refusal": "" if admitted else (
-                    f"evidence basis {basis.value} is below the "
-                    f"{LEARNING_EVIDENCE_FLOOR.value} floor for durable selection change"
-                ),
+                "refusal": "" if admitted else "a measured outcome reference is required for a selection change",
             }
             self._outcomes.append(record)
         if not admitted:
@@ -1097,41 +1103,6 @@ class ImaginationEngine:
                 action="recorded the reward and left selection unchanged",
             )
         return record
-
-    def _coerce_frame(
-        self,
-        frame: str | dict[str, Any] | ImaginationFrame | None,
-        *,
-        require_issued: bool = False,
-    ) -> ImaginationFrame | None:
-        """Resolve a feedback target to a frame.
-
-        ``require_issued`` is the learning path's guarantee: only a frame THIS
-        engine actually produced (present in the frame index) may reshape shared
-        cognition. Without it, any caller could hand over a fabricated dict —
-        filtered for field names only, with no proof of origin — and move the
-        global attractor bias and eligibility traces with it.
-        """
-        if isinstance(frame, ImaginationFrame):
-            if require_issued and self._frame_index.get(frame.frame_id) is not frame:
-                return None
-            return frame
-        if isinstance(frame, str):
-            return self._frame_index.get(frame)
-        if isinstance(frame, dict):
-            frame_id = str(frame.get("frame_id") or "")
-            if frame_id and frame_id in self._frame_index:
-                return self._frame_index[frame_id]
-            if require_issued:
-                return None
-            try:
-                allowed = {field.name for field in ImaginationFrame.__dataclass_fields__.values()}
-                filtered = {key: value for key, value in frame.items() if key in allowed}
-                return ImaginationFrame(**filtered)
-            # not a failure: a frame whose fields do not fit the dataclass is not a frame.
-            except (TypeError, ValueError, AttributeError):
-                return None
-        return None
 
     def _observe_working_memory_gate(
         self,

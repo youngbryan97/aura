@@ -2469,3 +2469,15 @@ and which affect fields were in that record. Chat can know that prior state
 survived, when it was recorded, and what it covered. The runtime publishes
 its measured startup boundary directly. A checkpoint supplies evidence for
 its own time, and gaps between observations remain open.
+
+Chat's wording and delivery checks now receive the same attributed passages.
+Chronological evidence reports the dates covered by the readable record. A
+question about the first retained exchange selects it from storage, even
+after it leaves the working window. When an exchange had a reply, the
+recorded link selects its revision as of the new turn's admission. A test
+with over 1,000 intervening turns, repeated wording, and a late regeneration
+checked both the original first reply and the later reply as seen at admission.
+An isolated copy of a 1,232-statement owner transcript took 47.44 ms to
+index. Three tested cues each retrieved candidates within 1.88 ms. Those
+measurements cover the database and reader. Open-ended historical narrative
+and signed-app adoption have separate acceptance checks.
