@@ -437,18 +437,29 @@ class GatewayRecordIndex:
         return sorted((entry.detached() for entry in snapshot.values() if entry.cause == cause),
                       key=lambda entry: (entry.written_at, entry.memory_id), reverse=True)
 
-    def stamped(self, key: str | tuple[str, ...], *, times: tuple[tuple[float, float], ...] = ()) -> list[GatewayRecordEntry]:
-        """Every record whose metadata carries `key`, from the in-memory view.
+    def stamped(
+        self, key: str | tuple[str, ...], *, times: tuple[tuple[float, float], ...] = (),
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None, include_archive: bool = False,
+    ) -> list[GatewayRecordEntry]:
+        """Read admitted memory encodings. The archive option runs off-loop.
 
-        What recall by feeling and by her inner state ranks
-        (MemoryFacade.search_by_feeling, search_by_context). Like `search` it
-        never blocks on a refresh: a cold index can serve completed live writes.
+        The archive supplies candidates; the stamp and custody are read from the original record.
         """
         snapshot = self._read_view()
         self._kick_refresh()
         keys = (key,) if isinstance(key, str) else key
-        return [entry.detached() for entry in snapshot.values()
-                if may_be_read_during(entry.recorded_at, times) and any(entry.metadata.get(k) for k in keys)]
+        def stamp_admitted(content: str, metadata: Mapping[str, Any]) -> bool:
+            return any(metadata.get(k) for k in keys) and (admits is None or admits(content, metadata))
+
+        hot = [entry for entry in snapshot.values() if entry.admitted(cause=None, times=times, admits=stamp_admitted)]
+        earlier = []
+        if include_archive and not _HELD.is_set():
+            candidates = self._archive.stamped_candidates(keys, times=times)
+            earlier = self._current_archive(self._read_archive(
+                candidates, snapshot, cause=None, times=times, admits=stamp_admitted,
+            ))
+        current = self._read_view()
+        return [entry.detached() for entry in (*(entry for entry in hot if current.get(entry.path) is entry), *earlier)]
 
     def recent_matching(
         self, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str | None = None,
@@ -463,7 +474,8 @@ class GatewayRecordIndex:
         hot = [entry for entry in snapshot.values()
              if entry.admitted(cause=cause, times=times, admits=admits)
              and (admits_record is None or admits_record(entry))]
-        with closing(self._read_archive(None, snapshot, cause=cause, times=times, admits=admits)) as archive:
+        candidates = self._archive.candidates(None, cause=cause, times=times)
+        with closing(self._read_archive(candidates, snapshot, cause=cause, times=times, admits=admits)) as archive:
             older = []
             for entry in archive:
                 if admits_record is None or admits_record(entry):
@@ -540,7 +552,8 @@ class GatewayRecordIndex:
         hot = self._score_snapshot(snapshot, terms, admits=admits, cause=cause, times=times,
                                    admits_record=admits_record)
         archive_hits: list[tuple[float, GatewayRecordEntry]] = []
-        with closing(self._read_archive(terms, snapshot, cause=cause, times=times, admits=admits)) as archive:
+        candidates = self._archive.candidates(terms, cause=cause, times=times)
+        with closing(self._read_archive(candidates, snapshot, cause=cause, times=times, admits=admits)) as archive:
             for entry in archive:
                 score = self._score(entry, terms)
                 if score > 0.0 and (admits_record is None or admits_record(entry)):
@@ -554,7 +567,7 @@ class GatewayRecordIndex:
         return [(score, entry.detached()) for score, entry in nlargest(limit, hits, key=self._rank_key)]
 
     def _read_archive(
-        self, terms: list[str] | None, snapshot: dict[str, GatewayRecordEntry], *,
+        self, candidates: Iterator[tuple[Path, tuple[int, ...]]], snapshot: dict[str, GatewayRecordEntry], *,
         cause: str | None, times: tuple[tuple[float, float], ...],
         admits: Callable[[str, Mapping[str, Any]], bool] | None,
     ) -> Iterator[GatewayRecordEntry]:
@@ -562,8 +575,8 @@ class GatewayRecordIndex:
             return
         deadline = time.monotonic() + self._archive.READ_SECONDS
         try:
-            with closing(self._archive.candidates(terms, cause=cause, times=times)) as candidates:
-                for path, expected in candidates:
+            with closing(candidates) as rows:
+                for path, expected in rows:
                     if time.monotonic() >= deadline:
                         logger.debug("Gateway archive recall reached its read budget")
                         break

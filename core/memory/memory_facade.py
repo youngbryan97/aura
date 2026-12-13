@@ -854,15 +854,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     def _stamped_memories(
         self, key: str, *, legacy_key: str | None = None, read_stamp: Callable[[Mapping[str, Any]], Any] | None = None,
     ) -> list[tuple[str, dict[str, Any], str]]:
-        """Every memory carrying a stamp under `key`, from the vault and the gateway's records.
+        """Read encoding stamps from the vault and both canonical gateway windows.
 
-        In the strict runtime the facade writes through the memory write
-        gateway, which the vault does not mirror, so a search that read only
-        the vault never saw what she had written that way. In a subject run the
-        vault was empty and every memory she had was in the gateway's records,
-        so recall by feeling and by her inner state found nothing at all
-        (26 October). Admit each record before deduplication and before it
-        can contribute to the baseline used to score another memory.
+        Apply custody before deduplication and before any stamp contributes to the recall baseline.
         """
         try:
             times = times_not_to_be_read()
@@ -894,9 +888,14 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             root = Path(get_memory_write_gateway().root)
             if root.exists():
                 keys = (key, legacy_key) if legacy_key is not None else key
-                for entry in get_gateway_record_index(root).stamped(keys, times=times):
+                def admits(_content: str, metadata: Mapping[str, Any]) -> bool:
+                    return self.recall_visible_in_scope(metadata) and has_stamp(metadata)
+
+                for entry in get_gateway_record_index(root).stamped(
+                    keys, times=times, admits=admits, include_archive=True,
+                ):
                     metadata = self._safe_metadata(entry.metadata)
-                    if self.recall_visible_in_scope(metadata) and has_stamp(metadata):
+                    if admits(entry.content, metadata):
                         found.setdefault(entry.content, (entry.content, metadata, entry.memory_id))
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as e:
             record_degradation('memory_facade', e)

@@ -423,3 +423,57 @@ def test_association_backfills_legacy_archives_and_follows_canonical_edits(tmp_p
     assert related() == [(0.5, "hot")]
     with new_reader._archive._connect_writer() as con:
         assert "glacier" not in {cue for cue, in con.execute("SELECT cue FROM episode_cues")}
+
+
+@pytest.mark.skipif(not GatewayRecordArchive.SUPPORTED, reason="SQLite lacks deletable contentless FTS")
+def test_historical_encoding_can_cue_recall_after_restart_without_words(tmp_path, monkeypatch):
+    import os
+
+    import numpy as np
+
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.memory import context_at_encoding, gateway_record_index, memory_write_gateway
+    from core.memory.felt_at_encoding import FELT_KEY, encode
+    from core.memory.memory_facade import MemoryFacade
+
+    origin, other = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
+    monkeypatch.setattr(GatewayRecordIndex, "MAX_ENTRIES", 1)
+    monkeypatch.setattr(memory_write_gateway, "get_memory_write_gateway",
+                        lambda: type("Gateway", (), {"root": tmp_path})())
+    monkeypatch.setattr(gateway_record_index, "_INDEX", None)
+    monkeypatch.setattr("core.memory.memory_facade.times_not_to_be_read", lambda: ())
+
+    def save(name, when, field, feeling, principal):
+        path = _write_record(tmp_path, name, f"recollection of {name}", written_at=when)
+        envelope = json.loads(path.read_text())
+        envelope["payload"]["metadata"].update({
+            "principal_id": principal, "principal_surface": "remote", "session_id": "studio",
+            "conversation_turn": True, FELT_KEY: encode(feeling),
+            context_at_encoding.CONTEXT_KEY: context_at_encoding.encode(field),
+        })
+        path.write_text(json.dumps(envelope))
+        os.utime(path, (when, when))
+        return path
+
+    original = save("original", 1000, origin, {"joy": 0.7}, "owner")
+    save("other-principal", 2000, origin, {"joy": 0.9}, "someone else")
+    save("latest", 3000, other, {"fear": 0.7}, "owner")
+    builder = GatewayRecordIndex(tmp_path)
+    builder.resync()
+    # Reopen an older projection and backfill its encoding postings.
+    with builder._archive._connect_writer() as con:
+        con.execute("DROP TABLE record_stamps")
+        con.execute("UPDATE records SET association_projection=1")
+    reader = gateway_record_index.get_gateway_record_index(tmp_path)
+    reader.resync()
+    facade = MemoryFacade()
+    with bind_shared_past_scope(SharedPastScope("studio", "owner", "remote")):
+        assert [row["id"] for row in facade.search_by_context(origin)] == ["original"]
+        assert [row["id"] for row in facade.search_by_feeling({"joy": 0.9})] == ["original"]
+        monkeypatch.setattr("core.memory.memory_facade.times_not_to_be_read", lambda: ((900.0, 1100.0),))
+        assert facade.search_by_context(origin) == []
+        assert facade.search_by_feeling({"joy": 0.9}) == []
+        monkeypatch.setattr("core.memory.memory_facade.times_not_to_be_read", lambda: ())
+        original.unlink()
+        assert facade.search_by_context(origin) == []
+        assert facade.search_by_feeling({"joy": 0.9}) == []

@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from core.memory.gateway_record_index import GatewayRecordEntry
     from core.runtime.file_read_gateway import StableFileIdentity
 
+_PROJECTION_VERSION = 2
+
 
 class GatewayRecordArchive:
     """A rebuildable projection of the overflow of one gateway root."""
@@ -50,6 +52,10 @@ class GatewayRecordArchive:
         """Advance a bounded index backfill. Return whether candidates remain."""
         if not self.SUPPORTED or (not files and not self.path.exists()):
             return False
+        from core.memory.context_at_encoding import CONTEXT_KEY, LEGACY_CONTEXT_KEY
+        from core.memory.felt_at_encoding import FELT_KEY
+
+        stamp_fields = (CONTEXT_KEY, LEGACY_CONTEXT_KEY, FELT_KEY)
         with connecting(self._connect_writer()) as con:
             con.execute("PRAGMA synchronous=NORMAL")
             con.execute("PRAGMA secure_delete=ON")
@@ -67,6 +73,10 @@ class GatewayRecordArchive:
                 record_id INTEGER NOT NULL, cue TEXT NOT NULL, PRIMARY KEY (record_id, cue)
             ) WITHOUT ROWID""")
             con.execute("CREATE INDEX IF NOT EXISTS episode_cues_by_cue ON episode_cues(cue, record_id)")
+            con.execute("""CREATE TABLE IF NOT EXISTS record_stamps (
+                record_id INTEGER NOT NULL, field TEXT NOT NULL, PRIMARY KEY (field, record_id)
+            ) WITHOUT ROWID""")
+            con.execute("CREATE INDEX IF NOT EXISTS record_stamps_by_record ON record_stamps(record_id)")
             con.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS cues USING fts5(
                 text, content='', contentless_delete=1, tokenize='trigram case_sensitive 1'
             )""")
@@ -83,12 +93,13 @@ class GatewayRecordArchive:
                 name = str(path.relative_to(self.root))
                 key = (revision.modified_ns, revision.changed_ns, revision.device, revision.inode, revision.size)
                 existing = indexed.pop(name, None)
-                if existing is not None and existing[1:] == (key, 1):
+                if existing is not None and existing[1:] == (key, _PROJECTION_VERSION):
                     continue
                 if parsed >= limit:
                     pending = True
                     continue
                 if existing is not None:
+                    con.execute("DELETE FROM record_stamps WHERE record_id=?", (existing[0],))
                     con.execute("DELETE FROM episode_cues WHERE record_id=?", (existing[0],))
                     con.execute("DELETE FROM cues WHERE rowid=?", (existing[0],))
                     con.execute("DELETE FROM records WHERE id=?", (existing[0],))
@@ -97,20 +108,23 @@ class GatewayRecordArchive:
                 row_id = con.execute(
                     """INSERT INTO records(name, mtime, ctime, device, inode, size,
                        recorded_at, written_at, cause, pinned, association_projection)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (name, *key, entry.recorded_at if entry else None,
                      entry.written_at if entry else None, entry.cause if entry else None,
-                     int(entry.pin_boost) if entry else None),
+                     int(entry.pin_boost) if entry else None, _PROJECTION_VERSION),
                 ).lastrowid
                 if entry is not None:
                     con.execute("INSERT INTO cues(rowid, text) VALUES (?, ?)",
                                 (row_id, entry.haystack.replace("\x00", " ")))
                     con.executemany("INSERT INTO episode_cues(record_id, cue) VALUES (?, ?)",
                                     ((row_id, cue) for cue in sorted(entry.cues)))
+                    con.executemany("INSERT INTO record_stamps(record_id, field) VALUES (?, ?)",
+                                    ((row_id, field) for field in stamp_fields if entry.metadata.get(field)))
                 if parsed % 25 == 0:
                     time.sleep(0.002)  # yield between batches of canonical receipt reads
             # A file may have been promoted to the hot window or quarantined.
             removed = [(row_id,) for row_id, _revision, _projection in indexed.values()]
+            con.executemany("DELETE FROM record_stamps WHERE record_id=?", removed)
             con.executemany("DELETE FROM episode_cues WHERE record_id=?", removed)
             con.executemany("DELETE FROM cues WHERE rowid=?", removed)
             con.executemany("DELETE FROM records WHERE id=?", removed)
@@ -170,6 +184,27 @@ class GatewayRecordArchive:
         ) as rows:
             for name, *revision, overlap in rows:
                 yield self.root / name, tuple(revision), overlap
+
+    def stamped_candidates(
+        self, keys: tuple[str, ...], *, times: tuple[tuple[float, float], ...],
+    ) -> Iterator[tuple[Path, tuple[int, ...]]]:
+        """Locate historical encodings without scanning unstamped records."""
+        if not keys:
+            return
+        withheld, timing = in_a_time_not_to_be_read("records.recorded_at", times=times)
+        with self._query(
+            f"""WITH stamped AS (
+                SELECT DISTINCT record_id FROM record_stamps
+                WHERE field IN (SELECT value FROM json_each(?))
+            )
+            SELECT records.name, mtime, ctime, device, inode, size FROM stamped
+            JOIN records ON records.id=stamped.record_id
+            WHERE NOT ({withheld})
+            ORDER BY written_at DESC, name DESC""",
+            (json.dumps(keys), *timing),
+        ) as rows:
+            for name, *revision in rows:
+                yield self.root / name, tuple(revision)
 
     @contextmanager
     def _query(self, sql: str, parameters: tuple[Any, ...]) -> Iterator[Iterator[tuple[Any, ...]]]:
