@@ -11,6 +11,9 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
+from core.memory.gateway_record_archive import GatewayRecordArchive
 from core.memory.gateway_record_index import GatewayRecordIndex
 
 
@@ -243,3 +246,98 @@ def test_incremental_refresh_rechecks_a_replaced_record_with_its_old_timestamp(t
     index._do_refresh()
 
     assert index.recent(cause="") == []
+
+
+@pytest.mark.skipif(not GatewayRecordArchive.SUPPORTED, reason="SQLite lacks deletable contentless FTS")
+async def test_facade_recalls_overflow_across_restart_in_scope(tmp_path, monkeypatch):
+    """A newer weak match and a foreign strong match cannot hide the old evidence."""
+    from core.memory import gateway_record_index as index_module
+    from core.memory.memory_facade import MemoryFacade
+    from core.runtime import state_ownership
+
+    monkeypatch.setattr(GatewayRecordIndex, "MAX_ENTRIES", 2)
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    monkeypatch.setattr(index_module, "_INDEX", None)
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway",
+                        lambda: type("Gateway", (), {"root": tmp_path})())
+
+    def store(name, text, at, principal, *, modified):
+        import os
+
+        path = _write_record(tmp_path, name, text, written_at=at)
+        envelope = json.loads(path.read_text())
+        envelope["payload"]["metadata"]["principal_id"] = principal
+        path.write_text(json.dumps(envelope))
+        os.utime(path, (modified, modified))
+        return path
+
+    original = store("old", "telescope prism", 1500, "owner", modified=1500)
+    store("foreign", "telescope prism", 1600, "other", modified=1600)
+    store("old-other", "prism repair", 1700, "owner", modified=1700)
+    store("recent", "telescope tuning", 5000, "owner", modified=5000)
+    store("later", "ordinary observation", 5001, "owner", modified=5001)
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+    assert index.search("telescope prism", 1)[0][1].memory_id == "recent"
+
+    facade = MemoryFacade()
+    def admitted(_content, metadata):
+        return metadata.get("principal_id") == "owner"
+
+    # A fresh index process can reuse on-disk postings. Source text is absent
+    # from the FTS projection and must still come from its canonical source.
+    matches = await facade._search_gateway_records("telescope prism", 3, admits=admitted)
+    assert matches[0]["id"] == "old"
+    assert matches[0]["content"] == "telescope prism"
+    assert matches[0]["metadata"]["timestamp"] == 1500
+
+    settings = tmp_path / "self" / "not_to_be_read.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps([{"from": 1000, "until": 1600}]))
+    assert {item["id"] for item in await facade._search_gateway_records(
+        "telescope prism", 3, admits=admitted,
+    )}.isdisjoint({"old", "foreign"})
+    settings.unlink()
+
+    # A stale archive posting may never resurrect a revised or removed source.
+    current_index = index_module.get_gateway_record_index(tmp_path)
+    current_index.begin_gateway_change(original)
+    try:
+        assert all(item["id"] != "old" for item in await facade._search_gateway_records(
+            "telescope prism", 3, admits=admitted,
+        ))
+        original.unlink()
+    finally:
+        current_index.note_change(original, completes_gateway_change=True)
+    assert all(item["id"] != "old" for item in await facade._search_gateway_records(
+        "telescope prism", 3, admits=admitted,
+    ))
+
+
+@pytest.mark.skipif(not GatewayRecordArchive.SUPPORTED, reason="SQLite lacks deletable contentless FTS")
+def test_archive_rebuilds_bounded_batches_without_reusing_obsolete_postings(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(GatewayRecordIndex, "MAX_ENTRIES", 1)
+    monkeypatch.setattr(GatewayRecordIndex, "MAX_PARSE_PER_PASS", 1)
+    first = _write_record(tmp_path, "first", "violet orchard", written_at=2000)
+    second = _write_record(tmp_path, "second", "violet orchard", written_at=3000)
+    newest = _write_record(tmp_path, "recent", "ordinary observation")
+    for path, at in [(first, 2000), (second, 3000), (newest, 4000)]:
+        os.utime(path, (at, at))
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+    assert index._refresh_pending
+    index.resync()
+    assert not index._refresh_pending
+    assert [entry.memory_id for _, entry in index.search_all_retained("violet violet orchard", 2)] == [
+        "second", "first",
+    ]
+
+    first.unlink()
+    index.resync()
+    assert index._archive.path.parent.stat().st_mode & 0o777 == 0o700
+    with index._archive._connect_writer() as con:
+        assert con.execute("SELECT name FROM records").fetchall() == [("episodic/second.json",)]
+        assert con.execute("SELECT text FROM cues").fetchall() == [(None,)]
+    con.close()

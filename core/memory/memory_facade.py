@@ -595,6 +595,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     def _search_gateway_records_sync(
         self, query: str | None, limit: int = 5, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
+        include_archive: bool = False,
     ) -> list[dict[str, Any]]:
         """Search gateway records via the shared in-memory index.
 
@@ -617,6 +618,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         index = get_gateway_record_index(root)
         if query is None and admits is not None:
             matches = ((None, entry) for entry in index.recent_matching(limit, admits=admits))
+        elif include_archive:
+            matches = index.search_all_retained(query or "", limit, admits=admits)
         else:
             matches = index.search(query or "", limit=limit, admits=admits)
         results: list[dict[str, Any]] = []
@@ -645,7 +648,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         """
 
         try:
-            return await asyncio.to_thread(self._search_gateway_records_sync, query, limit, admits=admits)
+            return await asyncio.to_thread(
+                self._search_gateway_records_sync, query, limit, admits=admits, include_archive=True,
+            )
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade", exc)
             logger.debug("MemoryWriteGateway search failed: %s", exc)
@@ -1257,7 +1262,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         elif query is None:
             entries = ((0.0, entry) for entry in index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE))
         else:
-            entries = index.search(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+            entries = index.search_all_retained(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
         count = 0
         for score, entry in entries:
             if not entry.receipt_id:

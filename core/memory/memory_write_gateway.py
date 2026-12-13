@@ -36,6 +36,7 @@ from core.runtime.atomic_writer import (
     async_atomic_write_json,
     async_durable_replace,
     async_durable_unlink,
+    ensure_private_directory,
 )
 from core.runtime.errors import record_degradation
 from core.runtime.gateways import (
@@ -71,6 +72,16 @@ def _default_memory_root() -> Path:
     if test_runtime_root:
         return Path(test_runtime_root) / "memory"
     return state_root() / "memory"
+
+
+def prepare_recall_projection(root: Path) -> Path:
+    """Prepare the memory owner's fixed, rebuildable recall namespace."""
+    directory = root / "_recall"
+    database = directory / "records.sqlite3"
+    if directory.is_symlink() or database.is_symlink():
+        raise OSError("gateway recall projection has an unexpected symbolic link")
+    ensure_private_directory(directory, durable=False)
+    return database
 
 
 class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):

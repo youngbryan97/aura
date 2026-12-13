@@ -1192,6 +1192,18 @@ async def test_gateway_interactions_replay_into_episodic_recall_with_current_rec
     assert not await current.recall_recent_async()
     assert current._fetch_by_ids([record_id]) == []
 
+    if gateway_record_index.GatewayRecordArchive.SUPPORTED:
+        # A fresh process must be able to rehydrate the old receipt even when
+        # another conversation and later private work have displaced it.
+        with monkeypatch.context() as patch:
+            patch.setattr(gateway_record_index.GatewayRecordIndex, "MAX_ENTRIES", 1)
+            patch.setattr(gateway_record_index, "_INDEX", None)
+            archived = gateway_record_index.get_gateway_record_index(gateway.root)
+            await asyncio.to_thread(archived.resync)
+            assert not archived.search("glacier", limit=1)
+            with bind_shared_past_scope(mine):
+                assert await current.recall_similar_async("glacier history", limit=1) == [first]
+
     # Rebuild both readers from the durable owner and replay the same episode.
     monkeypatch.setattr(gateway_record_index, "_INDEX", None)
     monkeypatch.setattr(episodic_memory, "_instance", None)

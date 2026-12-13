@@ -16,23 +16,34 @@ This index makes the hot path pure in-memory scoring:
 - a refresh retains the previous indexed version of any record whose
   gateway mutation has yet to finish
 - a caller that rewrote the store behind the index can resync it from disk
+- asynchronous text recall can also resolve older candidates through a bounded
+  disk projection, without putting archive reads on Will's event loop
 """
 from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from heapq import nlargest
+from math import isfinite
 from os import stat_result
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from core.memory.gateway_record_archive import GatewayRecordArchive
 from core.memory.gateway_record_format import read_committed_memory_payload
+from core.runtime.what_is_not_to_be_read import (
+    CannotTellError,
+    may_be_read_during,
+    times_not_to_be_read,
+)
 
 logger = logging.getLogger("Aura.Memory.GatewayIndex")
 
@@ -86,6 +97,7 @@ class GatewayRecordEntry:
     cause: str = ""
     receipt_id: str = ""
     cues: frozenset[str] = frozenset()
+    recorded_at: float | None = None
 
     def detached(self) -> GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
@@ -109,9 +121,10 @@ def _parse_record(path: Path, revision: _FileRevision) -> GatewayRecordEntry | N
     haystack = f"{content}\n{json.dumps(metadata, sort_keys=True, default=str)}".lower()
     mtime = revision.modified_ns / 1_000_000_000
     try:
-        written_at = float(payload.get("written_at") or mtime)
-    except (TypeError, ValueError):
-        written_at = mtime
+        at = float(payload.get("written_at"))
+        recorded_at = at if isfinite(at) and at > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        recorded_at = None
     from core.memory.hippocampus import HippocampalIndex
 
     episode = [metadata.get(key) for key in ("context", "action", "outcome")]
@@ -119,7 +132,8 @@ def _parse_record(path: Path, revision: _FileRevision) -> GatewayRecordEntry | N
     return GatewayRecordEntry(
         path=str(path),
         revision=revision,
-        written_at=written_at,
+        written_at=recorded_at if recorded_at is not None else mtime,
+        recorded_at=recorded_at,
         memory_id=path.stem,
         content=content,
         haystack=haystack,
@@ -142,6 +156,7 @@ class GatewayRecordIndex:
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
+        self._archive = GatewayRecordArchive(self.root)
         self._entries: dict[str, GatewayRecordEntry] = {}
         self._built = False
         self._refresh_pending = False
@@ -219,12 +234,13 @@ class GatewayRecordIndex:
             with self._swap_lock:
                 notes = self._refresh_notes = {}
                 previous = self._entries
-            files = self._list_record_files()[: self.MAX_ENTRIES]
+            files = self._list_record_files()
+            archived = files[self.MAX_ENTRIES:]
             fresh: dict[str, GatewayRecordEntry] = {}
             unreadable: dict[str, _FileRevision] = {}
             pending = False
             parsed = 0
-            for revision, path in files:
+            for revision, path in files[: self.MAX_ENTRIES]:
                 key = str(path)
                 cached = previous.get(key)
                 if not whole and cached is not None and cached.revision == revision:
@@ -261,6 +277,13 @@ class GatewayRecordIndex:
                 self._unreadable_in_pass = unreadable if pending else {}
                 self._last_refresh = time.monotonic()
                 self._last_write_hint_scan = self._last_refresh
+            if not _HELD.is_set():
+                try:
+                    pending_archive = self._archive.reconcile(archived, _parse_record, limit=self.MAX_PARSE_PER_PASS)
+                except (OSError, sqlite3.Error) as exc:
+                    logger.warning("Gateway archive indexing unavailable: %s", exc)
+                else:
+                    self._refresh_pending = pending or pending_archive
         except (OSError, RuntimeError, ValueError, TypeError, MemoryError) as exc:
             # The refresher must never die loudly; the next search re-kicks it.
             logger.warning("Gateway record index refresh failed: %s", exc)
@@ -452,18 +475,87 @@ class GatewayRecordIndex:
         snapshot = self._entries
         self._kick_refresh()
 
-        scored: list[tuple[float, float, GatewayRecordEntry]] = []
+        return self._rank_snapshot(snapshot, terms, limit, admits=admits, cause=cause)
+
+    def _rank_snapshot(
+        self, snapshot: dict[str, GatewayRecordEntry], terms: list[str], limit: int, *,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None,
+        cause: str | None,
+        times: tuple[tuple[float, float], ...] = (),
+    ) -> list[tuple[float, GatewayRecordEntry]]:
+        scored: list[tuple[float, GatewayRecordEntry]] = []
         for entry in snapshot.values():
             if cause is not None and entry.cause != cause:
+                continue
+            if not may_be_read_during(entry.recorded_at, times):
                 continue
             if admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)):
                 continue
             score = self._score(entry, terms)
             if score <= 0.0:
                 continue
-            scored.append((score, entry.written_at, entry))
-        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return [(score, entry.detached()) for score, _ts, entry in scored[:limit]]
+            scored.append((score, entry))
+        return [(score, entry.detached()) for score, entry in nlargest(limit, scored, key=self._rank_key)]
+
+    @staticmethod
+    def _rank_key(match: tuple[float, GatewayRecordEntry]) -> tuple[float, float, str]:
+        score, entry = match
+        return score, entry.written_at, entry.path
+
+    def search_all_retained(
+        self, query: str, limit: int, *,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None, cause: str | None = None,
+    ) -> list[tuple[float, GatewayRecordEntry]]:
+        """Off-loop recall over both indexed windows, checking canonical sources."""
+        if limit <= 0 or not query.strip():
+            return []
+        try:
+            times = times_not_to_be_read()
+        except CannotTellError:
+            return []
+        terms = self.extract_terms(query)
+        snapshot = self._entries
+        self._kick_refresh()
+        result = self._rank_snapshot(snapshot, terms, limit, admits=admits, cause=cause, times=times)
+        if _HELD.is_set():
+            return result
+
+        archive_hits: list[tuple[float, GatewayRecordEntry]] = []
+        deadline = time.monotonic() + self._archive.READ_SECONDS
+        try:
+            with closing(self._archive.candidates(terms, cause=cause)) as candidates:
+                for path, expected in candidates:
+                    if time.monotonic() >= deadline:
+                        logger.debug("Gateway archive recall reached its read budget")
+                        break
+                    key = str(path)
+                    if key in snapshot or not self._is_record(path) or ".." in path.relative_to(self.root).parts:
+                        continue
+                    with self._swap_lock:
+                        if key in self._mutating:
+                            continue
+                    revision = self._file_revision(path)
+                    if (revision is None or expected != (revision.modified_ns, revision.changed_ns,
+                                                         revision.device, revision.inode, revision.size)):
+                        continue
+                    entry = _parse_record(path, revision)
+                    if (entry is None or not may_be_read_during(entry.recorded_at, times)
+                            or (cause is not None and cause != entry.cause)
+                            or (admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)))
+                            or revision != self._file_revision(path)):
+                        continue
+                    with self._swap_lock:
+                        if key in self._mutating:
+                            continue
+                    if (score := self._score(entry, terms)) > 0.0:
+                        archive_hits.append((score, entry))
+                    if len(archive_hits) >= limit:
+                        break
+        except CannotTellError:
+            return []
+        except (OSError, sqlite3.Error) as exc:
+            logger.debug("Gateway archive recall unavailable: %s", exc)
+        return nlargest(limit, (*result, *archive_hits), key=self._rank_key)
 
     def associated(
         self, cues: frozenset[str], *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str,

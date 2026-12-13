@@ -1905,6 +1905,14 @@
       "scope": "<module>.ConcreteMemoryWriteGateway.write.persist"
     },
     {
+      "callee": "core.runtime.atomic_writer.ensure_private_directory",
+      "canonical_owner": true,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/memory/memory_write_gateway.py",
+      "scope": "<module>.prepare_recall_projection"
+    },
+    {
       "callee": "core.runtime.atomic_writer.atomic_write_json",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -17650,6 +17658,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "5726319e1abb92a12840cc68ac04efd1200130af70d155cdad7847d1d6c2cb14",
+  "inventory_sha256": "765afe383322eb5c613325d4fc30c9e7df56bf8fef493bf233db8ca27ac27a5e",
   "schema_version": 1
 }

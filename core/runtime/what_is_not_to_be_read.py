@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import math
 
-__all__ = ["CannotTellError", "in_a_time_not_to_be_read", "may_be_read", "times_not_to_be_read"]
+__all__ = ["CannotTellError", "in_a_time_not_to_be_read", "may_be_read", "may_be_read_during", "times_not_to_be_read"]
 
 
 class CannotTellError(RuntimeError):
@@ -54,6 +54,11 @@ def may_be_read(at: float | None) -> bool:
     # not a failure: what cannot be told is not read.
     except CannotTellError:
         return False
+    return may_be_read_during(at, times)
+
+
+def may_be_read_during(at: float | None, times: tuple[tuple[float, float], ...]) -> bool:
+    """Apply one captured read policy to every candidate in the same recall."""
     if not times:
         return True
     if at is None or not math.isfinite(at) or at <= 0.0:

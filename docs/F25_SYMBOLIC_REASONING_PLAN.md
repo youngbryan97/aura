@@ -2496,3 +2496,13 @@ Deletion and compaction leave surviving references intact. An older index
 can be rebuilt from its canonical records. Tests delete a record, compact
 the database, reopen it, and check the original identity and wording of the
 remaining hit. [SQLite compaction behavior](https://www.sqlite.org/lang_vacuum.html#how_vacuum_works).
+
+The gateway's hottest 2,000 records remain available to synchronous Will
+calls. Ordinary asynchronous memory search and episodic text recall can
+also read past that window. A private, rebuildable index keeps cue postings
+and canonical file revisions. Results still need their original files and
+receipts, scope checks, and the requested time exclusions. An isolated
+5,000-record trial found the oldest result in 3.36 ms after reopening the
+derived index. The focused tests also cover foreign records scoring higher,
+quarantine during recall, and the same receipted episode after restart.
+[SQLite contentless-delete indexes](https://www.sqlite.org/fts5.html#contentless_delete_tables).
