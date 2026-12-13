@@ -275,15 +275,18 @@ def test_a_run_is_judged_by_the_player_it_was_begun_against(monkeypatch) -> None
     level = _plays(lambda *_: 0.5)
 
     def a_round(against):
-        return trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.01, play=level, another=against)
+        # Ten pairs a round, however fast they come.
+        played = iter((level, lambda *_: {}))
+        return trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=60.0, another=against,
+                                        play=lambda *asked: next(played)(*asked))
 
     first = a_round(another)
-    assert (first["against"], first["setting"]) == ("a better one", 9.0) and first["moving"] > 0
+    assert (first["against"], first["setting"], first["moving"]) == ("a better one", 9.0, 10)
     assert rehearsal.trying_looks["by"] == "a better one"
-    assert a_round(another)["moving"] > first["moving"], "the same run goes on"
+    assert a_round(another)["moving"] == 20, "the same run goes on"
     # What games with that player said of her habits is not added to what games against herself say.
     alone = a_round(None)
-    assert "against" not in alone and alone["moving"] <= first["moving"]
+    assert "against" not in alone and alone["moving"] == 10
     assert rehearsal.trying_looks["by"] is None
 
 

@@ -226,6 +226,29 @@ struct Habits {
     /// sixty-fourths of a margin a ply: a move that alone holds the position is looked into. Nought never.
     singular_from: f64,
     singular_margins: f64,
+    /// Whether the cuts near the end of a look count the plies a move would be looked at once shortened (1), or the
+    /// plies of the look it is in (nought). A move that comes late in a deep look is looked at as little as an early
+    /// one in a shallow look, and is as little worth looking at.
+    cuts_by_what_is_left: f64,
+    /// How many plies shorter late quiet moves are looked at where the table's best move is a take: a position a take
+    /// decides is seldom decided by a quiet move. Nought leaves them.
+    take_first_shortens: f64,
+    /// Whether a move that beat the bound in a shortened look is looked at again by how far it beat the best so far: a
+    /// ply further where by much, a ply less where by next to nothing (1), or at the full depth always (nought).
+    asks_again_by_how_far: f64,
+    /// Whether a look stopped partway through a depth keeps what that depth had found: a move looked at whole there and
+    /// found better than the best of the depth before (1), or only what whole depths found (nought).
+    keeps_the_unfinished: f64,
+    /// Whether a look past the horizon begins with the move the table holds as best there, and tells the table the one
+    /// it found (1; nought neither).
+    hints_the_horizon: f64,
+    /// Whether a look is a ply shorter where the move before it was itself looked at shortened and both sides' quick
+    /// judgements, added, say the side to move stands well by a margin, and a ply further where they were shortened by
+    /// three or more and the other side stands no worse than before it moved (1; nought neither).
+    told_by_the_last: f64,
+    /// How many plies shorter late moves are looked at where more than two of the moves looked at before them in the
+    /// positions after this one were refuted at once. Nought leaves them.
+    refuted_at_once_shortens: f64,
     /// Whether searchers beside the first spread over depths, each passing over some in its own phase, so that they
     /// look where the first is not yet looking and not where it already is: 1 spreads them, nought lets each go
     /// depth by depth.
@@ -276,8 +299,9 @@ struct Habits {
     /// as those the move would be looked at once shortened for coming late, MEASURED 12 December 2026 in her model of
     /// chess, it scored 0.490 +- 0.018 a game against this.
     futile_base: f64,
-    /// Whether the first ply past the horizon looks at the quiet moves that attack their royal piece: nought looks at
-    /// takes alone.
+    /// The first ply past the horizon looks also at the quiet moves that attack their royal piece, where the position as
+    /// it stands is no more than this many margins short of the bound: nought looks at takes alone. A game whose quiet
+    /// moves change her judgement by nothing has no margin, and they are always looked at there.
     checks_at_the_horizon: f64,
     /// Whether a side in check is looked at a ply further: nought counts the ply like any other.
     check_goes_further: f64,
@@ -291,26 +315,29 @@ struct Habits {
 
 impl Default for Habits {
     fn default() -> Habits {
-        // The margins below are in the most one quiet move has moved her judgement (``measure_the_margin``), some two of
-        // her commonest piece in her model of chess, and they were set when that was measured as something smaller: she
-        // passed over far too little. MEASURED 12 December 2026 in her model of chess, all of them together against
-        // all as they were, 0.618 +- 0.021 a game over 200 at 100,000 positions a move. The look a ply further in check
-        // scored 0.479 +- 0.018 against none, and every check tried at the horizon 0.500 +- 0.017 for a quarter of her
-        // pace.
+        // Margins are in the most one quiet move has moved her judgement (``measure_the_margin``), some two of her
+        // commonest piece in her model of chess. MEASURED 12 December 2026 in games against Stockfish, whom they are set to
+        // meet: games against herself had said +0.12 a game of settings that came to nothing there. Each change was on or
+        // off by chance in each game, its opening's other games the other way round, 240,000 positions a move against
+        // Stockfish's 2,500, over 1,748 games. The cuts near a look's end counted by the plies a move would be looked at
+        // once shortened, what a look stopped partway had found, the table's move past the horizon, looking again by how
+        // far, and late moves shortened more past the bound: +0.041 +- 0.017 a game together. A window less than half as
+        // wide, less under a take, and the two rules that read the moves just made: +0.016 +- 0.017 with a passed turn
+        // looked at less far, which cost 0.033 +- 0.008 a game in a small made-up game and was left out.
         Habits {
             shorten_from: 0.75,
             shorten_by: 2.25,
             quiet_tried: 3.0,
             quiet_tried_within: 6.0,
             margin_within: 7.0,
-            futile_within: 4.0,
-            futile_margins: 0.7,
-            take_margins: 1.2,
+            futile_within: 10.0,
+            futile_margins: 0.3,
+            take_margins: 2.0,
             asked_takes_within: 2.0,
-            asked_takes_margins: 1.5,
+            asked_takes_margins: 2.0,
             passed_turn: 2.7,
             passed_turn_by: 4.0,
-            window: 50.0,
+            window: 20.0,
             // Measured 23 November 2026 against Stockfish held to depth 5, 160 games each way at 0.2 s a move: kept
             // with the table and carried from move to move, 0.406 on against 0.394 off; kept per move, 0.422 both.
             corrected: 1.0,
@@ -322,9 +349,9 @@ impl Default for Habits {
             // Measured 23 November 2026 in her model of chess, 300 games each: 0.702 against weighing a take by what
             // it takes at equal nodes, and 0.637 with her nodes cut by the 12 per cent the weighing costs.
             weighs_exchanges: 1.0,
-            exchange_within: 6.0,
-            exchange_takes_margins: 1.0,
-            exchange_quiet_margins: 0.25,
+            exchange_within: 20.0,
+            exchange_takes_margins: 0.5,
+            exchange_quiet_margins: 0.1,
             // Measured 23 November 2026 in her model of chess at equal nodes, 300 games against the habits as they
             // were: keeping the horizon 0.507 +- 0.026; shortening an unhinted look from four plies 0.558 and, from
             // other openings, 0.493; looking more fully where improving 0.560 and 0.535 (pooled 0.548 +- 0.018).
@@ -358,21 +385,28 @@ impl Default for Habits {
             // 0.528 +- 0.032 over 180 at 100,000; twice the weight 0.493. It costs 2.5 per cent of nodes a second.
             follow_up: 1.0,
             short_look_cuts_from: 5.0,
-            short_look_cuts_margins: 1.5,
+            short_look_cuts_margins: 2.0,
             history_settles: 16384.0,
             own_follow_up: 0.5,
             losing_takes_shortened: 1.0,
-            expected_past_shortens: 0.5,
-            history_passes_within: 0.0,
+            expected_past_shortens: 1.25,
+            history_passes_within: 6.0,
             history_fails_by: 4096.0,
             past_margins: 0.5,
             past_margins_improving: 0.5,
-            futile_base: 0.5,
-            checks_at_the_horizon: 0.0,
+            futile_base: 0.25,
+            checks_at_the_horizon: 1.0,
             check_goes_further: 0.0,
             in_full: 3.0,
             best_line_lengthens: 1.0,
             worsening_shortens: 1.0,
+            cuts_by_what_is_left: 1.0,
+            take_first_shortens: 1.0,
+            asks_again_by_how_far: 1.0,
+            keeps_the_unfinished: 1.0,
+            hints_the_horizon: 1.0,
+            told_by_the_last: 1.0,
+            refuted_at_once_shortens: 1.0,
         }
     }
 }
@@ -2719,6 +2753,14 @@ struct Searcher<'a> {
     helper: usize,
     /// Positions looked at under each first move in the pass under way.
     root_effort: Vec<(Move, u64)>,
+    /// In the depth under way, the move looked at whole at the root that beat the bound, the latest, and its score.
+    root_found: Option<(Move, i32)>,
+    /// The move that did best in the look past the horizon just ended.
+    best_past: Option<u32>,
+    /// How many plies shorter the move made at each ply of the line is being looked at.
+    shortened: Vec<i32>,
+    /// How many of the positions at each ply of the line, since the ply two before it, were refuted.
+    refuted: Vec<u32>,
     g: &'a Game,
     b: Board,
     tt: &'a Table,
@@ -2828,7 +2870,7 @@ impl<'a> Searcher<'a> {
 
     fn evaluate(&mut self) -> i32 {
         let key = self.b.hash;
-        let at = key as usize & (JUDGEMENTS_KEPT - 1);
+        let at = key as usize & (self.judgements.len() - 1);
         let (kept_key, kept) = self.judgements[at];
         if kept_key == key && key != 0 {
             return kept;
@@ -3289,6 +3331,11 @@ impl<'a> Searcher<'a> {
         Some(arrived * span + answer)
     }
 
+    /// Where in `history` the move of the side to move stands.
+    fn moves_at(&self, m: &Move) -> usize {
+        m.from as usize * self.g.size + m.to as usize
+    }
+
     /// What is known of how a quiet move does: in itself, as an answer to the other side's last move, and after the
     /// side's own.
     fn does_well(&self, m: &Move, ply: usize) -> f64 {
@@ -3296,7 +3343,7 @@ impl<'a> Searcher<'a> {
         let after = |back: usize, weight: f64| {
             if weight > 0.0 { self.follow_after(m, ply, back).map_or(0.0, |at| self.follow[at] as f64 * weight) } else { 0.0 }
         };
-        self.history[m.from as usize * self.g.size + m.to as usize] as f64 + after(1, h.follow_up) + after(2, h.own_follow_up)
+        self.history[self.moves_at(m)] as f64 + after(1, h.follow_up) + after(2, h.own_follow_up)
     }
 
     /// One history moved by what a move just did, ``well`` or not, at ``depth``.
@@ -3426,7 +3473,8 @@ impl<'a> Searcher<'a> {
         let found = self.quiesce_looked(alpha, beta, ply, with_checks);
         if self.g.habits.keeps_the_horizon > 0.0 && !self.stop && found.abs() < INF {
             let entry = self.tt.found(self.b.hash);
-            if entry.depth <= 0 {
+            let depth = self.depth_past_the_horizon(with_checks);
+            if entry.key != self.b.hash || entry.depth <= depth {
                 let flag = if found >= beta { 1 } else if found <= alpha { 2 } else { 0 };
                 let mut stored = found;
                 if stored > MATE - 1000 {
@@ -3434,23 +3482,36 @@ impl<'a> Searcher<'a> {
                 } else if stored < -MATE + 1000 {
                     stored -= ply as i32;
                 }
-                self.tt.keep(Entry { key: self.b.hash, depth: 0, flag, score: stored, best: None, look: 0 });
+                self.tt.keep(Entry { key: self.b.hash, depth, flag, score: stored,
+                                     best: if self.g.habits.hints_the_horizon > 0.0 { self.best_past } else { None },
+                                     look: 0 });
             }
         }
         found
+    }
+
+    /// How deep a look past the horizon is, as the table counts it: one that asked about quiet moves that attack their
+    /// royal piece is worth more than one that asked about takes alone, and stands in for it, and not the other way.
+    fn depth_past_the_horizon(&self, with_checks: bool) -> i8 {
+        if with_checks || self.g.habits.checks_at_the_horizon <= 0.0 { 0 } else { -1 }
     }
 
     fn quiesce_looked(&mut self, mut alpha: i32, beta: i32, ply: usize, with_checks: bool) -> i32 {
         self.nodes += 1;
         self.acc.qnodes += 1;
         self.acc.seldepth = self.acc.seldepth.max(ply);
+        self.best_past = None;
         if self.time_up() {
             return 0;
         }
+        let mut hint = None;
         {
             // What a search of this position already found, where it settles the bound.
             let entry = self.tt.found(self.b.hash);
-            if entry.key == self.b.hash {
+            if entry.key == self.b.hash && self.g.habits.hints_the_horizon > 0.0 {
+                hint = entry.best;
+            }
+            if entry.key == self.b.hash && entry.depth >= self.depth_past_the_horizon(with_checks) {
                 let mut s = entry.score;
                 if s > MATE - 1000 {
                     s -= ply as i32;
@@ -3509,18 +3570,20 @@ impl<'a> Searcher<'a> {
         }
         let mut moves = Vec::with_capacity(32);
         // At the horizon, every move is generated so that the quiet ones that attack their royal piece can be found.
-        let checks_too = with_checks && !checked && self.g.habits.checks_at_the_horizon > 0.0
-            && self.g.kinds.iter().any(|k| k.royal);
+        let unit = self.g.margin.load(Ordering::Relaxed);
+        let asked = self.g.habits.checks_at_the_horizon;
+        let checks_too = with_checks && !checked && asked > 0.0 && self.g.kinds.iter().any(|k| k.royal)
+            && (unit <= 0 || stand as f64 + asked * unit as f64 >= alpha as f64);
         // Whether their royal piece already stands attacked: only where the search began, for a position reached by a
         // move she let stand never has it (a turn is passed only out of check). Each move then asks only about the
         // lines it changed.
         let theirs_checked = checks_too && ply == 0 && self.b.in_check(self.g, 1 - side);
         self.b.possible(self.g, &mut moves, !checked && !checks_too);
-        self.order(&mut moves, None, ply);
+        self.order(&mut moves, hint, ply);
+        let mut best_move = None;
         let mut any = false;
         let mut legal_seen = false;
         let mut best = if checked { -MATE + ply as i32 } else { alpha };
-        let unit = self.g.margin.load(Ordering::Relaxed);
         let exchanges = self.g.habits.weighs_exchanges > 0.0;
         for (i, m) in moves.into_iter().enumerate() {
             let quiet = m.taken_at == NONE && m.becomes == 0;
@@ -3557,11 +3620,13 @@ impl<'a> Searcher<'a> {
             }
             if score > alpha {
                 alpha = score;
+                best_move = packed(&m);
                 if alpha >= beta {
                     break;
                 }
             }
         }
+        self.best_past = best_move;
         if checked && !any {
             return -MATE + ply as i32;
         }
@@ -3675,9 +3740,12 @@ impl<'a> Searcher<'a> {
             }
         }
         let pv_node = beta - alpha > 1;
+        self.refuted[ply + 2] = 0;
         let unit = g.margin.load(Ordering::Relaxed);
         let habits = g.habits;
-        if tt_move.is_none() && habits.unhinted_from > 0.0 && depth as f64 >= habits.unhinted_from && !checked {
+        if tt_move.is_none() && habits.unhinted_from > 0.0 && depth as f64 >= habits.unhinted_from && !checked
+            && (pv_node || past) && leaving_out.is_none()
+        {
             depth -= 1;
         }
         let (stand, corrected_at) = if !checked && (!pv_node || habits.improving > 0.0) {
@@ -3687,9 +3755,22 @@ impl<'a> Searcher<'a> {
         };
         let corrected_at = if pv_node { usize::MAX } else { corrected_at };
         self.stands[ply] = stand;
+        let judged = stand;
+        if habits.told_by_the_last > 0.0 && ply > 0 && leaving_out.is_none() && stand > -INF && self.stands[ply - 1] > -INF {
+            let (by, theirs) = (self.shortened[ply - 1], self.stands[ply - 1]);
+            if by >= 3 && stand <= -theirs {
+                depth += 1;
+            } else if by >= 2 && depth >= 2 && stand + theirs > unit * 2 / 5 {
+                depth -= 1;
+            }
+        }
         let improving = habits.improving <= 0.0
             || (stand > -INF && (ply < 2 || self.stands[ply - 2] == -INF || stand > self.stands[ply - 2]));
-        let stand = if pv_node { -INF } else { stand };
+        let stand = if pv_node {
+            -INF
+        } else {
+            stand
+        };
         // A position past the bound by more than a margin for each ply still to look: what those plies could find
         // against it is not worth looking for.
         // Measured 30 November 2026 in her model of chess, 100 paired games each: these margins counted instead from how
@@ -3728,6 +3809,7 @@ impl<'a> Searcher<'a> {
                     self.played[ply] = Move::null();
                 }
                 let saved = self.b.make_null(g);
+                self.shortened[ply] = 0;
                 let score = -self.search(depth - 1 - r, -beta, -beta + 1, ply + 1, false, !past);
                 self.b.unmake_null(saved);
                 if self.stop {
@@ -3769,6 +3851,7 @@ impl<'a> Searcher<'a> {
                     if ply < MAX_PLY {
                         self.played[ply] = m;
                     }
+                    self.shortened[ply] = 0;
                     let mut score = -self.quiesce_from(-above, -above + 1, ply + 1, true);
                     if score >= above && !self.stop {
                         score = -self.search(depth - 4, -above, -above + 1, ply + 1, true, !past);
@@ -3805,6 +3888,7 @@ impl<'a> Searcher<'a> {
         // Whether the table's best move alone holds the position: every other move, looked at half as far, falls short
         // of what the table says it is worth.
         let mut singular = None;
+        let mut take_first = false;
         if habits.singular_from > 0.0 && ply > 0 && depth as f64 >= habits.singular_from && leaving_out.is_none()
             && entry.key == key && tt_move.is_some() && (entry.flag == 0 || entry.flag == 1)
             && entry.depth as i32 >= depth - 3 && entry.score.abs() < MATE - 1000 && unit > 0
@@ -3845,6 +3929,7 @@ impl<'a> Searcher<'a> {
             }
             let (listed, m) = (next, moves[next]);
             next += 1;
+            take_first |= tt_move.is_some() && packed(&m) == tt_move && m.taken_at != NONE;
             if ply == 0 && self.excluded.contains(&m) {
                 continue;
             }
@@ -3862,25 +3947,56 @@ impl<'a> Searcher<'a> {
             // Near the end of a look, a move that could not lift her to the bound, or that comes late and forces
             // nothing, is not looked at: asked before it is made wherever it can be seen then that it forces nothing.
             let may_force = theirs_checked || self.b.could_attack(g, 1 - side, &m);
+            // How many plies shorter a late quiet move is looked at. The later a move comes in the order and the deeper
+            // the look, the less it is likely to be the one: shortened by both, in proportion to their logarithms.
+            let refuted_before = self.refuted[ply + 1] > 2;
+            let shortened_by = |legal: i32| {
+                let mut r = habits.shorten_from + (depth as f64).ln() * (legal as f64).ln() / habits.shorten_by.max(0.1);
+                if habits.history_lengthens_by > 0.0 {
+                    r -= does_well / habits.history_lengthens_by;
+                }
+                if past {
+                    r += habits.expected_past_shortens;
+                }
+                if pv_node {
+                    r -= habits.best_line_lengthens;
+                }
+                if !improving {
+                    r += habits.worsening_shortens;
+                }
+                if take_first {
+                    r += habits.take_first_shortens;
+                }
+                if refuted_before {
+                    r += habits.refuted_at_once_shortens;
+                }
+                r
+            };
             let passed_over = |s: &mut Self, legal: i32| {
                 if pv_node || checked || best_score <= -MATE + 1000 {
                     return false;
                 }
+                let by_what_is_left = habits.cuts_by_what_is_left > 0.0;
+                let left = if quiet && by_what_is_left {
+                    (depth as f64 - 1.0 - shortened_by(legal).max(0.0)).max(0.0)
+                } else {
+                    depth as f64
+                };
                 if quiet {
                     let tried = habits.quiet_tried + (depth * depth) as f64;
                     let late = (depth as f64) <= habits.quiet_tried_within
                         && legal as f64 > if improving { tried } else { tried / 2.0 };
-                    let futile = unit > 0 && (depth as f64) <= habits.futile_within
-                        && stand + (((habits.futile_base + habits.futile_margins * depth as f64) * unit as f64) as i32) <= alpha;
-                    let fails = (depth as f64) <= habits.history_passes_within
+                    let futile = unit > 0 && left <= habits.futile_within
+                        && stand + (((habits.futile_base + habits.futile_margins * left) * unit as f64) as i32) <= alpha;
+                    let fails = left <= habits.history_passes_within
                         && does_well < -habits.history_fails_by * depth as f64;
                     if late || futile || fails {
                         return true;
                     }
                 }
-                if unit > 0 && (depth as f64) <= habits.exchange_within && m.becomes == 0 {
+                if unit > 0 && left <= habits.exchange_within && m.becomes == 0 {
                     let most = if quiet {
-                        habits.exchange_quiet_margins * (unit * depth * depth) as f64
+                        habits.exchange_quiet_margins * unit as f64 * left * left
                     } else {
                         habits.exchange_takes_margins * (unit * depth) as f64
                     };
@@ -3914,6 +4030,7 @@ impl<'a> Searcher<'a> {
             self.checks_told[ply + 1] = (self.b.hash, gives_check);
             let looked_before = self.nodes;
             let mut score;
+            self.shortened[ply] = 0;
             if legal == 1 {
                 score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true, !pv_node && !past);
             } else {
@@ -3924,27 +4041,20 @@ impl<'a> Searcher<'a> {
                         .clamp(0, depth - 2);
                 }
                 if depth >= 3 && legal as f64 > habits.in_full && quiet && !checked && !gives_check {
-                    // The later a move comes in the order and the deeper the look, the less it is likely to be the
-                    // one: reduced by both, in proportion to their logarithms.
-                    let mut r = habits.shorten_from + (depth as f64).ln() * (legal as f64).ln() / habits.shorten_by.max(0.1);
-                    if habits.history_lengthens_by > 0.0 {
-                        r -= does_well / habits.history_lengthens_by;
-                    }
-                    if past {
-                        r += habits.expected_past_shortens;
-                    }
                     let least = (habits.history_lengthens_by <= 0.0) as i32;
-                    if pv_node {
-                        r -= habits.best_line_lengthens;
-                    }
-                    if !improving {
-                        r += habits.worsening_shortens;
-                    }
-                    reduction = (r as i32).clamp(least, depth - 2);
+                    reduction = (shortened_by(legal) as i32).clamp(least, depth - 2);
                 }
+                self.shortened[ply] = reduction;
                 score = -self.search(depth - 1 + further - reduction, -alpha - 1, -alpha, ply + 1, true, reduction > 0 || !past);
+                self.shortened[ply] = 0;
                 if score > alpha && reduction > 0 {
-                    score = -self.search(depth - 1 + further, -alpha - 1, -alpha, ply + 1, true, !past);
+                    let mut again = 0;
+                    if habits.asks_again_by_how_far > 0.0 && unit > 0 {
+                        again = (score > best_score + unit / 4 + unit * depth / 100) as i32 - (score < best_score + unit / 24) as i32;
+                    }
+                    if again >= 0 || reduction > 1 {
+                        score = -self.search(depth - 1 + further + again, -alpha - 1, -alpha, ply + 1, true, !past);
+                    }
                 }
                 if score > alpha && score < beta {
                     score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true, false);
@@ -3967,14 +4077,19 @@ impl<'a> Searcher<'a> {
             }
             if score > alpha {
                 alpha = score;
+                if ply == 0 {
+                    self.root_found = Some((m, score));
+                }
                 if alpha >= beta {
+                    self.refuted[ply] += 1;
                     if quiet && ply < MAX_PLY {
                         if self.killers[ply][0] != m {
                             self.killers[ply][1] = self.killers[ply][0];
                             self.killers[ply][0] = m;
                         }
                         let settles = habits.history_settles;
-                        let h = &mut self.history[m.from as usize * g.size + m.to as usize];
+                        let at = self.moves_at(&m);
+                        let h = &mut self.history[at];
                         *h = if settles > 0.0 { Self::learned(*h, true, depth, settles) } else { *h + depth * depth };
                         if *h > 1 << 20 {
                             for v in self.history.iter_mut() {
@@ -3990,7 +4105,8 @@ impl<'a> Searcher<'a> {
                         }
                         // The quiet moves tried before it and found wanting are tried later next time.
                         for q in &quiets_tried {
-                            let h = &mut self.history[q.from as usize * g.size + q.to as usize];
+                            let at = self.moves_at(q);
+                            let h = &mut self.history[at];
                             *h = Self::learned(*h, false, depth, settles);
                         }
                         // And as answers to the move just made, by its piece arriving where it did.
@@ -4043,9 +4159,9 @@ impl<'a> Searcher<'a> {
         // worth is the take's, not the judgement's), and a bound only where it bounds on the side it was off.
         let best_quiet = best_move.map_or(true, |m| m.taken_at == NONE && m.becomes == 0);
         if corrected_at != usize::MAX && best_quiet && leaving_out.is_none()
-            && !(flag == 1 && best_score <= stand) && !(flag == 2 && best_score >= stand)
+            && !(flag == 1 && best_score <= judged) && !(flag == 2 && best_score >= judged)
         {
-            self.found_off_by(corrected_at, stand, best_score, depth);
+            self.found_off_by(corrected_at, judged, best_score, depth);
         }
         best_score
     }
@@ -4267,9 +4383,23 @@ impl<'a> Searcher<'a> {
 }
 
 impl<'a> Searcher<'a> {
+    /// One that will judge positions and look no further than each: without the tables a look learns its order of
+    /// moves in, and with the fewest judgements kept that its masks allow. MEASURED 12 December 2026, clearing those
+    /// tables to measure the margin before every move took a quarter of the time of a game she plays against herself
+    /// at a glance a move.
+    fn that_only_judges(g: &'a Game, b: Board, tt: &'a Table) -> Searcher<'a> {
+        Searcher::with_room(g, b, tt, 1e9, Instant::now(), 0, false)
+    }
+
     fn fresh(g: &'a Game, b: Board, tt: &'a Table, seconds: f64, started: Instant, max_nodes: u64) -> Searcher<'a> {
-        let mut history = vec![0; g.size * g.size];
-        if g.habits.expected_weight > 0.0 {
+        Searcher::with_room(g, b, tt, seconds, started, max_nodes, true)
+    }
+
+    fn with_room(
+        g: &'a Game, b: Board, tt: &'a Table, seconds: f64, started: Instant, max_nodes: u64, looks: bool,
+    ) -> Searcher<'a> {
+        let mut history = vec![0; if looks { g.size * g.size } else { 0 }];
+        if looks && g.habits.expected_weight > 0.0 {
             for &(from, to, share) in &b.expected {
                 history[from as usize * g.size + to as usize] += (share * g.habits.expected_weight) as i32;
             }
@@ -4289,17 +4419,17 @@ impl<'a> Searcher<'a> {
             excluded: vec![],
             unsteady: 0,
             played: vec![Move::null(); MAX_PLY],
-            counter: vec![Move::null(); g.size * g.size],
+            counter: vec![Move::null(); if looks { g.size * g.size } else { 0 }],
             soft: 0.0,
             acc: Accounting::default(),
-            judgements: vec![(0, 0); JUDGEMENTS_KEPT],
+            judgements: vec![(0, 0); if looks { JUDGEMENTS_KEPT } else { 1 }],
             keyed: Vec::new(),
             checks_told: vec![(0, false); MAX_PLY + 2],
             listed: Vec::new(),
             scratch: Vec::new(),
             follow: {
                 let span = (1 + 2 * g.kinds.len()) * g.on_board.len();
-                if g.habits.follow_up > 0.0 && span * span <= FOLLOWS_AT_MOST { vec![0; span * span] } else { Vec::new() }
+                if looks && g.habits.follow_up > 0.0 && span * span <= FOLLOWS_AT_MOST { vec![0; span * span] } else { Vec::new() }
             },
             losing: vec![Vec::new(); MAX_PLY + 1],
             losing_listed: Vec::new(),
@@ -4308,6 +4438,10 @@ impl<'a> Searcher<'a> {
             left_out: vec![None; MAX_PLY + 1],
             helper: 0,
             root_effort: Vec::new(),
+            root_found: None,
+            best_past: None,
+            shortened: vec![0; MAX_PLY + 1],
+            refuted: vec![0; MAX_PLY + 3],
             repeat_settled_at: 0,
         }
     }
@@ -4346,6 +4480,7 @@ impl<'a> Searcher<'a> {
                     continue;
                 }
             }
+            self.root_found = None;
             let mut score = self.search(depth, window.0, window.1, 0, false, false);
             // Outside the window, it is widened on that side, twice as far each time, until the score is inside.
             let mut widen = self.g.habits.window.max(1.0) as i32;
@@ -4359,6 +4494,9 @@ impl<'a> Searcher<'a> {
                 score = self.search(depth, window.0, window.1, 0, false, false);
             }
             if self.stop {
+                if let (true, Some((m, score))) = (self.g.habits.keeps_the_unfinished > 0.0, self.root_found) {
+                    (best, best_score) = (m, score);
+                }
                 break;
             }
             let e = self.tt.found(self.b.hash);
@@ -4612,7 +4750,8 @@ fn beyond_the_horizon(g: &Game, b: &Board, reach: &Reach) -> [[f32; BEYOND]; 2] 
 /// The most one quiet move moves her judgement at ``b``, the turn's own worth left aside: set as the game's margin.
 fn measure_the_margin(g: &Game, b: &Board) {
     let table = Table::new(1);
-    let mut s = Searcher::fresh(g, b.clone(), &table, 1e9, Instant::now(), 0);
+    let mut s = Searcher::that_only_judges(g, b.clone(), &table);
+    s.b.keep_from_here(g);
     let before = s.evaluate();
     let mut most = 0;
     for m in s.b.legal(g) {
@@ -4761,7 +4900,7 @@ fn beyond_counts(description: &str, position: &str) -> PyResult<Vec<Vec<f32>>> {
 fn evaluate(description: &str, position: &str, weights: &str) -> PyResult<i32> {
     let (g, b) = parse(description, position, weights)?;
     let table = Table::new(1);
-    let mut s = Searcher::fresh(&g, b, &table, 1e9, Instant::now(), 0);
+    let mut s = Searcher::that_only_judges(&g, b, &table);
     Ok(s.evaluate())
 }
 
@@ -5232,7 +5371,10 @@ fn self_play(
                     // learn there is how the pieces stand. Exactly equal is too strict for a judgement that is not a
                     // plain sum of its parts: LIVE-like 26 November 2026, her learned layer made nine in ten positions
                     // of her model of chess unquiet, where her first guess left nine in ten quiet.
-                    measure_the_margin(&ga, &board);
+                    if !first_moves {
+                        // Measured already for her own look at this position.
+                        measure_the_margin(&ga, &board);
+                    }
                     let quiet = (takes_settled - stands).abs() <= ga.margin.load(Ordering::Relaxed);
                     sample_quiet.push(quiet);
                     sample_turns.push(board.turn as u8);
@@ -5243,7 +5385,6 @@ fn self_play(
                     // teach how the pieces stand together keeps only quiet ones, and the rest keep the look the game
                     // gave them.
                     let score = if deep_nodes > 0 && (!deep_quiet_only || quiet) {
-                        measure_the_margin(&ga, &board);
                         let saved = sa.max_nodes;
                         sa.max_nodes = deep_nodes;
                         sa.nodes = 0;

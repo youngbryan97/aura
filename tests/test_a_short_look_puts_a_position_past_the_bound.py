@@ -31,7 +31,8 @@ def _a_learned_layer(hidden: int, seed: int = 3) -> dict:
 
 
 def _counted(habits: dict, learned: dict | None = None, depth: int = 9) -> dict:
-    weights = replace(first_weights(CHESS), habits=habits)
+    known = json.loads(engine.habits_as_set())
+    weights = replace(first_weights(CHESS), habits={name: value for name, value in habits.items() if name in known})
     if learned is not None:
         weights = replace(weights, learned=learned)
     # Searched by a count of positions, each search starts from nothing.
@@ -44,16 +45,26 @@ def _needs(habit: str) -> None:
         pytest.skip(f"a build of the compiled search from before it had {habit}")
 
 
+#: Her look without the other ways it has since found of spending less, which cut much of what a short look would.
+BY_ITSELF = {"cuts_by_what_is_left": 0.0, "history_passes_within": 0.0, "futile_base": 0.5, "futile_margins": 0.7,
+             "futile_within": 4.0, "exchange_within": 6.0, "exchange_quiet_margins": 0.25, "exchange_takes_margins": 1.0,
+             "refuted_at_once_shortens": 0.0, "take_first_shortens": 0.0, "told_by_the_last": 0.0}
+
+
 def test_a_short_look_that_finds_a_take_past_the_bound_spares_the_full_one() -> None:
+    """Over three judgements, for which positions a look comes to turns on each cut it makes."""
     _needs("short_look_cuts_from")
-    learned = _a_learned_layer(32)
-    off = _counted({"short_look_cuts_from": 0.0}, learned)
-    on = _counted({"short_look_cuts_from": 5.0}, learned)
-    assert off["margin"] > 0
-    assert off.get("short_look_cuts") == 0
-    assert on["short_look_cuts"] > 0
-    assert on["depth"] == off["depth"] == 9
-    assert on["nodes"] < off["nodes"]
+    looked = {0.0: 0, 5.0: 0}
+    for seed in (3, 4, 5):
+        learned = _a_learned_layer(32, seed)
+        off, on = (_counted({**BY_ITSELF, "short_look_cuts_from": plies}, learned) for plies in looked)
+        assert off["margin"] > 0
+        assert off.get("short_look_cuts") == 0
+        assert on["short_look_cuts"] > 0
+        assert on["depth"] == off["depth"] == 9
+        looked[0.0] += off["nodes"]
+        looked[5.0] += on["nodes"]
+    assert looked[5.0] < 0.9 * looked[0.0], looked
 
 
 def test_a_learned_judgement_four_times_as_wide_as_before_is_read() -> None:
