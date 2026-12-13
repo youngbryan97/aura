@@ -1213,7 +1213,7 @@ def test_worker_releases_request_reading_before_the_next_queue_read(monkeypatch,
         at_queue.append(this_turn())
         return take(*args, **kwargs)
 
-    def produce(job, *_args):
+    def produce(job, *_args, **_kwargs):
         admitted = asked_by(words)
         states.append(admitted.request_id if admitted else None)
         inherited.append(copy_context())
