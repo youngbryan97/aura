@@ -562,6 +562,28 @@ def test_congruent_segments_reuse_the_same_checked_contact_geometry():
     assert geometry.clear((3, 2, 0.75), (1, 2, 0.75))
 
 
+def test_box_clearance_transports_reflections_and_equal_axes_only():
+    from core.worlds.walking_geometry import WalkingGeometry
+
+    def geometry(half_extents):
+        world = _flat_world()
+        agent = _spawned(world)
+        world.add_body(Body("box", "box", (0, 0, 1), (0, 0, 0), mass=0, oriented=True,
+                            half_extents=half_extents))
+        return WalkingGeometry(world, agent.body)
+
+    square = geometry((0.75, 0.75, 0.5))
+    assert not square.clear((-2, 0.5, 1), (2, 0.5, 1))
+    hits = square._checked_in_local_frame.cache_info().hits
+    assert not square.clear((-0.5, -2, 1), (-0.5, 2, 1))
+    assert square._checked_in_local_frame.cache_info().hits == hits + 1
+
+    rectangle = geometry((0.25, 0.75, 0.5))
+    offset = 0.50 + rectangle.radius
+    assert not rectangle.clear((-2, offset, 1), (2, offset, 1))
+    assert rectangle.clear((-offset, -2, 1), (-offset, 2, 1))
+
+
 async def test_world_skill_senses_only_current_reachable_objects_and_rechecks_pickup(host):
     from core.skills.world_forge import WorldForgeSkill
 

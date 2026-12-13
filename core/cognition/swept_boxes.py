@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
+from functools import lru_cache
 from itertools import pairwise
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -34,27 +35,11 @@ def covered_segment(
     zero, one = Fraction(0), Fraction(1)
     intervals = []
     for lower, upper in boxes:
-        left, right, left_included, right_included = zero, one, True, True
-        for at, delta, low, high in zip(origin, direction, lower, upper, strict=True):
-            if low >= high or (delta == 0 and not low <= at < high):
-                break
-            if delta == 0:
-                continue
-            entry, exit = (Fraction(low) - at) / delta, (Fraction(high) - at) / delta
-            entry_included = delta > 0
-            if not entry_included:
-                entry, exit = exit, entry
-            if entry >= left:
-                left_included = entry_included and (entry > left or left_included)
-                left = entry
-            if exit <= right:
-                right_included = not entry_included and (exit < right or right_included)
-                right = exit
-            if right < left:
-                break
-        else:
-            if left < right or (left_included and right_included):
-                intervals.append((left, not left_included, right, right_included))
+        relative = tuple((Fraction(low) - at, Fraction(high) - at)
+                         for at, low, high in zip(origin, lower, upper, strict=True))
+        interval = _relative_coverage(direction, relative)
+        if interval is not None:
+            intervals.append(interval)
     reached, included = zero, False
     for left, open_left, right, right_included in sorted(intervals):
         if left > reached or (left == reached and open_left and not included):
@@ -65,6 +50,51 @@ def covered_segment(
         if reached == one and included:
             return True
     return False
+
+
+@lru_cache(maxsize=2048)
+def _relative_coverage(
+    direction: tuple[Fraction, ...], bounds: tuple[tuple[Fraction, Fraction], ...],
+) -> tuple[Fraction, bool, Fraction, bool] | None:
+    """The clipped interval is shared by every translated copy of this query."""
+    left, right = Fraction(0), Fraction(1)
+    left_included, right_included = True, True
+    for delta, (low, high) in zip(direction, bounds, strict=True):
+        if low >= high or (delta == 0 and not low <= 0 < high):
+            return None
+        if delta == 0:
+            continue
+        entry, exit = low / delta, high / delta
+        entry_included = delta > 0
+        if not entry_included:
+            entry, exit = exit, entry
+        if entry >= left:
+            left_included = entry_included and (entry > left or left_included)
+            left = entry
+        if exit <= right:
+            right_included = not entry_included and (exit < right or right_included)
+            right = exit
+        if right < left:
+            return None
+    if left < right or (left_included and right_included):
+        return left, not left_included, right, right_included
+    return None
+
+
+def centered_box_segment_key(
+    start: Sequence[float], end: Sequence[float], dimensions: Sequence[float],
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Canonical endpoints under the exact symmetries of a centered box.
+
+    Reflection along any axis preserves clearance. Axes may exchange only
+    with axes of identical length. Keep world-space vectors at the caller.
+    """
+    grouped: dict[float, list[tuple[float, float]]] = {}
+    for size, first, last in zip(dimensions, start, end, strict=True):
+        grouped.setdefault(size, []).append(min((first, last), (-first, -last)))
+    axes = {size: iter(sorted(pairs)) for size, pairs in grouped.items()}
+    first, last = zip(*(next(axes[size]) for size in dimensions), strict=True)
+    return first, last
 
 
 def _axis_intervals(

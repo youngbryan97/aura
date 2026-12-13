@@ -142,3 +142,15 @@ def test_exact_coverage_distinguishes_included_from_excluded_corner() -> None:
     assert not covered_segment((0, 4), (4, 0), boxes)
     assert not covered_segment((1, 3), (3, 1), boxes)
     assert not covered_segment((3, 1), (1, 3), boxes)
+
+
+def test_a_translated_screen_segment_reuses_coverage_and_detects_a_new_gap():
+    from core.cognition.swept_boxes import _relative_coverage, covered_segment
+
+    boxes = [((0, 0), (2, 2)), ((2, 2), (4, 4))]
+    assert covered_segment((0, 0), (3, 3), boxes)
+    before = _relative_coverage.cache_info().hits
+    shifted = [((100, -40), (102, -38)), ((102, -38), (104, -36))]
+    assert covered_segment((100, -40), (103, -37), shifted)
+    assert _relative_coverage.cache_info().hits == before + 2
+    assert not covered_segment((100, -40), (103, -37), shifted[:1])
