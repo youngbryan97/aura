@@ -102,8 +102,7 @@ class WalkingGeometry:
         last = at(0.0, start_support)
         climb = 0.0
         for lo, hi in pairwise(sorted(boundaries)):
-            support = (start_support if len(boundaries) == 2 and start_support == end_support
-                       else self.support(at((lo + hi) / 2.0, 0.0)[:2]))
+            support = self.support(at((lo + hi) / 2.0, 0.0)[:2]) if self._terrain else self._plane
             entry, exit = at(lo, support), at(hi, support)
             step = abs(last[2] - entry[2])
             if step >= self.radius or (step and not self.clear(last, entry)) or not self.clear(entry, exit):

@@ -32,14 +32,25 @@ def covered_segment(
         raise ValueError("the segment needs a common coordinate frame")
     origin = tuple(map(Fraction, start))
     direction = tuple(Fraction(to) - at for at, to in zip(origin, end, strict=True))
+    inverse = tuple(1 / delta if delta else Fraction(0) for delta in direction)
     zero, one = Fraction(0), Fraction(1)
     intervals = []
     for lower, upper in boxes:
-        relative = tuple((Fraction(low) - at, Fraction(high) - at)
-                         for at, low, high in zip(origin, lower, upper, strict=True))
-        interval = _relative_coverage(direction, relative)
-        if interval is not None:
-            intervals.append(interval)
+        if len(lower) != len(origin) or len(upper) != len(origin):
+            raise ValueError("the boxes and segment need a common coordinate frame")
+        edges = []
+        for at, scale, lower_face, upper_face in zip(origin, inverse, lower, upper, strict=True):
+            low, high = Fraction(lower_face), Fraction(upper_face)
+            if low >= high or (scale == 0 and not low <= at < high):
+                break
+            if scale > 0:
+                edges.append(((low - at) * scale, (high - at) * scale, True))
+            elif scale < 0:
+                edges.append(((high - at) * scale, (low - at) * scale, False))
+        else:
+            interval = _relative_coverage(tuple(sorted(edges)))
+            if interval is not None:
+                intervals.append(interval)
     reached, included = zero, False
     for left, open_left, right, right_included in sorted(intervals):
         if left > reached or (left == reached and open_left and not included):
@@ -54,20 +65,12 @@ def covered_segment(
 
 @lru_cache(maxsize=2048)
 def _relative_coverage(
-    direction: tuple[Fraction, ...], bounds: tuple[tuple[Fraction, Fraction], ...],
+    edges: tuple[tuple[Fraction, Fraction, bool], ...],
 ) -> tuple[Fraction, bool, Fraction, bool] | None:
-    """The clipped interval is shared by every translated copy of this query."""
+    """Reuse clipping in the path's parameter frame, with the original open faces."""
     left, right = Fraction(0), Fraction(1)
     left_included, right_included = True, True
-    for delta, (low, high) in zip(direction, bounds, strict=True):
-        if low >= high or (delta == 0 and not low <= 0 < high):
-            return None
-        if delta == 0:
-            continue
-        entry, exit = low / delta, high / delta
-        entry_included = delta > 0
-        if not entry_included:
-            entry, exit = exit, entry
+    for entry, exit, entry_included in edges:
         if entry >= left:
             left_included = entry_included and (entry > left or left_included)
             left = entry

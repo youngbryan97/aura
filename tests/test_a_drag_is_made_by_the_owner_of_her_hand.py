@@ -154,3 +154,21 @@ def test_a_translated_screen_segment_reuses_coverage_and_detects_a_new_gap():
     assert covered_segment((100, -40), (103, -37), shifted)
     assert _relative_coverage.cache_info().hits == before + 2
     assert not covered_segment((100, -40), (103, -37), shifted[:1])
+
+
+def test_exact_path_coverage_reuses_a_rescaled_coordinate_frame():
+    from core.cognition.swept_boxes import _relative_coverage, covered_segment
+
+    boxes = [((0, 0), (2, 3)), ((2, 3), (4, 6))]
+    assert covered_segment((0, 0), (3, 4.5), boxes)
+    before = _relative_coverage.cache_info().hits
+
+    def carried(point):
+        x, y = point
+        return (800 + 4 * y, -12 + 8 * x)
+
+    assert covered_segment(carried((0, 0)), carried((3, 4.5)),
+                           [(carried(lo), carried(hi)) for lo, hi in boxes])
+    assert _relative_coverage.cache_info().hits == before + 2
+    assert not covered_segment(carried((0, 0)), carried((4, 6)),
+                               [(carried(lo), carried(hi)) for lo, hi in boxes])

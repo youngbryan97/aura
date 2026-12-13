@@ -677,3 +677,19 @@ def test_walking_terrain_support_and_boundaries_share_one_immutable_frame():
     assert fresh.support((0, 0)) == 0.0 and fresh.support((2, 0)) == 1.0
     assert first.crossing((-1, 0), (1, 0), 0.0, 0.0) is None
     assert fresh.crossing((-1, 0), (1, 0), 0.0, 0.0) == 0.0
+
+
+def test_equal_endpoint_heights_cannot_certify_a_gap_between_column_faces():
+    from core.worlds.walking_geometry import WalkingGeometry
+
+    world = _flat_world()
+    agent = _spawned(world)
+    for index, x in enumerate((-0.5, 1.5)):
+        world.add_body(Body(f"ledge-{index}", "box", (x, 0, 1), (0, 0, 0), mass=0,
+                            half_extents=(0.5, 1, 0.5), terrain_column=True))
+    geometry = WalkingGeometry(world, agent.body)
+    start, end = (0, 0), (1, 0)
+    assert geometry.support(start) == geometry.support(end) == 1.5
+    assert geometry.support((0.5, 0)) == 0.0
+    assert geometry.crossing(start, end, 1.5, 1.5) is None
+    assert geometry.crossing(end, start, 1.5, 1.5) is None
