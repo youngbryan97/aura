@@ -580,3 +580,51 @@ def test_a_distinguished_axis_leaves_the_other_two_axes_exchangeable():
     for a, b in product(choices, repeat=2):
         expected = max(choices, key=lambda c: value(a, b, c))
         assert solved.next_action((a, b)) == ("height", expected)
+
+
+def test_current_position_search_reuses_only_proved_exchangeable_histories():
+    from core.cognition.factored_floor_game import prove_floor_turn
+
+    names = ("north", "east", "south", "west")
+    a, b, c, d = map(V, names)
+    balance = MINUS(TIMES(PLUS(a, b), PLUS(c, d)), N(7))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(balance, balance)), names)
+    decisions = tuple(FloorDecision(name, objective, range(5))
+                      for name, objective in zip(names, ("max", "min", "max", "min"), strict=True))
+    limited = solve_factored_floor_game(decisions, payoff, max_table_entries=1, fuel=100_000)
+    assert limited.unresolved
+
+    baseline = prove_floor_turn(limited, fuel=100_000, max_cache_entries=0)
+    compressed = prove_floor_turn(limited, fuel=100_000)
+    assert baseline.reason is None and compressed.reason is None
+    assert compressed.value == baseline.value
+    assert compressed.next_action == baseline.next_action
+    assert compressed.equivalent_positions_reused > 0
+    assert compressed.evaluated < baseline.evaluated
+
+    # The proof scope includes the observed prefix and cannot exchange an
+    # already observed choice with a later decision.
+    observed = solve_factored_floor_game(decisions, payoff, observed_prefix=(4,), max_table_entries=1, fuel=100_000)
+    baseline = prove_floor_turn(observed, fuel=100_000, max_cache_entries=0)
+    compressed = prove_floor_turn(observed, fuel=100_000)
+    assert compressed.reason is None and compressed.value == baseline.value
+    assert compressed.next_action == baseline.next_action
+
+
+def test_current_position_search_reuses_proved_cycles_that_fix_the_future():
+    from core.cognition.factored_floor_game import prove_floor_turn
+
+    names = ("a", "b", "c")
+    a, b, c = map(V, names)
+    cyclic = PLUS(PLUS(TIMES(TIMES(a, a), b), TIMES(TIMES(b, b), c)), TIMES(TIMES(c, c), a))
+    gap = MINUS(cyclic, N(4))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(gap, gap)), names)
+    decisions = tuple(FloorDecision(name, objective, range(4))
+                      for name, objective in zip(names, ("max", "min", "max"), strict=True))
+    open_game = solve_factored_floor_game(decisions, payoff, max_table_entries=1, fuel=100_000)
+    assert open_game.unresolved
+    plain = prove_floor_turn(open_game, max_cache_entries=0, fuel=100_000)
+    reused = prove_floor_turn(open_game, fuel=100_000)
+    assert plain.reason is None and reused.reason is None
+    assert (reused.value, reused.next_action) == (plain.value, plain.next_action)
+    assert reused.equivalent_positions_reused > 0 and reused.evaluated < plain.evaluated

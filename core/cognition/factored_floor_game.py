@@ -494,9 +494,12 @@ class FloorTurnProof:
     visited: int
     reason: str | None = None
     symbolic_coverage: bool = False
+    equivalent_positions_reused: int = 0
 
 
-def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 4096) -> FloorTurnProof:
+def prove_floor_turn(
+    game: FloorGameResult, *, fuel: int, integer_bits: int = 4096, max_cache_entries: int = 1024,
+) -> FloorTurnProof:
     """Search only the remaining turn when the full policy exceeds memory.
 
     Alpha-beta can skip branches only after proving the payoff defined for
@@ -505,7 +508,8 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
     The same meter governs both forms of evidence.
     """
     meter = _Meter(fuel, integer_bits=integer_bits)
-    depth = len(game.decisions) - len(game.observed_prefix)
+    origin = len(game.observed_prefix)
+    depth = len(game.decisions) - origin
     domains = {decision.name: integer_choices(decision.choices) for decision in game.decisions}
     indices = {decision.name: position for position, decision in enumerate(game.decisions)}
     outcome_order = tuple(indices[name] for name in reversed(game.payoff.scope))
@@ -540,13 +544,63 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
         if bounds is not None:
             lower, upper = bounds
             root_bound = upper if game.decisions[len(game.observed_prefix)].objective == "max" else lower
-        # Prefixes are distinct: this representation does not admit transpositions.
+        exchanges: list[tuple[int, ...]] = []
+        cycles: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+        if symbolic_coverage and max_cache_entries and depth > 1:
+            free = tuple(decision.name for decision in game.decisions[origin:])
+            generators = proved_payoff_rotations(game.payoff, domains, free, meter=meter)
+            # Transpositions generate all exchanges in their connected classes.
+            membership = {index: {index} for index in range(origin, len(game.decisions))}
+            for permutation in generators:
+                changed = [index + origin for index, source in enumerate(permutation) if index != source]
+                if len(changed) != 2:
+                    continue
+                left, right = changed
+                together = membership[left] | membership[right]
+                meter.step(len(together))
+                for index in together:
+                    membership[index] = together
+            exchanges = [tuple(sorted(group)) for index, group in membership.items()
+                         if len(group) > 1 and index == min(group)]
+            # Independent cycles can also share a value once all of their
+            # axes are in the past. An overlapping generator leaves the
+            # already proved exchange classes available on their own.
+            occupied = {index for group in exchanges for index in group}
+            for permutation in generators:
+                axes = tuple(index + origin for index, source in enumerate(permutation) if index != source)
+                if len(axes) <= 2 or occupied.intersection(axes):
+                    continue
+                positions = {axis: index for index, axis in enumerate(axes)}
+                cycle = tuple(positions[permutation[axis - origin] + origin] for axis in axes)
+                cycles.append((axes, cycle))
+                occupied.update(axes)
+
+        def key_for(prefix: tuple[int, ...]) -> tuple[int, ...]:
+            representatives = list(prefix)
+            meter.step(len(exchanges) + len(cycles))
+            for group in exchanges:
+                past = tuple(index for index in group if index < len(prefix))
+                if len(past) > 1:
+                    meter.step(len(past) * len(past).bit_length())
+                    values = sorted(prefix[index] for index in past)
+                    for index, value in zip(past, values, strict=True):
+                        representatives[index] = value
+            for axes, cycle in cycles:
+                if axes[-1] < len(prefix):
+                    values = tuple(prefix[index] for index in axes)
+                    smallest = min(payoff_orbit(values, (cycle,), meter=meter))
+                    for index, value in zip(axes, smallest, strict=True):
+                        representatives[index] = value
+            return tuple(representatives)
+
+        reuse = bool(exchanges or cycles)
         found = search_choices(
             game.observed_prefix,
             legal=lambda prefix: _ordered(domains[game.decisions[len(prefix)].name]),
             follow=follow,
             maximizing=lambda prefix: game.decisions[len(prefix)].objective == "max",
-            evaluate=payoff, maximum_depth=depth, initial_depth=depth, cache_entries=0,
+            evaluate=payoff, maximum_depth=depth, initial_depth=depth,
+            cache_entries=max_cache_entries if reuse else 0, value_key=key_for if reuse else None,
             allow_pruning=symbolic_coverage, root_value_bound=root_bound,
         )
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
@@ -554,4 +608,5 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
     if type(found.value) is not int or found.action is None or found.depth != depth:
         return FloorTurnProof(None, None, meter.used, evaluated, visited, "no complete search at the required depth")
     return FloorTurnProof(found.value, (game.decisions[len(game.observed_prefix)].name, found.action),
-                          meter.used, evaluated, visited, symbolic_coverage=symbolic_coverage)
+                          meter.used, evaluated, visited, symbolic_coverage=symbolic_coverage,
+                          equivalent_positions_reused=found.reused)

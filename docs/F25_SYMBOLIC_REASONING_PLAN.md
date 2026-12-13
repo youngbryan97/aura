@@ -90,7 +90,9 @@ original position's frame.
   took 119 evaluations for 343 terminal positions. An asymmetric cost
   restored all 343. When only two of three axes are interchangeable,
   the solver still shares those payoffs. The original order of decisions and policy choices
-  survived both tests.
+  survived both tests. The bounded current-position search also reuses
+  values for exchanged histories and proved cycles that fix the future
+  decisions. It still returns the action in the original history's order.
 - [Integer possibility spaces](../core/cognition/integer_symmetry.py)
   preserve exact exclusions during a candidate rotation. Orbit counts come
   from the fixed lattices of the rotation's powers. The proof works over

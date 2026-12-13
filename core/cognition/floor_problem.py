@@ -323,7 +323,8 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         fuel=request.fuel - work, max_table_entries=request.space,
     )
     remaining = request.fuel - work - solved.work
-    turn = prove_floor_turn(solved, fuel=remaining) if solved.unresolved is not None and remaining > 0 else None
+    turn = (prove_floor_turn(solved, fuel=remaining, max_cache_entries=request.space)
+            if solved.unresolved is not None and remaining > 0 else None)
     if turn is not None:
         work += turn.work
     turn_proved = turn is not None and turn.reason is None
@@ -336,6 +337,7 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         "proof_scope": "current_position" if turn_proved else "full_policy" if solved.unresolved is None else "open",
         "state_search": None if turn is None else {
             "visited": turn.visited, "open_reason": turn.reason,
+            "equivalent_positions_reused": turn.equivalent_positions_reused,
             "payoff_coverage": None if not turn_proved else "symbolic" if turn.symbolic_coverage else "enumerated",
         },
         "work": work + solved.work,
