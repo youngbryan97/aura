@@ -114,6 +114,24 @@ def _continuity_line() -> str:
         return ""
 
 
+def _restored_state_line() -> str:
+    """Name recovered state from the repository's own startup read."""
+    from core.runtime.service_access import resolve_state_repository
+
+    try:
+        restored = getattr(resolve_state_repository(), "restored_state", None)
+        if restored is None:
+            return ""
+        stamp = datetime.fromtimestamp(restored.recorded_at).astimezone().isoformat(timespec="seconds")
+    except (*_RECOVERABLE, OverflowError) as exc:
+        record_degradation("present_moment", exc, severity="info", action="left the recovery record out of this turn")
+        return ""
+    affect = restored.affect_fields & {"valence", "arousal", "curiosity", "engagement"}
+    details = " It included saved " + ", ".join(sorted(affect)) + "." if affect else ""
+    return (f"- Recovered cognitive state: version {restored.version}, recorded at {stamp}, "
+            f"was loaded from the durable state log on this start.{details}")
+
+
 def _doing_line() -> str:
     """What she is in the middle of on her own, and was doing last, across her starts."""
     try:
@@ -180,6 +198,9 @@ def present_moment_block(*, now: datetime | None = None) -> str:
     continuity = _continuity_line()
     if continuity:
         lines.append(continuity)
+
+    if restored := _restored_state_line():
+        lines.append(restored)
 
     if affect_history := affect_history_grounding(now=stamp.timestamp()):
         lines.append(f"- {affect_history}")

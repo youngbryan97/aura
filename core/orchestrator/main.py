@@ -288,73 +288,12 @@ async def _start_the_background_organs(
         )
 
 
-async def _start_the_perception_organs(
-    *,
-    _ce: Any,
-    self: Any,
-) -> None:
-    """Start the perception organs this run is configured for.
+def _emit_waking_record(continuity: Any) -> None:
+    """Publish the observed startup boundary to the neural feed."""
+    from core.thought_stream import get_emitter
 
-    Moved out of ``RobustOrchestrator.start`` by tools/extract_seam.py, which
-    checks the body against the original token for token before
-    writing. It reads 2 name(s) from the turn and hands back
-    0.
-    """
-    if _ce:
-        _waking_ctx = _ce.get_waking_context()
-        _gap_h = _ce.gap_seconds / 3600.0
-
-        # Always emit the raw continuity context as a thought
-        from core.thought_stream import get_emitter as _get_emitter
-
-        _get_emitter().emit(
-            "Waking",
-            _waking_ctx,
-            level="info",
-            category="WakingSequence",
-        )
-        logger.info("Waking Sequence emitted (gap=%.1fh)", _gap_h)
-
-        # For gaps > 10 minutes, generate an LLM orientation narrative
-        # and emit it as a second thought (non-blocking — don't delay boot)
-        if _gap_h > (10 / 60):
-
-            async def _generate_orientation(_ctx=_waking_ctx, _gap=_gap_h):
-                try:
-                    await asyncio.sleep(5.0)  # Let InferenceGate finish warming
-                    from core.brain.inference_gate import InferenceGate
-
-                    _gate = resolve_inference_gate()
-                    if _gate is None:
-                        _gate = InferenceGate(self)
-                    # The reading of her waking, and nothing on how to take it (F06): "You are waking. Be honest,
-                    # brief, and grounded." and four lines of how to sound went with it until 16 November 2026.
-                    _narrative = await _gate.think(
-                        f"[WAKING SEQUENCE]\n{_ctx}",
-                        prefer_tier="tertiary",
-                        is_background=True,
-                        origin="waking_orientation",
-                    )
-                    if _narrative and _narrative.strip():
-                        from core.thought_stream import get_emitter as _get_emitter2
-
-                        _get_emitter2().emit(
-                            "Orientation",
-                            _narrative.strip(),
-                            level="info",
-                            category="WakingSequence",
-                        )
-                except _ORCHESTRATOR_RECOVERABLE_ERRORS as _oe:
-                    _record_main_degradation(
-                        _oe,
-                        action="kept boot running after orientation narrative generation failed",
-                    )
-
-                    logger.warning("Orientation narrative failed (non-fatal): %s", _oe)
-
-            self._fire_and_forget(
-                _generate_orientation(), name="orchestrator.generate_orientation"
-            )
+    get_emitter().emit("Waking", continuity.get_waking_context(), level="info", category="WakingSequence")
+    logger.info("Waking Sequence emitted (gap=%.1fh)", continuity.gap_seconds / 3600.0)
 
 
 async def _start_the_reflection_organs(
@@ -1112,15 +1051,9 @@ class RobustOrchestrator(
 
                 logger.error("Failed to load Continuity state: %s", e)
                 _continuity_engine = None
-            # ── Waking Sequence ───────────────────────────────────────────────
-            # Emit an orientation thought based on how long we were offline.
-            # Goes to the neural feed (thought cards), NOT the user chat.
             try:
-                _ce = _continuity_engine if "_continuity_engine" in dir() else None
-                await _start_the_perception_organs(
-                    _ce=_ce,
-                    self=self,
-                )
+                if _continuity_engine is not None:
+                    _emit_waking_record(_continuity_engine)
             except _ORCHESTRATOR_RECOVERABLE_ERRORS as _we:
                 _record_main_degradation(
                     _we,

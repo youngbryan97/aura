@@ -8,6 +8,9 @@ never reached the record.
 from __future__ import annotations
 
 import json
+from datetime import datetime
+
+import pytest
 
 from core.state.aura_state import AuraState
 from core.state.state_repository import StateRepository
@@ -38,3 +41,43 @@ def test_a_restart_from_it_brings_back_a_low_feeling():
     state.affect.emotions["remorse"] = 0.37
     restored = repo._deserialize(repo._serialize_transport_snapshot(state))
     assert restored.affect.emotions["remorse"] == 0.37
+
+
+@pytest.mark.asyncio
+async def test_recovery_evidence_names_the_state_and_fields_actually_loaded(monkeypatch, tmp_path):
+    from core.brain import present_moment
+    from core.governance_context import local_internal_governed_scope
+    from core.runtime import service_access
+
+    path = str(tmp_path / "recovery.db")
+    monkeypatch.setattr("core.state.state_repository.SharedMemoryTransport", lambda **_kwargs: None)
+    monkeypatch.setattr(StateRepository, "_start_consumer_task", lambda _self: None)
+    writer = StateRepository(db_path=path, is_vault_owner=True)
+    await writer.initialize()
+    try:
+        state = writer._current.derive("verified change before restart")
+        state.affect.arousal = 0.35
+        payload = json.loads(writer._serialize(state))
+        # This older schema kept only arousal. A later default must never be
+        # reported as part of what was recovered.
+        payload["affect"] = {"arousal": state.affect.arousal}
+        with local_internal_governed_scope("test.state_checkpoint", domain="state_mutation"):
+            await writer._commit_to_db(state, json.dumps(payload))
+    finally:
+        await writer.close()
+
+    reopened = StateRepository(db_path=path, is_vault_owner=True)
+    try:
+        await reopened.initialize()
+        monkeypatch.setattr(service_access, "resolve_state_repository", lambda: reopened)
+        recovery = reopened.restored_state
+        assert recovery is not None
+        assert recovery.state_id == state.state_id and recovery.version == state.version
+        assert recovery.recorded_at == state.updated_at
+        assert reopened._current.affect.arousal == 0.35
+        assert recovery.affect_fields == frozenset({"arousal"})
+        text = present_moment._restored_state_line()
+        assert datetime.fromtimestamp(state.updated_at).astimezone().isoformat(timespec="seconds") in text
+        assert "included saved arousal" in text and "valence" not in text
+    finally:
+        await reopened.close()

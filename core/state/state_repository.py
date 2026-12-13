@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import json
 import logging
+import math
 import os
 import sqlite3
 import time
@@ -249,6 +250,16 @@ def _declared(cls: Any, saved: Any) -> dict[str, Any]:
     return {name: value for name, value in saved.items() if name in known}
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class RestoredState:
+    """Source of the state that crossed this repository's startup boundary."""
+
+    state_id: str
+    version: int
+    recorded_at: float
+    affect_fields: frozenset[str]
+
+
 class StateRepository:
     """
     Persists and retrieves AuraState.
@@ -277,6 +288,7 @@ class StateRepository:
         self.db_path = db_path
         self.is_vault_owner = is_vault_owner
         self._current: AuraState | None = None
+        self.restored_state: RestoredState | None = None
         self._lock: asyncio.Lock | None = None
         self._commit_transaction_lock: asyncio.Lock | None = None
         self._mutation_queue_maxsize = 32
@@ -1901,11 +1913,23 @@ class StateRepository:
 
         try:
             async with db.execute(
-                "SELECT state_json FROM state_log ORDER BY version DESC LIMIT 1"
+                "SELECT state_id, version, timestamp, state_json FROM state_log ORDER BY version DESC LIMIT 1"
             ) as cursor:
                 row = await cursor.fetchone()
-            if row:
-                self._current = self._deserialize(row[0])
+            if row is None:
+                return
+            state_id, version, recorded_at, payload = row
+            saved = json.loads(payload)
+            affect = saved.get("affect")
+            loaded = self._deserialize(saved)
+            if (loaded.state_id != state_id or loaded.version != version
+                    or not math.isfinite(recorded_at) or recorded_at <= 0):
+                raise ValueError("persisted state does not match its record identity")
+            restored_fields = frozenset(
+                field.name for field in dataclasses.fields(loaded.affect) if isinstance(affect, dict) and field.name in affect
+            )
+            self._current = loaded
+            self.restored_state = RestoredState(state_id, version, recorded_at, restored_fields)
         except _STATE_BOUNDARY_ERRORS as e:
             _record_state_degradation(e)
             logger.error("[STATE] Failed to load latest: %s", e)
@@ -2170,7 +2194,7 @@ class StateRepository:
             logger.error("[STATE] Hard serialization failure: %s", e)
             raise
 
-    def _deserialize(self, json_str: str) -> AuraState:
+    def _deserialize(self, payload: str | dict[str, Any]) -> AuraState:
         from core.unity.unity_state import UnityState
 
         from .aura_state import (
@@ -2187,7 +2211,7 @@ class StateRepository:
             WorldModel,
         )
 
-        data = json.loads(json_str)
+        data = payload if isinstance(payload, dict) else json.loads(payload)
         # Reconstruct nested dataclasses with safety defaults
         data["identity"] = IdentityKernel(**_declared(IdentityKernel, data.get("identity")))
         data["affect"] = AffectVector(**_declared(AffectVector, data.get("affect")))
