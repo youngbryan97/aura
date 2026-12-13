@@ -34,6 +34,7 @@ Two properties are load-bearing, both learned the hard way this session:
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -401,7 +402,7 @@ class CognitiveLoop:
         correction_material = ""
         for attempt in range(self._attempt_budget(stages)):
             attempts = attempt + 1
-            material, acq_stage = self._acquire(query, gap)
+            material, acq_stage = await asyncio.to_thread(self._acquire, query, gap)
             if correction_material:
                 material = [*material, correction_material]
             deliberated, del_stage = await self._adeliberate(query, material)

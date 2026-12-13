@@ -99,12 +99,14 @@ class GatewayRecordArchive:
             con.executemany("DELETE FROM records WHERE id=?", removed)
         return pending
 
-    def candidates(self, terms: list[str], *, cause: str | None) -> Iterator[tuple[Path, tuple[int, ...]]]:
+    def candidates(
+        self, terms: list[str], *, cause: str | None, times: tuple[tuple[float, float], ...],
+    ) -> Iterator[tuple[Path, tuple[int, ...]]]:
         """Yield cue candidates under the same score ordering as the hot index."""
         if (not terms or not self.SUPPORTED or self.path.parent.is_symlink()
                 or self.path.is_symlink() or not self.path.is_file()):
             return
-        withheld, times = in_a_time_not_to_be_read("records.recorded_at")
+        withheld, parameters_for_times = in_a_time_not_to_be_read("records.recorded_at", times=times)
         counts = Counter(terms)
         hits = " UNION ALL ".join("SELECT rowid, ? AS votes FROM cues WHERE cues MATCH ?" for _ in counts)
         parameters = [value for term, count in counts.items() for value in (count, fts_disjunction((term,)))]
@@ -120,7 +122,7 @@ class GatewayRecordArchive:
                     WHERE NOT ({withheld}) AND (? IS NULL OR cause=?)
                     ORDER BY MIN(1.0, 1.0*matches/? + 0.25*pinned) DESC,
                              written_at DESC, name DESC""",
-                    (*parameters, *times, cause, cause, len(terms)),
+                    (*parameters, *parameters_for_times, cause, cause, len(terms)),
                 )
                 for name, *revision in rows:
                     yield self.root / name, tuple(revision)

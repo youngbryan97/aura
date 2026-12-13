@@ -2570,3 +2570,12 @@ ledger commits first and the process stops, a retry can recover the
 same measurement. Two readers, a conflicting retry, an expired receipt
 and a receipt belonging to another hypothesis cannot add extra trials.
 The isolated tests exercise both orders of settlement and recovery.
+
+The memory facade applies the withheld-period policy to recent,
+associative, lexical and state-cued recall. The gateway uses its committed
+write time before admitting a hot record or opening an archived candidate.
+The archive query and the canonical read share that policy. Legacy
+candidates need a known readable time while a withholding policy is in
+force. The isolation tests exercise hot and archived records and
+undated legacy vectors. Workspace retrieval reads this policy off the
+event loop.

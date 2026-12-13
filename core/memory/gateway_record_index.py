@@ -86,6 +86,17 @@ class GatewayRecordEntry:
     cues: frozenset[str] = frozenset()
     recorded_at: float | None = None
 
+    def admitted(
+        self, *, cause: str | None, times: tuple[tuple[float, float], ...],
+        admits: Callable[[str, Mapping[str, Any]], bool] | None,
+    ) -> bool:
+        if (cause is not None and self.cause != cause) or not may_be_read_during(self.recorded_at, times):
+            return False
+        if admits is None:
+            return True
+        metadata = {**self.metadata, "timestamp": self.recorded_at} if times else self.metadata
+        return admits(self.content, MappingProxyType(metadata))
+
     def detached(self) -> GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
 
@@ -421,7 +432,7 @@ class GatewayRecordIndex:
         return sorted((entry.detached() for entry in snapshot.values() if entry.cause == cause),
                       key=lambda entry: (entry.written_at, entry.memory_id), reverse=True)
 
-    def stamped(self, key: str) -> list[GatewayRecordEntry]:
+    def stamped(self, key: str, *, times: tuple[tuple[float, float], ...] = ()) -> list[GatewayRecordEntry]:
         """Every record whose metadata carries `key`, from the in-memory view.
 
         What recall by feeling and by her inner state ranks
@@ -430,10 +441,12 @@ class GatewayRecordIndex:
         """
         snapshot = self._entries
         self._kick_refresh()
-        return [entry.detached() for entry in snapshot.values() if entry.metadata.get(key)]
+        return [entry.detached() for entry in snapshot.values()
+                if may_be_read_during(entry.recorded_at, times) and entry.metadata.get(key)]
 
     def recent_matching(
         self, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str | None = None,
+        times: tuple[tuple[float, float], ...] = (),
     ) -> list[GatewayRecordEntry]:
         """Return the newest admitted records without using their text as a query."""
         snapshot = self._entries
@@ -441,7 +454,7 @@ class GatewayRecordIndex:
         found = nlargest(
             limit,
             (entry for entry in snapshot.values()
-             if (cause is None or entry.cause == cause) and admits(entry.content, MappingProxyType(entry.metadata))),
+             if entry.admitted(cause=cause, times=times, admits=admits)),
             key=lambda entry: (entry.written_at, entry.memory_id),
         )
         return [entry.detached() for entry in found]
@@ -449,6 +462,7 @@ class GatewayRecordIndex:
     def search(
         self, query: str, limit: int = 5, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None, cause: str | None = None,
+        times: tuple[tuple[float, float], ...] = (),
     ) -> list[tuple[float, GatewayRecordEntry]]:
         """Score records against the query; returns (score, entry) best-first.
 
@@ -462,7 +476,7 @@ class GatewayRecordIndex:
         snapshot = self._entries
         self._kick_refresh()
 
-        return self._rank_snapshot(snapshot, terms, limit, admits=admits, cause=cause)
+        return self._rank_snapshot(snapshot, terms, limit, admits=admits, cause=cause, times=times)
 
     def _rank_snapshot(
         self, snapshot: dict[str, GatewayRecordEntry], terms: list[str], limit: int, *,
@@ -472,11 +486,7 @@ class GatewayRecordIndex:
     ) -> list[tuple[float, GatewayRecordEntry]]:
         scored: list[tuple[float, GatewayRecordEntry]] = []
         for entry in snapshot.values():
-            if cause is not None and entry.cause != cause:
-                continue
-            if not may_be_read_during(entry.recorded_at, times):
-                continue
-            if admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)):
+            if not entry.admitted(cause=cause, times=times, admits=admits):
                 continue
             score = self._score(entry, terms)
             if score <= 0.0:
@@ -492,14 +502,16 @@ class GatewayRecordIndex:
     def search_all_retained(
         self, query: str, limit: int, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None, cause: str | None = None,
+        times: tuple[tuple[float, float], ...] | None = None,
     ) -> list[tuple[float, GatewayRecordEntry]]:
         """Off-loop recall over both indexed windows, checking canonical sources."""
         if limit <= 0 or not query.strip():
             return []
-        try:
-            times = times_not_to_be_read()
-        except CannotTellError:
-            return []
+        if times is None:
+            try:
+                times = times_not_to_be_read()
+            except CannotTellError:
+                return []
         terms = self.extract_terms(query)
         snapshot = self._entries
         self._kick_refresh()
@@ -510,7 +522,7 @@ class GatewayRecordIndex:
         archive_hits: list[tuple[float, GatewayRecordEntry]] = []
         deadline = time.monotonic() + self._archive.READ_SECONDS
         try:
-            with closing(self._archive.candidates(terms, cause=cause)) as candidates:
+            with closing(self._archive.candidates(terms, cause=cause, times=times)) as candidates:
                 for path, expected in candidates:
                     if time.monotonic() >= deadline:
                         logger.debug("Gateway archive recall reached its read budget")
@@ -526,9 +538,7 @@ class GatewayRecordIndex:
                                                          revision.device, revision.inode, revision.size)):
                         continue
                     entry = _parse_record(path, revision)
-                    if (entry is None or not may_be_read_during(entry.recorded_at, times)
-                            or (cause is not None and cause != entry.cause)
-                            or (admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)))
+                    if (entry is None or not entry.admitted(cause=cause, times=times, admits=admits)
                             or revision != self._file_revision(path)):
                         continue
                     with self._swap_lock:
@@ -538,14 +548,13 @@ class GatewayRecordIndex:
                         archive_hits.append((score, entry))
                     if len(archive_hits) >= limit:
                         break
-        except CannotTellError:
-            return []
         except (OSError, sqlite3.Error) as exc:
             logger.debug("Gateway archive recall unavailable: %s", exc)
         return nlargest(limit, (*result, *archive_hits), key=self._rank_key)
 
     def associated(
         self, cues: frozenset[str], *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str,
+        times: tuple[tuple[float, float], ...] = (),
     ) -> Iterator[tuple[float, GatewayRecordEntry]]:
         """Read canonical records in decreasing associative overlap."""
         snapshot = self._entries
@@ -554,7 +563,7 @@ class GatewayRecordIndex:
             return
         scores = []
         for entry in snapshot.values():
-            if entry.cause == cause and admits(entry.content, MappingProxyType(entry.metadata)):
+            if entry.admitted(cause=cause, times=times, admits=admits):
                 overlap = len(cues & entry.cues)
                 if overlap:
                     scores.append((overlap, entry))

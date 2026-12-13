@@ -18,9 +18,14 @@ from typing import Any
 
 from core.container import ServiceContainer
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
-from core.conversation.transcript_scope import recall_matches_transcript
+from core.conversation.transcript_scope import recall_matches_transcript, recorded_time
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
+from core.runtime.what_is_not_to_be_read import (
+    CannotTellError,
+    may_be_read_during,
+    times_not_to_be_read,
+)
 from core.utils.task_tracker import get_task_tracker
 
 from .memory_about_code import _ChecksMemoriesAboutCode
@@ -95,6 +100,17 @@ async def _write_committed_memory(content: str, metadata: dict[str, Any], *, cau
         action="withheld the storage acknowledgement",
     )
     return {"ok": False, "reason": "gateway_confirmation_missing", "backend": "memory_write_gateway"}
+
+
+def _readable_memory(metadata: Mapping[str, Any], times: tuple[tuple[float, float], ...]) -> bool:
+    if not times:
+        return True
+    provenance = metadata.get("provenance")
+    when = tuple(recorded_time(metadata.get(key)) for key in ("timestamp", "created_at"))
+    if isinstance(provenance, Mapping):
+        when += (recorded_time(provenance.get("when_created")),)
+    dates = [at for at in when if at is not None]
+    return bool(dates) and all(may_be_read_during(at, times) for at in dates)
 
 
 class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
@@ -299,9 +315,15 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         ep = self._episodic
         if ep is None or not hasattr(ep, "pattern_complete"):
             return []
+        try:
+            times = await asyncio.to_thread(times_not_to_be_read)
+        except CannotTellError:
+            return []
+
         def admitted(episode: Any) -> bool:
             metadata = self.episode_recall_metadata(episode)
-            return self.recall_visible_in_scope(metadata) and not _probe_harness_reason(episode.full_description, metadata)
+            return (self.recall_visible_in_scope(metadata) and _readable_memory(metadata, times)
+                    and not _probe_harness_reason(episode.full_description, metadata))
 
         try:
             return await asyncio.to_thread(ep.pattern_complete, cue, self._normalize_search_limit(limit), admits=admitted)
@@ -596,14 +618,14 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         self, query: str | None, limit: int = 5, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
         include_archive: bool = False,
+        times: tuple[tuple[float, float], ...] | None = None,
     ) -> list[dict[str, Any]]:
-        """Search gateway records via the shared in-memory index.
-
-        The index keeps this path off the disk in steady state: Will's
-        governance gate calls it synchronously from the event loop on every
-        tool execution, and the original read-and-parse-2000-JSON-files
-        implementation produced multi-second live event-loop stalls.
-        """
+        """Search the shared index off the event loop under a single read policy."""
+        if times is None:
+            try:
+                times = times_not_to_be_read()
+            except CannotTellError:
+                return []
         if (query is None and admits is None) or (query is not None and not query.strip()):
             return []
 
@@ -617,15 +639,15 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         index = get_gateway_record_index(root)
         if query is None and admits is not None:
-            matches = ((None, entry) for entry in index.recent_matching(limit, admits=admits))
+            matches = ((None, entry) for entry in index.recent_matching(limit, admits=admits, times=times))
         elif include_archive:
-            matches = index.search_all_retained(query or "", limit, admits=admits)
+            matches = index.search_all_retained(query or "", limit, admits=admits, times=times)
         else:
-            matches = index.search(query or "", limit=limit, admits=admits)
+            matches = index.search(query or "", limit=limit, admits=admits, times=times)
         results: list[dict[str, Any]] = []
         for score, entry in matches:
             metadata = self._safe_metadata(entry.metadata)
-            metadata.setdefault("timestamp", entry.written_at)
+            metadata["timestamp"] = entry.recorded_at
             results.append(
                 self._normalize_memory_result(
                     content=entry.content,
@@ -639,6 +661,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     async def _search_gateway_records(
         self, query: str | None, limit: int = 5, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
+        times: tuple[tuple[float, float], ...] | None = None,
     ) -> list[dict[str, Any]]:
         """Search strict-runtime MemoryWriteGateway records.
 
@@ -649,7 +672,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         try:
             return await asyncio.to_thread(
-                self._search_gateway_records_sync, query, limit, admits=admits, include_archive=True,
+                self._search_gateway_records_sync, query, limit, admits=admits, include_archive=True, times=times,
             )
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade", exc)
@@ -833,6 +856,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         (26 October). Admit each record before deduplication and before it
         can contribute to the baseline used to score another memory.
         """
+        try:
+            times = times_not_to_be_read()
+        except CannotTellError:
+            return []
         found: dict[str, tuple[str, dict[str, Any], str]] = {}
         vector = self.vector if self.vector is not None else ServiceContainer.get("vector_memory", default=None)
         if vector is not None and hasattr(vector, "_collection"):
@@ -846,7 +873,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             ids = list((rows or {}).get("ids", []) or [])
             for index, metadata in enumerate(metas):
                 if (isinstance(metadata, dict) and metadata.get(key) and index < len(docs)
-                        and self.recall_visible_in_scope(metadata)):
+                        and self.recall_visible_in_scope(metadata)
+                        and _readable_memory(metadata, times)):
                     found.setdefault(str(docs[index]), (str(docs[index]), metadata, str(ids[index]) if index < len(ids) else ""))
         try:
             from core.memory.gateway_record_index import get_gateway_record_index
@@ -854,7 +882,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
             root = Path(get_memory_write_gateway().root)
             if root.exists():
-                for entry in get_gateway_record_index(root).stamped(key):
+                for entry in get_gateway_record_index(root).stamped(key, times=times):
                     metadata = self._safe_metadata(entry.metadata)
                     if self.recall_visible_in_scope(metadata):
                         found.setdefault(entry.content, (entry.content, metadata, entry.memory_id))
@@ -1230,18 +1258,26 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         return committed
 
     @classmethod
-    def _gateway_interactions(cls, limit: int, *, query: str | None = None) -> list[Any]:
+    def _gateway_interactions(
+        cls, limit: int, *, query: str | None = None, times: tuple[tuple[float, float], ...] | None = None,
+    ) -> list[Any]:
         """Project committed interaction receipts into episodes in the current recall scope."""
-        return [episode for _, episode in cls._gateway_interaction_matches(limit, query=query)]
+        return [episode for _, episode in cls._gateway_interaction_matches(limit, query=query, times=times)]
 
     @classmethod
     def _gateway_interaction_matches(
         cls, limit: int, *, query: str | None = None, cues: frozenset[str] | None = None,
         admits_episode: Callable[[Any], bool] | None = None,
+        times: tuple[tuple[float, float], ...] | None = None,
     ) -> Iterator[tuple[float, Any]]:
         """Rank eligible receipts before projecting selected episodes."""
         if limit <= 0:
             return
+        if times is None:
+            try:
+                times = times_not_to_be_read()
+            except CannotTellError:
+                return
         from pydantic import ValidationError
 
         from core.memory.episodic_memory import Episode
@@ -1258,11 +1294,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         index = get_gateway_record_index(Path(get_memory_write_gateway().root))
         pool = cls.candidate_pool(limit)
         if cues is not None:
-            entries = index.associated(cues, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+            entries = index.associated(cues, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
         elif query is None:
-            entries = ((0.0, entry) for entry in index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE))
+            recent = index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
+            entries = ((0.0, entry) for entry in recent)
         else:
-            entries = index.search_all_retained(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+            entries = index.search_all_retained(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
         count = 0
         for score, entry in entries:
             if not entry.receipt_id:
@@ -1344,7 +1381,11 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         limit = self._normalize_search_limit(limit)
         recent = []
         try:
-            gateway = await asyncio.to_thread(self._gateway_interactions, limit)
+            times = await asyncio.to_thread(times_not_to_be_read)
+        except CannotTellError:
+            return hot
+        try:
+            gateway = await asyncio.to_thread(self._gateway_interactions, limit, times=times)
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade", exc, action="continued recent recall without the gateway index")
             gateway = []
@@ -1365,7 +1406,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     action = episode.get("action") if isinstance(episode, dict) else getattr(episode, "action", None)
                     if action == "conversation_reply":
                         metadata = {**metadata, "conversation_turn": True}
-                    if self.recall_visible_in_scope(metadata):
+                    if self.recall_visible_in_scope(metadata) and (
+                        not times or may_be_read_during(self._interaction_time(episode), times)
+                    ):
                         recent.append(episode)
             except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
                 record_degradation("memory_facade", exc, action="continued recent recall without the episode store")
@@ -1399,6 +1442,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     ) -> list[Any]:
         """Search memory systems with the caller's personal-recall boundary."""
         limit = self._normalize_search_limit(limit, top_k=top_k)
+        try:
+            times = await asyncio.to_thread(times_not_to_be_read)
+        except CannotTellError:
+            return []
         bound_scope = current_shared_past_scope()
         scoped = bound_scope is not None or shared_only or bool(principal_id and principal_surface) or bool(conversation_session_id)
         # Legacy backends without a scoped read contract still need a
@@ -1416,6 +1463,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 )
                 and recall_matches_transcript(metadata, conversation_session_id, desktop_host=desktop_transcript_host)
                 and not _probe_harness_reason(content, metadata)
+                and _readable_memory(metadata, times)
             )
 
         def _append(item: Any) -> None:
@@ -1483,7 +1531,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 logger.debug("Graph search failed: %s", e)
 
         # 3. Strict-runtime gateway records
-        gateway_results = await self._search_gateway_records(query, limit=backend_limit, admits=admitted)
+        gateway_results = await self._search_gateway_records(query, limit=backend_limit, admits=admitted, times=times)
         gateway_ids = {item["id"] for item in gateway_results}
         for item in gateway_results:
             _append(item)
@@ -1595,14 +1643,18 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         top_k: int | None = None,
         **_: Any,
     ) -> list[Any]:
-        """Synchronous recall for governance and other non-async runtime paths."""
+        """Synchronous recall for callers running off the event loop."""
+        try:
+            times = times_not_to_be_read()
+        except CannotTellError:
+            return []
         limit = self._normalize_search_limit(limit, top_k=top_k)
         filter_key, filter_value, semantic_query = self._parse_memory_query(query)
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
 
         def admitted(_content: str, metadata: Mapping[str, Any]) -> bool:
-            return self.recall_visible_in_scope(metadata)
+            return self.recall_visible_in_scope(metadata) and _readable_memory(metadata, times)
 
         def _append(item: Any) -> None:
             if isinstance(item, dict):
@@ -1640,7 +1692,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             logger.debug("Synchronous vector recall failed: %s", exc)
 
         try:
-            for item in self._search_gateway_records_sync(query, limit=limit, admits=admitted):
+            for item in self._search_gateway_records_sync(query, limit=limit, admits=admitted, times=times):
                 _append(item)
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade.search_sync", exc)
@@ -1883,6 +1935,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         """Read committed and legacy memories within the current recall scope."""
         if limit <= 0:
             return []
+        try:
+            times = await asyncio.to_thread(times_not_to_be_read)
+        except CannotTellError:
+            return []
         filter_key, filter_value, semantic_query = self._parse_memory_query(query)
 
         def admitted(content: str, metadata: Mapping[str, Any]) -> bool:
@@ -1890,9 +1946,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 self.recall_visible_in_scope(metadata)
                 and not _probe_harness_reason(content, metadata)
                 and (not filter_key or str(metadata.get(filter_key, "")).strip() == filter_value)
+                and _readable_memory(metadata, times)
             )
 
-        committed = await self._search_gateway_records(None if filter_key else semantic_query, limit, admits=admitted)
+        committed = await self._search_gateway_records(
+            None if filter_key else semantic_query, limit, admits=admitted, times=times,
+        )
 
         def combine(legacy: list[dict[str, Any]]) -> list[dict[str, Any]]:
             candidates = {(str(item.get("id") or ""), str(item.get("content") or item.get("text") or "")): item

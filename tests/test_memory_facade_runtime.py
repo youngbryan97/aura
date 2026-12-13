@@ -1482,7 +1482,8 @@ def test_synchronous_recall_admits_only_the_current_transcript_before_ranking(mo
     facade = MemoryFacade.__new__(MemoryFacade)
     facade._vector = SimpleNamespace(search_similar=lambda query, *, limit: rows("vector")[:limit])
 
-    def gateway(query, limit, *, admits):
+    def gateway(query, limit, *, admits, times):
+        assert not times
         return [row for row in rows("gateway") if admits(row["content"], row["metadata"])][:limit]
 
     monkeypatch.setattr(facade, "_search_gateway_records_sync", gateway)
@@ -1508,3 +1509,46 @@ async def test_ordinary_search_inherits_the_bound_transcript_without_keyword_arg
     monkeypatch.setattr(facade, "_search_gateway_records", AsyncCallFixture([]))
     with bind_shared_past_scope(SharedPastScope("this-thread", "reader", "remote")):
         assert [row["id"] for row in await facade.search("bridge inspection", limit=1)] == ["current"]
+
+
+@pytest.mark.asyncio
+async def test_recall_layers_keep_withheld_and_undated_records_out_of_context(tmp_path, monkeypatch):
+    from core.memory.gateway_record_index import get_gateway_record_index
+    from core.runtime import state_ownership
+
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    policy = tmp_path / "self" / "not_to_be_read.json"
+    policy.parent.mkdir()
+    policy.write_text('[{"from":150,"until":250}]')
+    root = tmp_path / "memory"
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway",
+                        lambda: SimpleNamespace(root=root))
+    from core.memory import gateway_record_index
+    monkeypatch.setattr(gateway_record_index, "_INDEX", None)
+
+    directory = root / "episodic"
+    directory.mkdir(parents=True)
+    for name, at in (("old", 100), ("withheld", 200), ("recent", 300), ("undated", None)):
+        (directory / f"{name}.json").write_text(json.dumps({"payload": {
+            "content": f"telescope {name}", "written_at": at,
+            "metadata": {"felt_stamp": {"valence": 0.1}},
+        }}))
+    get_gateway_record_index(root).resync()
+    facade = MemoryFacade()
+    rows = [
+        {"id": "other-withheld", "content": "telescope legacy withheld", "metadata": {"timestamp": 201}},
+        {"id": "other-undated", "content": "telescope legacy undated", "metadata": {}},
+        {"id": "other-recent", "content": "telescope legacy recent", "metadata": {"timestamp": 301}},
+    ]
+    facade._vector = SimpleNamespace(search_similar=lambda _query, *, limit: rows[:limit])
+    expected = {"old", "recent", "other-recent"}
+    assert {entry["id"] for entry in await facade.search("telescope", limit=10)} == expected
+    assert {entry["id"] for entry in await facade.query_memory("telescope", limit=10)} == expected
+    assert {entry["id"] for entry in await asyncio.to_thread(facade.search_sync, "telescope", 10)} == expected
+    assert {identity for _, _, identity in await asyncio.to_thread(facade._stamped_memories, "felt_stamp")} == {"old", "recent"}
+
+    policy.write_text("{")
+    assert not await facade.search("telescope")
+    assert not await facade.query_memory("telescope")
+    assert not await asyncio.to_thread(facade.search_sync, "telescope")
+    assert not await asyncio.to_thread(facade._stamped_memories, "felt_stamp")

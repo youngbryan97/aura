@@ -22,7 +22,7 @@ def in_exchange_order[T: Mapping[str, object]](entries: list[T]) -> list[T]:
 
 
 def _opening_time(entry: Mapping[str, object]) -> float | None:
-    return _recorded_time(entry.get("opened_at") or entry.get("timestamp"))
+    return recorded_time(entry.get("opened_at") or entry.get("timestamp"))
 
 
 def exchange_completed_before(entry: Mapping[str, object], cutoff: float) -> bool:
@@ -32,17 +32,18 @@ def exchange_completed_before(entry: Mapping[str, object], cutoff: float) -> boo
 
 def recorded_before(stamp: object, cutoff: float) -> bool:
     """Compare a retained timestamp with the reader's admission boundary."""
-    moment = _recorded_time(stamp)
+    moment = recorded_time(stamp)
     return moment is not None and moment < cutoff
 
 
 def recorded_at_or_after(stamp: object, cutoff: float) -> bool:
     """Check a known positive timestamp against the start of a readable window."""
-    moment = _recorded_time(stamp)
+    moment = recorded_time(stamp)
     return moment is not None and moment > 0 and moment >= cutoff
 
 
-def _recorded_time(stamp: object) -> float | None:
+def recorded_time(stamp: object) -> float | None:
+    """Read a stored UTC time in a numeric or ISO representation."""
     if type(stamp) in (float, int):
         return stamp if abs(stamp) < float("inf") else None
     if not isinstance(stamp, str) or not stamp:
@@ -55,7 +56,10 @@ def _recorded_time(stamp: object) -> float | None:
         except ValueError:
             return None
         return seconds if isfinite(seconds) else None
-    return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
+    try:
+        return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def is_desktop_epoch(session_id: str) -> bool:
