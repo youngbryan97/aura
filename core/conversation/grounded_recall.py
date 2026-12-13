@@ -22,6 +22,7 @@ import contextvars
 import logging
 import os
 import re
+import sqlite3
 from typing import Any, Literal
 
 from core.runtime.resource_observation import get_resource_observer
@@ -662,16 +663,28 @@ def resolve_positional_turn(
     user_message: str, position: RecallPosition, history: Any = None
 ) -> str | None:
     """Retrieve the actual first/last user turn this session (excluding current)."""
-    scoped = _scoped_turn_rows(limit=1, role="user", earliest=position == "first")
-    if scoped is None:
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is None:
         turns = _user_turns(exclude=user_message, history=history)
         if not turns:
             return None
         chosen = turns[0] if position == "first" else turns[-1]
-    elif scoped:
-        chosen = str(scoped[0].get("content") or "")
     else:
-        return None
+        if not scope.session_id or not scope.principal_id or not scope.principal_surface:
+            return None
+        try:
+            from core.conversation.persistence import get_persistence
+
+            rows = get_persistence().prior_statements(
+                scope.session_id, principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+                before=scope.admitted_at, limit=1, earliest=position == "first",
+            )
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+            logger.debug("Grounded recall: the admitted transcript could not be read: %s", exc)
+            return None
+        chosen = rows[0].passage if rows else ""
     chosen = chosen.strip()
     if len(chosen) > _MAX_GROUNDED_CHARS:
         chosen = chosen[: _MAX_GROUNDED_CHARS - 1].rstrip() + "…"

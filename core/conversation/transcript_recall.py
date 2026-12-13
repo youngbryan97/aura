@@ -86,17 +86,18 @@ def backfill(con: sqlite3.Connection) -> bool:
 
 def read_statements(
     con: sqlite3.Connection, *, scope_filter: str, scope_args: tuple[str, ...],
-    before: float, limit: int, cue: str | None,
+    before: float, limit: int, cue: str | None, earliest: bool,
 ) -> list[PriorStatement]:
     """Apply custody and the read boundary before selecting any passages."""
     unreadable, blocked = in_a_time_not_to_be_read("t.created_at")
     where = f"{scope_filter} AND t.role = 'user' AND t.created_at < ? AND NOT ({unreadable})"
     args = (*scope_args, before, *blocked, limit)
     if cue is None:
+        direction = "ASC" if earliest else "DESC"
         rows = con.execute(
             "SELECT t.id, t.session_id, t.created_at, substr(t.content, 1, 401) "
             "FROM turns t JOIN sessions s ON s.id = t.session_id "
-            f"WHERE {where} AND t.content <> '' ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?", args,
+            f"WHERE {where} AND t.content <> '' ORDER BY t.created_at {direction}, t.rowid {direction} LIMIT ?", args,
         )
     else:
         expression = literal_fts_query(cue)

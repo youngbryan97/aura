@@ -3368,7 +3368,7 @@ async def _run_cognitive_engine_chat_turn(
 
         shared_scope = current_shared_past_scope()
         if shared_scope is not None and shared_scope.session_id == session_id:
-            for shared in await asyncio.to_thread(our_shared_past, shared_scope, cue=effective_user_message):
+            for shared in await asyncio.to_thread(our_shared_past, shared_scope, cue=visible):
                 record_turn_grounding(shared)
             if shared_scope.includes_local_watch_history:
                 record_turn_grounding(await asyncio.to_thread(what_played_lately))

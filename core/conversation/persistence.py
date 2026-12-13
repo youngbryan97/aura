@@ -373,7 +373,7 @@ class ConversationPersistence:
 
     def prior_statements(
         self, session_id: str, *, principal_id: str, principal_surface: str, before: float,
-        limit: int, cue: str | None = None, desktop_host: str | None = None,
+        limit: int, cue: str | None = None, desktop_host: str | None = None, earliest: bool = False,
     ) -> list[transcript_recall.PriorStatement]:
         """Read dated speech strictly within the admitted transcript."""
         from core.conversation.transcript_scope import desktop_transcript_host
@@ -392,7 +392,7 @@ class ConversationPersistence:
                 scope_args = (sid,)
             return transcript_recall.read_statements(
                 con, scope_filter=where, scope_args=scope_args, before=before,
-                limit=_safe_limit(limit, 1), cue=cue,
+                limit=_safe_limit(limit, 1), cue=cue, earliest=earliest,
             )
 
     def _backfill_speech_page(self) -> bool:

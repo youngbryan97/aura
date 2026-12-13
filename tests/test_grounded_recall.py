@@ -92,6 +92,27 @@ def test_admitted_recall_reads_the_position_and_reply_from_the_exact_session(mon
         assert gr.resolve_positional_turn("What did I just say?", "last", prior_other_session) is None
 
 
+@pytest.mark.asyncio
+async def test_chat_can_find_the_beginning_beyond_the_working_window(monkeypatch, tmp_path):
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from interface.routes import chat_memory_state
+
+    path = tmp_path / "long-conversation.db"
+    writer = persistence.ConversationPersistence(path)
+    session = "months-of-conversation"
+    for index in range(100):
+        writer.record_exchange(f"Statement {index:03}", f"Reply {index:03}", session_id=session,
+                               cid=str(index), principal_id="owner", principal_surface="owner")
+    reopened = persistence.ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: reopened)
+    with bind_shared_past_scope(SharedPastScope(session, "owner", "owner")):
+        reading = await chat_memory_state._what_the_conversation_holds_for(
+            "What was the first thing I said?", session_id=session,
+        )
+    assert reading == 'The earliest retained statement in this conversation: "Statement 000"'
+
+
 def test_build_context_block_contains_quote(monkeypatch):
     class _Entry:
         def __init__(self, role, content):
