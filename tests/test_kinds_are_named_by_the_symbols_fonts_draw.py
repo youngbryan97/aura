@@ -235,7 +235,7 @@ def test_names_her_drawings_give_stand_over_her_eyes_and_never_over_the_window()
 
 
 def test_the_game_begins_with_names_from_her_drawings_and_her_eyes_read_only_the_rest(monkeypatch) -> None:
-    from core.skills import screen_pursuit_board_of_pieces as pursuit
+    from core.skills import screen_pursuit_names_for_her_kinds as naming_them
 
     seat = SimpleNamespace(start={(0, 0): (0, "a"), (1, 0): (1, "a"), (0, 1): (0, "b"), (1, 1): (1, "b")},
                            drawn_opening_labels={}, visual_opening_labels={})
@@ -247,10 +247,10 @@ def test_the_game_begins_with_names_from_her_drawings_and_her_eyes_read_only_the
         asked.update(known=known)
         return {(0, 1): ("spade", "spade")}
 
-    monkeypatch.setattr(pursuit, "_named_by_their_drawings", lambda seat, picture: naming)
-    monkeypatch.setattr(pursuit, "_object_names_from_appearance", eyes)
+    monkeypatch.setattr(naming_them, "named_by_their_drawings", lambda seat, picture: naming)
+    monkeypatch.setattr(naming_them, "object_names_from_appearance", eyes)
 
-    asyncio.run(pursuit._names_for_her_kinds("app", seat, None, set(), SimpleNamespace(named_by={})))
+    asyncio.run(naming_them.names_for_her_kinds("app", seat, None, set(), SimpleNamespace(named_by={})))
 
     assert seat.drawn_opening_labels == {(0, 0): "club", (1, 0): "club"}
     assert asked == {"known": {"a"}}

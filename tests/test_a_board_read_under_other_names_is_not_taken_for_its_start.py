@@ -99,7 +99,7 @@ def test_visual_naming_shows_each_piece_two_ways_and_keeps_established_names(mon
     from core.agency.playing_pieces_by_kind import Seat
     from core.perception import what_things_look_like
     from core.perception.pieces_by_their_look import Lattice, Looks
-    from core.skills.screen_pursuit_board_of_pieces import _object_names_from_appearance
+    from core.skills.screen_pursuit_names_for_her_kinds import object_names_from_appearance
 
     start = {(0, 0): (0, "0"), (3, 3): (1, "0"), (0, 1): (0, "1"), (3, 2): (1, "1")}
     picture = np.zeros((80, 80, 3), dtype=np.uint8)
@@ -111,7 +111,7 @@ def test_visual_naming_shows_each_piece_two_ways_and_keeps_established_names(mon
         return what_things_look_like.Sighting("runner")
 
     monkeypatch.setattr(what_things_look_like, "sighting_at", sighting_at)
-    labels = asyncio.run(_object_names_from_appearance(seat, picture, {"1"}))
+    labels = asyncio.run(object_names_from_appearance(seat, picture, {"1"}))
     assert labels == {(0, 0): ("runner", "runner"), (3, 3): ("runner", "runner")}
     # Each piece in the whole window and in a crop round it, with the box over the piece in both.
     assert [size for size, _ in shown].count((80, 80)) == 2 and len(shown) == 4
