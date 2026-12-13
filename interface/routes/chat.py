@@ -5370,6 +5370,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "settled_affect_baseline_serialization",
         "same_schema_affect_observations",
     ),
+    "measured_present_condition": (
+        "self_condition_serialization",
+        "observed_self_condition",
+    ),
     "verified_integer_arithmetic": (
         "exact_computation_serialization",
         "complete_numeric_expression",

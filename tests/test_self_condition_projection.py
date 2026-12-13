@@ -754,6 +754,74 @@ def test_current_condition_baseline_binds_both_sides_and_the_whole_request(quest
     assert asks_for_usual_condition(question) is admitted
 
 
+@pytest.mark.parametrize(("question", "admitted"), [
+    ("How are you feeling?", True),
+    ("How do you feel?", True),
+    ("How do you feel about that decision?", False),
+    ("How often do you feel that way?", False),
+    ("How did you feel?", False),
+    ("How would you feel?", False),
+    ("How are you feeling? Can you open the project?", False),
+    ('She asked, "How are you feeling?"', False),
+])
+def test_present_condition_requires_a_whole_unqualified_question(question, admitted):
+    from core.language.condition_question import asks_for_present_condition
+
+    assert asks_for_present_condition(question) is admitted
+
+
+def test_a_measured_condition_question_can_address_someone_without_supplying_a_quality():
+    from core.language.condition_question import asks_for_present_condition
+    from core.language.english_grammar import LARGE, parse
+    from core.language.universal_dependencies import parse as universal_parse
+    from core.language.what_a_word_names import noun_senses_of_kind
+
+    clause = "How you feeling, pal?"
+    if parse(clause, LARGE) is None or not universal_parse(clause) or noun_senses_of_kind("pal", "person") is None:
+        pytest.skip("the optional local grammar or lexical ontology is unavailable")
+    assert asks_for_present_condition("So... " + clause)
+    assert not asks_for_present_condition("How do you feel, anxiety?")
+
+
+async def test_present_condition_uses_the_current_observation_without_reporting_its_focus(monkeypatch):
+    from dataclasses import replace
+    import json
+    from uuid import uuid4
+
+    from starlette.requests import Request
+
+    from core.security.defensive_runtime import IngressDecision
+    from core.self import self_condition
+    from interface.routes import chat
+
+    aura_now, unified, welfare, body = _sources(timestamp=995.0)
+    observation = self_condition.build_self_condition_projection(
+        aura_now=aura_now, unified_felt=unified, welfare=welfare, body_snapshot=body,
+        observed_at=1000.0, resolve_runtime=False,
+    )
+    observation = replace(observation, attention_focus="An unrelated project")
+    monkeypatch.setattr(self_condition, "build_self_condition_projection", lambda **_: observation)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    session = f"present-condition-{uuid4().hex}"
+    request = Request({
+        "type": "http", "method": "POST", "path": "/api/chat", "scheme": "http",
+        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+        "headers": [
+            (b"host", b"127.0.0.1:8000"), (b"origin", b"http://127.0.0.1:8000"),
+            (b"x-aura-surface", b"desktop-ui"), (b"x-aura-require-cognitiveengine", b"required"),
+            (b"x-idempotency-key", session.encode()),
+        ],
+    })
+    body = chat.ChatRequest(message="How are you feeling?", session_id=session)
+    response = await chat.api_chat(body, request, None, None)
+    answer = json.loads(response.body)
+    assert answer["status"] == "measured_present_condition"
+    assert "An unrelated project" not in answer["response"] and "I feel" in answer["response"]
+    contract = answer["live_turn_contract"]
+    assert contract["answer_delivery_proven"] and contract["foreground_model_generation_count"] == 0
+
+
 def test_condition_only_recovery_uses_the_canonical_record(monkeypatch):
     from interface.routes import chat_self_reply
 

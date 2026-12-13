@@ -22,6 +22,7 @@ import math
 import re
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from core.container import ServiceContainer
@@ -342,6 +343,20 @@ def read_usual_condition(user_message: str) -> str:
         settled_affect_observation(), observed_at=datetime.now(UTC).timestamp(),
     )
     return history or "I don't have a recent reading I can compare with my usual state yet."
+
+
+def read_present_condition(user_message: str) -> str:
+    """Describe a current reading within the scope of a condition question."""
+    from core.language.condition_question import asks_for_present_condition
+    from core.self.self_condition import build_self_condition_projection, render_self_condition_reply
+
+    if not asks_for_present_condition(user_message):
+        return ""
+    projection = build_self_condition_projection(kernel_state=_chat_preflight._resolve_live_aura_state())
+    if not projection.evidence_available:
+        return ""
+    scoped = replace(projection, attention_focus="", ontogeny=None)
+    return render_self_condition_reply(scoped, user_message=user_message)
 
 
 def _read_self_condition_for_recovery(user_message: str, *, session_id: str) -> str:

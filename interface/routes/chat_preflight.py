@@ -2386,14 +2386,20 @@ async def _read_native_chat_answer(
     if floor_only:
         return None
 
-    from interface.routes.chat_self_reply import read_usual_condition
+    from interface.routes.chat_self_reply import read_present_condition, read_usual_condition
+
+    def read_condition() -> tuple[str, str]:
+        usual = read_usual_condition(message)
+        if usual:
+            return usual, "measured_usual_condition"
+        return read_present_condition(message), "measured_present_condition"
 
     try:
-        report = await asyncio.to_thread(read_usual_condition, message)
+        report, status = await asyncio.to_thread(read_condition)
     except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat.usual_condition", exc)
+        record_degradation("chat.measured_condition", exc)
         return None
-    return _NativeChatAnswer(report, "measured_usual_condition") if report else None
+    return _NativeChatAnswer(report, status) if report else None
 
 
 async def _run_chat_preflight(

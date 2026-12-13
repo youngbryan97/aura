@@ -33,7 +33,7 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "gives_a_name", "senses_with_a_body"]
+__all__ = ["can_name_a_thing", "gives_a_name", "noun_senses_of_kind", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -197,11 +197,12 @@ def _with_a_body() -> frozenset[int]:
 @functools.lru_cache(maxsize=65536)
 def _has_a_body(offset: int) -> bool:
     nouns = _nouns()
-    if nouns is None:
-        return False
+    return nouns is not None and _has_ancestor(nouns, offset, _with_a_body())
+
+
+def _has_ancestor(nouns: _Nouns, offset: int, roots: frozenset[int]) -> bool:
     seen: set[int] = set()
     todo = [offset]
-    roots = _with_a_body()
     while todo:
         sense = todo.pop()
         if sense in roots:
@@ -211,6 +212,19 @@ def _has_a_body(offset: int) -> bool:
         seen.add(sense)
         todo.extend(nouns.kinds_above(sense))
     return False
+
+
+@functools.lru_cache(maxsize=4096)
+def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
+    """Count noun senses with a stated WordNet ancestor, when both terms exist."""
+    nouns = _nouns()
+    if nouns is None:
+        return None
+    senses = nouns.senses("_".join(noun.lower().split()))
+    roots = frozenset(nouns.senses("_".join(kind.lower().split())))
+    if not senses or not roots:
+        return None
+    return sum(_has_ancestor(nouns, sense, roots) for sense in senses), len(senses)
 
 
 @functools.lru_cache(maxsize=16384)
