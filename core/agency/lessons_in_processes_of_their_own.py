@@ -109,6 +109,17 @@ class LessonsApart:
             key=lambda one: one.batch)
 
 
+    def openings(self, family: Family, ways: Mapping[str, tuple[Weights, int]], player: str, setting: float,
+                 openings: range, *, processes: int, seconds: float,
+                 called_away: Callable[[], bool] | None = None) -> list[tuple[int, dict[str, float]]]:
+        """Openings played against ``player`` with each of ``ways``, in processes of their own
+        (core/agency/openings_in_processes_of_their_own.py ``openings_played``)."""
+        from core.agency.openings_in_processes_of_their_own import openings_played
+
+        return openings_played(self, family, ways, player, setting, openings, processes=processes, seconds=seconds,
+                               called_away=called_away)
+
+
 def apart_until_done(module: str, asked: bytes, *, processes: int, seconds: float,
                      called_away: Callable[[], bool] | None = None) -> Iterator[IO[bytes]]:
     """``module`` run as a program by as many ``processes``, each given ``asked`` and its own number and working for

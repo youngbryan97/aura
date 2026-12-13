@@ -224,7 +224,7 @@ def _afforded_and_paces(family: Family, weights: Any, on_test: Mapping[str, Any]
 
 def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: str, player: Callable[[], Any], *,
                    threads: int, seconds: float, seed: int, called_away: Callable[[], bool] | None = None,
-                   met: list[tuple[int, Position]] | None = None) -> str | None:
+                   met: list[tuple[int, Position]] | None = None, apart: LessonsApart | None = None) -> str | None:
     """Openings played against the examiner with the judgement she has and with each one on test, as the test of the
     judgements on test, for as many as ``seconds`` allows: her points with each, opening by opening.
 
@@ -234,7 +234,11 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
     sides of even, she plays it with the judgement she keeps alone, a step stronger or weaker after each batch, and no
     pair is counted. Each opening is new to the test: its seed is the round's times the most parts, and its own
     number. Where ``called_away`` says she is wanted elsewhere, every game stops at her next move and none of the
-    batch is counted. Where ``met`` is given, every position a move was asked for in its games is added there once,
+    batch is counted.
+
+    Where ``apart`` says how, the openings that count are played in processes of their own
+    (core/agency/openings_in_processes_of_their_own.py), no more of them at one setting than there are results to say
+    which setting it is, and those finished when she is called away are counted. Their positions are not handed on. Where ``met`` is given, every position a move was asked for in its games is added there once,
     with the number of the first game of the test that came to it, and after each of hers the positions along the line
     her search believed the game goes (_where_she_believed_it_goes), until there are HANDED_ON_AT_MOST."""
     learning = better.learning
@@ -271,9 +275,10 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
             return found.move
         return move
 
-    every_way = {_KEPT: her_way(weights, LOOKS_OF_A_GAME)}
+    plays_by = {_KEPT: (weights, LOOKS_OF_A_GAME)}
     for judge, with_it in on_test.items():
-        every_way[judge] = her_way(with_it, max(1, round(LOOKS_OF_A_GAME * paces[judge])))
+        plays_by[judge] = (with_it, max(1, round(LOOKS_OF_A_GAME * paces[judge])))
+    every_way = {name: her_way(with_it, nodes) for name, (with_it, nodes) in plays_by.items()}
     played, games_met, keys_met = 0, 0, set()
     while time.monotonic() - began <= seconds and not (called_away is not None and called_away()):
         ladder = Ladder()
@@ -282,9 +287,23 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
         varied = ladder.varies()
         ways = every_way if varied else {_KEPT: every_way[_KEPT]}
         setting = ladder.next_setting(LOWEST)
+        first = seed * PARTS_AT_MOST + played
+        if varied and apart is not None:
+            many = range(first, first + max(1, int(threads), len(better.against)))
+            played += len(many)
+            batch = apart.openings(family, plays_by, examiner, setting, many, processes=max(1, int(threads)),
+                                   seconds=max(1.0, seconds - (time.monotonic() - began)), called_away=called_away)
+            if not batch:
+                # No process could be had, or she was called away before one opening was played.
+                apart = None
+                continue
+            said = _counted(better, batch, setting)
+            if said is not None:
+                return said
+            continue
         # As many openings as threads: each thread plays about one game with each way, and a batch waits for its
         # longest game, so a long game holds up fewer others than with one game to a thread.
-        openings = [seed * PARTS_AT_MOST + played + n for n in range(max(1, int(threads)))]
+        openings = [first + n for n in range(max(1, int(threads)))]
         played += len(openings)
         seen: dict[tuple[int, str], list[Position]] = {}
         gathering["met"] = met is not None and len(met) < HANDED_ON_AT_MOST
@@ -299,16 +318,27 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
             games_met += 1
         if called_away is not None and called_away():
             break
-        for _opening, points in batch:
-            better.against.append((setting, points[_KEPT]))
-            if varied:
-                said = learning.judged({judge: (points[judge], points[_KEPT]) for judge in learning.testing},
-                                       looks=GAMES_LOOKED_AT)
-                if said is not None:
-                    del better.against[:-RESULTS_READ]
-                    return said
-        del better.against[:-RESULTS_READ]
+        said = _counted(better, batch, setting, judging=varied)
+        if said is not None:
+            return said
     return None
+
+
+def _counted(better: ABetterOne, batch: list[tuple[int, dict[str, float]]], setting: float, *,
+             judging: bool = True) -> str | None:
+    """Her points in the openings of ``batch``, played at ``setting``, counted one after another: with the judgement she
+    keeps in her results against the examiner, and, where they are ``judging``, beside each one on test in its test.
+    What the test says once it is decided; the openings after that are not counted."""
+    said = None
+    for _opening, points in batch:
+        better.against.append((setting, points[_KEPT]))
+        if judging:
+            said = better.learning.judged({judge: (points[judge], points[_KEPT]) for judge in better.learning.testing},
+                                          looks=GAMES_LOOKED_AT)
+            if said is not None:
+                break
+    del better.against[:-RESULTS_READ]
+    return said
 
 
 def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, examiner: str,
@@ -722,7 +752,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         if player is not None:
             test_began = time.monotonic()
             verdict = _test_by_games(better, family, weights, examiner, player, threads=threads, seconds=seconds,
-                                     seed=better.rounds + 1, called_away=called_away, met=met_in_the_test)
+                                     seed=better.rounds + 1, called_away=called_away, met=met_in_the_test, apart=apart)
             test_took = time.monotonic() - test_began
             did["examined by"] = "games"
         else:
