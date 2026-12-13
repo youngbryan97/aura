@@ -11,6 +11,7 @@ VRAM she's using, and what her GUI expression looks like.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import time
@@ -316,14 +317,14 @@ async def _execute_new_state_new_state(self, state):
             )
 
             observer = get_resource_observer()
-            compute = observer.compute()
+            compute = await asyncio.to_thread(observer.compute)
             if compute.cpu_percent_readable:
                 # Her body's load is the work that competes with her: work at a lower priority yields to her and
                 # strains nothing (core/runtime/cpu_sampler.py). The machine's load is shown where it is reported.
                 soma.hardware["cpu_usage"] = float(compute.competing_cpu_percent)
                 soma.hardware["cpu_sampled_at"] = getattr(getattr(compute, "provenance", None), "captured_at", None)
                 soma.hardware["cpu_observed"] = True
-            mem = observer.memory()
+            mem = await asyncio.to_thread(observer.memory, include_process_tree=False)
             # Both names carry the same reading. `vram_usage` is what the
             # field has always been called and several readers use it, but
             # the number is system memory, and three call sites in
@@ -343,7 +344,7 @@ async def _execute_new_state_new_state(self, state):
             soma.hardware["thermal_level"] = None
             soma.hardware["thermal_source"] = ""
             try:
-                thermal = observer.thermal()
+                thermal = await asyncio.to_thread(observer.thermal)
                 if getattr(thermal, "available", False) and not thermal.blind:
                     soma.hardware["thermal_level"] = thermal.level
                     soma.hardware["thermal_source"] = thermal.provider
@@ -370,7 +371,7 @@ async def _execute_new_state_new_state(self, state):
             # Battery (laptops)
             soma.hardware["battery_available"] = False
             try:
-                power = observer.power()
+                power = await asyncio.to_thread(observer.power)
                 if getattr(power, "available", False):
                     soma.hardware["battery"] = float(power.battery_percent)
                     soma.hardware["battery_available"] = True
@@ -948,16 +949,11 @@ class ProprioceptiveLoop(BasePhase):
             )
 
     def _report_host(self, state: Any, soma: Any) -> None:
-        """Hand what was just sensed to the engine homeostasis reads, and feel it.
+        """Update the somatic reading and report new operating limits as events."""
+        from core.agency.compute_orchestrator import (
+            CPU_CRITICAL, CPU_HIGH, RAM_CRITICAL, RAM_HIGH, THERMAL_CRITICAL_LEVEL,
+        )
 
-        The second half is the channel that was never built. The affect phase
-        lists `resource_pressure` among the percepts it treats as a threat, and
-        no place in the tree has ever emitted one: a receiver with no
-        transmitter, so a machine at ninety percent load reached her feeling
-        through nothing at all. The percept is emitted only past the strain the
-        resilience engine itself calls friction, and carries the pressure as
-        its strength.
-        """
         engine = self._get_service(
             "soma",
             soma=soma,
@@ -970,32 +966,33 @@ class ProprioceptiveLoop(BasePhase):
             return
         hardware = soma.hardware
         try:
-            report(
-                cpu_percent=float(hardware.get("cpu_usage", 0.0) or 0.0),
-                ram_percent=float(hardware.get("ram_usage", hardware.get("vram_usage", 0.0)) or 0.0),
-                temperature_c=body_temperature_c(hardware),
-                thermal_level=body_thermal_level(hardware),
-            )
-            body = dict((engine.get_body_snapshot() or {}).get("soma", {}) or {})
-            # Her own exertion counts as pressure. Working hard is a strain
-            # whoever else is using the machine, and it is the only part of
-            # this reading she causes.
-            pressure = max(
-                float(body.get("resource_anxiety", 0.0) or 0.0),
-                float(body.get("thermal_load", 0.0) or 0.0),
-                float(getattr(soma, "exertion", 0.0) or 0.0),
-            )
-            friction = float(getattr(engine, "FRICTION_THRESHOLD", 0.20))
-            if pressure > friction:
+            cpu = float(hardware["cpu_usage"]) if hardware.get("cpu_observed") else None
+            memory = float(hardware["ram_usage"]) if hardware.get("memory_observed") else None
+            thermal = body_thermal_level(hardware) if hardware.get("thermal_observed") else None
+            if cpu is not None and memory is not None:
+                report(cpu_percent=cpu, ram_percent=memory, temperature_c=body_temperature_c(hardware) if hardware.get("temperature_available") else None,
+                       thermal_level=thermal)
+
+            limits = dict(hardware.get("resource_limits") or {})
+            readings = {}
+            for name, value, high, critical in (
+                ("CPU contention", cpu, CPU_HIGH, CPU_CRITICAL),
+                ("memory", memory, RAM_HIGH, RAM_CRITICAL),
+            ):
+                if value is not None and 0.0 <= value <= 100.0:
+                    level = 2 if value > critical else int(value > high)
+                    readings[name] = (level, value / 100.0)
+            if thermal is not None:
+                level = 2 * int(thermal >= THERMAL_CRITICAL_LEVEL)
+                readings["thermal pressure"] = (level, thermal / THERMAL_CRITICAL_LEVEL)
+            increased = {name: level for name, (level, _) in readings.items() if level > limits.get(name, 0)}
+            hardware["resource_limits"] = {**limits, **{name: level for name, (level, _) in readings.items()}}
+            if increased:
                 emit_percept(
-                    state.world,
-                    "resource_pressure",
-                    content=(
-                        f"under load: {pressure:.0%} pressure, "
-                        f"{float(hardware.get('cpu_usage', 0.0) or 0.0):.0f}% cpu, "
-                        f"{float(getattr(soma, 'exertion', 0.0) or 0.0):.0%} of it mine"
-                    ),
-                    intensity=pressure,
+                    state.world, "resource_pressure",
+                    content=f"Resource limits increased for {', '.join(increased)}.",
+                    intensity=max(readings[name][1] for name in increased),
+                    source="host_resources", limits=increased,
                 )
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             self._mark_channel_degraded(

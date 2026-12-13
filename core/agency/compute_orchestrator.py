@@ -302,7 +302,9 @@ class ComputeOrchestrator:
         self._last_resource_sample_error = None
         cpu, ram = DEFAULT_CPU_PCT, DEFAULT_RAM_PCT
         try:
-            compute, memory = await asyncio.to_thread(lambda: (observer.compute(), observer.memory()))
+            compute, memory = await asyncio.to_thread(lambda: (
+                observer.compute(), observer.memory(include_process_tree=False),
+            ))
             if compute.cpu_percent_readable and 0.0 <= compute.cpu_percent <= 100.0:
                 cpu = float(compute.cpu_percent)
             else:

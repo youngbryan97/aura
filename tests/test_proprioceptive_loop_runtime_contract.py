@@ -211,6 +211,8 @@ async def test_autonomic_reflex_failures_are_causal_not_fatal():
 
 @pytest.mark.asyncio
 async def test_platform_heat_reaches_homeostasis_and_the_world_model_in_its_actual_units():
+    import threading
+
     from core.being.aura_now import BodyState
     from core.consciousness.selfhood_tick import read_body_budget
     from core.phases.proprioceptive_loop import ProprioceptiveLoop
@@ -221,7 +223,15 @@ async def test_platform_heat_reaches_homeostasis_and_the_world_model_in_its_actu
 
     body = ResilienceEngine()
     phase = ProprioceptiveLoop(DictContainer({"soma": body, "feedback_processor": HealthyFeedbackProcessor()}))
-    observer = SimulatedResourceObserver(cpu_percent=1.0, memory_percent=2.0, thermal_level=3)
+    loop_thread = threading.get_ident()
+
+    class ObservedHost(SimulatedResourceObserver):
+        def memory(self, *, root_pid=None, include_process_tree=True):
+            assert threading.get_ident() != loop_thread
+            assert not include_process_tree
+            return super().memory(root_pid=root_pid, include_process_tree=include_process_tree)
+
+    observer = ObservedHost(cpu_percent=1.0, memory_percent=2.0, thermal_level=3)
 
     with resource_observer_scope(observer):
         state = await phase.execute(AuraState.default())
@@ -235,6 +245,35 @@ async def test_platform_heat_reaches_homeostasis_and_the_world_model_in_its_actu
     from core.world_model.observe_cycle import observation_of
 
     assert observation_of(state)[5] == 1.0
+
+
+def test_load_reaches_the_body_each_time_and_alerts_only_when_observed_limits_rise():
+    from core.phases.proprioceptive_loop import ProprioceptiveLoop
+    from core.soma.resilience_engine import ResilienceEngine
+    from core.state.aura_state import AuraState
+
+    body = ResilienceEngine()
+    phase = ProprioceptiveLoop(DictContainer({"soma": body}))
+    state = AuraState.default()
+    hardware = state.soma.hardware
+    hardware.update(cpu_usage=18.0, cpu_observed=True, memory_observed=True)
+
+    def see_ram(percent, *, observed=True):
+        hardware.update(ram_usage=percent, memory_observed=observed)
+        phase._report_host(state, state.soma)
+        return [item["limits"] for item in state.world.recent_percepts if item.get("source") == "host_resources"]
+
+    assert see_ram(42.0) == []
+    assert see_ram(85.0) == [{"memory": 1}]
+    for load in (85.0, 87.0, 88.0):
+        assert see_ram(load) == [{"memory": 1}]
+        assert body.get_body_snapshot()["soma"]["ram_pressure"] == pytest.approx(load / 100)
+    assert see_ram(0.0, observed=False) == [{"memory": 1}]
+    assert body.get_body_snapshot()["soma"]["ram_pressure"] == pytest.approx(0.88)
+    assert see_ram(89.0) == [{"memory": 1}]
+    assert see_ram(94.0) == [{"memory": 1}, {"memory": 2}]
+    assert see_ram(42.0) == [{"memory": 1}, {"memory": 2}]
+    assert see_ram(85.0) == [{"memory": 1}, {"memory": 2}, {"memory": 1}]
 
 
 async def test_her_bodys_load_is_the_work_that_competes_with_her(monkeypatch):

@@ -82,7 +82,7 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice_and_somatic_
     simulated.configure_compute(cpu_percent=30)
     host = HostResourceObserver()
     monkeypatch.setattr(host, "compute", lambda: replace(simulated.compute(), provenance=host.provenance))
-    monkeypatch.setattr(host, "memory", lambda: replace(simulated.memory(), provenance=host.provenance))
+    monkeypatch.setattr(host, "memory", lambda **options: replace(simulated.memory(**options), provenance=host.provenance))
     thermal = simulated.thermal()
     level = 0
     monkeypatch.setattr(host, "thermal", lambda: replace(
