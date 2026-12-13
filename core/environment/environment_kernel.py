@@ -258,7 +258,7 @@ class EnvironmentKernel:
                     sequence_id=parsed.sequence_id,
                     environment_id=self.environment_id,
                     observation_id=frame.observation.stable_hash(),
-                    belief_hash_before=frame.belief_hash_before,
+                    belief_hash_before=frame.belief_hash_after,
                     action_intent_id=intent.intent_id(),
                     gateway_decision_id=decision.decision_id,
                     will_receipt_id=None,
@@ -321,7 +321,7 @@ class EnvironmentKernel:
             sequence_id=parsed.sequence_id,
             environment_id=self.environment_id,
             observation_id=frame.observation.stable_hash(),
-            belief_hash_before=frame.belief_hash_before,
+            belief_hash_before=frame.belief_hash_after,
             action_intent_id=intent.intent_id(),
             gateway_decision_id=decision_id,
             will_receipt_id=will_id,
@@ -618,7 +618,8 @@ class EnvironmentKernel:
         ):
             frame.metadata.setdefault("emergent_abstractions", []).append(abstraction.to_dict())
         self._publish_experience_outcome(frame, intent, outcome, observed_events)
-        self._advanced_after_action(frame, intent, outcome, resource_delta)
+        if result.ok:
+            self._advanced_after_action(frame, intent, outcome, resource_delta)
 
         # 8. RunManager: record step
         self.run_manager.record_step(frame)
@@ -743,8 +744,9 @@ class EnvironmentKernel:
             "state": {
                 "parsed": parsed_payload,
                 "raw": raw_payload,
-                "belief_hash": frame.belief_hash_after,
+                "belief_hash": frame.receipt.belief_hash_before if frame.receipt else frame.belief_hash_after,
             },
+            "timestamp": frame.observation.timestamp,
             "source": "environment_kernel",
             "confidence": max(0.1, 1.0 - max(frame.parsed_state.uncertainty.values()) if frame.parsed_state.uncertainty else 0.75),
         }
@@ -901,6 +903,15 @@ class EnvironmentKernel:
             return
         try:
             action_id = intent.intent_id()
+            gate = frame.metadata.get("advanced_cognition_gate") or {}
+            forecast = gate.get("selected_prediction") or {}
+            forecast_action = forecast.get("action") or {}
+            same_action = (
+                forecast_action.get("action_id") == action_id
+                and forecast_action.get("kind") == intent.name
+                and forecast_action.get("params") == intent.parameters
+            )
+            assert frame.receipt is not None and frame.receipt.observation_after_id is not None
             payload = self.advanced_cognition.after_action(
                 self._advanced_observation(frame),
                 {
@@ -920,7 +931,15 @@ class EnvironmentKernel:
                     "resources_delta": {str(k): float(v) for k, v in resource_delta.items()},
                     "terminal": outcome.is_death,
                     "notes": outcome.lesson or "",
+                    "facts": {
+                        "transition_receipt_id": frame.receipt.receipt_id,
+                        "command_id": frame.receipt.command_id,
+                        "observation_before_id": frame.receipt.observation_id,
+                        "observation_after_id": frame.receipt.observation_after_id,
+                        "belief_hash_after": frame.belief_hash_after,
+                    },
                 },
+                predicted=forecast if same_action else {},
             )
             frame.metadata["advanced_cognition_after"] = payload
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:

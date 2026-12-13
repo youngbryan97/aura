@@ -84,6 +84,28 @@ def test_runtime_end_to_end_learning_loop(tmp_path):
     assert runtime.health_report()["world_model_episodes"] >= 1
 
 
+def test_action_forecasts_can_only_be_reused_for_their_own_observation(tmp_path):
+    runtime = AdvancedCognitionRuntime(state_dir=tmp_path)
+    first = runtime.observe_state("terminal_grid", {"grid": ["@d"], "health": 0.8})["observation"]
+    second = runtime.observe_state("terminal_grid", {"grid": ["d@"], "health": 0.4})["observation"]
+    action = {"action_id": "look", "kind": "observe", "tags": ("probe",), "reversible": True}
+    alternate = {"action_id": "wait", "kind": "wait", "tags": ("safe",), "reversible": True}
+    original = runtime.pre_action_gate(first, [action, alternate], risk_tolerance=0.8)
+    current = runtime.pre_action_gate(second, [action, alternate], risk_tolerance=0.8)
+
+    assert original["allowed"] and current["allowed"]
+    assert original["selected_prediction"]["action"] == original["selected"]
+    assert current["selected_prediction"]["action"] == current["selected"]
+    runtime.after_action(first, original["selected"], {"success": True})
+    assert runtime.transfer.episodes[-1].predicted == original["selected_prediction"]
+    runtime.after_action(first, original["selected"], {"success": True})
+    assert runtime.transfer.episodes[-1].predicted == {}
+    runtime.after_action(second, current["selected"], {"success": True}, predicted={})
+    assert runtime.transfer.episodes[-1].predicted == {}
+    runtime.after_action(second, current["selected"], {"success": True})
+    assert runtime.transfer.episodes[-1].predicted == current["selected_prediction"]
+
+
 def test_observation_delivery_is_idempotent_and_content_bound(tmp_path):
     runtime = AdvancedCognitionRuntime(state_dir=tmp_path)
     first = runtime.observe_state(

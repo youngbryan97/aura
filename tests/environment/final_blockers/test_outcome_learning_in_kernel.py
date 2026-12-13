@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -262,3 +263,32 @@ async def test_compiler_cannot_redirect_the_authorized_target(fake_adapter):
     assert not fake_adapter.executed
     assert original.target_id == "measured-target"
     assert frame.execution_result.error.endswith("compiled_command_has_different_intent")
+
+
+@pytest.mark.asyncio
+async def test_environment_training_uses_the_executed_actions_forecast_and_measured_result(fake_adapter):
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    sampled = {}
+
+    def before(observation, actions, *, risk_tolerance):
+        sampled["before"] = observation
+        selected = actions[0]
+        return {"allowed": True, "selected": selected,
+                "selected_prediction": {"action": selected, "prediction_id": "for-this-action"}}
+
+    def after(observation, action, outcome, *, predicted):
+        sampled["after"] = observation, action, outcome, predicted
+        return {"receipt_id": "retained"}
+
+    kernel.advanced_cognition = SimpleNamespace(pre_action_gate=before, after_action=after)
+    await kernel.start(run_id="measured-transition")
+    frame = await kernel.step(ActionIntent(name="move_east", expected_effect="position_changed"))
+
+    observation, action, outcome, predicted = sampled["after"]
+    assert observation == sampled["before"]
+    assert action["action_id"] == predicted["action"]["action_id"]
+    assert predicted["prediction_id"] == "for-this-action"
+    assert outcome["facts"]["observation_after_id"] == frame.post_observation.stable_hash()
+    assert outcome["facts"]["transition_receipt_id"] == frame.receipt.receipt_id

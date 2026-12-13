@@ -35,7 +35,7 @@ class AdvancedCognitionRuntime:
         self.world_model = MultiDomainWorldModel(state_path=self.state_dir / "world_model.json")
         self.social = SocialCognitionLayer()
         self.tiers = TieredActionController()
-        self._recent_predictions: dict[str, dict[str, Any]] = {}
+        self._recent_predictions: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
         self._observation_lock = checked_lock("integration", reentrant=True)
         self._observation_receipts: OrderedDict[
             str,
@@ -162,17 +162,6 @@ class AdvancedCognitionRuntime:
         obs = self._obs(observation)
         zero = self.transfer.rank_actions(obs, actions, risk_tolerance=risk_tolerance)
         physical = self.grounding.reflex_recommendation(obs, actions, max_risk=min(risk_tolerance, 0.45))
-        selected_for_prediction = zero.selected or (ActionCandidate(**physical["selected"]) if physical.get("selected") else None)
-        world_prediction = (
-            self.world_model.predict(obs, selected_for_prediction).to_dict()
-            if selected_for_prediction is not None
-            else None
-        )
-        specialized = (
-            self.world_model.specialized_predictions(obs, selected_for_prediction)
-            if selected_for_prediction is not None
-            else {}
-        )
         selected = zero.selected.to_dict() if zero.selected else None
         if physical.get("selected") is None and selected and zero.risk > 0.4:
             selected = None
@@ -183,6 +172,12 @@ class AdvancedCognitionRuntime:
             )
             if selected is None or (safer and (zero.confidence < 0.55 or safer["risk"] < zero.risk)):
                 selected = physical["selected"]
+
+        selected_row = next((row for row in zero.ranking if selected is not None and row["action"] == selected), None)
+        selected_action = ActionCandidate(**selected) if selected_row is not None else None
+        selected_risk = selected_row["risk"] if selected_row is not None else 1.0
+        world_prediction = self.world_model.predict(obs, selected_action).to_dict() if selected_action else None
+        specialized = self.world_model.specialized_predictions(obs, selected_action) if selected_action else {}
 
         # CP126 1c45593a: the tier verdict used to be decoration — the gate
         # released the action whether or not System 2 was required. The gate
@@ -196,11 +191,11 @@ class AdvancedCognitionRuntime:
             for row in zero.ranking
             if isinstance(row, Mapping)
         ]
-        approved = bool(selected) and zero.risk <= float(risk_tolerance)
+        approved = selected_action is not None and selected_risk <= float(risk_tolerance)
         tier = self.tiers.choose_tier(
             obs,
             actions,
-            risk=max(zero.risk, float(world_prediction.get("risk", 0.0)) if world_prediction else 0.0),
+            risk=max(selected_risk, float(world_prediction.get("risk", 0.0)) if world_prediction else 0.0),
             uncertainty=float(world_prediction.get("uncertainty", 0.5)) if world_prediction else 0.75,
             novelty=1.0 if self.ontology.model_for(obs.domain) is None else 0.2,
             self_modification=any(
@@ -214,7 +209,7 @@ class AdvancedCognitionRuntime:
                 "approval": (
                     {
                         "by": "advanced_cognition_gate",
-                        "risk": zero.risk,
+                        "risk": selected_risk,
                         "risk_tolerance": float(risk_tolerance),
                         "physical_veto": physical.get("selected") is None,
                     }
@@ -223,7 +218,7 @@ class AdvancedCognitionRuntime:
                 ),
             },
         )
-        if tier.requires_system2 and not tier.system2_satisfied:
+        if not approved or (tier.requires_system2 and not tier.system2_satisfied):
             selected = None
         receipt = {
             "receipt_id": stable_hash(
@@ -233,12 +228,13 @@ class AdvancedCognitionRuntime:
             "zero_shot_receipt": zero.receipt,
             "physical_receipt": physical.get("receipt_id"),
         }
-        if selected:
-            self._recent_predictions[selected["action_id"]] = {
-                "observation": obs.to_dict(),
-                "prediction": zero.ranking[0] if zero.ranking else {},
-                "gate_receipt": receipt,
-            }
+        if selected and selected_row is not None:
+            key = (obs.observation_id, stable_hash(selected))
+            with self._observation_lock:
+                self._recent_predictions[key] = selected_row
+                self._recent_predictions.move_to_end(key)
+                if len(self._recent_predictions) > self._observation_receipt_limit:
+                    self._recent_predictions.popitem(last=False)
         return {
             "selected": selected,
             "zero_shot": {
@@ -249,6 +245,7 @@ class AdvancedCognitionRuntime:
             },
             "physical": physical,
             "world_model": world_prediction,
+            "selected_prediction": selected_row if selected else None,
             "specialized_predictions": specialized,
             "tier": tier.to_dict(),
             "receipt": receipt,
@@ -304,7 +301,11 @@ class AdvancedCognitionRuntime:
         obs = self._obs(observation)
         act = self._act(action)
         out = outcome if isinstance(outcome, Outcome) else Outcome(**dict(outcome))
-        pred = dict(predicted or self._recent_predictions.get(act.action_id, {}).get("prediction", {}))
+        if predicted is None:
+            key = (obs.observation_id, stable_hash(act.to_dict()))
+            with self._observation_lock:
+                predicted = self._recent_predictions.pop(key, {})
+        pred = dict(predicted)
         episode = Episode(obs, act, pred, out)
         transfer = self.transfer.observe_episode(episode)
         world_prediction = self.world_model.observe_episode(episode)
