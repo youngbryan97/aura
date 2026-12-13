@@ -43,6 +43,7 @@ from core.governance_context import local_internal_governed_scope
 from core.runtime.errors import record_degradation
 from core.runtime.executors import behind_the_loop
 from core.runtime.launch_provenance import bind_runtime_source_snapshot
+from core.runtime.programs_started_without_a_copy import start_programs_without_a_copy
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.root_signal_owner import RootShutdownSignalOwner
 from core.runtime.shutdown_coordinator import is_shutdown_requested, request_shutdown
@@ -2211,6 +2212,7 @@ async def boot_aura_runtime(
     """
     _install_fault_forensics()
     _install_systemwide_memory_protection()
+    start_programs_without_a_copy()
     _install_liveness_sentinel()
     await _log_macos_permission_preflight(profile)
     _warn_if_active_model_missing(profile)
