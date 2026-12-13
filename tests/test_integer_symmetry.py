@@ -348,3 +348,44 @@ def test_payoff_symmetry_receipt_binds_the_order_of_positional_operands():
     request = FloorProblemRequest.model_validate(raw)
     assert not floor_receipt_matches(first, request)
     assert solve_floor_problem(request)["status"] == "refuted"
+
+
+def test_a_reflection_fundamental_domain_counts_correlated_huge_support():
+    names = tuple(f"axis_{i:02d}" for i in range(15))
+    edge = 10**32
+    generators = [(names[0],), *zip(names, names[1:])]
+    motions = [{name: {"source": name, "scale": -1, "offset": 0} for name in axes}
+               for axes in generators]
+    request = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1", "space": 8,
+        "problem": {
+            "kind": "symmetry",
+            "state_space": {name: {"start": -edge, "stop": edge + 1} for name in names},
+            "refutations": [{"where": {name: [0] for name in names[:2]}, "because": "excluded joint readings"}],
+            "generator": motions[0], "additional_generators": motions[1:],
+        },
+    })
+    result = solve_floor_problem(request)
+    width = 2 * edge + 1
+    assert result["status"] == "proved", result
+    assert result["population"] == str(width**15 - width**13)
+    assert result["orbits"] == str((edge + 1)**15 - (edge + 1)**13)
+    assert result["group_order"] == 2**15 and result["counting_terms"] == 1
+    assert result["counting_method"] == "reflection_representatives"
+    assert floor_receipt_matches(result, request)
+
+
+@pytest.mark.parametrize("center_available", [False, True])
+def test_coupled_reflections_require_a_full_set_of_nonfixed_pivots(center_available):
+    values = (-1, 0, 1) if center_available else (-1, 1)
+    worlds = IntegerPossibilities({name: values for name in "xyz"})
+    first = {name: IntegerAffineCoordinate(name, -1, 0) for name in "xy"}
+    second = {name: IntegerAffineCoordinate(name, -1, 0) for name in "yz"}
+    exact = count_integer_orbits(worlds, first, additional_generators=(second,), max_work=20_000, max_powers=4)
+    compressed = count_integer_orbits(worlds, first, additional_generators=(second,), max_work=20_000, max_powers=1)
+    assert exact.status == "proved"
+    if center_available:
+        assert compressed.status == "unresolved" and compressed.count is None
+    else:
+        assert compressed.status == "proved" and compressed.count == exact.count == 2
+        assert compressed.counting_terms == 1 and compressed.group_order == 4

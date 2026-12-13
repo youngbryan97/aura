@@ -336,6 +336,90 @@ def _count_cyclic(
                       method="weighted_cyclic_divisors", counting_terms=count_types)
 
 
+def _binary_pivots(rows: Sequence[int], mask: int) -> tuple[int, ...]:
+    """Pivot columns of the reflection masks over the field with two elements."""
+    basis: dict[int, int] = {}
+    for row in rows:
+        row &= mask
+        while row:
+            pivot = row.bit_length() - 1
+            previous = basis.get(pivot)
+            if previous is None:
+                basis[pivot] = row
+                break
+            row ^= previous
+    return tuple(sorted(basis))
+
+
+def _reflection_representatives(
+    worlds: IntegerPossibilities, generators: Sequence[Mapping[str, IntegerAffineCoordinate]],
+    population: int, *, max_work: int, max_powers: int,
+) -> tuple[OrbitCount | None, int]:
+    """Find an exact half-space product containing one point per reflection orbit."""
+    names = tuple(worlds.unknowns)
+    work = len(names) * len(generators)
+    if work > max_work:
+        return None, 0
+    centers: dict[int, int] = {}
+    rows = []
+    for generator in generators:
+        row = 0
+        for i, name in enumerate(names):
+            axis = generator[name]
+            if axis.source != name or (axis.scale == 1 and axis.offset != 0):
+                return None, work
+            if axis.scale == -1:
+                if centers.setdefault(i, axis.offset) != axis.offset:
+                    return None, work
+                row |= 1 << i
+        rows.append(row)
+
+    rank_work = len(rows) * (1 + min(len(rows), len(centers)))
+    if work + rank_work > max_work:
+        return None, work
+    work += rank_work
+    pivots = _binary_pivots(rows, (1 << len(names)) - 1)
+    order = 1 << len(pivots)
+    if order <= max_powers:
+        return None, work
+
+    if len(pivots) < len(centers):
+        # Projection onto a pivot orientation must be reliable everywhere.
+        # If an axis can sit on its own reflection plane, the half-space
+        # comparison on it cannot select a unique image for coupled flips.
+        if work + rank_work + len(centers) > max_work:
+            return None, work
+        work += rank_work + len(centers)
+        nonfixed = sum(
+            1 << i for i, axis in centers.items()
+            if axis % 2 or axis // 2 not in worlds.unknowns[names[i]]
+        )
+        nonfixed_pivots = _binary_pivots(rows, nonfixed)
+        if len(nonfixed_pivots) != len(pivots):
+            return None, work
+        pivots = nonfixed_pivots
+
+    # Full rank on all moved axes proves each can reflect independently.
+    # Otherwise the pivot orientation identifies a unique group element.
+    # Either way the inequalities below retain exactly one world per orbit.
+    domain = []
+    for pivot in pivots:
+        name = names[pivot]
+        choices = worlds.unknowns[name]
+        cost = len(choices) if isinstance(choices, frozenset) else 1
+        if work + cost > max_work:
+            return OrbitCount("unresolved", work, population, reason="reflection bounds exceeded the proof budget"), work
+        work += cost
+        lower = min(choices) if isinstance(choices, frozenset) else next(iter(choices))
+        domain.append((name, range(lower, centers[pivot] // 2 + 1)))
+    count, spent = worlds.count_product_within(tuple(domain), max_work=max_work - work)
+    work += spent
+    if count is None:
+        return OrbitCount("unresolved", work, population, reason="reflection representatives exceeded the proof budget"), work
+    return OrbitCount("proved", work, population, count, group_order=order,
+                      method="reflection_representatives", counting_terms=1), work
+
+
 def count_integer_orbits(
     worlds: IntegerPossibilities,
     motion: Mapping[str, IntegerAffineCoordinate],
@@ -384,6 +468,14 @@ def count_integer_orbits(
                 compressed = _count_cyclic(worlds, generators[0], periods, order, population,
                                            max_work=max_work - work, max_types=max_powers)
                 return replace(compressed, work=work + compressed.work)
+
+    if len(generators) > 1:
+        reflected, spent = _reflection_representatives(
+            worlds, generators, population, max_work=max_work - work, max_powers=max_powers,
+        )
+        if reflected is not None:
+            return replace(reflected, work=work + spent)
+        work += spent
 
     # Walk the generated group, keeping one copy of each exact composition.
     # The worlds never participate in this search and retain their compressed form.
