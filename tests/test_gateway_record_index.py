@@ -358,3 +358,41 @@ def test_archive_rebuilds_bounded_batches_without_reusing_obsolete_postings(tmp_
         assert con.execute("SELECT name FROM records").fetchall() == [("episodic/second.json",)]
         assert con.execute("SELECT text FROM cues").fetchall() == [(None,)]
     con.close()
+
+
+@pytest.mark.skipif(not GatewayRecordArchive.SUPPORTED, reason="SQLite lacks deletable contentless FTS")
+def test_association_backfills_legacy_archives_and_follows_canonical_edits(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(GatewayRecordIndex, "MAX_ENTRIES", 1)
+    old = _write_record(tmp_path, "old", "glacier history", written_at=1000)
+    hot = _write_record(tmp_path, "hot", "glacier", written_at=2000)
+
+    def episode(path, context, at):
+        envelope = json.loads(path.read_text())
+        envelope["payload"]["metadata"].update(context=context, action="read", outcome="working record")
+        path.write_text(json.dumps(envelope))
+        os.utime(path, (at, at))
+
+    episode(old, "glacier history", 1000)
+    episode(hot, "glacier", 2000)
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+    with index._archive._connect_writer() as con:
+        con.execute("DROP TABLE episode_cues")
+        con.execute("ALTER TABLE records DROP COLUMN association_projection")
+
+    new_reader = GatewayRecordIndex(tmp_path)
+    new_reader.resync()
+
+    def related():
+        matches = new_reader.associated(frozenset({"glacier", "history"}), cause="", admits=lambda *_: True)
+        return [(score, result.memory_id) for score, result in matches]
+
+    assert related() == [(1.0, "old"), (0.5, "hot")]
+    episode(old, "iron deposits", 1000)
+    assert related() == [(0.5, "hot")]
+    new_reader.resync()
+    assert related() == [(0.5, "hot")]
+    with new_reader._archive._connect_writer() as con:
+        assert "glacier" not in {cue for cue, in con.execute("SELECT cue FROM episode_cues")}

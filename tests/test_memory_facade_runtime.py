@@ -1090,6 +1090,48 @@ def test_gateway_index_refresh_parses_in_bounded_passes(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_episode_admission_precedes_the_archive_candidate_cut(tmp_path, monkeypatch):
+    from core.memory import gateway_record_index
+    from core.memory.episodic_memory import EpisodicMemory
+    from core.memory.memory_write_gateway import ConcreteMemoryWriteGateway
+    from core.runtime.gateways import MemoryWriteRequest
+
+    if not gateway_record_index.GatewayRecordArchive.SUPPORTED:
+        pytest.skip("SQLite lacks deletable contentless FTS")
+    gateway = ConcreteMemoryWriteGateway(
+        root=tmp_path / "records", governance_decide=lambda **_: {"approved": True, "receipt_id": "consent-test"},
+    )
+    monkeypatch.setattr(gateway_record_index, "_INDEX", None)
+    monkeypatch.setattr(gateway_record_index.GatewayRecordIndex, "MAX_ENTRIES", 2)
+    monkeypatch.setattr(gateway_record_index.GatewayRecordArchive, "READ_SECONDS", 1.5)
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway", lambda: gateway)
+    memory = EpisodicMemory(db_path=str(tmp_path / "episodes.sqlite"))
+    memory._use_gateway_records = True
+
+    async def remember(identity, admitted):
+        return await gateway.write(MemoryWriteRequest(
+            content="glacier sediment", cause="memory_facade.commit_interaction",
+            metadata={"record_id": identity, "work": "current" if admitted else "other",
+                      "context": "glacier sediment", "action": "read", "outcome": "retained"},
+        ))
+
+    await remember("older-allowed", True)
+    for ordinal in range(34):
+        await remember(f"other-{ordinal}", False)
+
+    index = gateway_record_index.get_gateway_record_index(gateway.root)
+    await asyncio.to_thread(index.resync)
+    assert not any(entry.memory_id == "older-allowed" for _, entry in index.search("glacier sediment"))
+
+    def admitted(episode):
+        return episode.source_metadata["work"] == "current"
+
+    [match] = await memory.recall_similar_admitted_async("glacier sediment", 1, admitted)
+    assert match.episode_id == "older-allowed"
+    assert match.source_metadata["memory_write_receipt_id"].startswith("memwr-")
+
+
+@pytest.mark.asyncio
 async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_transcript(tmp_path, monkeypatch):
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.memory import gateway_record_index as index_module
@@ -1203,6 +1245,12 @@ async def test_gateway_interactions_replay_into_episodic_recall_with_current_rec
             assert not archived.search("glacier", limit=1)
             with bind_shared_past_scope(mine):
                 assert await current.recall_similar_async("glacier history", limit=1) == [first]
+                facade._episodic = current
+                assert await facade.pattern_complete(["history", "glacier"], limit=1) == [first]
+                assert not await facade.pattern_complete(["glaci"], limit=1)
+            with bind_shared_past_scope(other):
+                [that_work] = await facade.pattern_complete(["history", "glacier"], limit=1)
+                assert that_work.source_session_id == other.session_id
 
     # Rebuild both readers from the durable owner and replay the same episode.
     monkeypatch.setattr(gateway_record_index, "_INDEX", None)

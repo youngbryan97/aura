@@ -6,12 +6,14 @@ older candidates without opening every record for every cue.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.sqlite_search import fts_disjunction, sqlite_read_budget
 from core.runtime.sqlite_support import connecting
@@ -55,35 +57,46 @@ class GatewayRecordArchive:
                 id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
                 mtime INTEGER NOT NULL, ctime INTEGER NOT NULL, device INTEGER NOT NULL,
                 inode INTEGER NOT NULL, size INTEGER NOT NULL, recorded_at REAL, written_at REAL,
-                cause TEXT, pinned INTEGER
+                cause TEXT, pinned INTEGER, association_projection INTEGER NOT NULL DEFAULT 0
             )""")
+            columns = {row[1] for row in con.execute("PRAGMA table_info(records)")}
+            if "association_projection" not in columns:
+                con.execute("ALTER TABLE records ADD COLUMN association_projection INTEGER NOT NULL DEFAULT 0")
+            con.execute("""CREATE TABLE IF NOT EXISTS episode_cues (
+                record_id INTEGER NOT NULL, cue TEXT NOT NULL, PRIMARY KEY (record_id, cue)
+            ) WITHOUT ROWID""")
+            con.execute("CREATE INDEX IF NOT EXISTS episode_cues_by_cue ON episode_cues(cue, record_id)")
             con.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS cues USING fts5(
                 text, content='', contentless_delete=1, tokenize='trigram case_sensitive 1'
             )""")
             con.execute("INSERT INTO cues(cues, rank) VALUES('secure-delete', 1)")
-            indexed = {name: (row_id, (mtime, ctime, device, inode, size))
-                       for row_id, name, mtime, ctime, device, inode, size in con.execute(
-                "SELECT id, name, mtime, ctime, device, inode, size FROM records"
-            )}
+            indexed = {
+                name: (row_id, (mtime, ctime, device, inode, size), projected)
+                for row_id, name, mtime, ctime, device, inode, size, projected in con.execute(
+                    "SELECT id, name, mtime, ctime, device, inode, size, association_projection FROM records"
+                )
+            }
             pending = False
             parsed = 0
             for revision, path in files:
                 name = str(path.relative_to(self.root))
                 key = (revision.modified_ns, revision.changed_ns, revision.device, revision.inode, revision.size)
                 existing = indexed.pop(name, None)
-                if existing is not None and existing[1] == key:
+                if existing is not None and existing[1:] == (key, 1):
                     continue
                 if parsed >= limit:
                     pending = True
                     continue
                 if existing is not None:
+                    con.execute("DELETE FROM episode_cues WHERE record_id=?", (existing[0],))
                     con.execute("DELETE FROM cues WHERE rowid=?", (existing[0],))
                     con.execute("DELETE FROM records WHERE id=?", (existing[0],))
                 entry = parse(path, revision)
                 parsed += 1
                 row_id = con.execute(
                     """INSERT INTO records(name, mtime, ctime, device, inode, size,
-                       recorded_at, written_at, cause, pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       recorded_at, written_at, cause, pinned, association_projection)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
                     (name, *key, entry.recorded_at if entry else None,
                      entry.written_at if entry else None, entry.cause if entry else None,
                      int(entry.pin_boost) if entry else None),
@@ -91,10 +104,13 @@ class GatewayRecordArchive:
                 if entry is not None:
                     con.execute("INSERT INTO cues(rowid, text) VALUES (?, ?)",
                                 (row_id, entry.haystack.replace("\x00", " ")))
+                    con.executemany("INSERT INTO episode_cues(record_id, cue) VALUES (?, ?)",
+                                    ((row_id, cue) for cue in sorted(entry.cues)))
                 if parsed % 25 == 0:
                     time.sleep(0.002)  # yield between batches of canonical receipt reads
             # A file may have been promoted to the hot window or quarantined.
-            removed = [(row_id,) for row_id, _revision in indexed.values()]
+            removed = [(row_id,) for row_id, _revision, _projection in indexed.values()]
+            con.executemany("DELETE FROM episode_cues WHERE record_id=?", removed)
             con.executemany("DELETE FROM cues WHERE rowid=?", removed)
             con.executemany("DELETE FROM records WHERE id=?", removed)
         return pending
@@ -103,26 +119,54 @@ class GatewayRecordArchive:
         self, terms: list[str], *, cause: str | None, times: tuple[tuple[float, float], ...],
     ) -> Iterator[tuple[Path, tuple[int, ...]]]:
         """Yield cue candidates under the same score ordering as the hot index."""
-        if (not terms or not self.SUPPORTED or self.path.parent.is_symlink()
-                or self.path.is_symlink() or not self.path.is_file()):
+        if not terms:
             return
         withheld, parameters_for_times = in_a_time_not_to_be_read("records.recorded_at", times=times)
         counts = Counter(terms)
         hits = " UNION ALL ".join("SELECT rowid, ? AS votes FROM cues WHERE cues MATCH ?" for _ in counts)
         parameters = [value for term, count in counts.items() for value in (count, fts_disjunction((term,)))]
+        with self._query(
+            f"""WITH hits AS ({hits}), tally AS (
+                SELECT rowid, SUM(votes) AS matches FROM hits GROUP BY rowid
+            )
+            SELECT records.name, mtime, ctime, device, inode, size FROM tally
+            JOIN records ON records.id=tally.rowid
+            WHERE NOT ({withheld}) AND (? IS NULL OR cause=?)
+            ORDER BY MIN(1.0, 1.0*matches/? + 0.25*pinned) DESC,
+                     written_at DESC, name DESC""",
+            (*parameters, *parameters_for_times, cause, cause, len(terms)),
+        ) as rows:
+            for name, *revision in rows:
+                yield self.root / name, tuple(revision)
+
+    def associated_candidates(
+        self, cues: frozenset[str], *, cause: str, times: tuple[tuple[float, float], ...],
+    ) -> Iterator[tuple[Path, tuple[int, ...], int]]:
+        """Find archived episodes by overlap of their exact stored cues."""
+        if not cues:
+            return
+        withheld, timing = in_a_time_not_to_be_read("records.recorded_at", times=times)
+        with self._query(
+            f"""WITH tally AS (
+                SELECT record_id, COUNT(*) AS overlap FROM episode_cues
+                WHERE cue IN (SELECT value FROM json_each(?)) GROUP BY record_id
+            )
+            SELECT records.name, mtime, ctime, device, inode, size, overlap FROM tally
+            JOIN records ON records.id=tally.record_id
+            WHERE NOT ({withheld}) AND cause=?
+            ORDER BY overlap DESC, written_at DESC, name DESC""",
+            (json.dumps(sorted(cues)), *timing, cause),
+        ) as rows:
+            for name, *revision, overlap in rows:
+                yield self.root / name, tuple(revision), overlap
+
+    @contextmanager
+    def _query(self, sql: str, parameters: tuple[Any, ...]) -> Iterator[Iterator[tuple[Any, ...]]]:
+        if (not self.SUPPORTED or self.path.parent.is_symlink()
+                or self.path.is_symlink() or not self.path.is_file()):
+            yield iter(())
+            return
         uri = f"{self.path.absolute().as_uri()}?mode=ro"
         with connecting(sqlite3.connect(uri, uri=True, timeout=0.05)) as con:
             with sqlite_read_budget(con, self.READ_SECONDS):
-                rows = con.execute(
-                    f"""WITH hits AS ({hits}), tally AS (
-                        SELECT rowid, SUM(votes) AS matches FROM hits GROUP BY rowid
-                    )
-                    SELECT records.name, mtime, ctime, device, inode, size FROM tally
-                    JOIN records ON records.id=tally.rowid
-                    WHERE NOT ({withheld}) AND (? IS NULL OR cause=?)
-                    ORDER BY MIN(1.0, 1.0*matches/? + 0.25*pinned) DESC,
-                             written_at DESC, name DESC""",
-                    (*parameters, *parameters_for_times, cause, cause, len(terms)),
-                )
-                for name, *revision in rows:
-                    yield self.root / name, tuple(revision)
+                yield iter(con.execute(sql, parameters))

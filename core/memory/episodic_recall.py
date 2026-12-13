@@ -94,14 +94,16 @@ class _RecallsEpisodes:
 
         return await asyncio.to_thread(self.recall_by_tool, tool_name, limit)
 
-    def _project_gateway_episodes(self, limit: int, *, query: str | None = None) -> list[Episode]:
+    def _project_gateway_episodes(
+        self, limit: int, *, query: str | None = None, admits: Callable[[Episode], bool] | None = None,
+    ) -> list[Episode]:
         if not self._use_gateway_records or limit <= 0:
             return []
         from .episodic_memory import record_degradation
         from .memory_facade import MemoryFacade
 
         try:
-            return MemoryFacade._gateway_interactions(limit, query=query)
+            return MemoryFacade._gateway_interactions(limit, query=query, admits_episode=admits)
         except (OSError, RuntimeError, AttributeError, ValueError, TypeError) as exc:
             record_degradation("episodic_memory", exc, action="continued episodic recall without the gateway index")
             return []
@@ -243,10 +245,7 @@ class _RecallsEpisodes:
         # (anti-confabulation). Falls back to the static importance+recency blend.
         took["association"] = time.monotonic() - stage
         stage = time.monotonic()
-        projected = [
-            episode for episode in self._project_gateway_episodes(limit, query=query)
-            if admits is None or admits(episode)
-        ]
+        projected = self._project_gateway_episodes(limit, query=query, admits=admits)
         projected_ids = {episode.episode_id for episode in projected}
         candidates = projected + [episode for episode in combined if episode.episode_id not in projected_ids]
         ranked, weights = self._competitive_rank(candidates, query)

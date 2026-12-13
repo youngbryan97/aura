@@ -4,6 +4,8 @@ Ensures episodic and semantic sub-systems work in harmony.
 Welfare integration stamps trace evidence into memory metadata and defers
 high-integrity-risk writes before persistence.
 """
+from __future__ import annotations
+
 import asyncio
 import inspect
 import logging
@@ -14,7 +16,7 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.container import ServiceContainer
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
@@ -30,6 +32,10 @@ from core.utils.task_tracker import get_task_tracker
 
 from .memory_about_code import _ChecksMemoriesAboutCode
 from .memory_facade_normalisation import _NormalisesWhatItReturns
+
+if TYPE_CHECKING:
+    from core.memory.episodic_memory import Episode
+    from core.memory.gateway_record_index import GatewayRecordEntry
 
 logger = logging.getLogger("Aura.Memory")
 _INTERACTION_WRITE_CAUSE = "memory_facade.commit_interaction"
@@ -1259,18 +1265,22 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
     @classmethod
     def _gateway_interactions(
-        cls, limit: int, *, query: str | None = None, times: tuple[tuple[float, float], ...] | None = None,
-    ) -> list[Any]:
+        cls, limit: int, *, query: str | None = None,
+        times: tuple[tuple[float, float], ...] | None = None,
+        admits_episode: Callable[[Episode], bool] | None = None,
+    ) -> list[Episode]:
         """Project committed interaction receipts into episodes in the current recall scope."""
-        return [episode for _, episode in cls._gateway_interaction_matches(limit, query=query, times=times)]
+        return [episode for _, episode in cls._gateway_interaction_matches(
+            limit, query=query, times=times, admits_episode=admits_episode,
+        )]
 
     @classmethod
     def _gateway_interaction_matches(
         cls, limit: int, *, query: str | None = None, cues: frozenset[str] | None = None,
-        admits_episode: Callable[[Any], bool] | None = None,
+        admits_episode: Callable[[Episode], bool] | None = None,
         times: tuple[tuple[float, float], ...] | None = None,
-    ) -> Iterator[tuple[float, Any]]:
-        """Rank eligible receipts before projecting selected episodes."""
+    ) -> Iterator[tuple[float, Episode]]:
+        """Admit canonical and caller-visible episodes before cutting the ranked set."""
         if limit <= 0:
             return
         if times is None:
@@ -1291,22 +1301,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 and all(isinstance(metadata.get(key), str) for key in ("context", "action", "outcome"))
             )
 
-        index = get_gateway_record_index(Path(get_memory_write_gateway().root))
-        pool = cls.candidate_pool(limit)
-        if cues is not None:
-            entries = index.associated(cues, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
-        elif query is None:
-            recent = index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
-            entries = ((0.0, entry) for entry in recent)
-        else:
-            entries = index.search_all_retained(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
-        count = 0
-        for score, entry in entries:
+        def project(entry: GatewayRecordEntry) -> Episode | None:
             if not entry.receipt_id:
-                continue
+                return None
             metadata = entry.metadata
             try:
-                episode = Episode(
+                return Episode(
                     episode_id=entry.memory_id, timestamp=entry.written_at,
                     context=metadata["context"], action=metadata["action"], outcome=metadata["outcome"],
                     success=metadata.get("success", True), importance=metadata.get("importance", 0.5),
@@ -1319,8 +1319,27 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 )
             except ValidationError as exc:
                 record_degradation("memory_facade", exc, action="omitted an unreadable interaction from episodic recall")
+                return None
+
+        def admits_record(entry: GatewayRecordEntry) -> bool:
+            episode = project(entry)
+            return episode is not None and (admits_episode is None or admits_episode(episode))
+
+        index = get_gateway_record_index(Path(get_memory_write_gateway().root))
+        if cues is not None:
+            entries = index.associated(cues, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times)
+        elif query is None:
+            recent = index.recent_matching(limit, admits=admits, cause=_INTERACTION_WRITE_CAUSE, times=times,
+                                           admits_record=admits_record)
+            entries = ((0.0, entry) for entry in recent)
+        else:
+            entries = index.search_all_retained(query, limit, admits=admits, cause=_INTERACTION_WRITE_CAUSE,
+                                                times=times, admits_record=admits_record)
+        count = 0
+        for score, entry in entries:
+            if (episode := project(entry)) is None:
                 continue
-            if admits_episode is not None and not admits_episode(episode):
+            if cues is not None and admits_episode is not None and not admits_episode(episode):
                 continue
             yield score, episode
             count += 1

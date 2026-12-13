@@ -2641,3 +2641,14 @@ no query. A blocked subject yields one scheduling slot while keeping its
 place in the queue. After a durable result, the executive submits a
 retirement for the producer, objective and subject it read. Tests check
 that a second producer or a new subject with the same title survives.
+
+Associative episode recall now searches the long-term archive alongside
+the in-memory window. The archive indexes each episode's exact cues.
+The two windows share their overlap ordering, and an archive hit still
+needs the matching canonical file and write receipt. A bounded migration
+fills cue postings for older archive rows. The tests replay an older
+episode through ordinary associative recall, confirm its transcript
+scope, and show that a stale posting cannot revive changed material.
+In similarity recall, a caller's episode admission runs before the
+ranked candidate cut. The test retrieves an older admitted receipt
+through 34 stronger or newer candidates outside the caller's selection.
