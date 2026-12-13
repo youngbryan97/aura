@@ -1569,7 +1569,12 @@ class ResearchSearchPipeline:
             if memory_facade is None:
                 from core.container import ServiceContainer
                 memory_facade = ServiceContainer.get("memory_facade", default=None)
-            if memory_facade is not None and hasattr(memory_facade, "add_memory"):
+            if callable(write := getattr(memory_facade, "add_memory_result", None)):
+                status = await write(memory_text, metadata=metadata)
+                retained = status["ok"]
+                if not retained:
+                    deferral_reason = str(status.get("reason") or "")
+            elif memory_facade is not None and hasattr(memory_facade, "add_memory"):
                 result = memory_facade.add_memory(memory_text, metadata=metadata)
                 if hasattr(result, "__await__"):
                     result = await result

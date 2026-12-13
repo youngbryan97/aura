@@ -69,6 +69,33 @@ def _writes_go_through_the_gateway() -> bool:
     return said not in ("1", "true", "yes")
 
 
+async def _write_committed_memory(content: str, metadata: dict[str, Any], *, cause: str) -> dict[str, Any]:
+    from core.memory.memory_write_gateway import get_memory_write_gateway
+    from core.runtime.gateways import MemoryWriteRequest
+
+    try:
+        gateway = get_memory_write_gateway()
+        receipt = await gateway.write(MemoryWriteRequest(content=content, metadata=metadata, cause=cause))
+    except PermissionError as exc:
+        raise RuntimeError(f"Strict Runtime: memory write blocked: {exc}") from exc
+    record_id = getattr(receipt, "record_id", None)
+    receipt_id = getattr(receipt, "receipt_id", None)
+    bytes_written = getattr(receipt, "bytes_written", None)
+    schema_version = getattr(receipt, "schema_version", None)
+    if (isinstance(record_id, str) and record_id.strip()
+            and isinstance(receipt_id, str) and receipt_id.strip()
+            and type(bytes_written) is int and bytes_written > 0
+            and type(schema_version) is int and schema_version > 0):
+        return {"ok": True, "reason": "stored_via_gateway", "backend": "memory_write_gateway",
+                "record_id": record_id, "receipt_id": receipt_id,
+                "bytes_written": bytes_written, "schema_version": schema_version}
+    record_degradation(
+        "memory_facade", RuntimeError("memory gateway returned no complete write receipt"),
+        action="withheld the storage acknowledgement",
+    )
+    return {"ok": False, "reason": "gateway_confirmation_missing", "backend": "memory_write_gateway"}
+
+
 class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     """
     Unified entry point for episodic, semantic, and vector memories.
@@ -235,7 +262,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         )
 
     def last_add_memory_status(self) -> dict[str, Any]:
-        """Return a snapshot of the most recent archival-write acknowledgement."""
+        """Return the latest finished archival write for diagnostics."""
         return dict(self._last_add_memory_status)
 
     @staticmethod
@@ -1091,22 +1118,15 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         async def _commit_interaction_effects() -> Any | None:
             if _writes_go_through_the_gateway():
-                from core.memory.memory_write_gateway import get_memory_write_gateway
-                from core.runtime.gateways import MemoryWriteRequest
-                try:
-                    gw = get_memory_write_gateway()
-                    payload = {
-                        **(metadata or {}), "context": context, "action": action,
-                        "outcome": outcome, "success": success,
-                        "emotional_valence": emotional_valence, "importance": importance,
-                    }
-                    receipt = await gw.write(MemoryWriteRequest(
-                        content=f"Interaction: {context} -> {action} -> {outcome}",
-                        metadata=payload, cause=_INTERACTION_WRITE_CAUSE,
-                    ))
-                    return receipt.record_id
-                except PermissionError as e:
-                    raise RuntimeError(f"Strict Runtime: memory write blocked: {e}") from e
+                payload = {
+                    **(metadata or {}), "context": context, "action": action,
+                    "outcome": outcome, "success": success,
+                    "emotional_valence": emotional_valence, "importance": importance,
+                }
+                result = await _write_committed_memory(
+                    f"Interaction: {context} -> {action} -> {outcome}", payload, cause=_INTERACTION_WRITE_CAUSE,
+                )
+                return result.get("record_id")
 
             # 1. Record as Episode
             episode_id = None
@@ -1637,6 +1657,19 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         metadata: dict[str, Any] | None = None,
     ) -> bool:
         """Compatibility API for legacy callers expecting async long-term memory writes."""
+        return (await self.add_memory_result(text, metadata))["ok"]
+
+    async def add_memory_result(self, text: str, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Return the result from this write to the operation that requested it."""
+        try:
+            result = await self._add_memory_result(text, metadata)
+        except RuntimeError as exc:
+            self._last_add_memory_status = {"ok": False, "reason": f"write_error:{type(exc.__cause__ or exc).__name__}"}
+            raise
+        self._last_add_memory_status = dict(result)
+        return result
+
+    async def _add_memory_result(self, text: str, metadata: dict[str, Any] | None) -> dict[str, Any]:
         payload = self._merge_unity_metadata(metadata)
         scope = current_shared_past_scope()
         if scope is not None and (payload.get("conversation_turn") or payload.get("conversation_lane")):
@@ -1649,18 +1682,16 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         payload = _stamp_felt(payload)
         welfare_block = self._welfare_should_block_write(payload)
         if welfare_block:
-            self._last_add_memory_status = {"ok": False, "reason": f"welfare_block:{welfare_block}"}
             logger.info("MemoryFacade: welfare blocked add_memory: %s", welfare_block)
-            return False
+            return {"ok": False, "reason": f"welfare_block:{welfare_block}"}
 
         probe_reason = _probe_harness_reason(text, payload)
         if probe_reason:
-            self._last_add_memory_status = {"ok": False, "reason": f"probe_hygiene:{probe_reason}"}
             logger.info(
                 "MemoryFacade: refused probe-harness content for long-term memory (%s).",
                 probe_reason,
             )
-            return False
+            return {"ok": False, "reason": f"probe_hygiene:{probe_reason}"}
         
         # Extract and track entity mentions for specificity in later recall
         self._extract_and_track_entity_mentions(text, payload)
@@ -1700,13 +1731,11 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             record_degradation('memory_facade', _prov_exc)
             logger.debug("provenance stamp skipped: %s", _prov_exc)
         resolved_source = self._resolve_memory_write_source(payload)
-        self._last_add_memory_status = {"ok": False, "reason": "pending"}
         governance_decision = None
 
         if self._unity_requires_write_deferral(payload):
-            self._last_add_memory_status = {"ok": False, "reason": "unity_memory_defer"}
             logger.info("MemoryFacade add_memory deferred under low-unity draft conflict.")
-            return False
+            return {"ok": False, "reason": "unity_memory_defer"}
 
         try:
             from core.constitution import get_constitutional_core, unpack_governance_result
@@ -1730,9 +1759,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     )
                     governance_decision = None
                 else:
-                    self._last_add_memory_status = {"ok": False, "reason": str(reason or "write_rejected")}
                     logger.warning("MemoryFacade add_memory blocked: %s", reason)
-                    return False
+                    return {"ok": False, "reason": str(reason or "write_rejected")}
         except (ImportError, AttributeError, RuntimeError) as exc:
             record_degradation('memory_facade', exc)
             logger.debug("MemoryFacade add_memory constitutional gate skipped: %s", exc)
@@ -1747,66 +1775,20 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 payload,
                 source=resolved_source,
             ):
-                self._last_add_memory_status = {"ok": False, "reason": "constitutional_gate_unavailable"}
                 logger.warning("MemoryFacade add_memory blocked: constitutional gate unavailable")
-                return False
+                return {"ok": False, "reason": "constitutional_gate_unavailable"}
 
-        async def _perform_add_memory() -> bool:
+        async def _perform_add_memory() -> dict[str, Any]:
             if _writes_go_through_the_gateway():
-                from core.memory.memory_write_gateway import get_memory_write_gateway
-                from core.runtime.gateways import MemoryWriteRequest
-                try:
-                    gw = get_memory_write_gateway()
-                    write_receipt = await gw.write(
-                        MemoryWriteRequest(
-                            content=text,
-                            metadata=payload,
-                            cause="memory_facade.add_memory",
-                        )
-                    )
-                    record_id = getattr(write_receipt, "record_id", None)
-                    receipt_id = getattr(write_receipt, "receipt_id", None)
-                    bytes_written = getattr(write_receipt, "bytes_written", None)
-                    schema_version = getattr(write_receipt, "schema_version", None)
-                    confirmed = (
-                        isinstance(record_id, str) and bool(record_id.strip())
-                        and isinstance(receipt_id, str) and bool(receipt_id.strip())
-                        and type(bytes_written) is int and bytes_written > 0
-                        and type(schema_version) is int and schema_version > 0
-                    )
-                    if not confirmed:
-                        self._last_add_memory_status = {
-                            "ok": False, "reason": "gateway_confirmation_missing",
-                            "backend": "memory_write_gateway",
-                        }
-                        record_degradation(
-                            "memory_facade", RuntimeError("memory gateway returned no complete write receipt"),
-                            action="withheld the storage acknowledgement",
-                        )
-                        return False
-                    self._last_add_memory_status = {
-                        "ok": True,
-                        "reason": "stored_via_gateway",
-                        "backend": "memory_write_gateway",
-                        "record_id": record_id,
-                        "receipt_id": receipt_id,
-                        "bytes_written": bytes_written,
-                        "schema_version": schema_version,
-                    }
-                    return True
-                except PermissionError as e:
-                    self._last_add_memory_status = {"ok": False, "reason": f"gateway_error:{type(e).__name__}"}
-                    raise RuntimeError(f"Strict Runtime: memory write blocked: {e}") from e
+                return await _write_committed_memory(text, payload, cause="memory_facade.add_memory")
 
             if self.vector and hasattr(self.vector, "add_memory"):
                 try:
                     raw_result = await asyncio.to_thread(self.vector.add_memory, text, payload)
                     stored = True if raw_result is None else bool(raw_result)
-                    self._last_add_memory_status = {"ok": stored, "reason": "stored_via_vector" if stored else "vector_backend_returned_false"}
-                    return stored
+                    return {"ok": stored, "reason": "stored_via_vector" if stored else "vector_backend_returned_false"}
                 except (RuntimeError, AttributeError, TypeError, ValueError) as e:
                     record_degradation('memory_facade', e)
-                    self._last_add_memory_status = {"ok": False, "reason": f"vector_backend_error:{type(e).__name__}"}
                     logger.error("MemoryFacade.add_memory via vector failed: %s", e)
 
             if self.semantic:
@@ -1816,26 +1798,21 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                             await self.semantic.remember(text, payload)
                         else:
                             await asyncio.to_thread(self.semantic.remember, text, payload)
-                        self._last_add_memory_status = {"ok": True, "reason": "stored_via_semantic.remember"}
-                        return True
+                        return {"ok": True, "reason": "stored_via_semantic.remember"}
                     if hasattr(self.semantic, "add_memory"):
                         await asyncio.to_thread(self.semantic.add_memory, text, payload)
-                        self._last_add_memory_status = {"ok": True, "reason": "stored_via_semantic.add_memory"}
-                        return True
+                        return {"ok": True, "reason": "stored_via_semantic.add_memory"}
                 except (RuntimeError, AttributeError, TypeError) as e:
                     record_degradation('memory_facade', e)
-                    self._last_add_memory_status = {"ok": False, "reason": f"semantic_backend_error:{type(e).__name__}"}
                     logger.error("MemoryFacade.add_memory via semantic failed: %s", e)
 
             if self.vault and hasattr(self.vault, "add_memory"):
                 try:
                     raw_result = await asyncio.to_thread(self.vault.add_memory, text, payload)
                     stored = True if raw_result is None else bool(raw_result)
-                    self._last_add_memory_status = {"ok": stored, "reason": "stored_via_vault" if stored else "vault_backend_returned_false"}
-                    return stored
+                    return {"ok": stored, "reason": "stored_via_vault" if stored else "vault_backend_returned_false"}
                 except (RuntimeError, AttributeError, TypeError, ValueError) as e:
                     record_degradation('memory_facade', e)
-                    self._last_add_memory_status = {"ok": False, "reason": f"vault_backend_error:{type(e).__name__}"}
                     logger.error("MemoryFacade.add_memory via vault failed: %s", e)
 
             if self.cold and hasattr(self.cold, "add_memory"):
@@ -1845,7 +1822,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                         text,
                         payload,
                     )
-                    self._last_add_memory_status = {
+                    return {
                         "ok": bool(stored),
                         "reason": (
                             "stored_via_cold_store"
@@ -1853,17 +1830,11 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                             else "cold_store_returned_false"
                         ),
                     }
-                    return bool(stored)
                 except (OSError, RuntimeError, TypeError, ValueError) as e:
                     record_degradation("memory_facade", e)
-                    self._last_add_memory_status = {
-                        "ok": False,
-                        "reason": f"cold_store_error:{type(e).__name__}",
-                    }
                     logger.error("MemoryFacade.add_memory via cold store failed: %s", e)
 
-            self._last_add_memory_status = {"ok": False, "reason": "no_writable_memory_backend"}
-            return False
+            return {"ok": False, "reason": "no_writable_memory_backend"}
 
         if governance_decision is not None:
             from core.governance_context import governed_scope

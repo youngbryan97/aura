@@ -506,6 +506,22 @@ async def test_memory_facade_commit_interaction_defaults_to_gateway(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_interaction_needs_a_complete_publication_receipt(monkeypatch):
+    gateway = install_memory_gateway_fixture(monkeypatch)
+    gateway.write = AsyncCallFixture(return_value=SimpleNamespace(record_id="unconfirmed"))
+    facade = MemoryFacade()
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(approve_memory_write=AsyncCallFixture(return_value=(True, "ok"))),
+    )
+
+    assert await facade.commit_interaction(
+        context="Local work", action="tested", outcome="one observation", success=True,
+    ) is None
+    assert facade.get_status()["last_commit"] is None
+
+
+@pytest.mark.asyncio
 async def test_api_memory_semantic_reads_semantic_store(monkeypatch):
     class _FakeSemanticStore:
         def get(self, _ids=None, limit=None, include=None):
@@ -990,6 +1006,33 @@ async def test_memory_ops_archival_insert_calls_gateway(monkeypatch):
     assert gateway.requests[0].content == "My verification codename is glass orchard."
     assert gateway.requests[0].metadata["source"] == "archival_insert"
     assert "provenance" in gateway.requests[0].metadata
+
+
+@pytest.mark.asyncio
+async def test_archival_insert_keeps_its_acknowledgement_when_another_write_finishes(monkeypatch):
+    gateway = install_memory_gateway_fixture(monkeypatch)
+    facade = MemoryFacade()
+    own_write = facade.add_memory_result
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(approve_memory_write=AsyncCallFixture(return_value=(True, "ok"))),
+    )
+
+    async def writing(text, metadata=None):
+        issued = await own_write(text, metadata)
+        await own_write("A later independent memory.", metadata)
+        return issued
+
+    monkeypatch.setattr(facade, "add_memory_result", writing)
+    skill = MemoryOpsSkill.__new__(MemoryOpsSkill)
+    result = await skill.execute(
+        {"action": "archival_insert", "content": "Original archival request."},
+        {"memory_facade": facade, "origin": "user"},
+    )
+    assert len(gateway.requests) == 2
+    assert facade.last_add_memory_status()["record_id"] == "record-2"
+    assert result["effect_verified"] and result["record_id"] == "record-1" and result["memory_receipt_id"] == "receipt-1"
+    assert result["bytes_written"] == len(gateway.requests[0].content.encode())
 
 
 @pytest.mark.asyncio

@@ -7798,15 +7798,7 @@
       "category": "memory_write_gateway",
       "count": 1,
       "path": "core/memory/memory_facade.py",
-      "scope": "<module>.MemoryFacade.add_memory._perform_add_memory"
-    },
-    {
-      "callee": "<memory_write_gateway>.write",
-      "canonical_owner": false,
-      "category": "memory_write_gateway",
-      "count": 1,
-      "path": "core/memory/memory_facade.py",
-      "scope": "<module>.MemoryFacade.commit_interaction._commit_interaction_effects"
+      "scope": "<module>._write_committed_memory"
     },
     {
       "callee": "core.memory.memory_write_gateway.get_memory_write_gateway().write",
@@ -17674,6 +17666,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "7aee2c8eed9c7511940ec0e0cd79b5026e1af12126f2b884a26b3357ba833497",
+  "inventory_sha256": "d78ba0094a8a30ba112367c58de05a1d47b86a79b313b7ed8aee2652b9284457",
   "schema_version": 1
 }

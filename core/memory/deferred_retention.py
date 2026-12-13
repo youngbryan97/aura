@@ -438,6 +438,11 @@ class DeferredRetentionQueue:
         self, memory_facade: Any, entry: Mapping[str, Any]
     ) -> tuple[bool, str]:
         try:
+            if callable(write := getattr(memory_facade, "add_memory_result", None)):
+                status = await write(entry["text"], metadata=dict(entry.get("metadata") or {}))
+                if status["ok"]:
+                    return True, ""
+                return False, str(status.get("reason") or entry.get("reason") or "unknown")
             result = memory_facade.add_memory(
                 entry["text"], metadata=dict(entry.get("metadata") or {})
             )

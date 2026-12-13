@@ -254,13 +254,19 @@ class MemoryOpsSkill(BaseSkill):
             
             try:
                 write_result: Any
-                if hasattr(memory_facade, "add_memory"):
+                write_status = {}
+                if callable(add_memory_result := getattr(memory_facade, "add_memory_result", None)):
+                    write_status = await add_memory_result(params.content, metadata=self._archival_write_metadata(context))
+                    write_result = write_status["ok"]
+                elif hasattr(memory_facade, "add_memory"):
                     write_result = memory_facade.add_memory(
                         params.content,
                         metadata=self._archival_write_metadata(context),
                     )
                     if hasattr(write_result, "__await__"):
                         write_result = await write_result
+                    if write_result is False:
+                        write_status = self._archival_write_status(memory_facade)
                 elif hasattr(memory_facade, "update_semantic_async"):
                     write_result = await memory_facade.update_semantic_async(
                         "archival_" + str(len(params.content)),
@@ -269,7 +275,6 @@ class MemoryOpsSkill(BaseSkill):
                 else:
                     return {"ok": False, "error": "Facade missing insertion capability."}
 
-                write_status = self._archival_write_status(memory_facade)
                 if write_result is False or write_status.get("ok") is False:
                     reason = str(
                         write_status.get("reason")
