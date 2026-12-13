@@ -1216,7 +1216,18 @@ class AutopoiesisEngine:
             return self._repair_bindings.get(key) is binding
 
         # -- Governance gate --
-        approved = self._request_governance_approval(component, strategy)
+        approved = await asyncio.to_thread(self._request_governance_approval, component, strategy)
+        if not binding_is_current():
+            return RepairResult(
+                component=component,
+                strategy=strategy,
+                success=False,
+                health_before=health_before,
+                health_after=None,
+                governance_approved=approved,
+                error_message="the repair binding changed during authorization",
+                disposition=RepairDisposition.SUPERSEDED,
+            )
         if not approved:
             result = RepairResult(
                 component=component,

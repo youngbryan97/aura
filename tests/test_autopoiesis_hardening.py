@@ -155,6 +155,42 @@ def test_governance_unavailable_denies_repair(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_slow_authorization_runs_off_loop_and_remains_bound_to_its_handler(monkeypatch):
+    import threading
+
+    engine = AutopoiesisEngine()
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    ran = []
+    loop_thread = threading.get_ident()
+
+    def original():
+        ran.append("original")
+
+    def replacement():
+        ran.append("replacement")
+
+    def authorize(*_):
+        assert threading.get_ident() != loop_thread
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=3)
+        return True
+
+    monkeypatch.setattr(engine, "_request_governance_approval", authorize)
+    engine.register_repair_handler(RepairStrategy.HEAL, "memory", original)
+    pending = asyncio.create_task(engine.request_repair("memory", RepairStrategy.HEAL))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        engine.register_repair_handler(RepairStrategy.HEAL, "memory", replacement)
+    finally:
+        release.set()
+        result = await asyncio.wait_for(pending, timeout=3)
+    assert not ran and result.disposition is RepairDisposition.SUPERSEDED
+    assert not engine.get_repair_history()
+
+
+@pytest.mark.asyncio
 async def test_repair_handler_failure_records_result_and_error(monkeypatch):
     import threading
 
