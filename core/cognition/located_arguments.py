@@ -696,7 +696,7 @@ def read_located_action(
             continue
         (prep, noun), = locators
         value, descriptor = (noun, object_) if contract.locator_is_value else (object_, noun)
-        if descriptor.lemma_ != contract.nominal:
+        if descriptor.lemma_.casefold() != contract.nominal:
             continue
         index = begins.get(value.idx - ahead)
         if contract.caller:

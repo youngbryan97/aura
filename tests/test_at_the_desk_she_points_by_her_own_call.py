@@ -1,14 +1,8 @@
-"""At the desk, pointing at something on the person's screen is a call she makes in her own turn.
-
-LIVE 16 November 2026, 01:04, in the bubble: "I can't highlight or interact with any UI elements on your screen - I
-don't have tools for that." Her turn at the desk was composed with no tools in its prompt, so she said she had none,
-and her pointing was chosen for her afterwards by matching her words against the screen. Bryan, 15 November 2026:
-"she's allowed to physically act and react to things that are going on. highlight, show me something ... full
-companion. and yes im giving you permission to work with whatever permissions she needs".
-"""
+"""Desktop effect contracts and the desktop observation speaking path."""
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -121,9 +115,12 @@ class _HerCortex:
     def __init__(self, result):
         self.result, self.asked = result, {}
 
-    async def think_and_act(self, objective, **kwargs):
-        self.asked = {"objective": objective, **kwargs}
+    async def generate_text_async(self, prompt, **kwargs):
+        self.asked = {"prompt": prompt, **kwargs}
         return self.result
+
+    async def think_and_act(self, *args, **kwargs):
+        pytest.fail("desktop observation composition must not call the action loop")
 
 
 def _her_desk_turn(monkeypatch, result, conversation):
@@ -142,38 +139,40 @@ def _her_desk_turn(monkeypatch, result, conversation):
     return said, cortex.asked
 
 
-def test_her_desk_turn_is_her_conversation_and_the_screen_with_her_desk_tools(monkeypatch):
+def test_her_desk_turn_speaks_from_conversation_and_screen_evidence(monkeypatch):
     now = time.time()
-    conversation = [(now - 60.0, "user", "Can you highlight the back button?"), (now - 30.0, "assistant", "One moment.")]
-    said, asked = _her_desk_turn(monkeypatch, {
-        "content": "There it is, top left.",
-        "tool_calls": [{"tool": "point_at_on_screen", "args": POINT, "result": "pointed at 'Back'"}],
-    }, conversation)
+    conversation = [(now - 60.0, "user", "Can you see the back button?"), (now - 30.0, "assistant", "One moment.")]
+    said, asked = _her_desk_turn(monkeypatch, "The back button is at the top left.", conversation)
 
-    assert said == "There it is, top left."
-    assert asked["objective"] == ""
-    # After her answer the screen is the turn before hers, not a tool's response to a call of hers
-    # (tests/test_in_the_bubble_she_keeps_him_company.py, 16 November 2026, 12:46).
-    assert [m["role"] for m in asked["conversation"]] == ["user", "assistant", "user"]
-    assert "< Back" in asked["conversation"][-1]["content"]
-    assert set(asked["tools"]) == DESK_COMPANY_TOOLS
-    assert asked["origin"] == asked["context"]["origin"] == DESK_COMPANY_ORIGIN
-    assert asked["cognitive_mode"] == turn._HER_MODE and asked["native_tools_only"] is True
+    assert said == "The back button is at the top left."
+    assert asked["prompt"] == ""
+    assert [message["role"] for message in asked["messages"]] == ["user", "assistant", "runtime_evidence"]
+    assert "< Back" in asked["messages"][-1]["content"]
+    assert not any(key in asked for key in ("tools", "context", "native_tools_only"))
+    assert asked["origin"] == DESK_COMPANY_ORIGIN
+    assert asked["cognitive_mode"] == turn._HER_MODE
     from core.runtime.structured_input import A_CLOSED_QUESTIONS_FLOOR
 
-    assert asked["max_tokens"] == A_CLOSED_QUESTIONS_FLOOR, "her time was worked out for this allowance"
+    assert asked["max_tokens"] == A_CLOSED_QUESTIONS_FLOOR
+
+
+def test_a_desktop_reply_cannot_execute_or_publish_a_tool_call(monkeypatch):
+    tool_call = (
+        "<tool_call>\n<function=point_at_on_screen>\n<parameter=words>\nBack\n"
+        "</parameter>\n</function>\n</tool_call>"
+    )
+    said, _ = _her_desk_turn(monkeypatch, tool_call, [])
+    assert said == ""
 
 
 def test_an_earlier_sitting_is_not_the_conversation_her_desk_turn_answers(monkeypatch):
-    """LIVE 16 November 2026, 08:32: "I'm sorry - I wasn't able to highlight it just now ... Could you try asking again
-    in a moment?", for "Can you highlight the back button?" asked at 00:40, eight hours and a sitting before."""
     long_ago = time.time() - 8 * 3600
-    said, asked = _her_desk_turn(monkeypatch, {"content": "That page is the submit form for r/ResearchML."}, [
+    said, asked = _her_desk_turn(monkeypatch, "That page is the submit form for r/ResearchML.", [
         (long_ago, "user", "Can you highlight the back button?"), (long_ago + 90, "assistant", "No tool for that.")])
 
     assert said.startswith("That page")
-    assert [m["role"] for m in asked["conversation"]] == ["user"], "the screen is the turn before hers"
-    assert "back button" not in str(asked["conversation"])
+    assert [message["role"] for message in asked["messages"]] == ["user", "runtime_evidence"]
+    assert "back button" not in str(asked["messages"])
 
 
 def test_the_loop_follows_a_conversation_in_place_of_a_request():
@@ -238,6 +237,57 @@ async def test_her_capability_engine_runs_her_call_from_the_desk_and_from_nowher
     assert elsewhere.get("ok") is not True, elsewhere
 
 
+@pytest.mark.asyncio
+async def test_exact_owner_request_reaches_desktop_through_real_governance(monkeypatch, her_permission_model):
+    from core.capability_engine import CapabilityEngine
+    from core.container import ServiceContainer
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.executive import action_confirmation
+    from core.perception import screen_highlight
+    from core.runtime import runtime_settings
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_preflight
+    from interface.routes.chat_registered_binding import run_registered_binding
+
+    calls = []
+
+    async def highlight(needle, *, requested):
+        calls.append((needle, requested))
+        return screen_highlight.HighlightResult(shown=True, reason="drawn", matched_text=needle)
+
+    async def log_exchange(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(screen_highlight, "highlight", highlight)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
+    confirmations = action_confirmation.ActionConfirmationRegistry()
+    monkeypatch.setattr(action_confirmation, "get_action_confirmation_registry", lambda: confirmations)
+    monkeypatch.setattr(runtime_settings, "runtime_approval_mode", lambda: "destructive")
+
+    async def request(turn: str, label: str):
+        with (bind_shared_past_scope(SharedPastScope("desk-session", "principal", "owner")),
+              bind_turn_evidence_custody(session_id="desk-session", turn_id=turn), bind_turn(TurnOutcome())):
+            response = await run_registered_binding(f"Highlight '{label}' on the screen.")
+        return json.loads(response.body)
+
+    ServiceContainer.register_instance("capability_engine", CapabilityEngine(), required=False)
+    try:
+        held = await request("held-turn", "Back")
+        assert held["status"] == "approval_required" and not calls
+        confirmations.authorize(held["approval"]["challenge_id"])
+        changed = await request("changed-turn", "Next")
+        assert changed["status"] == "approval_required" and not calls
+        approved = await request("approved-turn", "Back")
+        assert approved["status"] == "bound_operation_observed", approved
+        repeated = await request("repeated-turn", "Back")
+        assert repeated["status"] == "approval_required"
+    finally:
+        ServiceContainer.unregister("capability_engine")
+
+    assert calls == [("Back", True)]
+
+
 SHOWS = {"show_page": {"url": "https://docs.python.org/3/library/asyncio.html"},
          "reveal_file": {"path": "~/Desktop/notes.txt"}}
 
@@ -264,7 +314,8 @@ async def test_what_she_shows_from_the_desk_is_a_web_page(url):
     assert not (decision.approved and decision.grant_id == DESK_COMPANY_GRANT)
 
 
-def test_a_page_she_shows_opens_in_a_new_tab(monkeypatch):
+@pytest.mark.parametrize("observed", ["https://docs.python.org/3/library/asyncio.html", "https://example.org/"])
+def test_a_page_she_shows_opens_in_a_new_tab(monkeypatch, observed):
     from types import SimpleNamespace
 
     from core.skills.at_the_desk import ShowPageSkill
@@ -276,6 +327,9 @@ def test_a_page_she_shows_opens_in_a_new_tab(monkeypatch):
             opened.append((url, new_tab))
             return SimpleNamespace(success=True, error="")
 
+        async def current_page(self):
+            return {"url": observed}
+
     monkeypatch.setattr("core.runtime.service_registry.get_runtime_service",
                         lambda name, default=None: Browser() if name == "browser_controller" else default)
 
@@ -283,6 +337,8 @@ def test_a_page_she_shows_opens_in_a_new_tab(monkeypatch):
     refused = asyncio.run(ShowPageSkill().execute({"url": "javascript:alert(1)"}, {}))
 
     assert shown["ok"] is True and opened == [(SHOWS["show_page"]["url"], True)]
+    assert shown["effect_verified"] is (observed == SHOWS["show_page"]["url"])
+    assert shown["manual_reconciliation_required"] is not shown["effect_verified"]
     assert refused["ok"] is False and len(opened) == 1
 
 
@@ -302,6 +358,8 @@ def test_a_file_she_shows_is_selected_in_finder_and_nothing_is_run(monkeypatch):
     outside = asyncio.run(RevealFileSkill().execute({"path": "/System/Library/CoreServices"}, {}))
 
     assert shown["ok"] is True and outside["ok"] is False
+    assert shown["input_dispatched"] is True and shown["effect_verified"] is False
+    assert shown["manual_reconciliation_required"] is True
     assert revealed == ["~/Desktop/notes.txt", "/System/Library/CoreServices"]
 
 
@@ -341,7 +399,7 @@ def test_what_she_has_decided_to_say_here_comes_before_her_background_work(monke
     asked_to_stop: list[str] = []
     seen_waiting: list[bool] = []
     monkeypatch.setattr(owners, "_background_stands_aside", lambda reason: asked_to_stop.append(reason))
-    cortex = _HerCortex({"content": "That form wants one thing you built."})
+    cortex = _HerCortex("That form wants one thing you built.")
     monkeypatch.setattr("core.together.remarks.said_since", lambda began: [])
     gate = type("Gate", (), {"_mlx_client": cortex})()
     monkeypatch.setattr("core.runtime.service_access.resolve_inference_gate", lambda default=None: gate)
@@ -435,7 +493,7 @@ def test_what_she_has_to_say_here_stops_no_work_somebody_asked_for(monkeypatch):
     asked_to_stop: list[str] = []
     seen_waiting: list[bool] = []
     monkeypatch.setattr(owners, "_background_stands_aside", lambda reason: asked_to_stop.append(reason))
-    cortex = _HerCortex({"content": "That form wants one thing you built."})
+    cortex = _HerCortex("That form wants one thing you built.")
     monkeypatch.setattr("core.together.remarks.said_since", lambda began: [])
     gate = type("Gate", (), {"_mlx_client": cortex})()
     monkeypatch.setattr("core.runtime.service_access.resolve_inference_gate", lambda default=None: gate)

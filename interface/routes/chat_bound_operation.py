@@ -48,12 +48,12 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
         declared_action_name,
         resolve_skill_target,
     )
-    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
+    from core.skills.catalog_policy import DESK_COMPANY_TOOLS, NOT_OFFERED_TO_A_TURN, effect_scope_of
 
     readings = []
     managed_commands = []
     for name, registration in catalog.items():
-        if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
+        if name in NOT_OFFERED_TO_A_TURN - DESK_COMPANY_TOOLS or not getattr(registration, "enabled", True):
             continue
         schema = registered_argument_schema(registration)
         if isinstance(schema, Mapping) and schema.get("auraForegroundOperationBinding") is True:
@@ -263,6 +263,7 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     """Execute and serialize one already admitted member, without closing the turn."""
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
+    from core.skills.catalog_policy import DESK_COMPANY_TOOLS
     from core.skills.email_adapter import EmailAdapterSkill
     from core.skills.file_operation import FileOperationSkill
     from core.skills.http_request import HttpRequestSkill, observed_http_response
@@ -287,6 +288,7 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
         "authorised_effect_scope": effect_scope, "required_skills": (name,),
+        "local_desktop_action": name in DESK_COMPANY_TOOLS and effect_scope == "foreground_desktop_control",
     })
     if tool_requires_reconciliation(result):
         return OperationOutput(

@@ -192,58 +192,13 @@ async def on_her_cortex(messages: list[dict[str, Any]], *, origin: str, least_s:
                                   needs="generate_text_async", work=generate, to_someone_here=to_someone_here) or "")
 
 
-#: Her turn at the desk while she keeps a person company: what she says may come with something she does on their
-#: screen (core/skills/at_the_desk.py), under the standing grant that names this origin
-#: (core/executive/standing_authority.py, DESK_COMPANY_ORIGIN).
 DESK_ORIGIN = "her_desk_company"
 
-#: Her desk turn's generations: one that answers, and one more after a call she makes, for what she says of it.
-_DESK_GENERATIONS = 2
 
-
-async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float,
-                               looked_with: tuple[str, dict[str, Any]] | None = None) -> str:
-    """Her next turn at the desk, with her desk tools offered as data; what she says, "" when nothing formed.
-
-    LIVE 16 November 2026, 01:04, in the bubble: "I can't highlight or interact with any UI elements on your screen -
-    I don't have tools for that." Composed with no tools in its prompt, her turn said she had none, and her pointing
-    was chosen for her afterwards by matching her words against the screen. Here the call is hers, run through her
-    capability engine as her goal pass's calls are, and what she says is her words after it.
-    """
-    import asyncio
-
-    from core.runtime.structured_input import A_CLOSED_QUESTIONS_FLOOR
-    from core.skills.at_the_desk import tool_definitions
-
-    messages = her_conversation_now_with(heading, reading, looked_with=looked_with)
-    tools = tool_definitions()
-    origin = DESK_ORIGIN
-
-    async def acted(client: Any) -> dict[str, Any]:
-        # The allowance her time was worked out for (_on_her_lane). LIVE 16 November 2026, 01:58, without it the loop
-        # asked for the client's 4,096 tokens, and her turn was cancelled at the 50 s it had been given.
-        result = dict(await client.think_and_act(
-            "", system_prompt="", tools=tools, max_turns=_DESK_GENERATIONS,
-            context={"origin": origin, "requested_by": "aura"},
-            origin=origin,
-            conversation=messages, work_in_background=True, native_tools_only=True, cognitive_mode=_HER_MODE,
-            max_tokens=A_CLOSED_QUESTIONS_FLOOR, her_choice="by_meaning") or {})
-        return result if _she_ended_it(client, origin) else {**result, "content": ""}
-
-    async def act(client: Any, seconds: float) -> dict[str, Any]:
-        return await asyncio.wait_for(acted(client), timeout=seconds)
-
-    try:
-        result = await _on_her_lane(messages, origin=origin, least_s=least_s, generations=_DESK_GENERATIONS,
-                                    needs="think_and_act", work=act, to_someone_here=True)
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
-        record_degradation(origin, exc, severity="debug",
-                           action="stayed silent because her own voice was unavailable")
-        return ""
-    for call in list((result or {}).get("tool_calls") or []):
-        logger.info("%s: she called %s %s: %s", origin, call.get("tool"), call.get("args") or {},
-                    str(call.get("result") or "")[:200])
-    return what_she_finished(str((result or {}).get("content") or ""))
+async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float) -> str:
+    """Put a captured desktop observation into words under the usual speaking lease."""
+    return await her_turn_on(heading, reading, origin=DESK_ORIGIN, least_s=least_s,
+                             runtime_evidence=True, to_someone_here=True)
 
 
 async def _on_her_lane(messages: list[dict[str, Any]], *, origin: str, least_s: float, generations: int, needs: str,

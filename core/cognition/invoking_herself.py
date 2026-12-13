@@ -586,6 +586,7 @@ def bind_registered_located_action(
     """Read explicitly scoped operands from one registered capability."""
     from core.cognition.located_arguments import read_audience_gap, read_located_action
     from core.conversation.request_coverage import markdown_fences
+    from core.runtime.argument_types import LocatedAction
     from core.runtime.structured_input import extract_supplied_material
     from core.skills.action_scope import (
         action_field_and_default,
@@ -619,9 +620,16 @@ def bind_registered_located_action(
                 pending = replace(pending, observed=observed)
         return None, operation or (pending.operation if pending is not None else ""), pending
 
-    if not selector or selector in args:
+    if selector and selector in args:
         return None, "", None
-    validated, _ = _validated_skill_arguments(meta, given=args | {selector: operation}, inquiry="")
+    if selector:
+        args = args | {selector: operation}
+    else:
+        declared = {item.operation for field in form.model_fields.values() for item in field.metadata
+                    if isinstance(item, LocatedAction)}
+        if getattr(target, "input_model", None) is not form or declared != {operation}:
+            return None, "", None
+    validated, _ = _validated_skill_arguments(meta, given=args, inquiry="")
     return (validated, operation, None) if validated is not None else (None, "", None)
 
 def bind_registered_literal_action(

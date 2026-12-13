@@ -2146,6 +2146,49 @@ async def test_repeated_inquiry_recovers_the_source_binding_from_the_durable_tra
 
 
 @pytest.mark.asyncio
+async def test_native_desk_effects_use_exact_located_operands_in_owner_chat(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.at_the_desk import DESK_TOOLS
+    from interface.routes import chat_capability_inventory, chat_no_reply, chat_preflight, chat_registered_binding
+
+    _registry(monkeypatch, *(_registration(skill, "foreground_desktop_control") for skill in DESK_TOOLS))
+    calls = []
+
+    async def dispatch(name, arguments, *, objective, extra_context):
+        assert extra_context["authorised_effect_scope"] == "foreground_desktop_control"
+        assert extra_context["local_desktop_action"] is True
+        calls.append((name, arguments))
+        return {"ok": True, "effect_verified": True, "message": "Observed."}
+
+    async def recorded(*args, **kwargs):
+        return None
+
+    async def no_reply(**fields):
+        return JSONResponse({"status": fields["status"]})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", recorded)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    for index, request in enumerate(("Open https://example.org in the browser.", "Reveal /tmp/alpha.txt in Finder.",
+                                     "Highlight 'Back' on the screen.")):
+        with _owned_turn(f"native-desk-{index}"), bind_turn(TurnOutcome()):
+            response = await chat_registered_binding.run_registered_binding(request)
+        assert json.loads(response.body)["response"] == "Observed."
+    assert calls == [
+        ("show_page", {"url": "https://example.org"}), ("reveal_file", {"path": "/tmp/alpha.txt"}),
+        ("point_at_on_screen", {"words": "Back"}),
+    ]
+    with _owned_turn("negated-desk"), bind_turn(TurnOutcome()):
+        omitted = await chat_registered_binding.run_registered_binding("Do not reveal /tmp/alpha.txt in Finder.")
+        assert json.loads(omitted.body)["status"] == "operation_omitted"
+    with _owned_turn("paired-desk", surface="paired"), bind_turn(TurnOutcome()):
+        assert await chat_registered_binding.run_registered_binding("Highlight 'Back' on the screen.") is None
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
 async def test_literal_delivery_selects_its_capability_without_composing_content(monkeypatch):
     from core.cognition import invoking_herself
     from core.runtime.turn_outcome import TurnOutcome, bind_turn

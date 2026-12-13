@@ -1,24 +1,12 @@
-"""What she can do on the person's screen while she keeps them company at the desk.
-
-Bryan, 15 November 2026, of her in the bubble: "she should also be able to use the computer from that mode. she's
-allowed to physically act and react to things that are going on. highlight, show me something, literally anything OS
-related. full companion. and yes im giving you permission to work with whatever permissions she needs".
-
-LIVE 16 November 2026, 01:04, in the bubble: "I can't highlight or interact with any UI elements on your screen - I
-don't have tools for that." Her turn at the desk was given no tools, so she said she had none, and the pointing she did
-was chosen for her afterwards by matching her words against the screen. These are offered to that turn as data
-through her model's own chat template (core/brain/her_unprompted_turn.py), the way her goal pass is offered its tools
-(core/skills/her_draft.py). What she calls runs under the standing grant ``aura.desk-company``
-(core/executive/standing_authority.py), from her desk turn's origin only. Pointing came first; showing a page and
-showing a file are the "show me something" of what he asked.
-"""
+"""Bounded desktop effects for a typed request or a separately authorized caller."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from core.runtime.argument_types import ArgumentType, LocatedAction
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -26,7 +14,10 @@ __all__ = ["DESK_TOOLS", "PointAtOnScreenSkill", "RevealFileSkill", "ShowPageSki
 
 
 class PointAtOnScreenInput(BaseModel):
-    words: str = Field(..., description="Words on the person's screen to point at, as they appear there.")
+    words: Annotated[str, ArgumentType.QUOTED_TEXT,
+                     LocatedAction("highlight", "on", "screen", "highlight", ArgumentType.QUOTED_TEXT)] = Field(
+        ..., description="Words on the person's screen to point at, as they appear there.",
+    )
 
 
 class PointAtOnScreenSkill(BaseSkill):
@@ -46,14 +37,19 @@ class PointAtOnScreenSkill(BaseSkill):
         words = asked.words.strip()
         if not words:
             return {"ok": False, "error": "nothing named to point at"}
-        shown = await highlight(words, invited=True)
+        requested = bool(context and context.get("foreground_request") and context.get("user_requested_action"))
+        shown = await highlight(words, **({"requested": True} if requested else {"invited": True}))
         if shown.shown:
-            return {"ok": True, "summary": f"pointed at {shown.matched_text[:120]!r}", **shown.to_dict()}
+            detail = f"Highlighted {shown.matched_text[:120]!r} on the screen."
+            return {"ok": True, "effect_verified": True, **shown.to_dict(), "message": detail, "summary": detail}
         return {"ok": False, "error": shown.reason, **shown.to_dict()}
 
 
 class ShowPageInput(BaseModel):
-    url: str = Field(..., description="The http or https address of the page to show.")
+    url: Annotated[str, ArgumentType.WEB_ADDRESS,
+                   LocatedAction("open", "in", "browser", "open", ArgumentType.WEB_ADDRESS)] = Field(
+        ..., description="The http or https address of the page to show.",
+    )
 
 
 class ShowPageSkill(BaseSkill):
@@ -78,13 +74,27 @@ class ShowPageSkill(BaseSkill):
         if browser is None or not hasattr(browser, "open_url"):
             return {"ok": False, "error": "no browser control in this runtime"}
         receipt = await browser.open_url(url, new_tab=True)
-        if bool(getattr(receipt, "success", False)):
-            return {"ok": True, "summary": f"opened {url} in a new tab", "url": url}
+        evidence = getattr(receipt, "evidence", None) or {}
+        if receipt.success is True or evidence.get("input_dispatched") is True:
+            observed = False
+            try:
+                read = getattr(browser, "current_page", None)
+                page = await read() if callable(read) else {}
+                observed = canonical_navigable_url(page.get("url", "")) == url
+            except (BrowserNavigationRefused, AttributeError, RuntimeError, OSError, TypeError, ValueError):
+                pass  # Navigation was sent. The active target is unverified.
+            detail = ("The browser is showing the requested page." if observed
+                      else "The navigation was sent, but the requested page could not be confirmed.")
+            return {"ok": True, "input_dispatched": True, "effect_verified": observed, "message": detail, "url": url,
+                    "manual_reconciliation_required": not observed}
         return {"ok": False, "error": str(getattr(receipt, "error", "") or "the page did not open"), "url": url}
 
 
 class RevealFileInput(BaseModel):
-    path: str = Field(..., description="The file or folder to show, as a path on the person's Mac.")
+    path: Annotated[str, ArgumentType.FILESYSTEM_PATH,
+                    LocatedAction("reveal", "in", "finder", "reveal", ArgumentType.FILESYSTEM_PATH)] = Field(
+        ..., description="The file or folder to show, as a path on the person's Mac.",
+    )
 
 
 class RevealFileSkill(BaseSkill):
@@ -105,7 +115,9 @@ class RevealFileSkill(BaseSkill):
             return {"ok": False, "error": "nothing named to show"}
         # The broker reveals only inside the places it allows, and only by selecting it: open -R runs nothing.
         if await get_file_broker().reveal_in_finder(where):
-            return {"ok": True, "summary": f"showed {where} in Finder", "path": where}
+            return {"ok": True, "input_dispatched": True, "effect_verified": False,
+                    "message": "The file selection was sent to Finder.", "path": where,
+                    "manual_reconciliation_required": True}
         return {"ok": False, "error": "it is not somewhere she may show, or Finder did not show it", "path": where}
 
 

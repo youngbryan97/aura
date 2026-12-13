@@ -659,9 +659,7 @@ def _builtin_grants() -> tuple[StandingAuthorityGrant, ...]:
             allowed_tools=tuple(sorted(DESK_COMPANY_TOOLS)),
             allowed_effect_scopes=("foreground_desktop_control",),
             max_risk="high",
-            # No count: a desk turn makes at most two calls (her_unprompted_turn._DESK_GENERATIONS), the next
-            # turn waits until her remark before it has been read (ambient_presence), and the drawing path keeps
-            # its own gap between rings (screen_highlight.rate_limited).
+            # The drawing path keeps its own minimum gap between rings (screen_highlight.rate_limited).
             max_actions=0,
             window_seconds=3600.0,
             # A ring is drawn for at most screen_highlight.MAX_DURATION_S, after a walk of the front window.
