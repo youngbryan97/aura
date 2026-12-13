@@ -22,6 +22,7 @@ import asyncio
 import contextvars
 import logging
 import re
+import time
 from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
@@ -91,6 +92,43 @@ async def _the_typing_goes_to_a_field(host: Any) -> bool | None:
     """Whether the control that has the typing takes typed text; None where that cannot be read."""
     has = await _what_has_the_typing(host)
     return None if has is None else has[0] in TAKES_TYPING
+
+
+def _typing_given_to(target_app: str, window_number: Any, bounds: list[int], field: dict[str, Any]) -> bool:
+    """The field the window's tree has at ``field["at"]`` given the typing by its application, where it is still the
+    field that was read (a control that takes typed text, holding the number read in it) and its window is the one in
+    front; whether the field then says it has the typing."""
+    if not window_number or not field.get("at"):
+        return False
+    try:
+        from ApplicationServices import AXUIElementSetAttributeValue
+
+        from core.capabilities import window_server
+        from core.perception.what_a_window_offers import element_at
+
+        from .their_player import _read as attribute
+
+        window = window_server.window_of(target_app, on_screen_only=True)
+        if window is None or window.number != window_number or tuple(bounds) != tuple(window.bounds):
+            return False
+        if window_server.front_owner() != window.owner:
+            return False
+        element = element_at(window, tuple(field["at"]))
+        if element is None or str(attribute(element, "AXRole") or "") not in TAKES_TYPING:
+            return False
+        if not _the_same_number(str(attribute(element, "AXValue") or ""), str(field["text"])):
+            return False
+        if AXUIElementSetAttributeValue(element, "AXFocused", True) != 0:
+            return False
+        until = time.monotonic() + SHOWS_IN_S
+        while not attribute(element, "AXFocused"):
+            if time.monotonic() >= until:
+                return False
+            time.sleep(0.02)
+        return True
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("the field in %r could not be given the typing: %s", target_app, type(exc).__name__)
+        return False
 
 
 def _the_same_number(text: str, value: str) -> bool:
@@ -412,10 +450,17 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         # A number shown is not always a number to type over: LIVE 27 November 2026 a finished game's window read
         # "Aura / Unknown ELO" with a number near it, and she pressed it, chose all and typed "1" into the game.
         await asyncio.sleep(SHOWS_IN_S / 3)
-        if await _the_typing_goes_to_a_field(host) is False:
+        # A press that left the typing where it was is not yet a number that takes none: where the application says
+        # what stands there is a field, it is asked to give that field the typing. LIVE 7 to 13 December 2026 all
+        # twenty-odd presses of the "24" beside "Depth", a field, were given up here, and every game of her practice
+        # against the other player was played at its full strength.
+        if await _the_typing_goes_to_a_field(host) is False and not await asyncio.to_thread(
+                _typing_given_to, window_app, reading.get("window_number"), bounds, field):
             not_fields.append(label)
             tried[name] = tried.get(name, 1) - 1
-            logger.info("pressing the %s beside %r gave no field to type in", field["text"], label)
+            has = await _what_has_the_typing(host)
+            logger.info("pressing the %s beside %r gave no field to type in: %s has the typing", field["text"], label,
+                        has[0] if has else "what cannot be read")
             _came_of_it(label, False)
             return False
         await host.hotkey("command", "a", expect_app=window_app)

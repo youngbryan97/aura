@@ -197,3 +197,67 @@ def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch) -> None:
     goal = "Play a game, with the number of threads set to 4."
     assert asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, _form("24"), None, True))
     assert clicks == [(0.88, 0.48)] and keep["settings_set"] == {"the number of threads": "4"}
+
+
+class _AField:
+    """A control of a window's tree: what it is, what it holds, and whether it takes the typing when given it."""
+
+    def __init__(self, role: str = "AXTextField", held: str = "24", takes: bool = True) -> None:
+        self.is_, self.takes = {"AXRole": role, "AXValue": held, "AXFocused": False}, takes
+
+
+def _a_window_holding(monkeypatch, field: _AField, *, in_front: str = "A Board App") -> None:
+    import ApplicationServices
+
+    from core.capabilities import window_server
+    from core.perception import what_a_window_offers
+    from core.skills import their_player
+
+    def give(element, name, value):
+        if element.takes:
+            element.is_[name] = value
+        return 0
+
+    window = SimpleNamespace(number=7, owner="A Board App", bounds=(0, 0, 1000, 800))
+    monkeypatch.setattr(window_server, "window_of", lambda app, **_kw: window)
+    monkeypatch.setattr(window_server, "front_owner", lambda: in_front)
+    monkeypatch.setattr(what_a_window_offers, "element_at", lambda _window, at: field if at == (0, 3) else None)
+    monkeypatch.setattr(their_player, "_read", lambda element, name: element.is_.get(name))
+    monkeypatch.setattr(ApplicationServices, "AXUIElementSetAttributeValue", give)
+
+
+def _given(number: int = 7, at: tuple[int, ...] = (0, 3)) -> bool:
+    return setting._typing_given_to("A Board App", number, [0, 0, 1000, 800], {"text": "24", "at": list(at)})
+
+
+def test_a_field_a_press_did_not_give_the_typing_is_given_it_by_its_application(monkeypatch) -> None:
+    field = _AField()
+    _a_window_holding(monkeypatch, field)
+    assert _given() and field.is_["AXFocused"] is True
+
+
+@pytest.mark.parametrize(("field", "in_front"), [
+    (_AField(role="AXGroup"), "A Board App"),  # words on a page, not a field
+    (_AField(held="1"), "A Board App"),  # another field stands there now
+    (_AField(takes=False), "A Board App"),  # the application did not give it
+    (_AField(), "Another App"),  # what is typed would go to whatever is in front
+])
+def test_what_is_not_the_field_that_was_read_is_not_given_the_typing(monkeypatch, field, in_front) -> None:
+    monkeypatch.setattr(setting, "SHOWS_IN_S", 0.0)
+    _a_window_holding(monkeypatch, field, in_front=in_front)
+    assert not _given() and not field.is_["AXFocused"]
+
+
+def test_a_window_that_changed_since_it_was_read_is_left_alone(monkeypatch) -> None:
+    field = _AField()
+    _a_window_holding(monkeypatch, field)
+    assert not _given(number=8) and not _given(at=(0, 4)) and not _given(at=())
+    assert not field.is_["AXFocused"]
+
+
+def test_a_number_whose_press_left_the_typing_elsewhere_is_set_once_its_field_is_given_it(monkeypatch) -> None:
+    asked = []
+    monkeypatch.setattr(setting, "_typing_given_to", lambda *args: asked.append(args) or True)
+    done, keep, hand, clicks = _set(monkeypatch, "Depth", focused="AXWebArea")
+    assert done and keep["settings_set"] == {"the other player's strength": "8"}
+    assert clicks == [(0.85, 0.40)] and len(asked) == 1 and ("type", "8") in hand.done
