@@ -1,5 +1,9 @@
 """Read requests to compare a present felt condition with its usual baseline."""
 
+from __future__ import annotations
+
+from typing import Any
+
 from core.language.asking_clauses import asking_clauses
 from core.language.english_grammar import LARGE, parse
 from core.language.what_she_is_asked_to_do import (
@@ -8,7 +12,7 @@ from core.language.what_she_is_asked_to_do import (
 )
 
 
-def _manner_gap(document, predicate):
+def _manner_gap(document: Any, predicate: Any) -> Any | None:
     gaps = [word for word in document if word.tag_ in {"WRB", "WP", "WP$", "WDT"}]
     if len(gaps) == 1:
         gap, = gaps
@@ -17,7 +21,7 @@ def _manner_gap(document, predicate):
     return None
 
 
-def _condition_clause(message: str, *, recover: bool = False):
+def _condition_clause(message: str, *, recover: bool = False) -> tuple[Any, Any] | None:
     questions = the_questions_put_to_her(message)
     if questions is None or len(questions) != 1 or the_acts_asked_of_her(message) != []:
         return None

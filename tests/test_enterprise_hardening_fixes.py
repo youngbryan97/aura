@@ -867,6 +867,7 @@ def test_strict_proof_turns_do_not_retrieve_or_consolidate_memory(monkeypatch):
                 working_memory=working_memory,
                 long_term_memory=["stale proof answer"],
                 current_origin="api",
+                last_retrieval_scope="",
             )
             self.response_modifiers = {"memory_retrieval_signature": {"stale": True}}
 
@@ -876,6 +877,7 @@ def test_strict_proof_turns_do_not_retrieve_or_consolidate_memory(monkeypatch):
                 working_memory=[dict(item) for item in self.cognition.working_memory],
                 long_term_memory=list(self.cognition.long_term_memory),
                 current_origin=self.cognition.current_origin,
+                last_retrieval_scope=self.cognition.last_retrieval_scope,
             )
             derived.response_modifiers = dict(self.response_modifiers)
             return derived
