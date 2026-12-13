@@ -520,6 +520,30 @@ def test_clearance_checks_the_footprint_and_leaves_room_beneath_overhangs():
     assert geometry.crossing((1, 1.4), (1, 1.4), 0, 0) is None
 
 
+def test_walking_clearance_shares_box_shapes_across_independent_poses():
+    from core.worlds.walking_geometry import WalkingGeometry
+
+    world = _flat_world()
+    agent = _spawned(world)
+    size = (0.18, 0.7, 0.6)
+    first = world.add_body(Body("first", "box", (-2, 0, 0.6), (0, 0, 0),
+                                mass=0, oriented=True, half_extents=size))
+    second = world.add_body(Body("second", "box", (2, 0, 0.6), (0, 0, 0),
+                                 mass=0, oriented=True, half_extents=size,
+                                 orientation=(math.sqrt(0.5), 0, 0, math.sqrt(0.5))))
+    geometry = WalkingGeometry(world, agent.body)
+    assert geometry._oriented[0][2] is geometry._oriented[1][2]
+
+    def in_world(body, local):
+        return body.position + body.rotation_matrix() @ local
+
+    for body in (first, second):
+        assert not geometry.clear(in_world(body, (-1, 0, 0)), in_world(body, (1, 0, 0)))
+        assert geometry.clear(in_world(body, (-1, 2, 0)), in_world(body, (1, 2, 0)))
+    first.position[:] = (0, -3, 0.6)
+    assert not geometry.clear((-3, 0, 0.6), (-1, 0, 0.6))
+
+
 async def test_world_skill_senses_only_current_reachable_objects_and_rechecks_pickup(host):
     from core.skills.world_forge import WorldForgeSkill
 

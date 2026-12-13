@@ -30,11 +30,19 @@ class WalkingGeometry:
              if body.shape == "box" and not body.oriented and not body.terrain_column),
             (0.0, 0.0, 0.0),
         )
-        self._oriented = tuple(
-            (body.position, body.rotation_matrix().T,
-             SweptBoxes(((np.zeros(3), 2.0 * body.half_extents),), (0.0, 0.0, 0.0)))
-            for body in static if body.shape == "box" and body.oriented
-        )
+        shared_shapes: dict[tuple[float, ...], SweptBoxes] = {}
+        oriented = []
+        for body in static:
+            if body.shape != "box" or not body.oriented:
+                continue
+            size = tuple(float(length) for length in 2.0 * body.half_extents)
+            shape = shared_shapes.get(size)
+            if shape is None:
+                shape = shared_shapes[size] = SweptBoxes(((np.zeros(3), size),), (0.0, 0.0, 0.0))
+            # One local-frame shape is all translated and rotated copies need.
+            # Each query still transports its segment into the body's frame.
+            oriented.append((body.position.copy(), body.rotation_matrix().T, shape))
+        self._oriented = tuple(oriented)
         spheres = tuple(body for body in static if body.shape == "sphere")
         self._centers = np.asarray([body.position for body in spheres], dtype=float).reshape(-1, 3)
         self._squared = np.asarray([(body.radius + self.radius) ** 2 for body in spheres])
