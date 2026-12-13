@@ -25,10 +25,13 @@ the board; core/agency/playing_a_board.py plays it).
 """
 from __future__ import annotations
 
+from collections import Counter, deque
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import chain, islice
 
-from core.cognition.lattice_motion import lattice_ray
+from core.cognition.lattice_motion import lattice_line_starts, lattice_ray
 
 __all__ = ["KING", "MAN", "SPECIAL", "Draughts", "Move", "Placing", "Position"]
 
@@ -181,18 +184,52 @@ class Draughts:
         return replace(self, **changes)
 
 
+_PLACING_DIRECTIONS = ((0, 1), (1, 0), (1, 1), (1, -1))
+_MAX_CACHED_LINE_CELLS = 8192
+
+
 @lru_cache(maxsize=32)
 def _placing_lines(rows: int, columns: int, length: int) -> tuple[tuple[Square, ...], ...]:
     lines = []
     for row in range(rows):
         for column in range(columns):
             origin = (row, column)
-            for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+            for dr, dc in _PLACING_DIRECTIONS:
                 end = (row + dr * (length - 1), column + dc * (length - 1))
                 if 0 <= end[0] < rows and 0 <= end[1] < columns:
                     path = tuple(lattice_ray(origin, (dr, dc), (rows, columns), limit=length - 1)) if length > 1 else ()
                     lines.append((origin, *path))
     return tuple(lines)
+
+
+def _placing_lines_fit(rows: int, columns: int, length: int) -> bool:
+    vertical_starts = max(0, rows - length + 1)
+    horizontal_starts = max(0, columns - length + 1)
+    windows = horizontal_starts * rows + vertical_starts * columns + 2 * vertical_starts * horizontal_starts
+    return windows * length <= _MAX_CACHED_LINE_CELLS
+
+
+def _rolling_placing_counts(
+    cells: tuple[tuple[str, ...], ...], shape: Square, length: int,
+) -> Iterator[tuple[Square, int, Counter[str]]]:
+    """Share all but two observations between consecutive line windows."""
+    for index, direction in enumerate(_PLACING_DIRECTIONS):
+        for origin in lattice_line_starts(direction, shape):
+            path = chain((origin,), lattice_ray(origin, direction, shape))
+            window = deque(islice(path, length))
+            if len(window) < length:
+                continue
+            counts = Counter(cells[row][column] for row, column in window)
+            yield window[0], index, counts
+            for row, column in path:
+                old_row, old_column = window.popleft()
+                old = cells[old_row][old_column]
+                counts[old] -= 1
+                if not counts[old]:
+                    del counts[old]
+                counts[cells[row][column]] += 1
+                window.append((row, column))
+                yield window[0], index, counts
 
 
 @dataclass(frozen=True)
@@ -247,24 +284,40 @@ class Placing:
         cells[r][c] = position.turn
         return Position(tuple(tuple(row) for row in cells), self.other(position.turn))
 
-    def _lines(self, position: Position) -> list[list[str]]:
-        return [[position.cells[row][column] for row, column in line]
-                for line in _placing_lines(position.rows, position.columns, self.line)]
+    def _lines(self, position: Position) -> Iterator[list[str]]:
+        for line in _placing_lines(position.rows, position.columns, self.line):
+            yield [position.cells[row][column] for row, column in line]
 
     def winner(self, position: Position) -> str:
-        for cells in self._lines(position):
-            if cells[0] and all(cell == cells[0] for cell in cells):
-                return cells[0]
+        shape = position.rows, position.columns
+        if _placing_lines_fit(*shape, self.line):
+            for cells in self._lines(position):
+                if cells[0] and all(cell == cells[0] for cell in cells):
+                    return cells[0]
+        else:
+            # Preserve the ordinary origin and direction order even when
+            # the observed board contains lines for both sides.
+            winning = min(
+                ((origin, direction, next(iter(counts))) for origin, direction, counts in
+                 _rolling_placing_counts(position.cells, shape, self.line) if len(counts) == 1 and "" not in counts),
+                default=None,
+            )
+            if winning is not None:
+                return winning[2]
         if all(cell for row in position.cells for cell in row):
             return "-"  # full and no line: drawn
         return ""
 
     def worth(self, position: Position, side: str) -> float:
         """Open lines: each line holding pieces of one side only is worth more the more it holds."""
+        opponent = self.other(side)
+        shape = position.rows, position.columns
+        if _placing_lines_fit(*shape, self.line):
+            counts = ((cells.count(side), cells.count(opponent)) for cells in self._lines(position))
+        else:
+            counts = ((held[side], held[opponent]) for _, _, held in _rolling_placing_counts(position.cells, shape, self.line))
         total = 0
-        for cells in self._lines(position):
-            mine = sum(1 for cell in cells if cell == side)
-            theirs = sum(1 for cell in cells if cell == self.other(side))
+        for mine, theirs in counts:
             if mine and not theirs:
                 total += 4 ** mine
             elif theirs and not mine:

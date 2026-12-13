@@ -2395,3 +2395,10 @@ published chess position counts and cross-checks on multiple board families.
 Desktop drag and 3D clearance share geometry only within their checked
 frames. Forty focused desktop and embodied tests passed. The signed desktop
 observations above belong to the earlier source revision.
+
+For large line-placement grids, adjacent windows now share occupancy
+counts. Each shift removes one square and adds one square. A synthetic
+72 × 72 board with 23-square lines previously generated 280,600 coordinate
+entries for the cached windows. The rolling calculation keeps a single
+23-square window and returned the same score. Warm scoring on that board
+took 6.43 ms per call, compared with 32.83 ms before the change.

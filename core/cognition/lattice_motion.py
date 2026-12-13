@@ -39,3 +39,23 @@ def lattice_ray(origin: Cell, direction: Cell, shape: Cell, *, limit: int = 0) -
     offsets = _offsets(direction, length) if length <= 128 else ((dr * k, dc * k) for k in range(1, length + 1))
     for y, x in offsets:
         yield row + y, column + x
+
+
+
+def lattice_line_starts(direction: Cell, shape: Cell) -> Iterator[Cell]:
+    """Start each maximal ray once, where its predecessor is off the grid."""
+    dr, dc = direction
+    rows, columns = shape
+    if not (dr or dc):
+        return
+    row_inside = range(max(0, dr), rows + min(0, dr))
+    column_inside = range(max(0, dc), columns + min(0, dc))
+    for row in range(rows):
+        if row not in row_inside:
+            for column in range(columns):
+                yield row, column
+        else:
+            for column in range(min(columns, max(0, dc))):
+                yield row, column
+            for column in range(max(0, column_inside.stop), columns):
+                yield row, column

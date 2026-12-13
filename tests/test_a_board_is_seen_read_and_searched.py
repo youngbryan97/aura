@@ -434,3 +434,44 @@ def test_gravity_preserves_column_reflection_and_distinguishes_row_reflection():
     assert rules.value_key(position) == rules.value_key(mirrored)
     assert rules.value_key(position) != rules.value_key(upside_down)
     assert {((r, position.columns - c - 1),) for ((r, c),) in rules.moves(position)} == set(rules.moves(mirrored))
+
+
+def test_large_placing_positions_share_window_counts_and_keep_observed_tie_order():
+    from random import Random
+
+    from core.agency.rules_of_a_board import Placing, _placing_lines, _placing_lines_fit
+
+    rows, columns, length = 30, 24, 8
+    rules = Placing(line=length)
+    rng = Random(31)
+    cells = [[rng.choice(("", "a", "b", "an observed marker")) for _ in range(columns)] for _ in range(rows)]
+    cells[0][1:1 + length] = ["b"] * length
+    for row in range(length):
+        cells[row][0] = "a"
+    position = Position.from_rows(cells, "a")
+    assert not _placing_lines_fit(rows, columns, length)
+    cache = _placing_lines.cache_info()
+    expected_score = 0
+    for row in range(rows):
+        for column in range(columns):
+            for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+                if not (0 <= row + dr * (length - 1) < rows and 0 <= column + dc * (length - 1) < columns):
+                    continue
+                line = [cells[row + dr * step][column + dc * step] for step in range(length)]
+                a, b = line.count("a"), line.count("b")
+                expected_score += (4**a if a and not b else -4**b if b and not a else 0)
+    assert rules.winner(position) == "a"
+    assert rules.worth(position, "a") == expected_score / 4**length
+    assert rules.worth(position, "b") == -expected_score / 4**length
+    assert _placing_lines.cache_info() == cache
+
+
+def test_lattice_line_starts_cover_strided_rectangles_once_per_direction():
+    from core.cognition.lattice_motion import lattice_line_starts, lattice_ray
+
+    shape = (6, 8)
+    expected = {(row, col) for row in range(shape[0]) for col in range(shape[1])}
+    for direction in ((0, -2), (0, 3), (2, 0), (-2, -3), (3, -2), (-7, 4), (-9, -10)):
+        far = [point for origin in lattice_line_starts(direction, shape)
+               for point in (origin, *lattice_ray(origin, direction, shape))]
+        assert set(far) == expected and len(far) == len(expected)
