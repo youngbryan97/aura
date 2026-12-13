@@ -200,7 +200,7 @@ class EnvironmentKernel:
             metadata={"homeostasis": asdict(homeostasis)},
         )
         self.frames.append(frame)
-        self._publish_observation(frame)
+        self._publish_observation(frame.observation, parsed)
         self._trace(frame)
         return frame
 
@@ -457,15 +457,28 @@ class EnvironmentKernel:
         self.belief.update_from_parsed_state(parsed_after)
         frame.post_observation = obs_after
         frame.post_parsed_state = parsed_after
-        
+        frame.belief_hash_after = self.belief.stable_hash()
+
+        if not result.ok:
+            # A fresh sample can update perception even when transport did
+            # not establish that this command caused the observed change.
+            receipt.finalize(status="failed", belief_hash_after=frame.belief_hash_after)
+            self._publish_observation(obs_after, parsed_after)
+            self._record_action_budget(
+                frame, intent, irreversible=semantic_decision.irreversible, unknown=True,
+                modal=bool(parsed.modal_state), failed=True,
+            )
+            self.run_manager.record_step(frame)
+            if not self.adapter.is_alive():
+                self._end_terminal_run("crash", final_score=0.0)
+            self._trace(frame, latency_ms=(time.time() - started) * 1000)
+            return frame
+
         # Semantic diff
         resource_delta = self.semantic_diff.resource_changes(parsed, parsed_after)
         semantic_events = self.semantic_diff.compute_diff(parsed, parsed_after, resource_changes=resource_delta)
         observed_events = list(dict.fromkeys(event.name for event in semantic_events))
-        if not result.ok:
-            observed_events.append("execution_failed")
-        if result.ok:
-            self.semantic_diff.learn_from_transition(parsed, intent, parsed_after, events=semantic_events)
+        self.semantic_diff.learn_from_transition(parsed, intent, parsed_after, events=semantic_events)
         
         expected = sim.hypotheses[0].predicted_events if sim.hypotheses else []
         pe = self.prediction_error.compute(action_id=intent.intent_id(), expected_events=expected, observed_events=observed_events)
@@ -475,8 +488,6 @@ class EnvironmentKernel:
             first_line = raw_after.splitlines()[0] if raw_after.splitlines() else raw_after
             if first_line:
                 messages.append(first_line)
-        if result.error:
-            messages.append(str(result.error))
         outcome = self.outcomes.assess(
             action=intent.name,
             expected_effect=intent.expected_effect,
@@ -487,8 +498,7 @@ class EnvironmentKernel:
             messages=messages,
         )
         frame.outcome_assessment = outcome
-        receipt.finalize(status="executed" if result.ok else "failed", belief_hash_after=self.belief.stable_hash())
-        frame.belief_hash_after = self.belief.stable_hash()
+        receipt.finalize(status="executed", belief_hash_after=frame.belief_hash_after)
 
         # --- Cross-system wiring: outcome -> learning stores ---
         # 1. Causal model: ground with empirical observations
@@ -514,7 +524,6 @@ class EnvironmentKernel:
                     consequences=observed_events,
                 )
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                from core.runtime.errors import record_degradation
                 record_degradation("environment_kernel", exc, severity="warning", action="continued after outcome ledger write failed")
 
         # 3. Procedural memory: record both wins and failures so future
@@ -533,7 +542,6 @@ class EnvironmentKernel:
                     failure_conditions=[] if outcome.success_score > 0.5 else [outcome.lesson or "low_outcome_score"],
                 )
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                from core.runtime.errors import record_degradation
                 record_degradation("environment_kernel", exc, severity="warning", action="continued after procedural memory write failed")
 
         # 4. Episodic memory: record notable events (deaths, surprises, milestones)
@@ -545,7 +553,6 @@ class EnvironmentKernel:
                     tags=[self.environment_id, intent.name] + observed_events[:3],
                 )
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                from core.runtime.errors import record_degradation
                 record_degradation("environment_kernel", exc, severity="warning", action="continued after episodic memory write failed")
 
         # 5. HTN planner: feed semantic events as completion signals
@@ -588,7 +595,7 @@ class EnvironmentKernel:
             unknown=semantic_decision.requires_observation or "unknown" in intent.tags,
             modal=bool(parsed.modal_state),
             cost=float(result.metadata.get("resource_cost", 0.0) or 0.0),
-            failed=not result.ok or outcome.success_score <= 0.5,
+            failed=outcome.success_score <= 0.5,
         )
 
         # 7. Macro inducer: collect action traces for N-gram mining
@@ -596,7 +603,6 @@ class EnvironmentKernel:
             try:
                 self.macro_inducer.record_step(intent.name)
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                from core.runtime.errors import record_degradation
                 record_degradation("environment_kernel", exc, severity="debug", action="skipped macro induction for this step")
 
         self.replay_buffer.add_transition(
@@ -618,16 +624,13 @@ class EnvironmentKernel:
         ):
             frame.metadata.setdefault("emergent_abstractions", []).append(abstraction.to_dict())
         self._publish_experience_outcome(frame, intent, outcome, observed_events)
-        if result.ok:
-            self._advanced_after_action(frame, intent, outcome, resource_delta)
+        self._advanced_after_action(frame, intent, outcome, resource_delta)
 
         # 8. RunManager: record step
         self.run_manager.record_step(frame)
         self._publish_outcome(frame, semantic_events, resource_delta)
 
         terminal_reason = self._terminal_reason(outcome, obs_after, parsed_after)
-        if not terminal_reason and not result.ok and not self.adapter.is_alive():
-            terminal_reason = "crash"
         if terminal_reason:
             self._end_terminal_run(terminal_reason, final_score=outcome.success_score)
 
@@ -950,17 +953,16 @@ class EnvironmentKernel:
                 action="continued after advanced cognition outcome write failed",
             )
 
-    def _publish_observation(self, frame: EnvironmentFrame) -> None:
+    def _publish_observation(self, observation: Observation, parsed: ParsedState) -> None:
         if self.world_state is None:
             return
         try:
-            parsed = frame.parsed_state
             self.world_state.record_event(
                 f"{self.environment_id} observation context={parsed.context_id}",
                 source=f"environment:{self.environment_id}",
                 salience=0.5 + min(0.4, max(parsed.uncertainty.values()) if parsed.uncertainty else 0.0),
                 ttl=900.0,
-                observation_id=frame.observation.stable_hash(),
+                observation_id=observation.stable_hash(),
                 parsed_state=parsed.stable_hash(),
                 context_id=parsed.context_id,
             )

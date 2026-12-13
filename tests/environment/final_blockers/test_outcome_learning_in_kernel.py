@@ -125,6 +125,44 @@ async def test_unbound_post_action_reading_cannot_train_any_store(fake_adapter, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("transport_error", [False, True])
+async def test_failed_transport_preserves_perception_without_assigning_credit(fake_adapter, monkeypatch, transport_error):
+    execute = fake_adapter.execute
+
+    async def fail(command):
+        if transport_error:
+            raise EnvironmentUnavailableError("test actuator unavailable")
+        recovered = await execute(command)
+        return replace(recovered, ok=False, error="transport could not confirm command")
+
+    monkeypatch.setattr(fake_adapter, "execute", fail)
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    kernel.state_compiler = StateCompilerRecorder([
+        ParsedState(environment_id=kernel.environment_id, sequence_id=index,
+                    self_state={"local_coordinates": (index, 0)})
+        for index in (0, 1)
+    ])
+    await kernel.start(run_id="failed-transport")
+    frame = await kernel.step(ActionIntent(name="move_east", expected_effect="position_changed"))
+
+    assert frame.outcome_assessment is None
+    assert not kernel.competence_tracker
+    assert frame.execution_result.ok is False
+    if transport_error:
+        assert frame.post_observation is None
+        assert frame.receipt.status == "outcome_unverified"
+        assert frame.receipt.observation_gap == "observation_missing"
+    else:
+        assert frame.post_observation is not None
+        assert frame.post_parsed_state.self_state["local_coordinates"] == (1, 0)
+        assert frame.receipt.status == "failed"
+        assert frame.receipt.observation_after_id == frame.post_observation.stable_hash()
+        assert frame.belief_hash_after != frame.belief_hash_before
+
+
+@pytest.mark.asyncio
 async def test_concurrent_steps_see_only_their_own_action_interval(fake_adapter, monkeypatch):
     entered = asyncio.Event()
     release = asyncio.Event()
