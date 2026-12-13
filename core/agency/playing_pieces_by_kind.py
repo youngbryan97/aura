@@ -1710,14 +1710,14 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         soft=thinks if most > thinks else None, expected=expected, endings=endings,
                     )
 
-                def search_only(aside: list[Move]) -> Found:
+                def search_only(aside: list[Move], deepest: int = 0) -> Found:
                     left = min(max(0.2, thinks / 2), search_deadline - monotonic_time())
                     if left <= 0:
                         return Found(None, 0, 0, 0, [])
                     return search(family, game.believed, seconds=left, weights=weights,
                                   earlier=game.earlier, set_aside=list(dict.fromkeys([*set_aside, *aside])),
                                   threads=_cores_free(), wary=FIRST,
-                                  expected=expected, endings=endings)
+                                  expected=expected, endings=endings, deepest=deepest)
 
                 if ready is not None:
                     found = await asyncio.to_thread(_checked, ready, found, legal, search_only)
@@ -2119,7 +2119,7 @@ def _worked_out_ahead(prepared: Any, game: _Game, family: Family, weights: Any, 
 
 
 def _held_to_what_can_change(game: _Game, family: Family, legal: list[Move], set_aside: list[Move], found: Any,
-                             search_only: Callable[[list[Move]], Any]) -> Any:
+                             search_only: Callable[..., Any]) -> Any:
     """Her search's move, held to what can still change after it. A position after which nothing that decides a game
     can ever happen is a draw, whatever her judgement of it: worth a half for certain. Where her judgement of the
     position has turned out worth less than a half (her own curve, or, before she has one, her judgement below even),
@@ -2157,12 +2157,18 @@ def _held_to_what_can_change(game: _Game, family: Family, legal: list[Move], set
     return found
 
 
-def _checked(hint: Any, now: Any, legal: list[Move], search_only: Callable[[list[Move]], Any]) -> Any:
+def _checked(hint: Any, now: Any, legal: list[Move], search_only: Callable[..., Any]) -> Any:
     """Keep a proposed move when the current search agrees or measures it at the same depth.
 
     The restricted search can finish at a different depth. Compare its score
     at the main search's completed depth, within the main search's last
     score change. When the depths cannot be aligned, use the main result.
+
+    The restricted search stops at that depth, since no deeper score is read.
+    LIVE 13 December 2026, against Stockfish, it ran for all of its time,
+    half her share of the turn: 43 s, once or twice a turn. On one thread,
+    on eight positions after 20 s main searches, it reached the main
+    search's depth after 0 to 16.9 s, median 7.2.
     """
     from dataclasses import replace
 
@@ -2171,7 +2177,7 @@ def _checked(hint: Any, now: Any, legal: list[Move], search_only: Callable[[list
         return replace(hint, by=f"{origin}, not checked")
     if now.move == hint.move:
         return replace(now, by=f"{origin}, checked")
-    alone = search_only([m for m in legal if m != hint.move])
+    alone = search_only([m for m in legal if m != hint.move], deepest=int(now.depth))
     if alone.move != hint.move:
         return replace(now, by=f"{origin}, not checked at the same depth")
     comparable = alone.score_at_depth(now.depth)
@@ -2229,7 +2235,7 @@ def _think_on_their_time(game: _Game, rehearsing: _Rehearsing, pool: Any, thinks
 
 
 def _held_to_the_areas(game: _Game, areas: Any, found: Any, legal: list[Move],
-                       search_only: Callable[[list[Move]], Any]) -> Any:
+                       search_only: Callable[..., Any]) -> Any:
     """Give the exact finite-horizon composition a voice in any decision it covered. A better move in its ranking
     is checked against the deep search at the same depth. The approximate area reading can still suggest waiting."""
     from dataclasses import replace

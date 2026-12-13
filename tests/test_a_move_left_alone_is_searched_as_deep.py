@@ -36,8 +36,8 @@ def test_a_hint_that_loses_a_piece_to_the_answer_is_not_kept_against_the_look() 
     now = search(CHESS, TAKEN_BACK, seconds=0.5, nodes=20_000, weights=WORTH)
     assert now.move != take
     hint = Found(take, now.score, 2, 0, [take], by="worked out on their time, to check")
-    held = _checked(hint, now, legal, lambda aside: search(CHESS, TAKEN_BACK, seconds=0.5, nodes=20_000,
-                                                           weights=WORTH, set_aside=aside))
+    held = _checked(hint, now, legal, lambda aside, deepest=0: search(CHESS, TAKEN_BACK, seconds=0.5, nodes=20_000,
+                                                                      weights=WORTH, set_aside=aside, deepest=deepest))
     assert held.move == now.move and held.by == "worked out on their time, and a look now found better"
 
 
@@ -48,15 +48,15 @@ def test_unmatched_search_depth_does_not_certify_an_alternative() -> None:
     hint = Found(alternate, 140, 2, 0, [alternate], by="worked out ahead, to check")
     shallow = Found(alternate, 140, 8, 100, [alternate])
 
-    held = _checked(hint, main, legal, lambda aside: shallow)
+    held = _checked(hint, main, legal, lambda aside, deepest=0: shallow)
     assert held.move == primary and held.by.endswith("not checked at the same depth")
 
     deeper = Found(alternate, 120, 14, 2000, [alternate],
                    accounting={"iterations": [(12, 20, False, 13), (14, 120, False, 15)]})
-    held = _checked(hint, main, legal, lambda aside: deeper)
+    held = _checked(hint, main, legal, lambda aside, deepest=0: deeper)
     assert held.move == primary
     deeper.accounting["iterations"][0] = (12, 80, False, 13)
-    assert _checked(hint, main, legal, lambda aside: deeper).move == alternate
+    assert _checked(hint, main, legal, lambda aside, deepest=0: deeper).move == alternate
 
 
 def test_a_restricted_search_reports_depths_and_scores_from_the_original_position(monkeypatch) -> None:
@@ -73,3 +73,23 @@ def test_a_restricted_search_reports_depths_and_scores_from_the_original_positio
     assert result.score_at_depth(4) is None
     assert result.accounting["seldepth"] == 9
     assert answer.accounting["iterations"][0] == (4, -16, False, 3)
+
+
+def test_the_check_stops_at_the_depth_it_compares_and_finds_the_same_score_there() -> None:
+    """A look left one move, asked for the main look's depth, stops there with the score an unbounded look had at it."""
+    legal = moves(CHESS, TAKEN_BACK)
+    take = _the_take(legal)
+    others = [m for m in legal if m != take]
+    asked = []
+
+    def search_only(aside, deepest=0):
+        asked.append(deepest)
+        return search(CHESS, TAKEN_BACK, seconds=5.0, nodes=200_000, weights=WORTH, set_aside=aside, deepest=deepest)
+
+    now = search(CHESS, TAKEN_BACK, seconds=5.0, nodes=20_000, weights=WORTH)
+    _checked(Found(take, now.score, 2, 0, [take], by="worked out ahead, to check"), now, legal, search_only)
+    assert asked == [now.depth]
+    stopped = search_only(others, deepest=now.depth)
+    unbounded = search(CHESS, TAKEN_BACK, seconds=5.0, nodes=200_000, weights=WORTH, set_aside=others)
+    assert stopped.depth == now.depth < unbounded.depth
+    assert stopped.score_at_depth(now.depth) == unbounded.score_at_depth(now.depth)

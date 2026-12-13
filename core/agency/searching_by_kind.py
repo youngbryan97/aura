@@ -300,6 +300,9 @@ def _the_one_left(family: Family, position: Position, move: Move, **how: Any) ->
         score = (_MATE - 1) if won else (-(_MATE - 1) if lost else 0)
         return Found(move, score, 1, 1, [move], mate=won or lost, by="the one left, ended")
     earlier = [*(how.pop("earlier", None) or []), position]
+    if how.get("deepest"):
+        # The move made is one ply of the depth asked for.
+        how["deepest"] = max(1, int(how["deepest"]) - 1)
     reply = search(family, made, earlier=earlier, **how)
     accounting = dict(reply.accounting)
     if "iterations" in accounting:
@@ -317,7 +320,8 @@ def _the_one_left(family: Family, position: Position, move: Move, **how: Any) ->
 def search(family: Family, position: Position, *, seconds: float, weights: Weights | None = None,
            earlier: list[Position] | None = None, nodes: int = 0, set_aside: list[Move] | None = None,
            threads: int = 1, wary: int | None = None, soft: float | None = None,
-           expected: dict[tuple[Square, Square], float] | None = None, endings: dict | None = None) -> Found:
+           expected: dict[tuple[Square, Square], float] | None = None, endings: dict | None = None,
+           deepest: int = 0) -> Found:
     """The best move for the side to move, searched for ``seconds`` (or ``nodes``), leaving out ``set_aside``: moves
     the game has shown are not moves. With ``threads`` above one, that many searchers look at once, sharing what each
     finds (a count of nodes is searched by one). ``wary`` is the side that acts in the world: what its rules hold on
@@ -328,7 +332,8 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
     falls, sooner where it has held. ``expected``, where given, holds the moves the other side has been seen to make,
     by their squares, with the share of its moves each was: tried early at its turns. ``endings``, where given, are
     small endings worked out to the end (core/agency/what_a_small_ending_comes_to.py): a line that comes into one is
-    scored by what it comes to, as far into the look as it is met."""
+    scored by what it comes to, as far into the look as it is met. ``deepest``, where given, is the last depth looked
+    to: a look asked for one depth's score stops once it has it."""
     weights = weights or first_weights(family)
     aside = list(set_aside or [])
     if aside:
@@ -337,7 +342,7 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         if len(left) == 1:
             return _the_one_left(family, position, left[0], seconds=seconds, weights=weights, earlier=earlier,
                                  nodes=nodes, threads=threads, wary=wary, soft=soft, expected=expected,
-                                 endings=endings)
+                                 endings=endings, deepest=deepest)
     engine = _compiled()
     if engine is not None:
         from core.cognition import when_more_thought_changes_the_answer as thought
@@ -356,7 +361,8 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         before = _used_so_far()
         try:
             result = engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded, **timed,
-                                   **({"soft": float(soft)} if soft else {}), **({"endings": known} if known else {}))
+                                   **({"soft": float(soft)} if soft else {}), **({"endings": known} if known else {}),
+                                   **({"deepest": int(deepest)} if deepest > 0 else {}))
         # not a failure: a build of the compiled search from before it took a soft time searches for the time it was
         # meant to take, as a hard one; one from before it could think in threads thinks in one.
         except TypeError:
