@@ -227,7 +227,7 @@ def _a_window_holding(monkeypatch, field: _AField, *, in_front: str = "A Board A
 
 
 def _given(number: int = 7, at: tuple[int, ...] = (0, 3)) -> bool:
-    return setting._typing_given_to("A Board App", number, [0, 0, 1000, 800], {"text": "24", "at": list(at)})
+    return setting._typing_is_in("A Board App", number, [0, 0, 1000, 800], {"text": "24", "at": list(at)})
 
 
 def test_a_field_a_press_did_not_give_the_typing_is_given_it_by_its_application(monkeypatch) -> None:
@@ -257,7 +257,51 @@ def test_a_window_that_changed_since_it_was_read_is_left_alone(monkeypatch) -> N
 
 def test_a_number_whose_press_left_the_typing_elsewhere_is_set_once_its_field_is_given_it(monkeypatch) -> None:
     asked = []
-    monkeypatch.setattr(setting, "_typing_given_to", lambda *args: asked.append(args) or True)
+    monkeypatch.setattr(setting, "_typing_is_in", lambda *args: asked.append(args) or True)
     done, keep, hand, clicks = _set(monkeypatch, "Depth", focused="AXWebArea")
     assert done and keep["settings_set"] == {"the other player's strength": "8"}
     assert clicks == [(0.85, 0.40)] and len(asked) == 1 and ("type", "8") in hand.done
+
+
+def test_a_field_that_says_it_has_the_typing_is_believed_where_the_application_names_none(monkeypatch) -> None:
+    # A page drawn in a window: its application names the page, or nothing, as what has the typing.
+    field = _AField(takes=False)
+    field.is_["AXFocused"] = True
+    _a_window_holding(monkeypatch, field)
+    assert _given()
+
+
+def test_what_was_typed_is_read_back_from_the_field_itself(monkeypatch) -> None:
+    field = _AField(held="8")
+    _a_window_holding(monkeypatch, field)
+    assert setting._the_field_holds("A Board App", 7, [0, 0, 1000, 800], {"text": "24", "at": [0, 3]}) == "8"
+    assert setting._the_field_holds("A Board App", 7, [0, 0, 1000, 800], {"text": "24"}) is None
+
+
+@pytest.mark.parametrize(("chosen", "takes", "said"), [
+    ("24", True, True),  # chosen by the keys
+    ("", True, True),  # not chosen by them, and chosen when asked
+    ("", False, False),  # not to be chosen: what is typed would go after what is there
+    (None, True, None),  # a field that does not say
+])
+def test_a_number_is_typed_over_only_where_all_of_it_is_chosen(monkeypatch, chosen, takes, said) -> None:
+    import ApplicationServices
+
+    monkeypatch.setattr(setting, "SHOWS_IN_S", 0.0)
+    field = _AField()
+    field.is_["AXSelectedText"] = chosen
+    _a_window_holding(monkeypatch, field)
+
+    def choose(element, name, value):
+        if takes and name == "AXSelectedTextRange":
+            element.is_["AXSelectedText"] = element.is_["AXValue"]
+        return 0
+
+    monkeypatch.setattr(ApplicationServices, "AXUIElementSetAttributeValue", choose)
+    assert setting._all_of_it_is_chosen("A Board App", 7, [0, 0, 1000, 800], {"text": "24", "at": [0, 3]}) is said
+
+
+def test_a_number_not_all_chosen_is_left_as_it_was(monkeypatch) -> None:
+    monkeypatch.setattr(setting, "_all_of_it_is_chosen", lambda *_args: False)
+    done, keep, hand, _clicks = _set(monkeypatch, "Depth")
+    assert not done and not keep["settings_set"] and not [act for act in hand.done if act[0] == "type"]

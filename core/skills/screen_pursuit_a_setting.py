@@ -94,30 +94,38 @@ async def _the_typing_goes_to_a_field(host: Any) -> bool | None:
     return None if has is None else has[0] in TAKES_TYPING
 
 
-def _typing_given_to(target_app: str, window_number: Any, bounds: list[int], field: dict[str, Any]) -> bool:
-    """The field the window's tree has at ``field["at"]`` given the typing by its application, where it is still the
-    field that was read (a control that takes typed text, holding the number read in it) and its window is the one in
-    front; whether the field then says it has the typing."""
-    if not window_number or not field.get("at"):
-        return False
+def _the_field_at(target_app: str, window_number: Any, bounds: list[int], at: Any) -> Any:
+    """The control that takes typed text which the window's tree has at ``at``, where the window is the one that was
+    read and is in front, so that what is typed goes to it; None otherwise."""
+    if not window_number or not at:
+        return None
+    from core.capabilities import window_server
+    from core.perception.what_a_window_offers import element_at
+
+    from .their_player import _read as attribute
+
+    window = window_server.window_of(target_app, on_screen_only=True)
+    if window is None or window.number != window_number or tuple(bounds) != tuple(window.bounds):
+        return None
+    if window_server.front_owner() != window.owner:
+        return None
+    element = element_at(window, tuple(at))
+    return element if element is not None and str(attribute(element, "AXRole") or "") in TAKES_TYPING else None
+
+
+def _typing_is_in(target_app: str, window_number: Any, bounds: list[int], field: dict[str, Any]) -> bool:
+    """Whether the field that was read has the typing, as the field itself says, once it has been asked to take it
+    where it had not. It is that field only while it holds the number read in it."""
     try:
         from ApplicationServices import AXUIElementSetAttributeValue
 
-        from core.capabilities import window_server
-        from core.perception.what_a_window_offers import element_at
-
         from .their_player import _read as attribute
 
-        window = window_server.window_of(target_app, on_screen_only=True)
-        if window is None or window.number != window_number or tuple(bounds) != tuple(window.bounds):
+        element = _the_field_at(target_app, window_number, bounds, field.get("at"))
+        if element is None or not _the_same_number(str(attribute(element, "AXValue") or ""), str(field["text"])):
             return False
-        if window_server.front_owner() != window.owner:
-            return False
-        element = element_at(window, tuple(field["at"]))
-        if element is None or str(attribute(element, "AXRole") or "") not in TAKES_TYPING:
-            return False
-        if not _the_same_number(str(attribute(element, "AXValue") or ""), str(field["text"])):
-            return False
+        if attribute(element, "AXFocused"):
+            return True
         if AXUIElementSetAttributeValue(element, "AXFocused", True) != 0:
             return False
         until = time.monotonic() + SHOWS_IN_S
@@ -125,10 +133,54 @@ def _typing_given_to(target_app: str, window_number: Any, bounds: list[int], fie
             if time.monotonic() >= until:
                 return False
             time.sleep(0.02)
+        logger.info("the press left the typing elsewhere, and the field in %r took it when asked", target_app)
         return True
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        logger.info("the field in %r could not be given the typing: %s", target_app, type(exc).__name__)
+        logger.info("the field in %r could not be asked for the typing: %s", target_app, type(exc).__name__)
         return False
+
+
+def _the_field_holds(target_app: str, window_number: Any, bounds: list[int], field: dict[str, Any]) -> str | None:
+    """What the field holds now, as the field itself says; None where it cannot be asked."""
+    try:
+        from .their_player import _read as attribute
+
+        element = _the_field_at(target_app, window_number, bounds, field.get("at"))
+        return None if element is None else str(attribute(element, "AXValue") or "")
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("what the field in %r holds could not be read: %s", target_app, type(exc).__name__)
+        return None
+
+
+def _all_of_it_is_chosen(target_app: str, window_number: Any, bounds: list[int], field: dict[str, Any]) -> bool | None:
+    """Whether all that the field holds is chosen, so that typing takes its place, as the field itself says, once it
+    has been asked to choose it where it had not; None where it cannot be asked."""
+    try:
+        from ApplicationServices import (
+            AXUIElementSetAttributeValue,
+            AXValueCreate,
+            kAXValueCFRangeType,
+        )
+
+        from .their_player import _read as attribute
+
+        element = _the_field_at(target_app, window_number, bounds, field.get("at"))
+        chosen = None if element is None else attribute(element, "AXSelectedText")
+        if chosen is None:
+            return None
+        held = str(attribute(element, "AXValue") or "")
+        if str(chosen) == held:
+            return True
+        AXUIElementSetAttributeValue(element, "AXSelectedTextRange", AXValueCreate(kAXValueCFRangeType, (0, len(held))))
+        until = time.monotonic() + SHOWS_IN_S
+        while str(attribute(element, "AXSelectedText") or "") != held:
+            if time.monotonic() >= until:
+                return False
+            time.sleep(0.02)
+        return True
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("what is chosen in the field in %r could not be read: %s", target_app, type(exc).__name__)
+        return None
 
 
 def _the_same_number(text: str, value: str) -> bool:
@@ -450,12 +502,13 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         # A number shown is not always a number to type over: LIVE 27 November 2026 a finished game's window read
         # "Aura / Unknown ELO" with a number near it, and she pressed it, chose all and typed "1" into the game.
         await asyncio.sleep(SHOWS_IN_S / 3)
-        # A press that left the typing where it was is not yet a number that takes none: where the application says
-        # what stands there is a field, it is asked to give that field the typing. LIVE 7 to 13 December 2026 all
-        # twenty-odd presses of the "24" beside "Depth", a field, were given up here, and every game of her practice
-        # against the other player was played at its full strength.
+        # What has the typing is asked of the front application, and of the field itself where that names no field: an
+        # application that draws its window as a web page may name the page, or nothing, whichever field has it. LIVE 7
+        # to 13 December 2026 all twenty-odd presses of the "24" beside "Depth" were given up here, and every game of
+        # her practice against the other player was played at its full strength.
+        window_number = reading.get("window_number")
         if await _the_typing_goes_to_a_field(host) is False and not await asyncio.to_thread(
-                _typing_given_to, window_app, reading.get("window_number"), bounds, field):
+                _typing_is_in, window_app, window_number, bounds, field):
             not_fields.append(label)
             tried[name] = tried.get(name, 1) - 1
             has = await _what_has_the_typing(host)
@@ -464,12 +517,20 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
             _came_of_it(label, False)
             return False
         await host.hotkey("command", "a", expect_app=window_app)
+        # "Choose all" is an item of an application's menu, and one without it types after what is there: 13 December
+        # 2026 a window of a web page took "4" over "24" as "244".
+        if await asyncio.to_thread(_all_of_it_is_chosen, window_app, window_number, bounds, field) is False:
+            logger.info("the %s beside %r was not all chosen, and was not typed over", field["text"], label)
+            return False
         await host.type_text(value, use_clipboard=False, expect_app=window_app)
         # What the field holds is read from the field, as a person reads what they typed in it before going on: LIVE
         # 27 November 2026 a lone "1" typed in a field was not read back from the window's picture at 20:37, and was
         # at 21:53.
         has = await _what_has_the_typing(host)
         held_there = has is not None and has[0] in TAKES_TYPING and _the_same_number(has[1], value)
+        if not held_there:
+            holds = await asyncio.to_thread(_the_field_holds, window_app, window_number, bounds, field)
+            held_there = holds is not None and _the_same_number(holds, value)
         await host.hotkey("tab", expect_app=window_app)
     await asyncio.sleep(SHOWS_IN_S)
     after = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
