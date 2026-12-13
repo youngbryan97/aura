@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer
-from core.conversation.our_shared_past import current_shared_past_scope
+from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.transcript_scope import recall_matches_transcript
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
@@ -272,8 +272,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         if ep is None or not hasattr(ep, "pattern_complete"):
             return []
         def admitted(episode: Any) -> bool:
-            metadata = self._episode_recall_metadata(episode)
-            return self._hot_memory_visible(metadata) and not _probe_harness_reason(episode.full_description, metadata)
+            metadata = self.episode_recall_metadata(episode)
+            return self.recall_visible_in_scope(metadata) and not _probe_harness_reason(episode.full_description, metadata)
 
         try:
             return await asyncio.to_thread(ep.pattern_complete, cue, self._normalize_search_limit(limit), admits=admitted)
@@ -813,7 +813,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             ids = list((rows or {}).get("ids", []) or [])
             for index, metadata in enumerate(metas):
                 if (isinstance(metadata, dict) and metadata.get(key) and index < len(docs)
-                        and self._hot_memory_visible(metadata)):
+                        and self.recall_visible_in_scope(metadata)):
                     found.setdefault(str(docs[index]), (str(docs[index]), metadata, str(ids[index]) if index < len(ids) else ""))
         try:
             from core.memory.gateway_record_index import get_gateway_record_index
@@ -823,7 +823,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             if root.exists():
                 for entry in get_gateway_record_index(root).stamped(key):
                     metadata = self._safe_metadata(entry.metadata)
-                    if self._hot_memory_visible(metadata):
+                    if self.recall_visible_in_scope(metadata):
                         found.setdefault(entry.content, (entry.content, metadata, entry.memory_id))
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as e:
             record_degradation('memory_facade', e)
@@ -1224,7 +1224,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         def admits(content: str, metadata: Mapping[str, Any]) -> bool:
             return (
-                cls._hot_memory_visible(metadata)
+                cls.recall_visible_in_scope(metadata)
                 and not _probe_harness_reason(content, metadata)
                 and all(isinstance(metadata.get(key), str) for key in ("context", "action", "outcome"))
             )
@@ -1265,25 +1265,36 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 break
 
     @classmethod
-    def _hot_memory_visible(cls, metadata: Mapping[str, Any]) -> bool:
-        scope = current_shared_past_scope()
+    def recall_visible_in_scope(cls, metadata: Mapping[str, Any], scope: SharedPastScope | None = None) -> bool:
+        """Use the authenticated transcript for both ranking and final delivery."""
+        if scope is None:
+            scope = current_shared_past_scope()
         if scope is None or not scope.principal_id or not scope.principal_surface:
             return cls._memory_visible_to_principal(metadata, principal_id="", principal_surface="", shared_only=True)
         return (cls._memory_visible_to_principal(metadata, principal_id=scope.principal_id,
                                                   principal_surface=scope.principal_surface)
                 and recall_matches_transcript(metadata, scope.session_id, desktop_host=scope.desktop_host))
 
-    def _episode_recall_metadata(self, episode: Any) -> dict[str, Any]:
-        metadata = dict(self._safe_metadata(getattr(episode, "source_metadata", {})))
+    @classmethod
+    def episode_recall_metadata(cls, episode: Any) -> dict[str, Any]:
+        if isinstance(episode, Mapping):
+            fields = episode.get
+            raw = episode.get("source_metadata") or episode.get("metadata")
+        else:
+            def fields(name: str, default: Any = None) -> Any:
+                return getattr(episode, name, default)
+
+            raw = fields("source_metadata")
+        metadata = dict(cls._safe_metadata(raw))
+        metadata.setdefault("source", "episodic_memory")
+        metadata.setdefault("memory_type", "episode")
         metadata.update({
-            "source": "episodic_memory",
-            "memory_type": "episode",
-            "timestamp": getattr(episode, "timestamp", None),
-            "session_id": getattr(episode, "source_session_id", "") or metadata.get("session_id", ""),
-            "exchange_id": getattr(episode, "source_exchange_id", "") or metadata.get("exchange_id", ""),
-            "source_ref": getattr(episode, "source_ref", ""),
+            "timestamp": fields("timestamp", metadata.get("timestamp")),
+            "session_id": fields("source_session_id") or metadata.get("session_id", ""),
+            "exchange_id": fields("source_exchange_id") or metadata.get("exchange_id", ""),
+            "source_ref": fields("source_ref") or metadata.get("source_ref", ""),
         })
-        if getattr(episode, "is_dialogue", False) or getattr(episode, "action", "") == "conversation_reply":
+        if fields("is_dialogue") or fields("action") == "conversation_reply":
             metadata["conversation_turn"] = True
         return metadata
 
@@ -1328,7 +1339,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     action = episode.get("action") if isinstance(episode, dict) else getattr(episode, "action", None)
                     if action == "conversation_reply":
                         metadata = {**metadata, "conversation_turn": True}
-                    if self._hot_memory_visible(metadata):
+                    if self.recall_visible_in_scope(metadata):
                         recent.append(episode)
             except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
                 record_degradation("memory_facade", exc, action="continued recent recall without the episode store")
@@ -1362,7 +1373,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     ) -> list[Any]:
         """Search memory systems with the caller's personal-recall boundary."""
         limit = self._normalize_search_limit(limit, top_k=top_k)
-        scoped = shared_only or bool(principal_id and principal_surface) or bool(conversation_session_id)
+        bound_scope = current_shared_past_scope()
+        scoped = bound_scope is not None or shared_only or bool(principal_id and principal_surface) or bool(conversation_session_id)
         # Legacy backends without a scoped read contract still need a
         # bounded candidate pool before the final custody filter.
         backend_limit = self.candidate_pool(limit) if scoped else limit
@@ -1372,7 +1384,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         def admitted(content: str, metadata: Mapping[str, Any]) -> bool:
             # The same scope governs candidate ranking and final recall.
             return (
-                self._memory_visible_to_principal(
+                (bound_scope is None or self.recall_visible_in_scope(metadata, bound_scope))
+                and self._memory_visible_to_principal(
                     metadata, principal_id=principal_id, principal_surface=principal_surface, shared_only=shared_only,
                 )
                 and recall_matches_transcript(metadata, conversation_session_id, desktop_host=desktop_transcript_host)
@@ -1458,7 +1471,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         def admitted_episode(episode: Any) -> bool:
             return (
                 getattr(episode, "source_authoritative", True) and not getattr(episode, "superseded_at", 0)
-                and admitted(getattr(episode, "full_description", ""), self._episode_recall_metadata(episode))
+                and admitted(getattr(episode, "full_description", ""), self.episode_recall_metadata(episode))
             )
 
         if callable(scoped_recall) or callable(recall):
@@ -1468,7 +1481,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 for episode in episodes or []:
                     if not admitted_episode(episode):
                         continue
-                    metadata = self._episode_recall_metadata(episode)
+                    metadata = self.episode_recall_metadata(episode)
                     episode_id = getattr(episode, "episode_id", "")
                     if (episode_id in gateway_ids and metadata.get("memory_write_receipt_id")
                             and metadata.get("source_ref") == f"memory:{episode_id}"):
@@ -1550,7 +1563,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         seen: set[str] = set()
 
         def admitted(_content: str, metadata: Mapping[str, Any]) -> bool:
-            return self._hot_memory_visible(metadata)
+            return self.recall_visible_in_scope(metadata)
 
         def _append(item: Any) -> None:
             if isinstance(item, dict):
@@ -1884,7 +1897,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         def admitted(content: str, metadata: Mapping[str, Any]) -> bool:
             return (
-                self._hot_memory_visible(metadata)
+                self.recall_visible_in_scope(metadata)
                 and not _probe_harness_reason(content, metadata)
                 and (not filter_key or str(metadata.get(filter_key, "")).strip() == filter_value)
             )

@@ -1437,3 +1437,19 @@ def test_synchronous_recall_admits_only_the_current_transcript_before_ranking(mo
             "vector-2", "vector-3", "gateway-2", "gateway-3",
         ]
     assert [item["id"] for item in facade.search_sync("answer", limit=4)] == ["vector-3", "gateway-3"]
+
+
+@pytest.mark.asyncio
+async def test_ordinary_search_inherits_the_bound_transcript_without_keyword_arguments(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    current = {"principal_id": "reader", "principal_surface": "remote", "session_id": "this-thread"}
+    other = {**current, "session_id": "other-thread"}
+    facade = MemoryFacade()
+    facade._vector = SimpleNamespace(search_similar=lambda query, *, limit: [
+        {"id": "other", "content": "Bridge inspection from another thread", "metadata": other},
+        {"id": "current", "content": "Bridge inspection from this thread", "metadata": current},
+    ][:limit])
+    monkeypatch.setattr(facade, "_search_gateway_records", AsyncCallFixture([]))
+    with bind_shared_past_scope(SharedPastScope("this-thread", "reader", "remote")):
+        assert [row["id"] for row in await facade.search("bridge inspection", limit=1)] == ["current"]

@@ -655,3 +655,65 @@ async def test_the_intentional_retriever_is_one_of_the_stores_recall_asks():
     assert intents and intents[0].query == "Tell me about the greenhouse again."
     assert intents[0].limit == new_state.response_modifiers["memory_retrieval_signature"]["retrieval_limit"]
     assert any("greenhouse roof" in item for item in new_state.cognition.long_term_memory)
+
+
+@pytest.mark.asyncio
+async def test_a_new_transcript_clears_prior_recall_before_an_empty_read(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    async def search(query, limit):
+        return []
+
+    facade = SimpleNamespace(search=search)
+    container = SimpleNamespace(get=lambda name, default=None: facade if name == "memory_facade" else default)
+    monkeypatch.setattr(memory_module, "_intentional_hits", lambda *_: asyncio.sleep(0, result=[]))
+    first = AuraState.default()
+    first.cognition.working_memory.append({"role": "user", "content": "Find the bridge inspection."})
+    first.cognition.long_term_memory = ["A private inspection note from a different transcript."]
+    first.cognition.memory_scores = [1.0]
+    first.cognition.recall_pool = {"candidates": [{"text": first.cognition.long_term_memory[0]}]}
+    first.cognition.relived = {"shared": True}
+    first.cognition.last_retrieval_query = "Find the bridge inspection."
+    first.response_modifiers["memory_retrieval_signature"] = {"query": "private"}
+    first.world.recent_percepts = [{"source": "memory_retrieval", "content": "private"}]
+
+    with bind_shared_past_scope(SharedPastScope("new-thread", "reader", "remote")):
+        second = await MemoryRetrievalPhase(container).execute(first)
+    assert second.cognition.last_retrieval_scope
+    assert second.cognition.long_term_memory == second.cognition.memory_scores == []
+    assert second.cognition.relived == second.cognition.recall_pool == {}
+    assert "memory_retrieval_signature" not in second.response_modifiers
+    assert second.world.recent_percepts == []
+    assert first.cognition.long_term_memory and first.world.recent_percepts
+
+
+@pytest.mark.asyncio
+async def test_the_runtime_ranks_only_episodes_admitted_by_the_current_transcript(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    def provenance(session, principal="reader"):
+        return {"session_id": session, "principal_id": principal, "principal_surface": "remote"}
+
+    good = SimpleNamespace(description="The current dock inspection had a new measurement.", source_metadata=provenance("here"))
+    stale = SimpleNamespace(description="The prior inspection was held in another thread.", source_metadata=provenance("there"))
+    foreign = SimpleNamespace(description="A different person submitted the quarry report.", source_metadata=provenance("here", "other"))
+
+    async def legacy(query, limit):
+        pytest.fail("The bound recall path must filter before rehearsing episodes")
+
+    async def scoped(query, limit, admits):
+        return [item for item in (stale, foreign, good) if admits(item)]
+
+    async def detached(query):
+        pytest.fail("The bound recall path must preserve source identity")
+
+    episodes = SimpleNamespace(recall_similar_async=legacy, recall_similar_admitted_async=scoped)
+    manager = SimpleNamespace(dual_memory=SimpleNamespace(retrieve_context=detached))
+    graph = SimpleNamespace(search_knowledge=lambda *a, **kw: [{"content": "foreign graph report", "metadata": provenance("there")}])
+    stores = {"episodic_memory": episodes, "memory_manager": manager, "knowledge_graph": graph}
+    monkeypatch.setattr(memory_module, "_intentional_hits", lambda *_: asyncio.sleep(0, result=[]))
+    state = AuraState.default()
+    state.cognition.working_memory.append({"role": "user", "content": "Recall the dock inspection."})
+    with bind_shared_past_scope(SharedPastScope("here", "reader", "remote")):
+        fresh = await MemoryRetrievalPhase(SimpleNamespace(get=lambda name, default=None: stores.get(name, default))).execute(state)
+    assert fresh.cognition.long_term_memory == [f"[episodic] {good.description}"]

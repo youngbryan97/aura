@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -753,6 +754,35 @@ class MemoryRetrievalPhase(BasePhase):
         Returns state unchanged if working memory is empty or the last message is not
         from a user.
         """
+        from core.conversation.our_shared_past import current_shared_past_scope
+        from core.memory.memory_facade import MemoryFacade
+
+        recall_scope = current_shared_past_scope()
+        if recall_scope is None:
+            scope_key = ""
+        else:
+            material = (recall_scope.principal_id, recall_scope.principal_surface,
+                        recall_scope.session_id, recall_scope.desktop_host)
+            scope_key = hashlib.sha256(json.dumps(material).encode()).hexdigest()
+        if scope_key != state.cognition.last_retrieval_scope:
+            state = state.derive("memory_retrieval_scope_changed")
+            state.cognition.last_retrieval_scope = scope_key
+            state.cognition.last_retrieval_query = ""
+            state.cognition.long_term_memory = []
+            state.cognition.memory_scores = []
+            state.cognition.recall_pool = {}
+            state.cognition.relived = {}
+            state.response_modifiers.pop("memory_retrieval_signature", None)
+            state.world.recent_percepts = [point for point in state.world.recent_percepts
+                                           if point.get("source") != "memory_retrieval"]
+
+        def visible(metadata: dict[str, Any]) -> bool:
+            return recall_scope is None or MemoryFacade.recall_visible_in_scope(metadata, recall_scope)
+
+        def episode_visible(episode: Any) -> bool:
+            return (getattr(episode, "source_authoritative", True) and not getattr(episode, "superseded_at", 0)
+                    and visible(MemoryFacade.episode_recall_metadata(episode)))
+
         # What just arrived is a cue in its own right, so a percept still asks
         # on a turn with nothing in working memory. See `_percept_cue`.
         percept_cue, percept_salience, percept_kind = _percept_reading(state)
@@ -1005,6 +1035,10 @@ class MemoryRetrievalPhase(BasePhase):
         logger.info("MemoryRetrieval: Searching for context: %s...", query[:50])
 
         async def _get_dual():
+            # The legacy blended text has already discarded source identity.
+            # Bound conversations use readers that preserve that evidence.
+            if recall_scope is not None:
+                return None
             try:
                 mm = self.container.get("memory_manager", default=None)
                 if mm and hasattr(mm, "dual_memory"):
@@ -1080,10 +1114,14 @@ class MemoryRetrievalPhase(BasePhase):
                          limit=_candidate_pool(retrieval_limit)),
                     read(getattr(memory, "get_hot_memory", None), "memory_facade_recent", limit=hot_limit),
                 )
-                recalled = list(searched or [])
+                recalled = [item for item in searched or [] if recall_scope is None or (
+                    isinstance(item, dict) and visible(_safe_metadata(item.get("metadata")))
+                )]
                 if hot is not None:
                     if isinstance(hot, dict):
                         for episode in hot.get("recent_episodes", []) or []:
+                            if recall_scope is not None and (isinstance(episode, str) or not episode_visible(episode)):
+                                continue
                             content_str = ""
                             if hasattr(episode, "to_retrieval_text"):
                                 content_str = episode.to_retrieval_text()
@@ -1094,7 +1132,7 @@ class MemoryRetrievalPhase(BasePhase):
                             else:
                                 content_str = _safe_text(episode, max_chars=2_000)
 
-                            metadata_dict = {"type": "recent_episode"}
+                            metadata_dict = {**MemoryFacade.episode_recall_metadata(episode), "type": "recent_episode"}
                             valence_val = 0.0
                             importance_val = 0.5
 
@@ -1142,6 +1180,12 @@ class MemoryRetrievalPhase(BasePhase):
                 ep = self.container.get("episodic_memory", default=None)
                 if ep is None:
                     ep = ServiceContainer.get("episodic_memory", default=None)
+                if ep and recall_scope is not None:
+                    scoped_read = getattr(ep, "recall_similar_admitted_async", None)
+                    if not callable(scoped_read):
+                        return None
+                    async with asyncio.timeout(15.0):
+                        return await scoped_read(query, retrieval_limit, episode_visible)
                 if ep and hasattr(ep, "recall_similar_async"):
                     async with asyncio.timeout(15.0):
                         return await ep.recall_similar_async(query, limit=retrieval_limit)
@@ -1265,6 +1309,8 @@ class MemoryRetrievalPhase(BasePhase):
             for km in _iter_retrieval_items(kg_res):
                 if isinstance(km, dict):
                     metadata = _safe_metadata(km.get("metadata", {}))
+                    if not visible(metadata):
+                        continue
                     emotional_valence = _safe_float(metadata.get("emotional_valence"))
                     importance = _safe_float(metadata.get("importance"))
                     valence_alignment = 1.0 - min(
@@ -1320,6 +1366,8 @@ class MemoryRetrievalPhase(BasePhase):
                                                memory_candidates, partner_id, shared_texts, state, felt_by_text, context_by_text=context_by_text, worth_by_text=worth_by_text)
         if episodic_res:
             for ep in _iter_retrieval_items(episodic_res):
+                if not episode_visible(ep):
+                    continue
                 desc = _safe_text(
                     getattr(ep, "description", "") or getattr(ep, "context", "") or ep,
                     max_chars=2_000,
@@ -1334,6 +1382,8 @@ class MemoryRetrievalPhase(BasePhase):
                     affect_sources.append((content, valence, importance))
 
         for hit in intentional_res or []:
+            if not visible(_safe_metadata(getattr(hit, "metadata", None))):
+                continue
             content = _safe_text(getattr(hit, "content", ""), max_chars=2_000)
             # A memory another store already returned is not a second memory.
             if not content or any(content in text for _, text in memory_candidates):

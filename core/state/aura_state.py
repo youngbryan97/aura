@@ -705,6 +705,7 @@ class CognitiveContext:
     # avoidable without making recall something that can only happen when
     # somebody speaks.
     last_retrieval_query: str = ""
+    last_retrieval_scope: str = ""
     active_goals: list[dict] = field(default_factory=list)
     pending_initiatives: list[dict] = field(default_factory=list)
     attention_focus: str | None = None   # What is Aura attending to right now
