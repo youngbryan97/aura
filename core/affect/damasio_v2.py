@@ -217,6 +217,8 @@ class DamasioMarkers:
         self.conductance_index = _finite_clamp((b[1] - 0.2) / 9.8, 0.0, 1.0, default=0.19)
         self.stress_index = _finite_clamp(b[2] / 50.0, 0.0, 1.0, default=0.2)
         self.mobilization_index = _finite_clamp(b[3] / 10.0, 0.0, 1.0)
+        self._somatic_stress = 0.0
+        self._somatic_mobilization = 0.0
 
         # Primary emotions (Plutchik + Damasio + operational psychological drivers)
         # Unified state representation
@@ -425,10 +427,13 @@ class DamasioMarkers:
         self._estimate_canonical(valence, arousal, engagement)
         self.activation_index = _finite_clamp(0.2 + 0.55 * arousal + 0.15 * engagement, 0.0, 1.0)
         self.conductance_index = _finite_clamp(0.15 + 0.6 * arousal, 0.0, 1.0)
-        self.stress_index = _finite_clamp(
-            0.15 + 0.65 * distress + 0.2 * self.emotions.get("frustration", 0.0), 0.0, 1.0
+        self.stress_index = max(
+            self._somatic_stress,
+            _finite_clamp(0.15 + 0.65 * distress + 0.2 * self.emotions.get("frustration", 0.0), 0.0, 1.0),
         )
-        self.mobilization_index = _finite_clamp(0.65 * arousal + 0.25 * distress, 0.0, 1.0)
+        self.mobilization_index = max(
+            self._somatic_mobilization, _finite_clamp(0.65 * arousal + 0.25 * distress, 0.0, 1.0)
+        )
 
     @staticmethod
     def _estimate_canonical(valence: float, arousal: float, engagement: float) -> None:
@@ -455,12 +460,18 @@ class DamasioMarkers:
         except (ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("damasio_v2", exc, action="canonical estimate skipped")
 
-    def incorporate_somatic_hardware(self, soma_state: dict[str, float]) -> None:
-        """Incorporate measured host pressure without pretending it is emotion."""
-        thermal = _finite_clamp(soma_state.get("thermal_load", 0.0), 0.0, 1.0)
-        resource_pressure = _finite_clamp(soma_state.get("resource_anxiety", 0.0), 0.0, 1.0)
-        self.stress_index = max(self.stress_index, 0.7 * resource_pressure + 0.3 * thermal)
-        self.mobilization_index = max(self.mobilization_index, 0.5 * thermal)
+    def observe_somatic_pressure(
+        self, soma: Mapping[str, float] | None, host: tuple[float, float] | None,
+    ) -> None:
+        """Replace the somatic contribution with the current readings."""
+        body_resource = _finite_clamp(soma.get("resource_anxiety", 0.0), 0.0, 1.0) if soma else 0.0
+        body_thermal = _finite_clamp(soma.get("thermal_load", 0.0), 0.0, 1.0) if soma else 0.0
+        host_resource, host_thermal = host or (0.0, 0.0)
+        self._somatic_stress = max(
+            0.7 * body_resource + 0.3 * body_thermal,
+            0.7 * host_resource + 0.3 * host_thermal,
+        )
+        self._somatic_mobilization = 0.5 * max(body_thermal, host_thermal)
 
     def get_wheel(self) -> dict[str, Any]:
         valence, arousal, engagement, dominant = _canonical_dimensions(self.emotions)
@@ -800,8 +811,11 @@ class AffectEngineV2(_AppraisesWhatHappened):
             self._last_pulse_monotonic = now_mono
             self.markers.last_update = now_wall
             self.markers.last_update_monotonic = now_mono
-            if soma_state:
-                self.markers.incorporate_somatic_hardware(soma_state)
+            compute = ServiceContainer.get("compute_orchestrator", default=None)
+            observed_pressure = getattr(compute, "observed_pressure", None)
+            self.markers.observe_somatic_pressure(
+                soma_state, observed_pressure() if callable(observed_pressure) else None,
+            )
 
             # Exponential convergence makes dynamics invariant to scheduler
             # cadence and bounded after sleep/wake gaps.

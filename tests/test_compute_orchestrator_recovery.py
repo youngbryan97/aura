@@ -69,77 +69,11 @@ def test_hedonic_allocation_clamps_invalid_substrate_values(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_affect_anxiety_delivery_failures_are_owned_by_compute_orchestrator(monkeypatch):
-    recorded = []
-    monkeypatch.setattr(
-        co,
-        "_record_compute_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
-
-    class BrokenAffect:
-        def __init__(self):
-            self.apply_calls = 0
-
-        async def apply_stimulus(self, _stimulus_type, _intensity):
-            self.apply_calls += 1
-            raise RuntimeError("affect loop unavailable")
-
-    class CapturingTracker:
-        def __init__(self):
-            self.tasks = []
-
-        def track(self, coro, name=None):
-            task = asyncio.create_task(coro, name=name)
-            self.tasks.append((task, name))
-            return task
-
-    tracker = CapturingTracker()
-    affect = BrokenAffect()
-    monkeypatch.setattr(co, "get_task_tracker", lambda: tracker)
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(lambda name, default=None: affect if name == "affect_engine" else default),
-    )
-
-    orchestrator = co.ComputeOrchestrator()
-
-    assert orchestrator._push_anxiety_to_affect(0.8) is True
-    assert tracker.tasks[0][1] == "ComputeOrchestrator.affect_anxiety"
-    await tracker.tasks[0][0]
-
-    assert orchestrator._affect_delivery_failures == 1
-    assert affect.apply_calls == 1
-    assert orchestrator._last_affect_delivery_error == "RuntimeError: affect loop unavailable"
-    assert recorded[0][1]["action"] == (
-        "captured asynchronous affect anxiety delivery failure and left compute throttles active"
-    )
-
-
-def test_missing_affect_path_is_reported_without_crashing_compute(monkeypatch):
-    recorded = []
-    monkeypatch.setattr(
-        co,
-        "_record_compute_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(lambda _name, default=None: default),
-    )
-
-    orchestrator = co.ComputeOrchestrator()
-
-    assert orchestrator._push_anxiety_to_affect(0.9) is False
-    assert recorded[0][1]["action"] == (
-        "kept compute throttles active without affect feedback because affect stimulus path is unavailable"
-    )
-
-
-@pytest.mark.asyncio
-async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch):
+async def test_the_scheduled_hardware_reading_reaches_idle_practice_and_somatic_affect(monkeypatch):
     from dataclasses import replace
 
+    from core.affect.damasio_v2 import AffectEngineV2
+    from core.container import ServiceContainer
     from core.learning.selfplay_flywheel import SelfPlayFlywheel
     from core.runtime import background_policy, service_access
     from core.runtime.resource_observation import HostResourceObserver, SimulatedResourceObserver
@@ -161,6 +95,11 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
     monkeypatch.setattr(orchestrator, "_read_hedonic_allocation", lambda: (1.0, 1.5))
     monkeypatch.setattr(service_access, "optional_service", lambda _name, default=None: orchestrator)
     practice = SelfPlayFlywheel()
+    affect = AffectEngineV2()
+    monkeypatch.setattr(
+        ServiceContainer, "get",
+        staticmethod(lambda name, default=None: orchestrator if name == "compute_orchestrator" else default),
+    )
 
     assert orchestrator.observe_health().score is None
     assert not practice._still_allowed()
@@ -176,8 +115,10 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
         assert allocated.thermal_level == 0 and allocated.temp_c is None
         assert orchestrator.get_token_multiplier() == 1.5
         assert orchestrator.get_status()["allocation_current"] is True
+        baseline = (await affect.pulse())["somatic_indices"]
 
         level = 3
+        simulated.configure_memory(percent=98)
         for _ in range(80):
             if orchestrator.current_state is not allocated:
                 break
@@ -186,6 +127,24 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
         assert not practice._still_allowed()
         assert orchestrator.get_token_multiplier() == 1.0
         assert orchestrator.get_context_depth() == co.CONSERVATION_CONTEXT_DEPTH
+        wheel = await affect.pulse()
+        assert wheel["somatic_indices"]["stress"] > baseline["stress"]
+        assert wheel["somatic_indices"]["mobilization"] == pytest.approx(0.5)
+        repeated = (await affect.pulse())["somatic_indices"]
+        assert repeated["stress"] == wheel["somatic_indices"]["stress"]
+        assert repeated["mobilization"] == wheel["somatic_indices"]["mobilization"]
+        assert affect.get_snapshot()["last_stimulus_receipt"] is None
+
+        level = 0
+        simulated.configure_memory(percent=45)
+        stressed = orchestrator.current_state
+        for _ in range(80):
+            if orchestrator.current_state is not stressed:
+                break
+            await asyncio.sleep(0.01)
+        recovered = (await affect.pulse())["somatic_indices"]
+        assert recovered["stress"] == pytest.approx(baseline["stress"], abs=1e-3)
+        assert recovered["mobilization"] < wheel["somatic_indices"]["mobilization"]
     finally:
         await orchestrator.stop()
     assert orchestrator.observe_health().score is None
@@ -195,16 +154,13 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_unavailable_sensors_cannot_activate_a_resource_mood(monkeypatch):
+async def test_unavailable_sensors_cannot_supply_observed_pressure(monkeypatch):
     from core.runtime.resource_observation import SimulatedResourceObserver
 
     simulated = SimulatedResourceObserver(scenario_id="allocation", memory_percent=99)
     monkeypatch.setattr(co, "get_resource_observer", lambda: simulated)
     orchestrator = co.ComputeOrchestrator()
     monkeypatch.setattr(orchestrator, "_read_hedonic_allocation", lambda: (1.0, 1.5))
-    orchestrator._anxiety_ema = 0.8
-    damages = []
-    monkeypatch.setattr(orchestrator, "_push_anxiety_to_affect", damages.append)
 
     state = await orchestrator.update()
 
@@ -213,4 +169,4 @@ async def test_unavailable_sensors_cannot_activate_a_resource_mood(monkeypatch):
     assert state.context_depth_factor == co.CONSERVATION_CONTEXT_DEPTH
     assert orchestrator.observe_health().score is None
     assert not orchestrator.can_run_background_task()
-    assert damages == []
+    assert orchestrator.observed_pressure() is None

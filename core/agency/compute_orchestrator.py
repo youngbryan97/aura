@@ -1,8 +1,7 @@
-"""Measured hardware headroom, discretionary allocation, and affect feedback."""
+"""Measured hardware headroom and discretionary allocation."""
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import math
 import time
@@ -14,6 +13,7 @@ from core.runtime.component_health import ComponentHealth, observe_scheduled_che
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import checked_async_lock
 from core.runtime.resource_observation import get_resource_observer
+from core.runtime.thermal import body_thermal_pressure
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
@@ -136,10 +136,7 @@ class ComputeOrchestrator:
         self._thermal_level: int | None = None
         self._observation_source = "unavailable"
         self._host_observed = False
-        self._anxiety_ema: float = 0.0
         self._throttle_count: int = 0
-        self._affect_delivery_failures: int = 0
-        self._last_affect_delivery_error: str | None = None
         self._last_resource_sample_error: str | None = None
         self._thermal_sensor_available: bool | None = None
         logger.info("ComputeOrchestrator constructed.")
@@ -207,9 +204,6 @@ class ComputeOrchestrator:
                     sampled_at=sampled_at, valid_until=sampled_at + 2 * UPDATE_INTERVAL,
                     measurement_source="host:compute_orchestrator",
                 )
-                self._anxiety_ema = 0.85 * self._anxiety_ema + 0.15 * state.resource_anxiety
-                if self._anxiety_ema > 0.5:
-                    self._push_anxiety_to_affect(self._anxiety_ema)
             if state.is_critical:
                 self._throttle_count += 1
             return state
@@ -217,6 +211,14 @@ class ComputeOrchestrator:
     @property
     def current_state(self) -> ResourceState | None:
         return self._state
+
+    def observed_pressure(self) -> tuple[float, float] | None:
+        """Current normalized resource and thermal pressure from the scheduled host reading."""
+        state = self._state
+        if state is None or self.observe_health().score != 1.0:
+            return None
+        thermal = body_thermal_pressure({"thermal_level": state.thermal_level, "temperature_c": state.temp_c})
+        return None if thermal is None else (state.resource_anxiety, thermal)
 
     def get_token_multiplier(self) -> float:
         """Current token budget multiplier — applied to max_tokens."""
@@ -270,9 +272,6 @@ class ComputeOrchestrator:
             "allocation_current": health.score == 1.0,
             "last_update": self._last_update,
             "throttle_count": self._throttle_count,
-            "anxiety_ema": round(self._anxiety_ema, 4),
-            "affect_delivery_failures": self._affect_delivery_failures,
-            "last_affect_delivery_error": self._last_affect_delivery_error,
             "last_resource_sample_error": self._last_resource_sample_error,
             "thermal_sensor_available": self._thermal_sensor_available,
             "state": None
@@ -426,67 +425,6 @@ class ComputeOrchestrator:
         resource_headroom = 1.0 - (cpu / 100.0) * 0.5 - (ram / 100.0) * 0.2
         hedonic_floor = 0.85 + (hedonic * 0.3)
         return max(0.5, min(1.5, resource_headroom * token_mult * hedonic_floor))
-
-    def _push_anxiety_to_affect(self, anxiety: float) -> bool:
-        try:
-            from core.container import ServiceContainer
-
-            affect = ServiceContainer.get("affect_engine", default=None)
-            if affect is None or not hasattr(affect, "apply_stimulus"):
-                _record_compute_degradation(
-                    LookupError("affect_engine.apply_stimulus unavailable"),
-                    action="kept compute throttles active without affect feedback because affect stimulus path is unavailable",
-                    severity="warning",
-                    extra={"anxiety": anxiety},
-                )
-                return False
-
-            result = affect.apply_stimulus("resource_strain", anxiety * 5)
-            if inspect.isawaitable(result):
-                delivery = self._observe_affect_delivery(result)
-                try:
-                    get_task_tracker().track(
-                        delivery,
-                        name="ComputeOrchestrator.affect_anxiety",
-                    )
-                except COMPUTE_RECOVERABLE_ERRORS:
-                    close = getattr(delivery, "close", None)
-                    if callable(close):
-                        close()
-                    raise
-            else:
-                self._affect_delivery_failures = 0
-                self._last_affect_delivery_error = None
-            return True
-        except COMPUTE_RECOVERABLE_ERRORS as exc:
-            self._affect_delivery_failures += 1
-            self._last_affect_delivery_error = f"{type(exc).__name__}: {exc}"
-            _record_compute_degradation(
-                exc,
-                action="recorded failed resource-anxiety affect delivery and preserved compute throttle state",
-                extra={"anxiety": anxiety, "failures": self._affect_delivery_failures},
-            )
-            logger.debug("Affect anxiety delivery unavailable: %s", exc)
-            return False
-
-    async def _observe_affect_delivery(self, awaitable: Any) -> None:
-        try:
-            await awaitable
-        except asyncio.CancelledError:
-            raise
-        except COMPUTE_RECOVERABLE_ERRORS as exc:
-            self._affect_delivery_failures += 1
-            self._last_affect_delivery_error = f"{type(exc).__name__}: {exc}"
-            _record_compute_degradation(
-                exc,
-                action="captured asynchronous affect anxiety delivery failure and left compute throttles active",
-                extra={"failures": self._affect_delivery_failures},
-            )
-            logger.debug("Async affect anxiety delivery failed: %s", exc)
-        else:
-            self._affect_delivery_failures = 0
-            self._last_affect_delivery_error = None
-
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
 
