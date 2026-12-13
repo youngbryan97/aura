@@ -196,6 +196,9 @@ class ActiveLane:
     # user-facing lanes are shielded from eviction advisories (the 180s
     # cortex-protection precedent from the live thrash findings).
     last_user_facing_age_s: float | None = None
+    # Whether whoever asks for room can unload it. A model loaded inside another process is unloaded only by that
+    # process, and a plan that counts on evicting it fails after evicting the rest.
+    evictable: bool = True
 
 
 @dataclass(frozen=True)
@@ -477,7 +480,8 @@ class LaneAdmissionController:
         evictable = [
             active_lane
             for active_lane in lanes
-            if (
+            if active_lane.evictable
+            and (
                 allow_disruptive_eviction
                 or _QOS_RANK[active_lane.qos] < _QOS_RANK[qos]
             )

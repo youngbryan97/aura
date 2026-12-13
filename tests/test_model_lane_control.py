@@ -871,20 +871,29 @@ async def test_failed_ambiguous_compensation_remains_pending_and_retries(
 async def _cancelled_with_owner_pending(
     tmp_path: Path, alive: AliveTable, owner: LaneOwnerObservation, request_id: str
 ) -> tuple[ModelLaneController, LaneTransactionDecision]:
-    """A reservation that displaced ``owner`` and was cancelled before it was done, leaving the owner to restore."""
+    """A reservation that displaced ``owner`` and was cancelled before it was done, leaving the owner to restore. A model
+    held inside a process registers its release there, and is evicted by a reservation of that process."""
     controller = _controller(tmp_path, alive)
     observations = [_owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459), owner]
-    decision = await controller.reserve(
-        LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0, request_id=request_id),
-        observations=observations,
-    )
 
     async def ambiguous_evict(_owner: LaneOwnerObservation, _reason: str) -> bool:
         await asyncio.sleep(60.0)
         return True
 
-    await controller.prepare(decision, evict=ambiguous_evict, observe=lambda: observations,
-                             compensate=lambda *_args: False, timeout_s=0.05)
+    held_inside = bool(dict(owner.metadata).get("in_process_model_owner", False))
+    if held_inside:
+        register_model_lane_owner_adapter(owner.owner_id, evict=ambiguous_evict)
+    try:
+        decision = await controller.reserve(
+            LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0, request_id=request_id),
+            observations=observations,
+        )
+        assert owner.owner_id in decision.evict_owner_ids
+        await controller.prepare(decision, evict=ambiguous_evict, observe=lambda: observations,
+                                 compensate=lambda *_args: False, timeout_s=0.05)
+    finally:
+        if held_inside:
+            unregister_model_lane_owner_adapter(owner.owner_id)
     return controller, decision
 
 
@@ -1076,6 +1085,40 @@ def test_only_an_owner_declaring_reload_on_demand_is_left_to_reload(tmp_path: Pa
         lease.release(reason="test_done")
     for owner_id in ("reader", "voice"):
         unregister_model_lane_owner_adapter(f"in-process-sync:{os.getpid()}:{owner_id}")
+
+
+def test_a_plan_does_not_count_on_evicting_a_model_this_process_cannot_unload(tmp_path: Path) -> None:
+    """LIVE 12 December 2026 her brainstem's plan counted on evicting a reader inside a measurement process. Nothing here
+    could unload it: the plan failed after evicting her own reader."""
+    alive = AliveTable(459, 460, 461)
+    elsewhere = LaneOwnerObservation(
+        owner_id="in-process-sync:460:what-her-record-refutes", model_path="/m/nli-reader", declared_gb=25.0,
+        process=ProcessIdentity(460, 460.0), metadata={"in_process_model_owner": True},
+    )
+    here = LaneOwnerObservation(
+        owner_id="in-process-sync:461:what-her-record-refutes", model_path="/m/nli-reader", declared_gb=15.0,
+        process=ProcessIdentity(461, 461.0), metadata={"in_process_model_owner": True},
+    )
+    cortex = _owner("mlx:cortex", "/m/Aura-32B-cortex", 10.0, 459)
+    controller = _controller(tmp_path, alive)
+    register_model_lane_owner_adapter(here.owner_id, evict=lambda *_args: True)
+    try:
+        decision = controller.reserve_sync(
+            LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0, request_id="room"),
+            observations=[cortex, elsewhere, here],
+        )
+    finally:
+        unregister_model_lane_owner_adapter(here.owner_id)
+    # Largest first, the plan would evict the 25 GB reader elsewhere; the 15 GB one here makes the room.
+    assert decision.admitted is True
+    assert decision.evict_owner_ids == (here.owner_id,)
+
+    refused = _controller(tmp_path / "alone", alive).reserve_sync(
+        LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0, request_id="no-room"),
+        observations=[_owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459), elsewhere],
+    )
+    assert refused.admitted is False
+    assert refused.evict_owner_ids == ()
 
 
 @pytest.mark.asyncio

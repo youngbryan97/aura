@@ -487,6 +487,14 @@ _LOCAL_OWNER_ADAPTERS_LOCK = threading.RLock()
 _COMPENSATOR_TTL_S = 300.0
 
 
+def _released_from_here() -> frozenset[str]:
+    """The owners this process can unload: those whose release it registered. A model loaded inside a process is unloaded
+    only by that process, so one inside another process, or one registered with no release, is out of reach here, and a
+    plan that counts on evicting it fails after evicting the rest."""
+    with _LOCAL_OWNER_ADAPTERS_LOCK:
+        return frozenset(owner_id for owner_id, (evict, _restore) in _LOCAL_OWNER_ADAPTERS.items() if evict is not None)
+
+
 def register_model_lane_owner_adapter(
     owner_id: str,
     *,
@@ -2607,6 +2615,7 @@ class ModelLaneController(LockedLaneSteps):
                 ),
             )
         self._refresh_external_owners(force=True)
+        released_here = _released_from_here()
         now = self._clock()
         terminal = False
         with self._thread_lock, interprocess_file_lock(self.lock_path):
@@ -2686,6 +2695,9 @@ class ModelLaneController(LockedLaneSteps):
                     except ValueError:
                         owner_qos = QoSClass.BEST_EFFORT
                     age = owner.get("last_user_facing_age_s")
+                    # LIVE 12 December 2026 her brainstem's plan counted on evicting a reader inside a measurement
+                    # process; the plan failed after evicting her own reader.
+                    held_inside = bool(dict(owner.get("metadata") or {}).get("in_process_model_owner", False))
                     active.append(
                         ActiveLane(
                             lane=str(owner.get("lane") or "auxiliary"),
@@ -2693,6 +2705,7 @@ class ModelLaneController(LockedLaneSteps):
                             footprint_gb=float(owner.get("declared_gb") or 0.0),
                             model_path=str(owner_id),
                             last_user_facing_age_s=float(age) if age is not None else None,
+                            evictable=not held_inside or str(owner_id) in released_here,
                         )
                     )
                 if reserved > 0.0:
