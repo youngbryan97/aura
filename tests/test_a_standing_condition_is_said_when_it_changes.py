@@ -87,22 +87,25 @@ def test_the_memory_guard_warns_on_the_first_strike_and_the_climb(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from core.guardians import memory_guard
-    from core.utils import memory_monitor
 
     guard = memory_guard.MemoryGuard(threshold_percent=82.0)
     readings = iter([86, 86, 87, 86, 90, 70])
 
-    def sample(_self: object) -> int:
+    def sample():
         try:
-            return next(readings)
+            pressure = next(readings)
         except StopIteration:
             guard._running = False
-            return 70
+            pressure = 70
+        return types.SimpleNamespace(
+            observation_available=True, high_pct=84.0, warning_pct=78.0, critical_pct=90.0,
+            pressure_pct=pressure, available_gb=12.0, min_available_gb=6.0, kernel_pressure_level="unknown",
+        )
 
     async def no_wait(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr(memory_monitor.AppleSiliconMemoryMonitor, "_get_pressure_sysctl", sample)
+    monkeypatch.setattr(memory_guard, "get_memory_pressure_snapshot", sample)
     # Only this module's own name for asyncio: the process's sleep is left alone.
     monkeypatch.setattr(memory_guard, "asyncio",
                         types.SimpleNamespace(sleep=no_wait, to_thread=asyncio.to_thread, Task=asyncio.Task))
@@ -110,7 +113,7 @@ def test_the_memory_guard_warns_on_the_first_strike_and_the_climb(
     guard._running = True
     with caplog.at_level(logging.DEBUG, logger="Aura.MemoryGuard"):
         asyncio.run(guard._watch_loop())
-    assert _warnings(caplog, "RAM CRITICAL") == 2  # 86, then 90
+    assert _warnings(caplog, "Host memory pressure at") == 2  # 86, then 90
 
 
 def test_the_stability_guardian_warns_when_a_check_starts_failing(
