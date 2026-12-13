@@ -32,7 +32,8 @@ def presence(monkeypatch):
     async def in_a_with(held, _observation, **kwargs):
         routed["with"] = held
         routed["kwargs"] = kwargs
-        return "That second question wants the five layers of one thing you built, not five things."
+        words = "That second question wants the five layers of one thing you built, not five things."
+        return words if kwargs["offer"](words) else ""
 
     monkeypatch.setattr("core.together.remarks.remark_in_a_with", in_a_with)
 
@@ -125,10 +126,11 @@ def test_a_remark_cannot_follow_its_screen_into_another_observation(presence, mo
 
     held, routed = presence
 
-    async def remark_after_screen_moves(_with, observation, **_kwargs):
+    async def remark_after_screen_moves(_with, observation, *, offer, **_kwargs):
         assert observation is routed["seen"]
         routed["seen"] = Observation(ObservationKind.SCREEN_TEXT, "Another document", source="Editor")
-        return "I saw five layers."
+        assert not offer("I saw five layers.")
+        return ""
 
     monkeypatch.setattr("core.together.remarks.remark_in_a_with", remark_after_screen_moves)
     asyncio.run(held._consider_speaking(None))

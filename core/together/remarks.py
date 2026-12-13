@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -165,6 +166,7 @@ async def remark_in_a_with(
     now: float | None = None,
     compose: Any = None,
     against_usual: bool = False,
+    offer: Callable[[str], bool] | None = None,
 ) -> str:
     """What she says about what the screen shows now, or nothing.
 
@@ -173,6 +175,7 @@ async def remark_in_a_with(
     field nobody chose to share, a person's own screen, where most of what crosses it is ordinary. LIVE 15 November
     2026 at the desk, a still screen held no attention, so the cost of a remark was nothing and one worth 0.058 was
     made.
+    ``offer`` admits the words to a surface. A declined offer leaves the with's speech record untouched.
     """
     capture = str(getattr(observation, "capture", "") or "")
     if not capture.strip() or not held.open:
@@ -204,6 +207,8 @@ async def remark_in_a_with(
         return ""
     said_at = time.time()
     if not held.open or held.speaking(said_at) or held.she_has_said_her_piece(thing or shown):
+        return ""
+    if offer is not None and not offer(text):
         return ""
     held.said(HER, said_at, about=[thing or shown], until=said_at, unprompted=True)
     return text

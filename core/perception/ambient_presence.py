@@ -497,20 +497,20 @@ class AmbientPresence(_CarriesTheBubble):
         body = str(text or "").strip()
         if not body:
             return False
-        if self.mode is PresenceMode.HIDDEN:
-            # No surface to speak to. True of asked-for lines as well.
-            return False
         if not requested and _proactivity_suppressed():
             return False
+        fitted = _what_fits(body)
+        if not fitted:
+            return False
         with self._lock:
-            if requested:
-                if self._pending_utterance:
-                    self._narration.append(_what_fits(body))
-                else:
-                    self._pending_utterance = _what_fits(body)
-                    self._utterance_at = time.time()
+            if self._mode is PresenceMode.HIDDEN:
+                return False
+            if self._pending_utterance:
+                if not requested:
+                    return False
+                self._narration.append(fitted)
                 return True
-            self._pending_utterance = _what_fits(body)
+            self._pending_utterance = fitted
             self._utterance_at = time.time()
         return True
 
@@ -1149,26 +1149,28 @@ class AmbientPresence(_CarriesTheBubble):
             seen = self._current_screen_observation()
             if seen is None or (seen.detail or {}).get("drawn_by_her"):
                 return
+
+            def offer(thought: str) -> bool:
+                return (
+                    conversation == current_desk_conversation()
+                    and self._current_screen_observation() is seen
+                    and self.offer_utterance(thought)
+                )
+
             with bind_desk_conversation(conversation):
                 if held.what == KEEPING_COMPANY:
-                    thought = await remark_in_a_with(held, seen, against_usual=True, compose=compose_at_the_desk)
+                    thought = await remark_in_a_with(
+                        held, seen, against_usual=True, compose=compose_at_the_desk, offer=offer,
+                    )
                 else:
-                    thought = await remark_in_a_with(held, seen)
+                    thought = await remark_in_a_with(held, seen, offer=offer)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "ambient_presence", exc, severity="debug",
                 action="ambient tick observed but did not consider speaking",
             )
             return
-        offered = (bool(thought) and conversation == current_desk_conversation()
-                   and self._current_screen_observation() is seen and self.offer_utterance(thought))
         if thought:
-            import logging
-
-            logging.getLogger("Aura.Perception.AmbientPresence").info(
-                "remark: %s", "offered to the bubble" if offered else
-                "formed and not offered (hidden, or unprompted speech suppressed now)")
-        if offered:
             with self._lock:
                 self._last_spoke_at = time.time()
             with bind_desk_conversation(conversation):

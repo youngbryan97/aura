@@ -853,6 +853,23 @@ def test_a_finished_remark_cannot_take_the_floor_after_someone_started_talking(m
     assert held.turns[-1].by == THEM and held.remarks == 6
 
 
+def test_declined_surface_offer_has_no_effect_on_shared_remark_history(monkeypatch):
+    import asyncio
+
+    from core.together.remarks import remark_in_a_with
+
+    held, asked = _watching_with_ines(monkeypatch)
+    later = held.turns[-1].until + 60.0
+    before = (list(held.turns), held.remarks, set(held.remarked_on))
+    attempts = []
+
+    assert asyncio.run(remark_in_a_with(
+        held, _Screen("A heron stands in the shallows"), now=later, offer=attempts.append,
+    )) == ""
+    assert attempts and asked
+    assert (list(held.turns), held.remarks, held.remarked_on) == before
+
+
 def test_she_does_not_talk_over_him_and_the_field_still_moves(monkeypatch):
     import asyncio
 
@@ -888,15 +905,14 @@ def test_with_no_turn_of_theirs_in_the_with_there_is_no_turn_of_hers_to_write(mo
 def test_while_a_with_is_open_her_screen_looks_go_to_it():
     source = Path("core/perception/ambient_presence.py").read_text()
     body = source[source.index("async def _consider_speaking"):]
-    # Everything before the offer, however the offer is written: since 60e61b09a its result is kept, to be logged.
-    body = body[:body.index("self.offer_utterance(thought)")]
+    body = body[:body.index("# ── what the UI reads")]
     assert "held = get_together().current()" in body
     # Unless she is hidden she keeps the person company, and with nobody to keep company with she says nothing:
     # there is no list of fault words to speak from instead (17 November 2026).
     assert "if held is None and self.mode is not PresenceMode.HIDDEN:" in body
     assert "consider_utterance" not in body
     # Keeping him company at the desk, the with decides and her own unprompted turn writes it.
-    assert "remark_in_a_with(held, seen, against_usual=True, compose=compose_at_the_desk)" in body
+    assert "held, seen, against_usual=True, compose=compose_at_the_desk, offer=offer," in body
 
 
 def test_the_space_between_her_own_remarks_is_no_silence_of_the_pair():

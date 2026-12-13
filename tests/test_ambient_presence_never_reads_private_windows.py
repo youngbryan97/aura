@@ -734,6 +734,12 @@ def test_a_waiting_message_is_not_replaced(presence, monkeypatch):
     assert presence.state()["utterance"] == "the first thing"
 
 
+def test_a_simultaneous_offer_cannot_replace_a_landed_message(presence):
+    assert presence.offer_utterance("a request already being narrated", requested=True)
+    assert not presence.offer_utterance("a slower remark finishing later")
+    assert presence.state()["utterance"] == "a request already being narrated"
+
+
 class TestNoCannedRemark:
     """Silence, not a line written for her, when her own voice is not available."""
 
