@@ -461,3 +461,60 @@ def test_fragments_never_collect_on_the_event_loop(monkeypatch):
     assert value["external_reach"]["connectors"] == 3 and how["stale"] is False
     health_contract._FRAGMENTS_SNAPSHOT.read()
     assert calls == [threading.current_thread().name]
+
+
+def test_snapshot_failure_preserves_the_last_observation_without_holding_a_collection_lock():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.runtime.lockdep import assert_no_locks_held
+    from core.runtime.off_loop_snapshot import OffLoopSnapshot
+
+    refreshing = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def collect():
+        assert_no_locks_held("test_snapshot_collection", strict=True)
+        calls.append(threading.get_ident())
+        if len(calls) == 1:
+            return {"measured": 17}
+        refreshing.set()
+        assert release.wait(3)
+        raise OSError("source unavailable")
+
+    snapshot = OffLoopSnapshot("tests_recover_snapshot", collect, ttl_s=0, empty=dict)
+    assert snapshot.read()[0] == {"measured": 17}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(snapshot.read)
+        try:
+            assert refreshing.wait(3)
+            stale, metadata = snapshot.read()
+            assert stale == {"measured": 17}
+            assert metadata["stale"] and metadata["refreshing"] and metadata["age_s"] >= 0
+            assert len(calls) == 2
+        finally:
+            release.set()
+        stale, metadata = pending.result(timeout=3)
+        assert stale == {"measured": 17}
+        assert metadata["stale"] and metadata["collection_error"] == "OSError"
+
+
+def test_interrupted_thread_launch_can_be_retried(monkeypatch):
+    from core.runtime import off_loop_snapshot
+
+    snapshot = off_loop_snapshot.OffLoopSnapshot("test_snapshot_recovery", lambda: 17, ttl_s=0, empty=lambda: 0)
+    original = threading.Thread.start
+
+    def failed_start(self):
+        if self.name == "snapshot-test_snapshot_recovery":
+            raise RuntimeError("thread resource temporarily unavailable")
+        return original(self)
+
+    async def a_read():
+        return snapshot.read()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", failed_start)
+        value, metadata = asyncio.run(a_read())
+    assert value == 0 and metadata["collection_error"] == "RuntimeError"
+    assert snapshot.read()[0] == 17
