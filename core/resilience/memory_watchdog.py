@@ -368,6 +368,12 @@ def _swap_is_exhausted(sample: MemorySample, thresholds: _Thresholds) -> bool:
     return not _the_host_has_headroom(sample)
 
 
+def the_hosts_floor_gb(total_ram_gb: float) -> float:
+    """What the host must have available for her own count to be left standing past its ceilings: under this, the
+    watchdog ends workers of hers, and then her."""
+    return max(2.0, total_ram_gb * 0.08)
+
+
 def _the_host_has_headroom(sample: MemorySample) -> bool:
     """Whether the host itself says it has memory to spare: more available than
     the floor the swap reading is gated on. False when it gave no reading, so a
@@ -375,7 +381,7 @@ def _the_host_has_headroom(sample: MemorySample) -> bool:
     blind: a stale signal beats a watchdog that can never fire."""
     if sample.available_gb <= 0.0:
         return False
-    return sample.available_gb > max(2.0, sample.total_ram_gb * 0.08)
+    return sample.available_gb > the_hosts_floor_gb(sample.total_ram_gb)
 
 
 def _shed_registered_organs() -> tuple[int, int]:

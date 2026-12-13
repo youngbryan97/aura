@@ -4,7 +4,6 @@ her weights, the table was thrown away with every game."""
 from __future__ import annotations
 
 import statistics
-
 from dataclasses import replace
 
 import pytest
@@ -81,7 +80,7 @@ def test_a_look_is_given_room_for_what_it_will_keep_as_far_as_there_is_memory(mo
 
     def free(gigabytes: float, percent: float = 40.0):
         return SimpleNamespace(memory=lambda **_: SimpleNamespace(
-            available=True, percent=percent, available_bytes=int(gigabytes * gigabyte)))
+            available=True, percent=percent, total_bytes=64 * gigabyte, available_bytes=int(gigabytes * gigabyte)))
 
     monkeypatch.setattr(room, "_KEPT_A_SECOND", 0.0)
     assert room.megabytes_for(60.0, 12, observer=free(30)) == room.LEAST, "nothing is known of her pace yet"
@@ -90,7 +89,41 @@ def test_a_look_is_given_room_for_what_it_will_keep_as_far_as_there_is_memory(mo
     wanted = room.megabytes_for(60.0, 12, observer=free(30))
     assert wanted * room.MEGABYTE / room.PLACE >= 259_200_000 > wanted * room.MEGABYTE / room.PLACE / 2
     assert room.megabytes_for(1.0, 1, observer=free(30)) == room.LEAST
-    # Two gigabytes are left to everything else, and what is over them is what there is to give.
-    assert room.megabytes_for(60.0, 12, observer=free(3.1)) == 1024
+    # What the host must keep for her is left alone, and no more is taken of the rest than is left of it.
+    from core.resilience.memory_watchdog import the_hosts_floor_gb
+
+    floor = the_hosts_floor_gb(64.0)
+    assert room.megabytes_for(60.0, 12, observer=free(floor + 2.1)) == 1024
+    assert room.megabytes_for(60.0, 12, observer=free(floor + 1.9)) == 512
+    assert room.megabytes_for(60.0, 12, observer=free(floor)) == room.LEAST
     assert room.megabytes_for(60.0, 12, observer=free(1.0)) == room.LEAST
     assert room.megabytes_for(60.0, 12, observer=free(30, percent=90.0)) == room.LEAST
+
+
+def test_the_most_a_look_asks_for_leaves_the_host_what_keeps_her_from_being_ended(monkeypatch) -> None:
+    """LIVE 13 December 2026: 16 GB for a look at an ending of a few pieces, and her process tree at 54 GB."""
+    from types import SimpleNamespace
+
+    from core.agency import room_for_a_look as room
+    from core.resilience.memory_watchdog import the_hosts_floor_gb
+
+    gigabyte = 1024**3
+    monkeypatch.setattr(room, "_KEPT_A_SECOND", 0.0)
+    room.noted(3_000_000_000, 0, 60_000, 12)
+    for free in (2.0, 4.0, 6.0, 9.0, 14.0, 24.0, 35.0, 50.0):
+        seen = SimpleNamespace(memory=lambda free=free, **_: SimpleNamespace(
+            available=True, percent=40.0, total_bytes=64 * gigabyte, available_bytes=int(free * gigabyte)))
+        taken = room.megabytes_for(60.0, 12, observer=seen) / 1024
+        assert taken * 1024 == room.LEAST or free - taken >= the_hosts_floor_gb(64.0) + taken, f"{taken} GB of {free}"
+    assert taken == 16.0, "a host with plenty free gives what is asked"
+
+
+def test_a_host_whose_memory_cannot_be_read_gives_the_least(monkeypatch) -> None:
+    from core.agency import room_for_a_look as room
+
+    class _Blind:
+        def memory(self, **_):
+            raise OSError("no reading")
+
+    monkeypatch.setattr(room, "_KEPT_A_SECOND", 1e9)
+    assert room.megabytes_for(60.0, 12, observer=_Blind()) == room.LEAST
