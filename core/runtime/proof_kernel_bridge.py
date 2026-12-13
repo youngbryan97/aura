@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.resource_observation import get_resource_observer
 
 _PROOF_KERNEL_BRIDGE_ERRORS = (
     AttributeError,
@@ -48,17 +49,25 @@ class ProofKernelBridge:
         self.last_snapshot: ProofKernelRuntimeSnapshot | None = None
 
     async def sample(self) -> ProofKernelRuntimeSnapshot:
-        live_inputs = self._collect_live_inputs()
+        live_inputs = await asyncio.to_thread(self._collect_live_inputs)
         errors: list[str] = []
         proof_metrics: dict[str, Any] = {}
         try:
             kernel = self._load_kernel()
-            signals = kernel.ExternalSignals(
-                health_error_rate=float(live_inputs.get("degradation_pressure", 0.0)),
-                resource_anxiety=float(live_inputs.get("resource_pressure", 0.0)),
-                thermal_load=float(live_inputs.get("thermal_pressure", 0.0)),
-                sovereignty_score=float(live_inputs.get("governance_score", 1.0)),
-            )
+            observed_signals = {
+                name: reading
+                for name, reading in (
+                    ("health_error_rate", live_inputs["degradation_pressure"]),
+                    ("resource_anxiety", live_inputs["resource_pressure"]),
+                    ("thermal_load", live_inputs["thermal_pressure"]),
+                    ("sovereignty_score", live_inputs["governance_score"]),
+                )
+                if reading is not None
+            }
+            signals = kernel.ExternalSignals(**observed_signals)
+            proof_metrics["assumed_signals"] = {
+                name: value for name, value in asdict(signals).items() if name not in observed_signals
+            }
             homeostasis = kernel.HomeostasisEngine()
             proof_metrics["homeostasis"] = await homeostasis.pulse(signals)
             workspace = kernel.GlobalWorkspace()
@@ -66,7 +75,7 @@ class ProofKernelBridge:
                 kernel.CognitiveCandidate(
                     content="runtime evidence sample",
                     source="proof_kernel_bridge",
-                    priority=max(0.2, 1.0 - float(live_inputs.get("degradation_pressure", 0.0))),
+                    priority=max(0.2, 1.0 - signals.health_error_rate),
                     content_type=kernel.ContentType.META,
                 )
             )
@@ -121,10 +130,10 @@ class ProofKernelBridge:
     @staticmethod
     def _collect_live_inputs() -> dict[str, Any]:
         inputs: dict[str, Any] = {
-            "degradation_pressure": 0.0,
-            "resource_pressure": 0.0,
-            "thermal_pressure": 0.0,
-            "governance_score": 1.0,
+            "degradation_pressure": None,
+            "resource_pressure": None,
+            "thermal_pressure": None,
+            "governance_score": None,
         }
         try:
             from core.runtime.errors import get_degradation_tracker
@@ -133,22 +142,23 @@ class ProofKernelBridge:
             critical = sum(1 for rec in recent if rec.severity == "critical")
             degraded = sum(1 for rec in recent if rec.severity in {"degraded", "warning"})
             inputs["degradation_pressure"] = min(1.0, (critical * 0.2 + degraded * 0.05))
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        except _PROOF_KERNEL_BRIDGE_ERRORS as exc:
             record_degradation("proof_kernel_bridge", exc, severity="debug", action="omitted degradation pressure")
+        observer = get_resource_observer()
         try:
-            from core.container import ServiceContainer
-
-            perf = ServiceContainer.get("performance_guard", default=None)
-            status = perf.status() if perf and hasattr(perf, "status") else {}
-            if isinstance(status, dict):
-                pressure = status.get("pressure") or status.get("resource_pressure") or {}
-                if isinstance(pressure, dict):
-                    inputs["resource_pressure"] = float(pressure.get("memory", 0.0) or pressure.get("ram", 0.0) or 0.0)
-                    inputs["thermal_pressure"] = float(pressure.get("thermal", 0.0) or 0.0)
-            will = ServiceContainer.get("unified_will", default=None) or ServiceContainer.get("will", default=None)
-            inputs["governance_score"] = 1.0 if will is not None else 0.85
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation("proof_kernel_bridge", exc, severity="debug", action="used default live inputs")
+            memory = observer.memory(include_process_tree=False)
+            inputs["memory_observation"] = memory.to_dict()
+            if memory.available and memory.total_bytes > 0 and 0.0 <= memory.percent <= 100.0:
+                inputs["resource_pressure"] = memory.percent / 100.0
+        except _PROOF_KERNEL_BRIDGE_ERRORS as exc:
+            record_degradation("proof_kernel_bridge", exc, severity="debug", action="omitted memory pressure")
+        try:
+            thermal = observer.thermal()
+            inputs["thermal_observation"] = thermal.to_dict()
+            if not thermal.blind and 0 <= thermal.level <= 3:
+                inputs["thermal_pressure"] = thermal.level / 3.0
+        except _PROOF_KERNEL_BRIDGE_ERRORS as exc:
+            record_degradation("proof_kernel_bridge", exc, severity="debug", action="omitted thermal pressure")
         return inputs
 
 

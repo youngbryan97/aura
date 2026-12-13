@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -28,6 +30,12 @@ from core.environments.terminal_grid.state_compiler import TerminalGridStateComp
 from core.learning.formalizer import KnowledgeFormalizer
 from core.runtime.concurrency_health import ConcurrencyHealthMonitor
 from core.runtime.proof_kernel_bridge import ProofKernelBridge, start_proof_kernel_bridge
+from core.runtime.resource_observation import (
+    MemoryObservation,
+    ObservationProvenance,
+    ObservationSource,
+    ThermalObservation,
+)
 
 
 class _GeneralScriptedAdapter:
@@ -526,6 +534,45 @@ async def test_proof_kernel_bridge_runs_over_live_runtime_evidence():
     assert status["active"] is True
     assert "live runtime evidence is sampled" in status["claim_scope"]["supports"]
     assert "proof of subjective experience" in status["claim_scope"]["does_not_support"]
+
+
+@pytest.mark.asyncio
+async def test_proof_kernel_pulse_uses_readings_and_marks_missing_inputs(monkeypatch):
+    reader = ObservationProvenance(ObservationSource.SIMULATED, "kernel-pressure-test")
+    cool = ThermalObservation(reader, level=0, provider="simulation")
+    memory = MemoryObservation(
+        reader, total_bytes=100, available_bytes=90, used_bytes=10, free_bytes=90,
+        active_bytes=10, percent=10.0, process_rss_bytes=0, process_tree_rss_bytes=0,
+    )
+    loop_thread = threading.get_ident()
+
+    def sense_memory(*, include_process_tree):
+        assert threading.get_ident() != loop_thread
+        assert include_process_tree is False
+        return memory
+
+    observer = SimpleNamespace(memory=sense_memory, thermal=lambda: cool)
+    monkeypatch.setattr("core.runtime.proof_kernel_bridge.get_resource_observer", lambda: observer)
+    bridge = ProofKernelBridge()
+    relaxed = await bridge.sample()
+    assert relaxed.live_inputs["thermal_pressure"] == 0.0
+    assert "thermal_load" not in relaxed.proof_metrics["assumed_signals"]
+    assert relaxed.live_inputs["governance_score"] is None
+
+    memory = replace(memory, available_bytes=5, used_bytes=95, percent=95.0)
+    observer.thermal = lambda: replace(cool, level=3)
+    pressed = await bridge.sample()
+    assert pressed.live_inputs["resource_pressure"] == 0.95
+    assert pressed.live_inputs["memory_observation"]["provenance"]["source"] == "simulated"
+    assert pressed.live_inputs["thermal_pressure"] == 1.0
+    assert pressed.proof_metrics["homeostasis"]["persistence"] < relaxed.proof_metrics["homeostasis"]["persistence"]
+    assert pressed.proof_metrics["homeostasis"]["metabolism"] < relaxed.proof_metrics["homeostasis"]["metabolism"]
+
+    observer.thermal = lambda: replace(cool, provider="blind", available=False)
+    partially_observed = await bridge.sample()
+    assert partially_observed.live_inputs["thermal_pressure"] is None
+    assert partially_observed.live_inputs["resource_pressure"] == 0.95
+    assert partially_observed.proof_metrics["assumed_signals"]["thermal_load"] == 0.0
 
 
 @pytest.mark.asyncio
