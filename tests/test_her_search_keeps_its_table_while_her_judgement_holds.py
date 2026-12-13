@@ -90,7 +90,7 @@ def test_a_look_is_given_room_for_what_it_will_keep_as_far_as_there_is_memory(mo
     assert wanted * room.MEGABYTE / room.PLACE >= 259_200_000 > wanted * room.MEGABYTE / room.PLACE / 2
     assert room.megabytes_for(1.0, 1, observer=free(30)) == room.LEAST
     # What the host must keep for her is left alone, and no more is taken of the rest than is left of it.
-    from core.resilience.memory_watchdog import the_hosts_floor_gb
+    from core.runtime.optional_compute import the_hosts_floor_gb
 
     floor = the_hosts_floor_gb(64.0)
     assert room.megabytes_for(60.0, 12, observer=free(floor + 2.1)) == 1024
@@ -105,7 +105,7 @@ def test_the_most_a_look_asks_for_leaves_the_host_what_keeps_her_from_being_ende
     from types import SimpleNamespace
 
     from core.agency import room_for_a_look as room
-    from core.resilience.memory_watchdog import the_hosts_floor_gb
+    from core.runtime.optional_compute import the_hosts_floor_gb
 
     gigabyte = 1024**3
     monkeypatch.setattr(room, "_KEPT_A_SECOND", 0.0)

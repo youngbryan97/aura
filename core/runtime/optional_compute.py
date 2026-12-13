@@ -28,6 +28,13 @@ def optional_compute_path() -> Path:
     return root / 'run/optional_compute.lock'
 
 
+def the_hosts_floor_gb(total_ram_gb: float) -> float:
+    """What the host must have available for her own count to be left standing past its ceilings: under this, her
+    watchdog (core/resilience/memory_watchdog.py) ends workers of hers, and then her. What takes memory because it can
+    leaves this much."""
+    return max(2.0, total_ram_gb * 0.08)
+
+
 def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer: Any = None) -> str | None:
     """Unknown pressure does not establish capacity for optional work."""
     try:

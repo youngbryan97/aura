@@ -42,6 +42,7 @@ from typing import Any
 
 from core.runtime import resource_psutil as psutil
 from core.runtime.errors import record_degradation
+from core.runtime.optional_compute import the_hosts_floor_gb
 from core.runtime.process_identity import assert_owned, capture_identity
 from core.runtime.resource_observation import (
     ObservationSource,
@@ -366,12 +367,6 @@ def _swap_is_exhausted(sample: MemorySample, thresholds: _Thresholds) -> bool:
     # A host with real headroom is not in a memory emergency, whatever the
     # swap file happens to look like.
     return not _the_host_has_headroom(sample)
-
-
-def the_hosts_floor_gb(total_ram_gb: float) -> float:
-    """What the host must have available for her own count to be left standing past its ceilings: under this, the
-    watchdog ends workers of hers, and then her."""
-    return max(2.0, total_ram_gb * 0.08)
 
 
 def _the_host_has_headroom(sample: MemorySample) -> bool:

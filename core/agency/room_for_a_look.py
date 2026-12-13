@@ -39,16 +39,15 @@ def noted(nodes: int, past_the_horizon: int, ms: int, threads: int) -> None:
 
 def megabytes_for(seconds: float, threads: int, *, observer: Any = None) -> int:
     """Room for what a look of ``seconds`` on ``threads`` threads will keep, in doublings of the least: halved for as
-    long as it would take more than it leaves over what the host must keep free for her (core/resilience/
-    memory_watchdog.py, the_hosts_floor_gb).
+    long as it would take more than it leaves over what the host must keep free for her (core/runtime/
+    optional_compute.py, the_hosts_floor_gb).
 
     What it leaves is for what else of hers comes back while she looks, a model let go among it. LIVE 13 December 2026
     an ending of a few pieces, where a look goes through most, was given 16 GB with 2 left to everything else: her
     process tree stood at 54 GB, 13 over the count at which her watchdog ends her where the host has not its floor
     free. MEASURED the day before (above), a place written over a dozen times in place of twice costs a look a third
     more time, so half the room costs it about a tenth."""
-    from core.resilience.memory_watchdog import the_hosts_floor_gb
-    from core.runtime.optional_compute import optional_headroom_reason
+    from core.runtime.optional_compute import optional_headroom_reason, the_hosts_floor_gb
     from core.runtime.resource_observation import get_resource_observer
 
     wanted, room = _KEPT_A_SECOND * max(0.0, seconds) * max(1, threads) * PLACE / MEGABYTE, LEAST
