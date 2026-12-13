@@ -514,7 +514,10 @@ async def test_kernel_ends_run_when_adapter_dies_after_execution_failure():
     assert frame.execution_result.ok is False
     assert kernel.run_manager.current_record is None
     assert kernel.run_manager.records[-1].terminal_reason == "crash"
-    assert "execution_failed" in frame.outcome_assessment.observed_events
+    assert frame.receipt.observation_gap == "observation_missing"
+    assert frame.execution_result.error == "Input/output error"
+    assert frame.outcome_assessment is None
+    assert not kernel.competence_tracker
 
 
 def test_concurrency_health_samples_existing_watchdogs_and_queues():

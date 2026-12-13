@@ -12,7 +12,7 @@ from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 
 from .action_gateway import EnvironmentActionGateway, GatewayDecision
-from .adapter import EnvironmentAdapter, ExecutionResult
+from .adapter import EnvironmentAdapter, EnvironmentUnavailableError, ExecutionResult
 from .belief_graph import EnvironmentBeliefGraph
 from .blackbox import BlackBoxRecorder, BlackBoxRow
 from .command import ActionIntent, CommandCompiler
@@ -162,6 +162,8 @@ class EnvironmentKernel:
 
     async def observe(self) -> EnvironmentFrame:
         observation = await self.adapter.observe()
+        if (observation.environment_id, observation.run_id) != (self.environment_id, self.run_id):
+            raise EnvironmentUnavailableError("observation belongs to a different environment run")
         belief_before = self.belief.stable_hash()
         parsed = self.state_compiler.compile(observation)
         self.belief.update_from_parsed_state(parsed)
@@ -361,19 +363,49 @@ class EnvironmentKernel:
         receipt.command_id = command.command_id
         result = await self.adapter.execute(command)
         frame.execution_result = result
-        self._finalize_environment_authority(gov_decision, success=bool(result.ok))
-        
-        # Observe and parse after execution. If execution itself failed and
-        # the adapter did not provide a fresh observation, do not blindly ask
-        # a possibly-dead environment for another frame; preserve the last
-        # known state and let lifecycle handling close the run if liveness is
-        # gone.
-        if result.observation_after is not None:
-            obs_after = result.observation_after
-        elif result.ok:
-            obs_after = await self.adapter.observe()
-        else:
-            obs_after = frame.observation
+        matches_command = result.command_id == command.command_id
+        self._finalize_environment_authority(gov_decision, success=matches_command and bool(result.ok))
+        receipt.execution_result_id = result.command_id if matches_command else None
+        obs_after = result.observation_after
+        if matches_command and result.ok and obs_after is None:
+            try:
+                obs_after = await self.adapter.observe()
+            except (EnvironmentUnavailableError, OSError, RuntimeError) as exc:
+                record_degradation("environment_kernel", exc, severity="warning",
+                                   action="recorded the transport without a world outcome")
+
+        if not matches_command:
+            receipt.observation_gap = "execution_command_mismatch"
+        elif obs_after is None:
+            receipt.observation_gap = "observation_missing"
+        elif (obs_after.environment_id, obs_after.run_id) != (self.environment_id, self.run_id):
+            receipt.observation_gap = "observation_run_mismatch"
+        elif obs_after.sequence_id <= frame.observation.sequence_id:
+            receipt.observation_gap = "observation_not_newer_than_action"
+
+        if receipt.observation_gap:
+            # The actuator may already have acted. A mismatched result can
+            # neither update beliefs nor authorize replaying the command.
+            frame.execution_result = ExecutionResult(
+                matches_command and result.ok, command.command_id, None,
+                error=(result.error if matches_command else None) or receipt.observation_gap,
+            )
+            receipt.finalize(status="outcome_unverified", belief_hash_after=frame.belief_hash_after)
+            self._record_action_budget(
+                frame, intent, irreversible=semantic_decision.irreversible, unknown=True,
+                modal=bool(parsed.modal_state), failed=matches_command and not result.ok,
+            )
+            self.run_manager.record_step(frame)
+            if receipt.observation_gap in {"execution_command_mismatch", "observation_run_mismatch"}:
+                self.run_manager.mark_contaminated(receipt.observation_gap)
+                self._end_terminal_run("contamination", final_score=0.0)
+            elif not self.adapter.is_alive():
+                self._end_terminal_run("crash", final_score=0.0)
+            self._trace(frame, latency_ms=(time.time() - started) * 1000)
+            return frame
+
+        assert obs_after is not None
+        receipt.observation_after_id = obs_after.stable_hash()
         parsed_after = self.state_compiler.compile(obs_after)
         self.belief.update_from_parsed_state(parsed_after)
         frame.post_observation = obs_after
@@ -409,7 +441,6 @@ class EnvironmentKernel:
             messages=messages,
         )
         frame.outcome_assessment = outcome
-        receipt.execution_result_id = result.command_id
         receipt.finalize(status="executed" if result.ok else "failed", belief_hash_after=self.belief.stable_hash())
         frame.belief_hash_after = self.belief.stable_hash()
 
@@ -551,18 +582,17 @@ class EnvironmentKernel:
         if not terminal_reason and not result.ok and not self.adapter.is_alive():
             terminal_reason = "crash"
         if terminal_reason:
-            if self.episode:
-                self.episode.transition(terminal=True)
-            if self.run_manager.current_record is not None:
-                self.run_manager.end_run(
-                    terminal_reason=terminal_reason,
-                    frames=self.frames,
-                    final_score=outcome.success_score,
-                )
-                self._refresh_external_evidence()
+            self._end_terminal_run(terminal_reason, final_score=outcome.success_score)
 
         self._trace(frame, latency_ms=(time.time() - started) * 1000)
         return frame
+
+    def _end_terminal_run(self, terminal_reason: str, *, final_score: float) -> None:
+        if self.episode:
+            self.episode.transition(terminal=True)
+        if self.run_manager.current_record is not None:
+            self.run_manager.end_run(terminal_reason=terminal_reason, frames=self.frames, final_score=final_score)
+            self._refresh_external_evidence()
 
     async def close(self) -> None:
         if self.run_manager.current_record is not None:
@@ -616,6 +646,7 @@ class EnvironmentKernel:
                 execution_result=asdict(frame.execution_result) if frame.execution_result else {},
                 semantic_events=[event.to_dict() for event in parsed.semantic_events],
                 outcome_assessment=asdict(frame.outcome_assessment) if frame.outcome_assessment else {},
+                transition_receipt=asdict(frame.receipt) if frame.receipt else {},
                 belief_hash_after=frame.belief_hash_after,
                 latency_ms=latency_ms,
             )

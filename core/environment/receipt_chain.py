@@ -23,6 +23,8 @@ class EnvironmentActionReceipt:
     execution_result_id: str | None = None
     outcome_assessment_id: str | None = None
     belief_hash_after: str | None = None
+    observation_after_id: str | None = None
+    observation_gap: str = ""
     status: str = "opened"
     opened_at: float = field(default_factory=lambda: time.time())
     closed_at: float | None = None

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from core.environment.environment_kernel import EnvironmentKernel
@@ -75,3 +77,44 @@ async def test_kernel_observes_parses_before_and_after_execute(fake_adapter):
     assert len(kernel.command_compiler.calls) == 1
     assert frame.outcome_assessment is not None
     assert "position_changed" in frame.outcome_assessment.observed_events
+    assert frame.receipt.observation_after_id == frame.post_observation.stable_hash()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("command", "execution_command_mismatch"),
+    ("run", "observation_run_mismatch"),
+    ("environment", "observation_run_mismatch"),
+    ("sequence", "observation_not_newer_than_action"),
+])
+async def test_unbound_post_action_reading_cannot_train_any_store(fake_adapter, monkeypatch, fault, reason):
+    execute = fake_adapter.execute
+
+    async def misplaced(command):
+        result = await execute(command)
+        if fault == "command":
+            return replace(result, command_id="other-command")
+        changed = {
+            "run": {"run_id": "previous-run"},
+            "environment": {"environment_id": "another-adapter"},
+            "sequence": {"sequence_id": 0},
+        }
+        return replace(result, observation_after=replace(result.observation_after, **changed[fault]))
+
+    monkeypatch.setattr(fake_adapter, "execute", misplaced)
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    kernel.state_compiler = StateCompilerRecorder([ParsedState(environment_id=kernel.environment_id, sequence_id=0)])
+    await kernel.start(run_id="current-run")
+
+    frame = await kernel.step(ActionIntent(name="move_east", expected_effect="position_changed"))
+
+    assert len(fake_adapter.executed) == len(kernel.state_compiler.calls) == 1
+    assert frame.post_observation is frame.outcome_assessment is None
+    assert frame.belief_hash_after == kernel.belief.stable_hash()
+    assert not kernel.competence_tracker
+    assert frame.receipt.status == "outcome_unverified"
+    assert frame.receipt.observation_gap == reason
+    assert kernel.blackbox.rows[-1].transition_receipt["observation_gap"] == reason
+    assert kernel.run_manager.records[0].contaminated == (fault != "sequence")

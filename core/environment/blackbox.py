@@ -38,6 +38,7 @@ class BlackBoxRow:
     previous_hash: str = ""
     row_hash: str = ""
     timestamp: float = field(default_factory=lambda: time.time())
+    transition_receipt: dict[str, Any] = field(default_factory=dict)
 
     def compute_hash(self) -> str:
         payload = asdict(self)
