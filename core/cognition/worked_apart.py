@@ -49,6 +49,8 @@ class Worked:
     @property
     def established(self) -> bool:
         """Whether a consumer can use this result as a settled computation."""
+        if self.engine == "floor":
+            return self.evidence is not None and self.answer in ("proved", "refuted")
         return bool(self.answer.strip()) and (
             self.evidence is None or self.evidence.get("status") in ("proved", "refuted")
         )
@@ -373,7 +375,7 @@ def _how_many(given: Mapping[str, Any]) -> tuple[str, str, str]:
 
 def _floor(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     from core.cognition.floor_policy_memory import floor_policy_memory
-    from core.cognition.floor_problem import FloorProblemRequest, seal_floor_result
+    from core.cognition.floor_problem import FloorProblemRequest, floor_proof_outcome, seal_floor_result
     from core.cognition.floor_procedure import analyze_observed_floor_problem
     from core.cognition.procedure import get_procedure_registry
 
@@ -386,7 +388,8 @@ def _floor(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
                                                  memory=floor_policy_memory())
     except ValueError as exc:
         receipt = seal_floor_result(request, {"status": "invalid", "reason": str(exc)[:280]})
-    return request.problem.kind, receipt["status"], "checked by the integer Floor", receipt
+    outcome = floor_proof_outcome(request, receipt)
+    return request.problem.kind, outcome.disposition, "checked by the integer Floor", receipt
 
 
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.

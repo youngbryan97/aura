@@ -8,7 +8,7 @@ from functools import partial
 from typing import Any
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
-from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+from core.cognition.floor_problem import FloorProblemRequest, floor_proof_outcome, solve_floor_problem
 from core.cognition.procedure import (
     Backend,
     Effect,
@@ -76,7 +76,8 @@ def floor_analysis_backend(
         raise ValueError("Floor analysis needs an observed request with known provenance")
     request = FloorProblemRequest.model_validate(payload)
     receipt = solve_floor_problem(request, memory=memory)
-    return BackendResult({FLOOR_RESULT: receipt, FLOOR_STATUS: receipt["status"]}, evidence=receipt)
+    outcome = floor_proof_outcome(request, receipt)
+    return BackendResult({FLOOR_RESULT: receipt, FLOOR_STATUS: outcome.disposition}, evidence=receipt)
 
 
 def analyze_observed_floor_problem(

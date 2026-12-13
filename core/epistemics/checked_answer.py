@@ -26,7 +26,7 @@ class Reading:
             return False
         if not self.address.startswith("program:floor/"):
             return True
-        from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches
+        from core.cognition.floor_problem import FloorProblemRequest, floor_proof_outcome, floor_receipt_matches
         from core.cognition.floor_source import floor_problem_from_message
 
         artifact = self.artifact
@@ -38,7 +38,7 @@ class Reading:
             return False
         try:
             request = FloorProblemRequest.model_validate_json(source.data)
-            return floor_receipt_matches(artifact, request)
+            return floor_receipt_matches(artifact, request) and floor_proof_outcome(request, artifact).complete
         except (TypeError, ValueError, RecursionError):
             return False
 

@@ -1,6 +1,8 @@
 import json
 from hashlib import sha256
 
+import pytest
+
 from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
 from core.verify.turn_receipt import recording_turn
 from interface.routes.chat_preflight import _read_native_chat_answer
@@ -264,10 +266,8 @@ def test_partial_observations_retain_an_exact_lattice_and_later_exclude_its_hole
     assert rejected["status"] == "refuted" and rejected["conflict_step"] == 1
 
 
-async def test_after_a_transition_symmetry_uses_the_current_anchor_and_readings():
-    edge = 10**32
-    width = 2 * edge + 1
-    raw = {
+def _shifted_square_with_symmetry(edge: int = 10**32) -> dict:
+    return {
         "schema": "aura.floor_problem.v1",
         "problem": {
             "kind": "transition",
@@ -279,6 +279,12 @@ async def test_after_a_transition_symmetry_uses_the_current_anchor_and_readings(
             }},
         },
     }
+
+
+async def test_after_a_transition_symmetry_uses_the_current_anchor_and_readings():
+    edge = 10**32
+    width = 2 * edge + 1
+    raw = _shifted_square_with_symmetry(edge)
     reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
     assert reply is not None and reply.status == "floor_proved"
     receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
@@ -337,3 +343,105 @@ def test_visible_coordinates_that_share_a_free_axis_are_counted_once():
     receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert receipt["retained_count"] == "3"
     assert receipt["symmetry"] == {"status": "proved", "reason": "", "orbits": "2"}
+
+
+@pytest.mark.parametrize(("case", "state_status", "symmetry_status", "expected_status"), [
+    ("checked", "proved", "proved", "floor_proved"),
+    ("asymmetric", "proved", "refuted", "floor_proved"),
+    ("budget", "proved", "unresolved", "floor_unresolved"),
+    ("contradiction", "refuted", "unavailable", "floor_refuted"),
+])
+async def test_native_completion_tracks_requested_symmetry_separately(
+    monkeypatch, case, state_status, symmetry_status, expected_status,
+):
+    from core.cognition import invoking_herself
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.epistemics.checked_answer import Reading
+    from core.verify import turn_receipt
+
+    raw = _shifted_square_with_symmetry(4)
+    if case == "asymmetric":
+        raw["problem"]["observations"] = {"x": 10}
+    elif case == "budget":
+        raw["space"] = 3
+    elif case == "contradiction":
+        raw["problem"]["observations"] = {"x": 15}
+
+    monkeypatch.setattr(turn_receipt, "_RECENT", [])
+    credited = []
+    monkeypatch.setattr(invoking_herself, "came_of", lambda *args: credited.append(args))
+    text = json.dumps(raw)
+    with bind_turn_evidence_custody(session_id="symmetry-proof", turn_id=case) as custody:
+        reply = await _read_native_chat_answer(text, None, floor_only=True)
+        assert reply is not None and reply.status == expected_status
+        assert (custody.complete_answer(text) is not None) == (case != "budget")
+
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["status"] == state_status
+    assert receipt.get("symmetry", {}).get("status", "unavailable") == symmetry_status
+    if case == "budget":
+        assert "81 distinct possible states" in reply.text and "remains unresolved" in reply.text
+    [turn] = turn_receipt.recent_receipts(1)
+    [outcome] = turn["floor_problem_outcomes"]
+    assert outcome["subproofs"] == {"symmetry": symmetry_status}
+    assert outcome["status"] == state_status and outcome["complete"] is (case != "budget")
+    assert turn_receipt.recent_floor_problem_completion() == float(case != "budget")
+    assert len(credited) == int(case != "budget") and not turn["model_generation"]
+
+    digest = receipt["receipt_sha256"]
+    witness = Reading(f"program:floor/{digest}", digest, artifact=receipt)
+    assert witness.supports(text) is (case != "budget")
+
+
+def test_a_floor_plan_does_not_read_an_open_symmetry_as_a_proved_request():
+    from core.cognition.floor_procedure import (
+        FLOOR_REQUEST,
+        FLOOR_RESULT,
+        FLOOR_STATUS,
+        floor_analysis_backend,
+        register_floor_analysis,
+    )
+    from core.cognition.procedure import Backend, Precondition, ProcedureRegistry
+    from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
+
+    raw = _shifted_square_with_symmetry(4)
+    raw["space"] = 3
+    registry = ProcedureRegistry()
+    register_floor_analysis(registry)
+    initial = {FLOOR_REQUEST: raw}
+    owners = {FLOOR_REQUEST: frozenset({"fixture:observed-symmetry-problem"})}
+    backends = {Backend.FLOOR: floor_analysis_backend}
+    plan = plan_procedure(registry, initial, (Precondition(FLOOR_STATUS, "string", "proved"),),
+                          backends=backends, max_steps=1, max_expansions=1, state_sources=owners,
+                          require_owned_inputs=True)
+    worked = execute_procedure_plan(registry, plan, initial, backends=backends, state_sources=owners, closed_types=True)
+    assert worked.execution is not None and not worked.requirements_met
+    state = worked.execution.resulting_state
+    assert state[FLOOR_STATUS] == "unresolved"
+    assert state[FLOOR_RESULT]["status"] == "proved" and state[FLOOR_RESULT]["retained_count"] == "81"
+
+
+async def test_owner_chat_keeps_the_state_result_when_requested_symmetry_runs_out_of_budget(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_what_is_asked
+
+    def no_model(*_args, **_kwargs):
+        pytest.fail("the typed Floor request reached the model reader")
+
+    monkeypatch.setattr(chat_what_is_asked, "her_client", no_model)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    raw = _shifted_square_with_symmetry(4)
+    raw["space"] = 3
+    session = f"floor-mixed-result-{uuid4().hex}"
+    body = chat.ChatRequest(message=json.dumps(raw), session_id=session)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": session}, client=SimpleNamespace(host="test"))
+    answer = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert answer["status"] == "floor_unresolved" and answer["response_confidence"] == "scoped"
+    assert "81 distinct possible states" in answer["response"] and "remains unresolved" in answer["response"]
+    contract = answer["live_turn_contract"]
+    assert contract["response_authority_proven"] is True and contract["semantic_completion_satisfied"] is False
+    assert contract["foreground_model_generation_count"] == 0

@@ -159,7 +159,10 @@ class TurnReceipt:
             "stopped": self.stopped,
             "notes": list(self.notes),
             **({"floor_class_work": self.floor_class_work.as_dict()} if self.floor_class_work.attempts else {}),
-            **({"floor_problem_outcomes": [dict(outcome) for outcome in self.floor_problem_outcomes]}
+            **({"floor_problem_outcomes": [
+                {**outcome, **({"subproofs": dict(outcome["subproofs"])} if "subproofs" in outcome else {})}
+                for outcome in self.floor_problem_outcomes
+            ]}
                if self.floor_problem_outcomes else {}),
         }
 
@@ -465,26 +468,30 @@ def recent_floor_class_completion() -> float | None:
 
 
 def record_floor_problem_outcome(*, kind: str, status: str, work: int | None = None,
-                                 reused: bool = False, receipt_sha256: str = "") -> None:
-    """Count a bounded solver invocation once in the parent turn."""
+                                 reused: bool = False, receipt_sha256: str = "", complete: bool | None = None,
+                                 subproofs: Sequence[tuple[str, str]] = ()) -> None:
+    """Count the whole invocation and retain any separately checked obligation."""
     receipt = _CURRENT.get()
-    if receipt is None or kind not in ("minimax", "regime", "transition", "observation") or status not in (
+    if receipt is None or kind not in ("minimax", "regime", "transition", "observation", "symmetry") or status not in (
         "proved", "refuted", "unresolved", "invalid", "unavailable",
     ):
         return
     with _RECENT_LOCK:
         if receipt.finished_at is not None:
             return
-        receipt.floor_problem_outcomes.append({"kind": kind, "status": status, "work": work,
-                                              "reused": reused, "receipt_sha256": receipt_sha256})
+        outcome = {"kind": kind, "status": status, "work": work, "reused": reused, "receipt_sha256": receipt_sha256,
+                   "complete": status in ("proved", "refuted") and complete is not False}
+        if subproofs:
+            outcome["subproofs"] = dict(subproofs)
+        receipt.floor_problem_outcomes.append(outcome)
 
 
 def recent_floor_problem_completion() -> float | None:
     """Measure settled requests without converting invalid inputs to failures."""
     with _RECENT_LOCK:
-        statuses = [outcome["status"] for receipt in _RECENT for outcome in receipt.floor_problem_outcomes
+        complete = [outcome["complete"] for receipt in _RECENT for outcome in receipt.floor_problem_outcomes
                     if outcome["status"] != "invalid"]
-    return sum(status in ("proved", "refuted") for status in statuses) / len(statuses) if statuses else None
+    return sum(complete) / len(complete) if complete else None
 
 
 def current_receipt() -> TurnReceipt | None:

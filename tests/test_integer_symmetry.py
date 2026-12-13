@@ -73,6 +73,7 @@ def test_symmetry_proof_can_leave_group_order_unresolved():
 
 @pytest.mark.asyncio
 async def test_symmetry_receipt_reaches_the_regular_foreground_proof_path():
+    from core.verify.turn_receipt import recording_turn
     from interface.routes.chat_floor_analysis import read_explicit_floor_problem
 
     message = FloorProblemRequest.model_validate({
@@ -86,9 +87,14 @@ async def test_symmetry_receipt_reaches_the_regular_foreground_proof_path():
             },
         },
     }).model_dump_json(by_alias=True)
-    text, status = await read_explicit_floor_problem(message)
+    with recording_turn("symmetry", phases_available=()) as turn:
+        text, status = await read_explicit_floor_problem(message)
     assert status == "floor_proved"
     assert "9 retained positions into 3 equivalence classes" in text
+    [outcome] = turn.as_dict()["floor_problem_outcomes"]
+    assert outcome["kind"] == "symmetry" and outcome["complete"] is True
+    assert outcome["status"] == "proved" and outcome["work"] > 0
+    assert len(outcome["receipt_sha256"]) == 64 and not turn.model_generation
 
 
 @pytest.mark.parametrize("preserve", [True, False])

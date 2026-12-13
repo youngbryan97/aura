@@ -200,7 +200,7 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
               available=lambda concern: _floor_problem(concern) is not None, exact_input=True,
               input_form=FloorProblemRequest, backend=FLOOR_PROBLEM)
 async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredWork | None:
-    from core.cognition.floor_problem import floor_receipt_matches
+    from core.cognition.floor_problem import floor_proof_outcome, floor_receipt_matches
     from core.cognition.floor_procedure import register_floor_analysis
     from core.cognition.procedure import get_procedure_registry
     from core.verify.turn_receipt import record_floor_problem_outcome
@@ -214,16 +214,16 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredW
         FLOOR_PROBLEM, {"request": request.model_dump(mode="json", by_alias=True),
                         "roots": sorted(observed.roots)}, within_s=concern.has_s,
     )
-    if isinstance(result, DeferredWork):
-        record_floor_problem_outcome(kind=request.problem.kind, status="unavailable")
-        return result
-    if result is None or result.evidence is None or not floor_receipt_matches(result.evidence, request):
-        record_floor_problem_outcome(kind=request.problem.kind, status="unavailable")
-        return None
-    receipt = result.evidence
-    record_floor_problem_outcome(kind=receipt["kind"], status=receipt["status"], work=receipt.get("work"),
+    receipt = result.evidence if isinstance(result, Worked) else None
+    if receipt is None or not floor_receipt_matches(receipt, request):
+        outcome = floor_proof_outcome(request, {"status": "unavailable"})
+        record_floor_problem_outcome(kind=request.problem.kind, status=outcome.status, subproofs=outcome.subproofs)
+        return result if isinstance(result, DeferredWork) else None
+    outcome = floor_proof_outcome(request, receipt)
+    record_floor_problem_outcome(kind=receipt["kind"], status=outcome.status, work=receipt.get("work"),
                                  reused=receipt.get("proof_source") in {"reverified_prior_policy", "reverified_analogue"},
-                                 receipt_sha256=receipt["receipt_sha256"])
+                                 receipt_sha256=receipt["receipt_sha256"], complete=outcome.complete,
+                                 subproofs=outcome.subproofs)
     return receipt
 
 

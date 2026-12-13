@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Mapping
 import json
 import sqlite3
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -1066,6 +1067,36 @@ def floor_receipt_matches(receipt: dict[str, Any], request: FloorProblemRequest)
             and receipt.get("status") in ("proved", "refuted", "unresolved", "invalid")
             and receipt.get("request_sha256") == _request_digest(request)
             and receipt.get("receipt_sha256") == _digest(body))
+
+
+@dataclass(frozen=True, slots=True)
+class FloorProofOutcome:
+    """The primary result and the disposition of the whole admitted request."""
+
+    status: str
+    subproofs: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def disposition(self) -> str:
+        if self.status == "proved" and any(status not in {"proved", "refuted"} for _, status in self.subproofs):
+            return "unresolved"
+        return self.status
+
+    @property
+    def complete(self) -> bool:
+        return self.disposition in {"proved", "refuted"}
+
+
+def floor_proof_outcome(request: FloorProblemRequest, receipt: Mapping[str, Any]) -> FloorProofOutcome:
+    """Read completion after checking that the receipt belongs to this request."""
+    problem = request.problem
+    status = receipt["status"]
+    if isinstance(problem, FloorTransitionProblem) and problem.result_symmetry is not None:
+        symmetry = receipt.get("symmetry")
+        result = symmetry.get("status") if isinstance(symmetry, Mapping) else None
+        subproof = result if result in ("proved", "refuted", "unresolved") else "unavailable"
+        return FloorProofOutcome(status, (("symmetry", subproof),))
+    return FloorProofOutcome(status)
 
 
 def seal_floor_result(request: FloorProblemRequest, answer: dict[str, Any]) -> dict[str, Any]:

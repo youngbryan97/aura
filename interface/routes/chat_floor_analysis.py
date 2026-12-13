@@ -78,7 +78,7 @@ async def work_out_floor_problem(
     if admitted.source_sha256 != hashlib.sha256(message.encode()).hexdigest():
         return None
 
-    from core.cognition.floor_problem import FloorGameProblem, FloorProblemRequest, seal_floor_result
+    from core.cognition.floor_problem import FloorGameProblem, FloorProblemRequest, floor_proof_outcome, seal_floor_result
     from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
     from core.cognition.her_ways_of_thinking import integer_decision_proof
     from core.cognition.invoking_herself import Concern, record_closed_invocation
@@ -108,14 +108,14 @@ async def work_out_floor_problem(
     except ValueError as exc:
         return FloorAnswer(f"I couldn't run the Floor request. {exc}", "invalid_floor_request")
 
-    status = receipt["status"]
+    outcome = floor_proof_outcome(request, receipt)
+    status = outcome.status
     if status == "invalid":
         return FloorAnswer(f"I couldn't run the Floor request. {receipt['reason']}", "invalid_floor_request", receipt)
     from core.runtime.errors import record_degradation
 
     try:
-        await record_closed_invocation(concern, FLOOR_WAY, receipt, time.monotonic() - began,
-                                       verified=status in {"proved", "refuted"})
+        await record_closed_invocation(concern, FLOOR_WAY, receipt, time.monotonic() - began, verified=outcome.complete)
     except (OSError, ValueError, RuntimeError) as exc:
         record_degradation("floor_proof_outcome", exc, severity="warning",
                            action="kept the proof result and reported that its activity could not be recorded")
@@ -125,14 +125,14 @@ async def work_out_floor_problem(
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."
                    if count is not None else "The receipt contains the exact symbolic state after the transition.")
-        if (symmetry := receipt.get("symmetry")) is not None:
-            classes = symmetry["orbits"]
-            if symmetry["status"] == "proved":
+        if (symmetry_status := dict(outcome.subproofs).get("symmetry")) is not None:
+            if symmetry_status == "proved":
+                classes = receipt["symmetry"]["orbits"]
                 if len(classes) <= 160:
                     summary += f" Under the checked symmetry, they form {classes} equivalence classes."
                 else:
                     summary += " The receipt holds the exact number of classes under the checked symmetry."
-            elif symmetry["status"] == "refuted":
+            elif symmetry_status == "refuted":
                 summary += " The proposed symmetry changes the states retained after those observations."
             else:
                 summary += " The symmetry of the retained states remains unresolved."
@@ -167,7 +167,7 @@ async def work_out_floor_problem(
         summary = "The proposed regime cannot meet its entry obligations under this transition model."
     else:
         summary = "The proof is unresolved. " + (receipt.get("reason") or "Some proof obligations remain open.")
-    return FloorAnswer(summary, "floor_" + status, receipt)
+    return FloorAnswer(summary, "floor_" + outcome.disposition, receipt)
 
 
 async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | None = None) -> tuple[str, str] | None:
@@ -184,7 +184,7 @@ async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | N
     receipt = answer.receipt
     if receipt is not None:
         record_turn_grounding(
-            f"Floor {receipt['kind']} finished with {receipt['status']} under receipt {receipt['receipt_sha256']}."
+            f"Floor {receipt['kind']} request finished with {answer.status} under receipt {receipt['receipt_sha256']}."
         )
         if answer.status in {"floor_proved", "floor_refuted"}:
             record_solved_answer(f"Floor {receipt['kind']} proof", answer.text)
