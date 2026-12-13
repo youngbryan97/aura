@@ -722,6 +722,8 @@ def _transition_symmetry(
     return {
         "status": result.status, "reason": result.reason,
         "orbits": (_population(result.count) or hex(result.count)) if result.count is not None else None,
+        **({"group_order": result.group_order, "counting_method": result.method,
+            "counting_terms": result.counting_terms} if result.method is not None else {}),
     }, budget.spent + result.work
 
 

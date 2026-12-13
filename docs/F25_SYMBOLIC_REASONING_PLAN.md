@@ -92,7 +92,11 @@ original position's frame.
   the solver still shares those payoffs. The original order of decisions and policy choices
   survived both tests. The bounded current-position search also reuses
   values for exchanged histories and proved cycles that fix the future
-  decisions. It still returns the action in the original history's order.
+  decisions. It uses the minimum rotation of each cycle and preserves their
+  relative phases when the cycles share periods. A compact payoff factor
+  keeps each verified value once. In a three-decision comparison, it cut the
+  peak from 441 to 217 table entries and returned the same choices at every
+  prefix. Both runs evaluated 119 payoff classes.
 - [Integer possibility spaces](../core/cognition/integer_symmetry.py)
   preserve exact exclusions during a candidate rotation. Orbit counts come
   from the fixed lattices of the rotation's powers. The proof works over
@@ -108,7 +112,13 @@ original position's frame.
   with a single count. For correlated support, one fixed-point calculation
   can serve all permutations with the same cycle sizes. An eight-axis test
   used 22 such calculations for 40,320 transformations and matched exhaustive
-  enumeration. A Floor request can also ask the solver to discover valid
+  enumeration. Powers of a single generator that generate the same subgroup
+  have the same fixed set. This let the Floor count a group of 105 rotations
+  in eight fixed-point terms over `10**480` states. For independently
+  reflectable axes, the solver counts retained states in a product that holds
+  one representative of each orbit. One correlated support was counted this
+  way for 32,768 reflections using one product count. A Floor request can
+  also ask the solver to discover valid
   coordinate exchanges from retained support and any specified payoff.
   It counts the proved group and reports any remaining exchanges separately.
   An optional scalar payoff

@@ -477,7 +477,8 @@ def test_a_floor_plan_does_not_read_an_open_symmetry_as_a_proved_request():
     assert state[FLOOR_RESULT]["status"] == "proved" and state[FLOOR_RESULT]["retained_count"] == "81"
 
 
-async def test_owner_chat_keeps_the_state_result_when_requested_symmetry_runs_out_of_budget(monkeypatch):
+@pytest.mark.parametrize("space", [2, 3])
+async def test_owner_chat_keeps_the_exact_state_alongside_the_symmetry_result(monkeypatch, space):
     from types import SimpleNamespace
     from uuid import uuid4
 
@@ -491,13 +492,25 @@ async def test_owner_chat_keeps_the_state_result_when_requested_symmetry_runs_ou
     monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     raw = _shifted_square_with_symmetry(4)
-    raw["space"] = 2
+    raw["space"] = space
     session = f"floor-mixed-result-{uuid4().hex}"
     body = chat.ChatRequest(message=json.dumps(raw), session_id=session)
     request = SimpleNamespace(headers={"X-Idempotency-Key": session}, client=SimpleNamespace(host="test"))
     answer = json.loads((await chat.api_chat(body, request, None, None)).body)
-    assert answer["status"] == "floor_unresolved" and answer["response_confidence"] == "scoped"
-    assert "81 distinct possible states" in answer["response"] and "remains unresolved" in answer["response"]
+    text = answer["response"]
+    assert "81 distinct possible states" in text
     contract = answer["live_turn_contract"]
-    assert contract["response_authority_proven"] is True and contract["semantic_completion_satisfied"] is False
+    assert contract["response_authority_proven"] is True
     assert contract["foreground_model_generation_count"] == 0
+    if space == 2:
+        assert answer["status"] == "floor_unresolved" and answer["response_confidence"] == "scoped"
+        assert "remains unresolved" in text and contract["semantic_completion_satisfied"] is False
+    else:
+        assert answer["status"] == "floor_proved" and contract["semantic_completion_satisfied"] is True
+        assert "21 equivalence classes" in text
+        receipt = json.loads(text.split("\n```json\n")[1].split("\n```")[0])
+        assert receipt["symmetry"] == {
+            "status": "proved", "reason": "", "orbits": "21", "group_order": 4,
+            "counting_method": "weighted_cyclic_divisors", "counting_terms": 3,
+        }
+        assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
