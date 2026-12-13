@@ -35,8 +35,10 @@ def the_hosts_floor_gb(total_ram_gb: float) -> float:
     return max(2.0, total_ram_gb * 0.08)
 
 
-def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer: Any = None) -> str | None:
-    """Unknown pressure does not establish capacity for optional work."""
+def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer: Any = None,
+                             held_bytes: int = 0) -> str | None:
+    """Unknown pressure does not establish capacity for optional work. ``held_bytes`` is what the one asking holds for
+    the same work already and would hold within what it asks for: memory it has, and not memory someone else needs."""
     try:
         memory = (observer or get_resource_observer()).memory(include_process_tree=False)
     except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
@@ -44,7 +46,10 @@ def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer: Any
     if (not memory.available or not math.isfinite(memory.percent)
             or type(memory.available_bytes) is not int or memory.available_bytes < 0):
         return 'memory headroom unobserved'
-    if memory.percent >= 85. or memory.available_bytes < required_bytes:
+    percent, available = memory.percent, memory.available_bytes + held_bytes
+    if held_bytes:
+        percent -= 100.0 * held_bytes / max(1, memory.total_bytes)
+    if percent >= 85. or available < required_bytes:
         return 'memory headroom reserved for interactive work'
     return None
 

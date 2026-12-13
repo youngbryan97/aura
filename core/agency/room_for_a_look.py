@@ -37,10 +37,26 @@ def noted(nodes: int, past_the_horizon: int, ms: int, threads: int) -> None:
         _KEPT_A_SECOND = 1000.0 * (nodes - past_the_horizon) / ms / max(1, threads)
 
 
+def held() -> int:
+    """How many megabytes the table kept from her last look takes."""
+    try:
+        import aura_board_search
+
+        return int(aura_board_search.room_of_the_table())
+    # not a failure: a build of the compiled search from before it could be asked keeps what it has, and says nothing.
+    except (ImportError, AttributeError):
+        return 0
+
+
 def megabytes_for(seconds: float, threads: int, *, observer: Any = None) -> int:
-    """Room for what a look of ``seconds`` on ``threads`` threads will keep, in doublings of the least: halved for as
-    long as it would take more than it leaves over what the host must keep free for her (core/runtime/
-    optional_compute.py, the_hosts_floor_gb).
+    """Room for what a look of ``seconds`` on ``threads`` threads will keep, in doublings of the least, and no less than
+    the table kept from her last look has (``held``): halved for as long as it would take more than it leaves over what
+    the host must keep free for her (core/runtime/optional_compute.py, the_hosts_floor_gb).
+
+    Until 13 December 2026 the table kept was never made smaller, whatever this said. In a game that day her looks went
+    through as little as a hundredth of their usual positions, with as many cores at work, for five to ten turns after
+    each time her language model had come back beside it. That a table the host had to squeeze was why is likely and not
+    shown: each look now says how many pages it waited for (core/agency/searching_by_kind.py, ``_used_so_far``).
 
     What it leaves is for what else of hers comes back while she looks, a model let go among it. LIVE 13 December 2026
     an ending of a few pieces, where a look goes through most, was given 16 GB with 2 left to everything else: her
@@ -50,7 +66,8 @@ def megabytes_for(seconds: float, threads: int, *, observer: Any = None) -> int:
     from core.runtime.optional_compute import optional_headroom_reason, the_hosts_floor_gb
     from core.runtime.resource_observation import get_resource_observer
 
-    wanted, room = _KEPT_A_SECOND * max(0.0, seconds) * max(1, threads) * PLACE / MEGABYTE, LEAST
+    has = held()
+    wanted, room = max(_KEPT_A_SECOND * max(0.0, seconds) * max(1, threads) * PLACE / MEGABYTE, has), LEAST
     while room < wanted:
         room *= 2
     observer = observer or get_resource_observer()
@@ -60,7 +77,8 @@ def megabytes_for(seconds: float, threads: int, *, observer: Any = None) -> int:
     except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
         return LEAST
     floor = int(the_hosts_floor_gb(host_gb) * 1024 * MEGABYTE)
-    while room > LEAST and optional_headroom_reason(required_bytes=floor + 2 * room * MEGABYTE, observer=observer):
+    while room > LEAST and optional_headroom_reason(required_bytes=floor + 2 * room * MEGABYTE, observer=observer,
+                                                    held_bytes=has * MEGABYTE):
         room //= 2
     return room
 

@@ -71,6 +71,76 @@ def test_a_larger_table_begins_with_what_the_smaller_one_kept() -> None:
     assert afresh["depth"] < larger["depth"]
 
 
+def test_a_table_is_made_smaller_where_a_look_is_given_less_room_and_keeps_what_was_looked_into_furthest() -> None:
+    """Until 13 December 2026 a table once made large stayed so for the game, however little memory was left."""
+    from core.agency.searching_by_kind import described, first_weights, placed
+    from tests.fixtures.a_game_of_pieces_to_learn import CHESS, from_fen
+
+    if not hasattr(engine, "room_of_the_table"):
+        pytest.skip("the compiled search is built from before its table could be made smaller")
+    at = placed(from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ -"))
+    family, weights = described(CHESS), first_weights(CHESS).as_json()
+    engine.let_go_of_the_table()
+    assert engine.room_of_the_table() == 0
+    engine.search(family, at, weights, 60.0, hash_mb=64, deepest=14)
+    assert engine.room_of_the_table() == 64
+    # One that does not say how much it is to have leaves it as it is.
+    engine.search(family, at, weights, 60.0, deepest=1)
+    assert engine.room_of_the_table() == 64
+    again = engine.search(family, at, weights, 60.0, hash_mb=4, deepest=14)
+    assert engine.room_of_the_table() == 4
+    engine.let_go_of_the_table()
+    afresh = engine.search(family, at, weights, 60.0, hash_mb=4, deepest=14)
+    assert again["nodes"] < afresh["nodes"] / 4, (again["nodes"], afresh["nodes"])
+
+
+def test_a_table_made_smaller_or_let_go_gives_its_memory_back_to_the_host() -> None:
+    """MEASURED 13 December 2026: given back through the allocator, all of it stayed in her process as an empty block,
+    and so did each smaller table a larger one had taken the place of."""
+    from core.agency.searching_by_kind import described, first_weights, placed
+    from core.utils.memory_monitor import process_memory_bytes
+    from tests.fixtures.a_game_of_pieces_to_learn import CHESS, from_fen
+
+    if not hasattr(engine, "room_of_the_table"):
+        pytest.skip("the compiled search is built from before its table gave its memory back")
+    at = placed(from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ -"))
+    family, weights, megabyte = described(CHESS), first_weights(CHESS).as_json(), 1024 * 1024
+    engine.let_go_of_the_table()
+    before = process_memory_bytes()
+    # A table a tenth full already lies on nearly every page of its memory.
+    engine.search(family, at, weights, 60.0, hash_mb=256, deepest=15, threads=4)
+    full = process_memory_bytes() - before
+    assert full > 150 * megabyte, full
+    engine.search(family, at, weights, 60.0, hash_mb=16, deepest=1)
+    assert process_memory_bytes() - before < full - 150 * megabyte + 16 * megabyte
+    engine.let_go_of_the_table()
+    assert process_memory_bytes() - before < 50 * megabyte
+
+
+def test_the_table_she_has_is_room_she_has_and_is_made_smaller_only_for_want_of_memory(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.agency import room_for_a_look as room
+    from core.runtime.optional_compute import the_hosts_floor_gb
+
+    gigabyte, floor = 1024**3, the_hosts_floor_gb(64.0)
+
+    def free(gigabytes: float, percent: float = 40.0):
+        return SimpleNamespace(memory=lambda **_: SimpleNamespace(
+            available=True, percent=percent, total_bytes=64 * gigabyte, available_bytes=int(gigabytes * gigabyte)))
+
+    monkeypatch.setattr(room, "_KEPT_A_SECOND", 0.0)
+    monkeypatch.setattr(room, "held", lambda: 4096)
+    # It leaves as much as it has over the floor: kept, though this look would fill a fraction of it.
+    assert room.megabytes_for(1.0, 1, observer=free(floor + 4.1)) == 4096
+    # What comes back beside it takes the rest: half, and half again.
+    assert room.megabytes_for(1.0, 1, observer=free(floor + 3.9)) == 2048
+    assert room.megabytes_for(1.0, 1, observer=free(floor - 0.1)) == 1024
+    # How full the host is, is read without her table in it.
+    assert room.megabytes_for(1.0, 1, observer=free(floor + 4.1, percent=90.0)) == 4096
+    assert room.megabytes_for(1.0, 1, observer=free(floor + 4.1, percent=92.0)) == room.LEAST
+
+
 def test_a_look_is_given_room_for_what_it_will_keep_as_far_as_there_is_memory(monkeypatch) -> None:
     from types import SimpleNamespace
 

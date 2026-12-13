@@ -6,6 +6,7 @@ version = 4
 name = "aura-board-search"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pyo3",
  "serde",
  "serde_json",

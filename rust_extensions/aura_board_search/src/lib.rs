@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 mod a_layer_fitted;
+mod room;
 
 const EMPTY: u8 = 0;
 /// What lies beyond a search's horizon, counted per side from the rules alone: quantities that change little in a move
@@ -2435,7 +2436,7 @@ fn found_among(moves: &[Move], key: u32) -> Option<Move> {
 /// own can share it without a lock: the key is kept xor'd with the word it goes with, and a slot read while another
 /// thread wrote it reads as some other position's, and is not used.
 struct Table {
-    slots: Vec<(AtomicU64, AtomicU64)>,
+    slots: room::Room,
     /// Which of her looks is under way: what an earlier one found goes before what this one has.
     look: AtomicU8,
     /// How far her quick judgement has been off from what looking further found, kept by the side to move and by how
@@ -2453,7 +2454,7 @@ struct Table {
 /// one. A changed judgement keeps only which move was best where, since what each was worth was judged by the old one.
 /// Another world is another table, and one is kept, so what is kept is never more than one table's size: (world,
 /// judgement, table). A look that asks for more places than the one kept has is given a larger one, with what was kept
-/// carried over into it.
+/// carried over into it; one that asks for fewer has it folded down to them, and one that does not say keeps it as it is.
 static KEPT: OnceLock<Mutex<Option<(u64, u64, Arc<Table>)>>> = OnceLock::new();
 
 fn fnv(parts: &[&str]) -> u64 {
@@ -2482,10 +2483,23 @@ fn judgement_part(weights: &str) -> String {
     }
 }
 
-fn kept_table(description: &str, weights: &str, entries: usize) -> Arc<Table> {
+/// ``asked`` is how many places the look is to have, where it says.
+fn kept_table(description: &str, weights: &str, asked: Option<usize>) -> Arc<Table> {
+    let entries = asked.unwrap_or_else(|| places_in(HASH_MB));
     let world = fnv(&[description]);
     let judged = fnv(&[&judgement_part(weights)]);
     let mut held = KEPT.get_or_init(|| Mutex::new(None)).lock().unwrap();
+    // The room a look is given falls with the memory left, and until 13 December 2026 the table kept stayed as large as
+    // it had ever been. It is folded where it lies, so that giving memory back takes none. One a search is still using
+    // is left until the next.
+    if asked.is_some() {
+        if let Some((was_world, was_judged, was)) = held.take() {
+            *held = Some((was_world, was_judged, match Arc::try_unwrap(was) {
+                Ok(table) => Arc::new(table.folded_to(entries)),
+                Err(in_use) => in_use,
+            }));
+        }
+    }
     if let Some((was_world, was_judged, was)) = held.as_ref() {
         if *was_world == world && *was_judged == judged && was.len() >= entries {
             return Arc::clone(was);
@@ -2515,6 +2529,14 @@ fn kept_table(description: &str, weights: &str, entries: usize) -> Arc<Table> {
     table
 }
 
+/// The room a table has where nothing says how much, in megabytes.
+const HASH_MB: usize = 64;
+
+/// How many positions so many megabytes keep.
+fn places_in(megabytes: usize) -> usize {
+    ((megabytes.max(1) * 1024 * 1024) / std::mem::size_of::<(AtomicU64, AtomicU64)>()).max(1024)
+}
+
 /// How many places of the table a position may be kept in: as many as are read from memory together.
 const PLACES: usize = 4;
 
@@ -2533,10 +2555,42 @@ fn let_go_of_the_table() {
     }
 }
 
+/// How many megabytes the table kept between looks takes; nought where none is kept.
+#[pyfunction]
+fn room_of_the_table() -> usize {
+    let held = KEPT.get().and_then(|held| held.lock().unwrap().as_ref().map(|(_, _, table)| table.len()));
+    held.unwrap_or(0) * std::mem::size_of::<(AtomicU64, AtomicU64)>() / (1024 * 1024)
+}
+
 impl Table {
+    /// The same table in no more places than ``entries``, halved for as long as it has more: each position of the upper
+    /// half goes to the place it has in the lower, where what is worth most of the two is kept. The memory of the upper
+    /// half is given back.
+    fn folded_to(mut self, entries: usize) -> Table {
+        while self.slots.len() > entries && (self.slots.len() / PLACES) % 2 == 0 {
+            let half = self.slots.len() / 2;
+            for from in (half..self.slots.len()).filter(|&i| !self.empty(i)) {
+                let (e, group) = (self.get(from), (from - half) / PLACES * PLACES);
+                let worth = |i: usize| if self.empty(i) { i32::MIN } else { self.worth(&self.get(i)) };
+                let into = (group..group + PLACES).min_by_key(|&i| worth(i)).expect("a position has places");
+                if self.worth(&e) > worth(into) {
+                    self.set(into, e);
+                }
+            }
+            self.slots.cut_to(half);
+        }
+        self
+    }
+
+    /// What keeping a position is worth now: how far it was looked into, less how long ago.
+    fn worth(&self, e: &Entry) -> i32 {
+        let ago = (self.look.load(Ordering::Relaxed) + LOOKS - e.look) % LOOKS;
+        e.depth as i32 - PLIES_BETWEEN_LOOKS * ago as i32
+    }
+
     fn new(entries: usize) -> Table {
         Table {
-            slots: (0..entries.max(1).next_multiple_of(PLACES)).map(|_| (AtomicU64::new(0), AtomicU64::new(0))).collect(),
+            slots: room::Room::of(entries.max(1).next_multiple_of(PLACES)),
             look: AtomicU8::new(0),
             // A table of one entry is for a single judgement, where nothing is searched to correct it by.
             corrections: if entries > 1 { (0..2 * CORRECTIONS).map(|_| AtomicI32::new(0)).collect() } else { vec![] },
@@ -2591,12 +2645,7 @@ impl Table {
             if held.key == e.key {
                 return self.set(i, Entry { look: now, best: e.best.or(held.best), ..e });
             }
-            let ago = (now + LOOKS - held.look) % LOOKS;
-            let worth = if self.empty(i) {
-                i32::MIN
-            } else {
-                held.depth as i32 - PLIES_BETWEEN_LOOKS * ago as i32
-            };
+            let worth = if self.empty(i) { i32::MIN } else { self.worth(&held) };
             if worth < least {
                 (into, least) = (i, worth);
             }
@@ -5063,9 +5112,10 @@ fn exchange(description: &str, position: &str, weights: &str, start: (i32, i32),
 }
 
 /// The best move found in ``seconds`` (or ``nodes``, when given): a dict with the move, its score for the side to move,
-/// the depth completed, the nodes looked at, and the line expected after it.
+/// the depth completed, the nodes looked at, and the line expected after it. ``hash_mb`` is the room for what it finds: the
+/// table kept is made as large or as small; where it is not said, the one kept stays as it is.
 #[pyfunction]
-#[pyo3(signature = (description, position, weights, seconds, deepest=64, hash_mb=64, nodes=0, excluded=vec![], threads=1, soft=0.0, endings=""))]
+#[pyo3(signature = (description, position, weights, seconds, deepest=64, hash_mb=None, nodes=0, excluded=vec![], threads=1, soft=0.0, endings=""))]
 #[allow(clippy::too_many_arguments)]
 fn search(
     py: Python<'_>,
@@ -5074,7 +5124,7 @@ fn search(
     weights: &str,
     seconds: f64,
     deepest: i32,
-    hash_mb: usize,
+    hash_mb: Option<usize>,
     nodes: u64,
     excluded: Vec<(i32, i32, i32, i32, String)>,
     threads: usize,
@@ -5087,12 +5137,12 @@ fn search(
         g.endings_most = g.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
     }
     measure_the_margin(&g, &b);
-    let entries = ((hash_mb.max(1) * 1024 * 1024) / std::mem::size_of::<(AtomicU64, AtomicU64)>()).max(1024);
+    let asked = hash_mb.map(places_in);
     if threads > 1 && nodes == 0 {
         // Searchers in threads of their own over the same position, sharing one table, so what each finds is there
         // for the others. The first one's answer is the answer; the rest stop with it.
         let result = py.allow_threads(|| {
-            let table = kept_table(description, weights, entries);
+            let table = kept_table(description, weights, asked);
             let table: &Table = &table;
             let halt = AtomicBool::new(false);
             let started = Instant::now();
@@ -5168,10 +5218,10 @@ fn search(
         // Searched by time, a search starts where the last one of this game left its table; searched by a count of
         // nodes, it starts from nothing, so that a count means the same thing every time.
         let table = if nodes == 0 {
-            kept_table(description, weights, entries)
+            kept_table(description, weights, asked)
         } else {
             // No more places than it will look at positions.
-            Arc::new(Table::new(entries.min(nodes.max(1024) as usize)))
+            Arc::new(Table::new(asked.unwrap_or_else(|| places_in(HASH_MB)).min(nodes.max(1024) as usize)))
         };
         let mut s = Searcher::fresh(&g, b, &table, seconds, Instant::now(), nodes);
         s.soft = soft;
@@ -5821,6 +5871,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(let_go_of_the_table, m)?)?;
+    m.add_function(wrap_pyfunction!(room_of_the_table, m)?)?;
     m.add_function(wrap_pyfunction!(self_play, m)?)?;
     m.add_function(wrap_pyfunction!(habits_as_set, m)?)?;
     m.add_function(wrap_pyfunction!(hold_layer, m)?)?;
