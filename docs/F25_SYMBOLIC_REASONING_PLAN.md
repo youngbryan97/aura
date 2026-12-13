@@ -2656,6 +2656,12 @@ system notices leave later committed exchanges visible. Chromium and WebKit
 both exercised this order using the pane's production renderer and replayed
 delivery and history payloads.
 
+The Work ledger holds its writer through disk commit and publication in
+memory. A cancelled stop still reaches both places before a second writer
+takes its snapshot. If saving a verified sandbox result fails, its reported
+status and progress remain at the last successful write. The regressions
+reopen the ledger during and after a cancellation and compare both views.
+
 ### Agency reads checked results for its pending goals
 
 The supervised cognitive-loop pathway used to send the current monologue

@@ -98,6 +98,40 @@ async def test_cancelled_experiment_admission_keeps_slot_until_the_write_finishe
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_stop_is_published_before_the_next_work_snapshot(ledger, monkeypatch):
+    request = ledger.asked("Check the retained measurements", effect="found", conversation="owner")
+    await ledger.changed(request, stands=PARTLY)
+    write = ledger._write_snapshot
+    landed = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def wait_after_commit(snapshot):
+        await write(snapshot)
+        if not landed.is_set():
+            landed.set()
+            await finish.wait()
+
+    monkeypatch.setattr(ledger, "_write_snapshot", wait_after_commit)
+    stopped = asyncio.create_task(ledger.keep_work_hold(request, held=False, stopped=True))
+    await asyncio.wait_for(landed.wait(), timeout=5)
+    stopped.cancel()
+    following = asyncio.create_task(ledger.changed(request, now="Saved the last observation"))
+    await asyncio.sleep(0)
+    assert not stopped.done() and not following.done()
+    assert request.stands == PARTLY
+    assert RequestsOfHer(ledger._where()).get(request.id).stands == SET_ASIDE
+
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await stopped
+    await following
+    restored = RequestsOfHer(ledger._where()).get(request.id)
+    assert restored.stands == request.stands == SET_ASIDE
+    assert restored.user_held is request.user_held is False
+    assert restored.now == request.now == "Saved the last observation"
+
+
+@pytest.mark.asyncio
 async def test_expiry_releases_exact_workspace_and_keep_survives_a_new_ledger(ledger, tmp_path):
     held, expired = (_project(ledger) for _ in range(2))
     for item in (held, expired):

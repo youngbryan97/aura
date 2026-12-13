@@ -18,7 +18,7 @@ import logging
 import re
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -374,18 +374,27 @@ class RequestsOfHer:
 
     async def keep(self) -> None:
         """Write what is held."""
-        from core.runtime.task_ownership import drain_owned_awaitable
-
         async with self._writing:
             with self._lock:
                 kept = self._snapshot()
-            completion = await drain_owned_awaitable(
-                self._write_snapshot(kept), name="WorkRequestLedgerWrite",
-                owner="understanding.requests_of_her", allow_during_shutdown=True,
-            )
-            completion.task.result()
-            if completion.cancellation is not None:
-                raise completion.cancellation
+            await self._commit_snapshot(kept)
+
+    async def _commit_snapshot(
+        self, kept: dict[str, Any], *, publish: Callable[[], None] | None = None,
+    ) -> None:
+        """Keep the writer until the committed snapshot is also visible in memory."""
+        from core.runtime.task_ownership import drain_owned_awaitable
+
+        completion = await drain_owned_awaitable(
+            self._write_snapshot(kept), name="WorkRequestLedgerWrite",
+            owner="understanding.requests_of_her", allow_during_shutdown=True,
+        )
+        completion.task.result()
+        if publish is not None:
+            with self._lock:
+                publish()
+        if completion.cancellation is not None:
+            raise completion.cancellation
 
     async def keep_work_hold(self, request: Request, *, held: bool, stopped: bool = False) -> None:
         """Persist the user's instruction independently of the running attempt."""
@@ -396,11 +405,13 @@ class RequestsOfHer:
                     raise ValueError("work control requires the current request")
                 revision = replace(request, user_held=held, stands=SET_ASIDE if stopped else request.stands)
                 kept = self._snapshot(replacing=(revision,))
-            await self._write_snapshot(kept)
-            with self._lock:
+
+            def publish() -> None:
                 request.user_held = held
                 if stopped:
                     request.stands = SET_ASIDE
+
+            await self._commit_snapshot(kept, publish=publish)
 
     async def keep_project_retention(self, request: Request, *, retained_at: float | None = None,
                                      removal_completed: bool = False) -> None:
@@ -416,10 +427,12 @@ class RequestsOfHer:
                     removal_paths={} if removal_completed else request.removal_paths,
                 )
                 kept = self._snapshot(replacing=(revision,))
-            await self._write_snapshot(kept)
-            with self._lock:
+
+            def publish() -> None:
                 request.retained_at = revision.retained_at
                 request.removal_paths = revision.removal_paths
+
+            await self._commit_snapshot(kept, publish=publish)
 
     async def keep_project_removal(
         self, request: Request, aliases: tuple[Request, ...], paths: dict[str, list[int]], *,
@@ -438,13 +451,15 @@ class RequestsOfHer:
                     *(replace(item, removed_at=at, removed_with=request.id) for item in aliases),
                 )
                 kept = self._snapshot(replacing=revisions)
-            await self._write_snapshot(kept)
-            with self._lock:
+
+            def publish() -> None:
                 for item, revision in zip(originals, revisions, strict=True):
                     item.removed_at = revision.removed_at
                     item.removed_with = revision.removed_with
                     item.removal_paths = revision.removal_paths
                     item.installed_copy_left = revision.installed_copy_left
+
+            await self._commit_snapshot(kept, publish=publish)
 
     async def keep_sandbox_result(
         self, request: Request, progress: MatchedProgress, *, stands: str,
@@ -478,14 +493,17 @@ class RequestsOfHer:
                                 admitted = comparison
                     if admitted is not None:
                         made["sandbox_progress_receipt"] = admitted.receipt
-                request.stands, request.now, request.changed_at = stands, "", time.time()
-                revision = replace(request, sandbox_progress_frontier=frontier, made=made)
+                revision = replace(request, stands=stands, now="", changed_at=time.time(),
+                                   sandbox_progress_frontier=frontier, made=made)
                 kept = self._snapshot(replacing=(revision,))
-            await self._write_snapshot(kept)
-            with self._lock:
+
+            def publish() -> None:
+                request.stands, request.now, request.changed_at = revision.stands, revision.now, revision.changed_at
                 request.sandbox_progress_frontier = revision.sandbox_progress_frontier
                 if admitted is not None:
                     request.made["sandbox_progress_receipt"] = admitted.receipt
+
+            await self._commit_snapshot(kept, publish=publish)
             return admitted
 
     def _unused_id(self) -> str:
@@ -509,10 +527,12 @@ class RequestsOfHer:
                 )
                 kept = self._snapshot(request)
                 self._reserved_ids.add(request.id)
+
+            def publish() -> None:
+                self._held[request.id] = request
+
             try:
-                await self._write_snapshot(kept)
-                with self._lock:
-                    self._held[request.id] = request
+                await self._commit_snapshot(kept, publish=publish)
             finally:
                 with self._lock:
                     self._reserved_ids.discard(request.id)
@@ -540,10 +560,12 @@ class RequestsOfHer:
                 )
                 kept = self._snapshot(request)
                 self._reserved_ids.add(request_id)
+
+            def publish() -> None:
+                self._held[request_id] = request
+
             try:
-                await self._write_snapshot(kept)
-                with self._lock:
-                    self._held[request_id] = request
+                await self._commit_snapshot(kept, publish=publish)
             finally:
                 with self._lock:
                     self._reserved_ids.discard(request_id)
@@ -614,12 +636,19 @@ class RequestsOfHer:
         return next((r for r in reversed(self.of(conversation)) if not effects or r.effect in effects), None)
 
     async def changed(self, request: Request, *, stands: str | None = None, now: str | None = None) -> None:
-        if stands is not None:
-            request.stands = stands
-        if now is not None:
-            request.now = now
-        request.changed_at = time.time()
-        await self.keep()
+        async with self._writing:
+            with self._lock:
+                self._load()
+                if self._held.get(request.id) is not request:
+                    raise ValueError("a status change requires the current request")
+                revision = replace(request, stands=request.stands if stands is None else stands,
+                                   now=request.now if now is None else now, changed_at=time.time())
+                kept = self._snapshot(replacing=(revision,))
+
+            def publish() -> None:
+                request.stands, request.now, request.changed_at = revision.stands, revision.now, revision.changed_at
+
+            await self._commit_snapshot(kept, publish=publish)
 
 
 _REQUESTS: RequestsOfHer | None = None

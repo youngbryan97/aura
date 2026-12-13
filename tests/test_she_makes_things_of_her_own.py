@@ -224,6 +224,7 @@ async def test_an_unwritten_result_does_not_advance_sandbox_progress(ledger, mon
 
     project = ledger.asked("Explore an implementation", effect="program", conversation="herself")
     project.experiment = True
+    before = project.stands, project.now, project.changed_at
     progress = MatchedProgress(CheckRun("bench", "first", (("renders", False),)),
                                CheckRun("bench", "second", (("renders", True),)))
 
@@ -237,6 +238,7 @@ async def test_an_unwritten_result_does_not_advance_sandbox_progress(ledger, mon
 
     assert not project.sandbox_progress_frontier
     assert "sandbox_progress_receipt" not in project.made
+    assert (project.stands, project.now, project.changed_at) == before
     assert await ledger.keep_sandbox_result(project, progress, stands="met") == progress
 
 
