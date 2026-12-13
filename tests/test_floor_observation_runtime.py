@@ -398,3 +398,39 @@ def test_affine_observation_counts_survive_repeated_shifts_in_the_transition_fra
     # The translated comparison is y + 1 < x - 1, so the two-coordinate
     # triangle has a shortened edge even after the large odd repetition.
     assert sum(map(int, observation["joint_counts"]["ordering"]["1"].values())) == (side - 2) * (side - 3) // 2
+
+
+def test_affine_equality_and_its_complement_condition_rare_states_exactly():
+    side = 10**34
+    x, y = _given(1), _given(0)
+    diagonal = _operation("same as", _operation("plus", x, y), _number(side - 1))
+    ordering = _operation("below", x, y)
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 25_000, "space": 4, "problem": {
+        "kind": "observation",
+        "state_space": {"x": {"start": 0, "stop": side}, "y": {"start": 0, "stop": side}},
+        "hypothesis": diagonal,
+        "probes": {
+            "equals": {"measure": diagonal, "cost_in_bits": 0.0},
+            "ordering": {"measure": ordering, "cost_in_bits": 0.0},
+            "same_coordinate": {"measure": _operation("same as", x, y), "cost_in_bits": 0.0},
+        },
+    }}
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved", result
+    assert result["counting_method"] == "affine_lattice"
+    assert result["hypothesis_counts"] == {"0": str(side**2 - side), "1": str(side)}
+    assert result["joint_counts"]["ordering"]["1"]["1"] == str(side // 2)
+
+    raw["problem"]["readings"] = [{"probe": "equals", "value": 0}]
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved", result
+    assert result["population"] == str(side**2 - side)
+    assert result["joint_counts"]["ordering"]["1"] == {"0": str(side * (side - 2) // 2)}
+    # The excluded diagonal has odd coordinate sum. Every equal-coordinate point remains.
+    assert result["joint_counts"]["same_coordinate"]["1"] == {"0": str(side)}
+
+    raw["problem"]["readings"][0]["value"] = 1
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved", result
+    assert result["joint_counts"]["same_coordinate"] == {"0": {"1": str(side)}}
+    assert result["joint_counts"]["ordering"]["1"] == {"1": str(side // 2)}
