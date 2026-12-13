@@ -27,10 +27,11 @@ def test_expiry_never_teaches_failure_or_mattering(feeds):
     ledger.open("unobserved", 0.8, sources=[CreditSource("tool", "compute")],
                 horizon_s=10, now=1000)
     expired = ledger.sweep(now=1011)
-    assert len(expired) == 1 and not expired[0].is_evidence
+    assert len(expired) == 1 and not expired[0].is_evidence and expired[0].prediction_error is None
     learner.record_outcome.assert_not_called()
     mattering.note_mattered.assert_not_called()
-    credit.assign_credit.assert_called_once_with("tool:compute", -1.0, domain="tool")
+    credit.assign_credit.assert_not_called()
+    assert ledger.credit_by_source(now=1012) == {}
     assert ledger.measured_action_stats() == {}
 
 
@@ -49,7 +50,7 @@ def test_measured_success_and_failure_reach_both_learning_consumers(feeds, obser
     assert learner.record_outcome.call_count == 1
 
 
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf"), "invalid"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf"), "invalid", -0.1, 1.2, True])
 def test_bad_measurement_does_not_consume_pending_receipt(feeds, value):
     ledger, learner, mattering, _ = feeds
     receipt_id = ledger.open("retry observation", 0.8, now=1000)
@@ -59,6 +60,17 @@ def test_bad_measurement_does_not_consume_pending_receipt(feeds, value):
     learner.record_outcome.assert_not_called()
     mattering.note_mattered.assert_not_called()
     assert ledger.resolve(receipt_id, 1.0, now=1002).is_evidence
+
+
+def test_resolution_requires_the_admitted_subject_and_a_later_observation(feeds):
+    ledger, _, _, credit = feeds
+    receipt = ledger.open("weigh", 0.8, category="measurement", sources=[CreditSource("tool", "balance")], now=1000)
+    assert ledger.resolve(receipt, 1.0, now=999, expected_subject=("measurement", "weigh")) is None
+    assert ledger.resolve(receipt, 1.0, now=1001, expected_subject=("trial", "weigh")) is None
+    assert ledger.resolve(receipt, 1.0, now=1001, expected_subject=("measurement", "count")) is None
+    credit.assign_credit.assert_not_called()
+    assert ledger.resolve(receipt, 0.2, now=1002, expected_subject=("measurement", "weigh")).is_evidence
+    credit.assign_credit.assert_called_once_with("tool:balance", -0.6, domain="tool")
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])

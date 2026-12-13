@@ -1288,7 +1288,7 @@ class NativeSystem2Engine:
             from core.cognition.outcome_ledger import get_outcome_ledger
 
             return get_outcome_ledger().resolve(
-                receipt_id, _clamp01(float(observed)), note=str(note)[:240]
+                receipt_id, observed, note=str(note)[:240]
             ) is not None
         except (ImportError, RuntimeError, OSError, AttributeError, ValueError) as exc:
             record_degradation(

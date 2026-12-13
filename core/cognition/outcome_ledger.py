@@ -20,10 +20,9 @@ Receipts persist in SQLite (WAL), so an action opened in one session can be reso
 swept past its horizon — in another. That persistence is what makes the horizon genuinely
 long instead of in-process-only.
 
-A swept receipt keeps the accountability convention (observed=0, so sources that promised
-an outcome nobody checked lose standing) while recording ``observation="unobserved"``, so
-nothing downstream mistakes an assumed zero for a measurement. Statistics — the ledger's
-own calibration included — use ``is_evidence``; credit assignment deliberately does not.
+An expired receipt records that the observation window ended. It remains in the journal
+and counts against observation coverage. Only measured outcomes train the learner,
+affect source credit, or contribute to calibration statistics.
 
 Sources are the seam the critique asked for: credit flows back to *policy*, *memory*, and
 *tool* references, so the systems that produced a good (or bad) action are the ones whose
@@ -41,6 +40,7 @@ import time
 import uuid
 from dataclasses import dataclass, field, replace
 from itertools import islice
+from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -114,10 +114,8 @@ class OutcomeReceipt:
     status: str = "pending"          # pending | resolved | expired
     prediction_error: Optional[float] = None
     #: How ``observed`` was arrived at. ``"measured"`` means somebody actually
-    #: looked; ``"unobserved"`` means the horizon passed and the zero is an
-    #: accountability convention, not a fact about the world. Consumers doing
-    #: statistics must exclude the latter; consumers doing credit assignment
-    #: deliberately do not.
+    #: looked. ``"unobserved"`` means the horizon passed. Its placeholder value
+    #: remains for older readers.
     observation: str = "measured"
     #: How many identical opens folded into this receipt. This is request
     #: frequency, not the number of independently measured outcomes.
@@ -379,7 +377,7 @@ class OutcomeLedger:
                 expired = conn.execute(
                     "UPDATE outcome_receipts "
                     "SET observed = 0.0, resolved_at = ?, status = 'expired', "
-                    "prediction_error = (0.0 - expected), observation = 'unobserved' "
+                    "prediction_error = NULL, observation = 'unobserved' "
                     "WHERE status = 'pending' AND (? - opened_at) >= horizon_s",
                     (now, now),
                 ).rowcount
@@ -448,6 +446,7 @@ class OutcomeLedger:
         observed: float | None,
         now: float,
         note: str = "",
+        expected_subject: tuple[str, str] | None = None,
     ) -> list[OutcomeReceipt]:
         """Commit terminal state before assigning credit. SQLite arbitrates across instances."""
         if not pending:
@@ -476,11 +475,14 @@ class OutcomeLedger:
                         retired.add(receipt_id)
                         continue
                     receipt = self._hydrate_receipt_row(row)
+                    if (now < receipt.opened_at or expected_subject is not None
+                            and expected_subject != (receipt.category, receipt.action)):
+                        continue
                     if not measured and now - receipt.opened_at < receipt.horizon_s:
                         continue
                     receipt.observed = observed if observed is not None else 0.0
                     receipt.resolved_at = now
-                    receipt.prediction_error = receipt.observed - receipt.expected
+                    receipt.prediction_error = observed - receipt.expected if observed is not None else None
                     receipt.status = "resolved" if measured else "expired"
                     receipt.observation = "measured" if measured else "unobserved"
                     if note:
@@ -619,17 +621,22 @@ class OutcomeLedger:
         *,
         note: str = "",
         now: Optional[float] = None,
+        expected_subject: tuple[str, str] | None = None,
     ) -> Optional[OutcomeReceipt]:
         """Close a receipt with the observed outcome; assign credit to its sources.
 
-        Returns the resolved receipt, or None if the id is unknown/already closed.
+        A caller may bind the observation to its category and action as well as the ID.
         """
-        observed = _clamp(float(observed))
+        if isinstance(observed, bool) or not isinstance(observed, Real) or not 0 <= observed <= 1:
+            raise ValueError("outcome observation must be a number in [0, 1]")
+        observed = float(observed)
         now = time.time() if now is None else now
+        if not math.isfinite(now):
+            raise ValueError("outcome time must be finite")
         with self._lock:
             cached = self._pending.get(receipt_id)
             batch = {receipt_id: replace(cached) if cached is not None else None}
-        closed = self._close(batch, observed=observed, note=note, now=now)
+        closed = self._close(batch, observed=observed, note=note, now=now, expected_subject=expected_subject)
         return closed[0] if closed else None
 
     def add_resolution_observer(
@@ -666,21 +673,7 @@ class OutcomeLedger:
                 )
 
     def sweep(self, *, now: Optional[float] = None) -> List[OutcomeReceipt]:
-        """Expire pending receipts past their horizon.
-
-        The accountability rule stands: an action whose outcome nobody ever
-        checked is treated as an unmet expectation (observed=0), so the sources
-        that promised it lose standing rather than the receipt lingering forever.
-
-        What does *not* stand is treating that assumed zero as a measurement.
-        The receipt records ``observation="unobserved"``, and the ledger's own
-        calibration statistic ignores it — an expectation cannot be graded
-        against an outcome that was never seen, and folding assumed zeros into
-        the error would make the ledger look badly calibrated in exact
-        proportion to how much of the world it failed to watch. On this machine
-        that was 1,000,553 of 1,031,132 receipts, so the distinction is not
-        academic.
-        """
+        """Expire pending receipts and record that the outcome was unobserved."""
         now = time.time() if now is None else now
         with self._lock:
             due = {
@@ -699,7 +692,9 @@ class OutcomeLedger:
         source's normalized weight. Feeds the shared CreditAssignmentSystem (per-source
         kind as the domain) and the OutcomeLearner.
         """
-        observed = receipt.observed if receipt.observed is not None else 0.0
+        if not receipt.is_evidence or receipt.observed is None:
+            return
+        observed = receipt.observed
         reward = 2.0 * observed - 1.0  # [0,1] → [-1,1]
 
         total_w = sum(max(0.0, s.weight) for s in receipt.sources) or 1.0
@@ -714,10 +709,6 @@ class OutcomeLedger:
             record_degradation("outcome_ledger", e, severity="debug",
                                action="skipped credit-assignment feed")
 
-        # Expiry retains accountability credit, but is not a correctness label
-        # or a measured consequence for either learning consumer.
-        if not receipt.is_evidence:
-            return
         try:
             from core.cognition.mattering import get_mattering_model
             get_mattering_model().note_mattered(receipt.action, weight=0.5 * abs(reward))
@@ -779,7 +770,7 @@ class OutcomeLedger:
             return [r.as_dict() for r in self._pending.values()]
 
     def credit_by_source(self, *, hours: int = 24, now: Optional[float] = None) -> Dict[str, float]:
-        """Net reward by source ref over resolved receipts in the window (from the db)."""
+        """Net reward by source ref over measured receipts in the window."""
         cutoff = (time.time() if now is None else now) - hours * 3600
         out: Dict[str, float] = {}
         self._flush_writes()
@@ -787,7 +778,8 @@ class OutcomeLedger:
             with connecting(self._connect()) as conn:
                 rows = conn.execute(
                     "SELECT sources_json, observed FROM outcome_receipts "
-                    "WHERE status != 'pending' AND resolved_at > ?",
+                    "WHERE status = 'resolved' AND observation = 'measured' "
+                    "AND typeof(observed) IN ('integer', 'real') AND observed BETWEEN 0 AND 1 AND resolved_at > ?",
                     (cutoff,),
                 ).fetchall()
             for sj, observed in rows:

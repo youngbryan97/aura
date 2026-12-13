@@ -186,4 +186,5 @@ def observe_procedure_outcome(
     return ledger.resolve(
         pending.receipt_id, observed,
         note=f"procedure task assessed by {evaluator}; evidence={evidence_sha256}",
+        expected_subject=("procedure_task", pending.action_key),
     )
