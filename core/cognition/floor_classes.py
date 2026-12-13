@@ -862,23 +862,36 @@ def classify_floor_program(
     return FloorPartition(tuple(classes), meter.used, restriction_terms)
 
 
-def _joint_singleton_axes(partition: FloorPartition, meter: _Meter) -> tuple[set[str], list[dict[str, int]]]:
-    """Collect fixed coordinates of each cell and the axes fixed in every cell."""
-    fixed = []
-    shared: set[str] | None = None
+def _joint_congruences(
+    partition: FloorPartition, meter: _Meter,
+) -> tuple[dict[str, int], list[dict[str, int]]]:
+    """Read which congruences every cell proves, preserving arbitrarily large steps."""
+    periods: dict[str, int] | None = None
+    origins = []
     for cell in partition.classes:
         meter.step(1 + len(cell.domain))
-        if cell.outcome is None:
-            return set(), []
-        bindings = {name: next(iter(values)) for name, values in cell.domain if _choices_size(values) == 1}
-        fixed.append(bindings)
-        if shared is None:
-            shared = set(bindings)
-        else:
-            shared.intersection_update(bindings)
-        if not shared:
-            break
-    return shared or set(), fixed
+        own_periods = {}
+        own_origins = {}
+        for name, values in cell.domain:
+            meter.step(_axis_work(values))
+            first = next(iter(values))
+            if isinstance(values, frozenset):
+                stride = reduce(math.gcd, (value - first for value in values), 0)
+            else:
+                pieces = values.pieces if isinstance(values, IntegerProgressions) else (values,)
+                stride = 0
+                for piece in pieces:
+                    stride = math.gcd(stride, piece.start - first, piece.step if _choices_size(piece) > 1 else 0)
+            own_origins[name] = first
+            own_periods[name] = stride
+        origins.append(own_origins)
+        periods = own_periods if periods is None else {
+            name: period for name, left in periods.items() if name in own_periods
+            and (period := math.gcd(left, own_periods[name])) != 1
+        }
+        if not periods:
+            return {}, []
+    return periods or {}, origins
 
 
 def joint_floor_outcomes(
@@ -890,19 +903,23 @@ def joint_floor_outcomes(
     meter = _Meter(fuel)
     counts: Counter[tuple[int, int]] = Counter()
     right_by_value: dict[tuple[int, ...], list[FloorClass]] = {}
-    shared_axes: tuple[str, ...] = ()
-    left_fixed: list[dict[str, int]] = []
+    shared_axes: tuple[tuple[str, int], ...] = ()
+    left_origins: list[dict[str, int]] = []
+
+    def key_for(origins: Mapping[str, int], shared: tuple[tuple[str, int], ...]) -> tuple[int, ...]:
+        return tuple(origins[name] % period if period else origins[name] for name, period in shared)
     if len(left.classes) > 1 and len(right.classes) > 1:
         index_work = _Meter(fuel // 8)
         try:
-            left_axes, left_fixed = _joint_singleton_axes(left, index_work)
-            if left_axes:
-                right_axes, right_fixed = _joint_singleton_axes(right, index_work)
-                common = tuple(sorted(left_axes & right_axes))
+            left_periods, left_origins = _joint_congruences(left, index_work)
+            if left_periods:
+                right_periods, right_origins = _joint_congruences(right, index_work)
+                common = tuple((name, period) for name in sorted(left_periods.keys() & right_periods.keys())
+                               if (period := math.gcd(left_periods[name], right_periods[name])) != 1)
                 if common:
-                    for cell, bindings in zip(right.classes, right_fixed, strict=True):
+                    for cell, origins in zip(right.classes, right_origins, strict=True):
                         index_work.step(len(common) + 1)
-                        right_by_value.setdefault(tuple(bindings[axis] for axis in common), []).append(cell)
+                        right_by_value.setdefault(key_for(origins, common), []).append(cell)
                     shared_axes = common
         except OutOfFuel:
             pass
@@ -915,7 +932,7 @@ def joint_floor_outcomes(
             first_work = sum(_axis_work(values) for _, values in first.domain)
             if shared_axes:
                 meter.step(len(shared_axes) + 1)
-                key = tuple(left_fixed[row][axis] for axis in shared_axes)
+                key = key_for(left_origins[row], shared_axes)
                 matching = right_by_value.get(key, ())
             else:
                 matching = right.classes

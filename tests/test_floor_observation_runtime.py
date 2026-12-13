@@ -436,3 +436,33 @@ def test_affine_equality_and_its_complement_condition_rare_states_exactly():
     assert result["status"] == "proved", result
     assert result["joint_counts"]["same_coordinate"] == {"0": {"1": str(side)}}
     assert result["joint_counts"]["ordering"]["1"] == {"1": str(side // 2)}
+
+
+async def test_unified_chat_counts_joint_residues_across_many_exact_copies():
+    repetitions = 10**25
+    period = 127
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "fuel": 20_000,
+        "space": period,
+        "problem": {
+            "kind": "observation",
+            "state_space": {"column": {"start": 0, "stop": period * repetitions + 1}},
+            "hypothesis": _operation("left over", _given(0), _number(period)),
+            "probes": {
+                "offset": {"measure": _operation("left over", _operation("plus", _given(0), _number(1)), _number(period)),
+                           "cost_in_bits": 0.0},
+            },
+        },
+    }
+    with recording_turn("periodic-observation", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["population"] == str(period * repetitions + 1)
+    assert receipt["joint_counts"]["offset"] == {
+        str((value + 1) % period): {str(value): str(repetitions + (value == 0))} for value in range(period)
+    }
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert not turn.model_generation
