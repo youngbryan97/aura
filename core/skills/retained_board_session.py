@@ -193,6 +193,18 @@ def _write(app_key: str, owner: tuple[int, int], process_started: float, playing
 def kept_for(app_key: str) -> tuple[tuple[int, int], dict[str, Any]] | None:
     """The window the game kept for ``app_key`` was played in, and what it was begun for (``WindowGame.kept_for``),
     read without that window: None where no game is kept there or it could not be read."""
+    held = _the_game_kept_for(app_key)
+    return None if held is None else (held[0], dict(held[1].get("kept_for") or {}))
+
+
+def what_its_window_said(app_key: str) -> str:
+    """What the window said of the game kept for ``app_key`` as it began: who plays, how strong, on what clock. "" where
+    no game is kept there."""
+    held = _the_game_kept_for(app_key)
+    return "" if held is None else str(held[1].get("opening_words") or "")
+
+
+def _the_game_kept_for(app_key: str) -> tuple[tuple[int, int], dict[str, Any]] | None:
     try:
         path = _path(app_key)
         if not path.exists():
@@ -201,7 +213,7 @@ def kept_for(app_key: str) -> tuple[tuple[int, int], dict[str, Any]] | None:
         if held is None or held.state.get("version") != _VERSION or not isinstance(held.state.get("game"), dict):
             return None
         pid, number = held.state["owner"][:2]
-        return (int(pid), int(number)), dict(held.state["game"].get("kept_for") or {})
+        return (int(pid), int(number)), held.state["game"]
     except (AtomicWriteError, WhatCameBackIsNotWhatWentIn, AttributeError, IndexError, KeyError, OSError, TypeError,
             ValueError) as exc:
         logger.info("the board session kept for %s was not read: %s", app_key, exc)

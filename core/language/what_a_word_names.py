@@ -21,6 +21,10 @@ Naming's own sense is the one "name" is most often met in ("assign a specified p
 and a verb names where a sense of it leads up to that one: "term", "dub", "title" and "call" do; "know", "label" and
 "consider" do not. A reader of the names a page gives its things asks this of the verb that gives one
 (core/language/what_a_text_calls_things.py).
+
+And for another: whether a verb can say that something goes on. "Keep", "go on", "carry on" and "proceed" each share a
+sense with "continue"; "stop", "quit", "close", "finish" and "start" share none (core/language/
+what_she_is_asked_to_do.py, asks_to_go_on_with).
 """
 from __future__ import annotations
 
@@ -33,7 +37,7 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "gives_a_name", "noun_senses_of_kind", "senses_with_a_body"]
+__all__ = ["can_name_a_thing", "gives_a_name", "noun_senses_of_kind", "says_it_goes_on", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -185,6 +189,22 @@ def gives_a_name(verb: str) -> bool | None:
     if not senses:
         return None
     return any(_leads_to_naming(s) for s in senses)
+
+
+@functools.lru_cache(maxsize=4096)
+def says_it_goes_on(verb: str) -> tuple[bool, bool] | None:
+    """Whether ``verb`` (its lemma, with its particle where it has one: "keep", "carry on") shares a sense with
+    "continue", and whether the sense it is most often met in is one of those; None where WordNet does not have it or
+    is not here."""
+    verbs = _verbs()
+    words = verb.lower().split()
+    if verbs is None or not words:
+        return None
+    senses = verbs.senses("_".join(words))
+    if not senses:
+        return None
+    going_on = frozenset(verbs.senses("continue"))
+    return any(sense in going_on for sense in senses), senses[0] in going_on
 
 
 @functools.cache

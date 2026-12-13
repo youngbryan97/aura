@@ -9396,6 +9396,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     str((executed or {}).get("response") or f"I couldn't confirm the game resumed in {app}."),
                     status=str((executed or {}).get("status") or "desktop_objective_resume_unavailable"),
                 )
+            stopped = await asyncio.to_thread(
+                _chat_desktop_objective.what_of_hers_stands_stopped, _semantic_user_message)
+            if stopped is not None:
+                _chat_carrying_out.read_from_her_record(_semantic_user_message, stopped)
 
         if not _qualified_state_serialization_owner and not taken_up:
             try:

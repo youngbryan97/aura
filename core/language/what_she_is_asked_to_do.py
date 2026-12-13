@@ -29,7 +29,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "asks_only_to_be_in", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "asks_only_to_be_in", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -102,6 +102,11 @@ def _asks_her(verb: Any, *, include_denied: bool = False) -> bool:
     if subject is None and verb.tag_ == "VB" and all(a.tag_ == "VB" for a in auxiliaries):
         # An imperative: the one to act is the one addressed. A helper in its bare form belongs to it ("go play
         # chess"); a tensed or modal one makes it a statement or a question.
+        return True
+    if subject is None and verb.tag_ == "VBP" and not auxiliaries and any(
+            c.dep_ == "parataxis" and c.i < verb.i and _subject(c) is not None for c in verb.children):
+        # "I mean keep playing": the "I" is the aside's. A verb in the present with nobody to do it is an order. LIVE
+        # 13 December 2026 those words asked her for nothing.
         return True
     if _the_addressee(subject):
         # A modal put to her: "can you", "would you", "you should". "Do you think ..." is a question about her mind,
@@ -368,6 +373,45 @@ def asks_to_continue_unnamed_work(text: str) -> bool:
             and bare_do(clause, [word for word in operands(clause) if word != subject])
         )
     return False
+
+
+def asks_to_go_on_with(text: str) -> list[str] | None:
+    """What a request to go on with something names, each word of it as it was written, in small letters: "keep playing
+    against Stockfish" names "stockfish". [] where it names nothing; None where ``text`` asks for anything else, or for
+    more than that.
+
+    Which verbs say that something goes on is read from what they mean (core/language/what_a_word_names.py). Most of
+    them mean other things as well, so what is gone on with has to be something done: an act ("keep playing"), what
+    comes after "with", or, for a verb most often met saying that something goes on, what it acts on ("continue the
+    game"). "Keep the window open" goes on with nothing."""
+    from core.language.what_a_word_names import says_it_goes_on
+
+    document = _parse(text.strip()) if text.strip() else None
+    if document is None or len(tuple(document.sents)) != 1 or any(_acts_in(document, denied=True)):
+        return None
+    acts = tuple(_acts_in(document))
+    if len(acts) != 1 or any(start <= acts[0].idx < stop for start, stop in quotation_spans(text.strip())):
+        return None
+    verb, = acts
+    # Kept as it is ("keep it open"), or asked for with something else besides ("... and open Notes").
+    if any(c.dep_ in ("oprd", "acomp") for c in verb.children) or any(
+            word.dep_ == "conj" and word.pos_ in ("VERB", "AUX") for word in document):
+        return None
+    particle = next((c for c in verb.children if c.dep_ in ("prt", "prep") and c.i == verb.i + 1
+                     and says_it_goes_on(f"{verb.lemma_} {c.lemma_}") is not None), None)
+    can, mostly = says_it_goes_on(f"{verb.lemma_} {particle.lemma_}" if particle is not None else verb.lemma_) or (False, False)
+    again = verb.lemma_ == "resume" and particle is None
+    if not (can or again):
+        return None
+    under = [c for c in (*verb.children, *(particle.children if particle is not None else ())) if c != particle]
+    done = any(c.dep_ in ("xcomp", "pcomp") and c.tag_ == "VBG" for c in under)
+    along = any(c.dep_ == "prep" and c.lemma_ == "with" for c in under)
+    acted_on = any(c.dep_ in ("dobj", "obj") for c in under)
+    says_so_alone = mostly or again or (particle is not None and not acted_on)
+    if not (done or along or says_so_alone):
+        return None
+    return [word.text.casefold() for word in document
+            if word.pos_ in ("NOUN", "PROPN", "NUM", "SYM") or word.like_url or word.like_email]
 
 
 def task_status_target(text: str) -> str | None:

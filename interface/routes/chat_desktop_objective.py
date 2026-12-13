@@ -176,20 +176,26 @@ def _the_task_this_turn_answers(said: str) -> str:
 
 
 def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
-    """Resolve an unnamed continuation against the owner's retained board."""
+    """The game of hers that stopped for the person, where ``said`` asks for it to go on: it names nothing, and was read
+    as going on with her work; or it asks to go on with something, and all it names is in her record of that game. LIVE
+    13 December 2026 "I mean keep playing against Stockfish" was read as a thing to do on this machine, and the game
+    her record calls "Player vs. Stockfish" stayed where it was."""
     from core.capabilities import window_server
+    from core.language.what_she_is_asked_to_do import asks_to_go_on_with
     from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
     from core.runtime.what_this_turn_asks import this_turn
-    from core.skills.retained_board_session import kept_for
+    from core.skills.retained_board_session import kept_for, what_its_window_said
     from core.skills.watching_together import watching_with
     from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
     from core.understanding.what_is_meant import names_something
 
     asked = this_turn()
-    if (not the_owner_is_speaking() or asked is None or not asked.acts or not asked.resume_interrupted_work
-            or asked.request_id or asked.said != said):
+    if not the_owner_is_speaking() or asked is None or asked.request_id or asked.said != said:
         return None
-    if watching_with() or names_something(said) is not False or _blocks_consequential_desktop_execution(said):
+    named = asks_to_go_on_with(said) if asked.decision != "talk" else None
+    if not named and not (asked.acts and asked.resume_interrupted_work and names_something(said) is False):
+        return None
+    if watching_with() or _blocks_consequential_desktop_execution(said):
         return None
     waiting = latest_resumable(WhyItStopped.SOMEONE_CAME)
     question = _desktop_question_waiting()
@@ -206,6 +212,11 @@ def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
     if not isinstance(app, str) or not app:
         return None
     window = window_server.window_of(app)
+    if named:
+        # What she knows the game by: what it is kept as, where it is, and what its window said as it began.
+        known = f"{waiting.what} {app} {what_its_window_said(window.owner.casefold()) if window is not None else ''}"
+        if not set(named) <= set(re.findall(r"\w+", known.casefold())):
+            return None
     if window is None or (pending is not None and pending.get("window") != [window.pid, window.number]):
         return app, None
     retained = kept_for(window.owner.casefold())
@@ -214,6 +225,33 @@ def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
     if retained[1].get("target_app") != app or retained[1].get("practice") is not True:
         return None
     return app, WatchedGoal(goal=said, success_when="", target_app=app, resume=True)
+
+
+def what_of_hers_stands_stopped(said: str) -> dict[str, Any] | None:
+    """What of her own work stopped for the person and has not gone on, from her record of it, where ``said`` asks for
+    something to go on and none was: what it is, why it stopped, when, and whether she has been started again since.
+    None where nothing stands stopped, or ``said`` asks for something else. LIVE 13 December 2026, with a game of hers
+    stopped eight minutes before and kept, she told the person that she had been restarted and the board was lost to
+    her: nothing in her turn said otherwise."""
+    import psutil
+
+    from core.language.what_she_is_asked_to_do import asks_to_go_on_with
+    from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
+    from core.runtime.what_this_turn_asks import asked_by
+    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
+
+    read = asked_by(said)
+    if not the_owner_is_speaking() or not ((read is not None and read.effect == "resume") or asks_to_go_on_with(said) is not None):
+        return None
+    one = latest_resumable(WhyItStopped.SOMEONE_CAME)
+    if one is None:
+        return None
+    return {"my_work_that_stands_stopped": one.what, "it_stopped_because": str(one.why),
+            "it_stopped_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(one.at)),
+            "minutes_ago": round((time.time() - one.at) / 60.0),
+            "where_it_stopped_is_kept": True, "i_was_started_again_since": psutil.Process().create_time() > one.at,
+            "gone_on_with_this_turn": False}
+
 
 def _her_tool_names() -> list[str]:
     """The names of the tools she has, as the capability engine holds them; none where it is not running."""

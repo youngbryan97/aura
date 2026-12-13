@@ -74,6 +74,11 @@ def _recorded(
     record_turn_grounding(text)
 
 
+def read_from_her_record(said: str, found: dict[str, Any]) -> None:
+    """What her own records say of what a turn asks about, beside the turn, where she reads what she looked up."""
+    _recorded(said, found, read_only=True)
+
+
 async def _the_exchange_before(session_id: str, said: str) -> dict[str, Any] | None:
     from interface.routes import chat_memory_state
 
