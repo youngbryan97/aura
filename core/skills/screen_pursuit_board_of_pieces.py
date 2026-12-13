@@ -748,8 +748,13 @@ def _what_it_was_begun_for(playing: Any, retained: Any, keep: dict[str, Any], ta
     if retained is None:
         playing.kept_for = {"target_app": target_app, "app_key": app_key, "practice": bool(FOR_HER_PRACTICE.get()),
                             "settings_set": dict(keep.get("settings_set") or {})}
-    elif retained.kept_for.get("settings_set") and not keep.get("settings_set"):
-        keep["settings_set"] = dict(retained.kept_for["settings_set"])
+        # And what the form it began from showed, where nothing of hers set it: the board has no form to read it off.
+        if keep.get("settings_shown"):
+            playing.kept_for["settings_shown"] = dict(keep["settings_shown"])
+        return
+    for which in ("settings_set", "settings_shown"):
+        if retained.kept_for.get(which) and not keep.get(which):
+            keep[which] = dict(retained.kept_for[which])
 
 
 async def _a_clock_after_all(clock: Any) -> bool:

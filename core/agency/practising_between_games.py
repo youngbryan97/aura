@@ -860,15 +860,30 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
 
 def _the_kept_games_setting(app: str) -> int | None:
     """The setting of the other player's strength a game of her practice kept in ``app`` was begun at, where one is
-    kept there to go on with; None where none is, or it was begun at none she set."""
+    kept there to go on with; None where none is, or it was begun at none she set or read."""
     from core.skills.screen_pursuit_board_of_pieces import a_practice_game_kept
 
-    kept = a_practice_game_kept(app)
-    settings = dict((kept or {}).get("settings_set") or {})
-    try:
-        return int(float(next(iter(settings.values())))) if settings else None
-    except (TypeError, ValueError):
-        return None
+    at = _the_strength_it_was_at(a_practice_game_kept(app) or {})
+    return None if at is None else int(at)
+
+
+def _the_strength_it_was_at(game: dict[str, Any]) -> float | None:
+    """The other player's strength ``game`` was played at: what she set it to, or where she set nothing, what the form
+    it began from showed. None where neither is known.
+
+    LIVE 7 to 13 December 2026 no press of hers set it, and no game of her practice against the world's other player
+    was counted at any strength, though each had one."""
+    from core.agency.where_her_results_vary import THEIR_STRENGTH
+
+    for settings in (game.get("settings_set"), game.get("settings_played_at"), game.get("settings_shown")):
+        try:
+            at = float((settings or {}).get(THEIR_STRENGTH, ""))
+        # not a failure: that did not say what it was at, and the next may
+        except (TypeError, ValueError):
+            continue
+        if at > 0:
+            return at
+    return None
 
 
 async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] | None:
@@ -896,7 +911,12 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
     if engine is None:
         logger.info("a practice game in %s not begun: no capability engine to act through", app)
         return None
-    logger.info("a practice game in %s at %s of the other player's strength", app, setting)
+    if kept is None:
+        logger.info("a practice game in %s, to be at %s of the other player's strength", app, setting)
+    else:
+        at = _the_strength_it_was_at(kept)
+        logger.info("her practice game kept in %s gone on with, the other player's strength %s", app,
+                    "not known" if at is None else at)
     # What this game changes in the application is put back for the next game she is asked to play there.
     marked = FOR_HER_PRACTICE.set(True)
     try:
@@ -917,10 +937,10 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
                     played.get("moves"))
         return None
     points = POINTS.get(str(played.get("ended") or ""))
-    settings = dict(played.get("settings_set") or {})
-    if points is None or not settings:
-        logger.info("a practice game in %s came to nothing kept: ended %r, settings set %s", app, played.get("ended"),
-                    settings)
+    at = _the_strength_it_was_at(played)
+    if points is None or at is None:
+        logger.info("a practice game in %s not counted at a strength: ended %r, the other player's strength %s", app,
+                    played.get("ended"), "not known" if at is None else at)
         return None
     # The game wrote her record as it ended: what it wrote is carried on from. Read and written in a thread: this runs
     # on her event loop, and LIVE 1 December 2026 the write fsynced there, which every task waited on.
@@ -928,7 +948,6 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
     if held is None or await asyncio.to_thread(_held, name, held) is None:
         return None
     kept, rehearsal = _HELD["kept"], _HELD["rehearsal"]
-    at = float(next(iter(settings.values())))
     said = came_from_a_game(rehearsal, at, points)
     await asyncio.to_thread(_keep_what_she_learned, kept.get("app") or name, kept["looks"], kept["rules"], rehearsal,
                             kept.get("went_wrong"))

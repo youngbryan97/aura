@@ -311,6 +311,23 @@ def test_a_practice_game_kept_at_the_end_of_her_last_is_gone_on_with_at_its_own_
     assert "resume" not in asked[-1]
 
 
+@pytest.mark.parametrize(("game", "at"), [
+    ({"settings_set": {"the other player's strength": "4"}, "settings_played_at": {"the other player's strength": "24"}},
+     4.0),
+    ({"settings_set": {}, "settings_played_at": {"the other player's strength": "24"}}, 24.0),
+    ({"settings_set": {"the number of threads": "2"}, "settings_shown": {"the other player's strength": "24"}}, 24.0),
+    ({"settings_set": {"the number of threads": "2"}}, None),
+    ({"settings_played_at": {"the other player's strength": "as it is"}}, None),
+    ({}, None),
+])
+def test_a_game_was_played_at_the_strength_she_set_or_else_the_one_its_form_showed(game, at) -> None:
+    """LIVE 13 December 2026 she was level with Stockfish after fifty moves of a practice game whose strength no press
+    of hers had set, and nothing it came to would have counted at any strength."""
+    import core.agency.practising_between_games as practice
+
+    assert practice._the_strength_it_was_at(game) == at
+
+
 def test_what_a_form_shows_a_setting_at_is_read_by_the_control_her_memory_knows_sets_it() -> None:
     """LIVE 29 November 2026 she won a game whose strength nothing she did had set: she had typed 24 into her own rating,
     and nothing kept what the game was played at."""

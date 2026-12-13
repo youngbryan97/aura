@@ -140,6 +140,16 @@ async def test_a_practice_game_with_no_clock_is_kept_at_the_end_of_her_time_to_g
     assert resumed["moves"] > came["moves"] and resumed["settings_set"] == {"the other player's strength": "4"}
 
 
+def test_the_strength_a_form_showed_goes_with_the_game_kept() -> None:
+    shown = {"the other player's strength": "24"}
+    playing = SimpleNamespace(kept_for={})
+    boards._what_it_was_begun_for(playing, None, {"settings_shown": shown}, "A Board App", "a board app")
+    assert playing.kept_for["settings_shown"] == shown
+    again: dict = {}
+    boards._what_it_was_begun_for(playing, playing, again, "A Board App", "a board app")
+    assert again == {"settings_shown": shown}
+
+
 @pytest.mark.asyncio
 async def test_a_kept_practice_game_whose_window_has_gone_is_let_go(monkeypatch, tmp_path) -> None:
     closed: list[str] = []
