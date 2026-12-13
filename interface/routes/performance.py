@@ -8,6 +8,7 @@ waiting for a websocket round-trip.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict
 
@@ -83,7 +84,11 @@ async def report(_: None = Depends(_require_internal)) -> JSONResponse:
     _mark_runtime_service_progress("api.performance.report")
     try:
         from core.runtime.performance_guard import get_guard
-        return JSONResponse(get_guard().report())
+
+        def read() -> dict[str, Any]:
+            return get_guard().report()
+
+        return JSONResponse(await asyncio.to_thread(read))
     except _PERFORMANCE_ROUTE_ERRORS as exc:
         record_degradation('performance', exc)
         return JSONResponse({"error": str(exc)})

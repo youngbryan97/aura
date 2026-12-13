@@ -189,6 +189,9 @@ class PerformanceGuard:
 
     # ── background watcher ───────────────────────────────────────────
 
+    def _persist_report(self) -> None:
+        self._persist({"kind": "report", "when": time.time(), **self.report()})
+
     async def start(self, *, interval: float = 5.0) -> None:
         if self._running:
             return
@@ -198,10 +201,7 @@ class PerformanceGuard:
             while self._running:
                 # Watcher: emit a periodic report row even if no UI is
                 # contributing samples (so the timeline is continuous).
-                await asyncio.to_thread(
-                    self._persist,
-                    {"kind": "report", "when": time.time(), **self.report()},
-                )
+                await asyncio.to_thread(self._persist_report)
                 await asyncio.sleep(interval)
 
         self._task = get_task_tracker().create_task(_loop(), name="PerformanceGuard")

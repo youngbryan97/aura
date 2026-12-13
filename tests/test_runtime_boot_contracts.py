@@ -389,32 +389,39 @@ async def test_performance_guard_start_uses_task_tracker():
 
 
 @pytest.mark.asyncio
-async def test_performance_guard_persists_reports_off_event_loop():
-    import core.runtime.performance_guard as performance_guard_module
+async def test_performance_guard_collects_and_persists_reports_off_event_loop(monkeypatch):
+    import threading
+
     from core.runtime.performance_guard import PerformanceGuard
+    from interface.routes import performance
 
     guard = PerformanceGuard()
+    collect = guard.report
+    loop = asyncio.get_running_loop()
     release = asyncio.Event()
-    to_thread_calls = 0
+    loop_thread = threading.get_ident()
+    readings = []
+    writes = []
 
-    async def _fake_to_thread(func, row):
-        nonlocal to_thread_calls
-        to_thread_calls += 1
-        assert row["kind"] == "report"
-        release.set()
-        return func(row)
+    def snapshot():
+        readings.append(threading.get_ident())
+        return collect()
 
-    monkeypatch = pytest.MonkeyPatch()
+    def persist(row):
+        writes.append((threading.get_ident(), row["kind"]))
+        loop.call_soon_threadsafe(release.set)
+
+    monkeypatch.setattr(guard, "report", snapshot)
+    monkeypatch.setattr(guard, "_persist", persist)
+    monkeypatch.setattr("core.runtime.performance_guard.get_guard", lambda: guard)
     try:
-        monkeypatch.setattr(performance_guard_module.asyncio, "to_thread", _fake_to_thread)
-        monkeypatch.setattr(guard, "_persist", lambda _row: None)
         await guard.start(interval=3600.0)
-        await asyncio.wait_for(release.wait(), timeout=1.0)
-        await guard.stop()
+        await asyncio.wait_for(release.wait(), timeout=3.0)
+        assert (await performance.report()).status_code == 200
     finally:
-        monkeypatch.undo()
-
-    assert to_thread_calls == 1
+        await guard.stop()
+    assert len(readings) == 2 and all(thread_id != loop_thread for thread_id in readings)
+    assert len(writes) == 1 and writes[0][0] != loop_thread and writes[0][1] == "report"
 
 
 def test_performance_guard_snapshots_concurrent_inputs_and_releases_before_publishing(monkeypatch):
