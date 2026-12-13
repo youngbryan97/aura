@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from weakref import ReferenceType, ref
 
 import numpy as np
 
@@ -33,8 +34,8 @@ logger = logging.getLogger("Aura.RecallOnTheGpu")
 
 __all__ = ["RecallOnTheGpu"]
 
-#: The GPU copies of what each principal may see, by store and principal, kept while the store's generation holds.
-_HELD: dict[tuple[int, str], tuple[int, dict[str, Any]]] = {}
+#: A worker keeps one reusable GPU copy. In-flight processors own their view.
+_HELD: tuple[ReferenceType, str, dict[str, Any]] | None = None
 _HELD_LOCK = checked_lock("recall_on_the_gpu.held")
 _DEGENERATE = 1e-6
 
@@ -55,35 +56,37 @@ def _with_the_mean(on: dict[str, Any], view: dict[str, Any]) -> dict[str, Any]:
 
 
 def _on_the_gpu(memory: Any, principal: str) -> dict[str, Any]:
-    """The entries ``principal`` may see, on the GPU, centred on the store's mean as it is now.
-
-    The entries are put on the GPU again only when the store's content changes. The mean changes with every reply
-    (``given_back``), and with it the gate: under sixteen queries the store judges raw cosine at 0.98, from then on
-    centred cosine at 0.60. The copy was kept by the content generation alone, so one made at boot, before the mean
-    was ready, kept the raw gate and a zero mean for as long as nothing new was stored, which on her store was every
-    reply. The mean's parts are worked out again whenever the mean has moved: one product over the keys a reply.
-    """
+    """Read a principal's GPU view for one coherent revision and calibration."""
     import mlx.core as mx
 
-    generation = int(getattr(memory, "_content_generation", -1))
-    mean_view = getattr(memory, "mean_view", None)
-    key = (id(memory), principal)
+    global _HELD
+    if not principal.strip():
+        raise ValueError("GPU recall requires a principal")
+    view = memory.mean_view()
+    generation = view["generation"]
     with _HELD_LOCK:
-        held = _HELD.get(key)
-    if held is not None and held[0] == generation:
-        on = held[1]
-        if mean_view is None:
-            return on
-        view = mean_view()
-        if int(view.get("mean_generation", -1)) == on.get("mean_generation"):
+        held = _HELD
+        reuse = (
+            held is not None and held[0]() is memory and held[1] == principal
+            and held[2]["generation"] == generation
+        )
+        if not reuse:
+            _HELD = None
+    if reuse:
+        on = held[2]
+        if view["mean_generation"] == on["mean_generation"]:
             return on
         on = _with_the_mean(on, view)
         with _HELD_LOCK:
-            _HELD[key] = (generation, on)
+            if _HELD is held:
+                _HELD = (held[0], principal, on)
         return on
+    # Release the previous idle cache view before staging a new key matrix.
+    del held
     seen = memory.visible_to(principal)
     on = _with_the_mean({
         "n": int(seen["keys"].shape[0]),
+        "generation": seen["generation"],
         "keys": mx.array(seen["keys"]),
         "key_norms": mx.array(seen["key_norms"]),
         "token_ids": mx.array(seen["token_ids"].astype(np.int32)),
@@ -93,8 +96,18 @@ def _on_the_gpu(memory: Any, principal: str) -> dict[str, Any]:
     }, seen)
     mx.eval(on["keys"])
     with _HELD_LOCK:
-        _HELD[key] = (int(seen["generation"]), on)
+        if _HELD is None:
+            _HELD = (ref(memory, _forget_store), principal, on)
     return on
+
+
+def _forget_store(store: ReferenceType) -> None:
+    global _HELD
+    retired = None
+    with _HELD_LOCK:
+        if _HELD is not None and _HELD[0] is store:
+            retired, _HELD = _HELD, None
+    del retired
 
 
 class RecallOnTheGpu:
@@ -144,6 +157,9 @@ class RecallOnTheGpu:
         denominator = on["key_centered"] * q_centered
         sims = mx.where(denominator > _DEGENERATE,
                         (kq - on["km"] - qm + on["mm"]) / mx.maximum(denominator, _DEGENERATE), -1.0)
+        vocabulary = logits.shape[-1]
+        ids = on["token_ids"]
+        sims = mx.where((ids >= 0) & (ids < vocabulary), sims, -1.0)
         k = min(self.k, on["n"])
         nearest = mx.argpartition(-sims, k - 1)[:k] if k < on["n"] else mx.arange(on["n"])
         near_sims = sims[nearest]
@@ -151,8 +167,8 @@ class RecallOnTheGpu:
         first = nearest[mx.argmax(near_sims)]
         gate = on["gate"]
         fires = (q_centered > _DEGENERATE) & (best >= gate)
-        if self.last_fired is not None:
-            fires = fires & (first != self.last_fired)
+        last_fired = self.last_fired if self.last_fired is not None else mx.array(-1)
+        fires = fires & (first != last_fired)
         lam = self.base_lam * ((best - gate) / max(1e-6, 1.0 - gate)) * (0.6 + 0.8 * self.fe)
         lam = mx.clip(mx.minimum(mx.minimum(lam, self.max_lam), 0.9), 0.0, on["max_lambda"])
         # The kNN-LM distribution over the neighbours above the gate.
@@ -168,11 +184,12 @@ class RecallOnTheGpu:
         # (NonParametricMemory.holds_this_context).
         tolerance = on.get("exact_tolerance")
         chosen = on["token_ids"][first]
-        exact = (q_centered > _DEGENERATE) & (best >= 1.0 - float(tolerance)) & (chosen < logits.shape[-1]) \
-            if tolerance is not None else mx.array(False)
-        if self.last_fired is not None:
-            exact = exact & (first != self.last_fired)
-        vocabulary = logits.shape[-1]
+        exact = mx.array(False)
+        if tolerance is not None:
+            exact = (
+                (q_centered > _DEGENERATE) & (best >= gate) & (best >= 1.0 - float(tolerance))
+                & (chosen >= 0) & (chosen < vocabulary) & (first != last_fired)
+            )
         ids = on["token_ids"][nearest]
         p_knn = mx.zeros((vocabulary,), dtype=mx.float32).at[mx.clip(ids, 0, vocabulary - 1)].add(
             mx.where(ids < vocabulary, mass / mx.maximum(total, 1e-30), 0.0))
@@ -180,7 +197,7 @@ class RecallOnTheGpu:
         normaliser = mx.logsumexp(raw, axis=-1, keepdims=True)
         blended = mx.logaddexp(mx.log(1.0 - lam) + raw - normaliser, mx.log(lam) + mx.log(p_knn).reshape(raw.shape))
         moved = fires | exact
-        self.last_fired = first if self.last_fired is None else mx.where(moved, first, self.last_fired)
+        self.last_fired = mx.where(moved, first, last_fired)
         self.queries.append(q)
         self.fired.append(moved)
         one_entry = mx.zeros((vocabulary,), dtype=mx.float32).at[mx.clip(chosen, 0, vocabulary - 1)].add(1.0)

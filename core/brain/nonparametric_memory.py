@@ -314,18 +314,13 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
             n = self._size
             rows = [i for i in range(n) if not principal
                     or self._provenance[i].principal in (principal, _SHARED_PRINCIPAL)]
-            centered = self._query_mu_n >= self.MU_READY_N
             return {
-                "generation": int(self._content_generation),
-                "keys": self._keys[rows].copy(),
-                "key_norms": self._key_norms[rows].copy(),
+                **self.mean_view(),
+                "keys": self._keys[rows],
+                "key_norms": self._key_norms[rows],
                 "token_ids": np.asarray([self._token_ids[i] for i in rows], dtype=np.int64),
                 "weights": np.asarray([self._weights[i] for i in rows], dtype=np.float32),
                 "rows": np.asarray(rows, dtype=np.int64),
-                "mu": (self._query_mu if centered else np.zeros(self._dim, dtype=np.float32)).copy(),
-                "gate": float(self.MIN_SIM_CENTERED if centered else self.MIN_SIM_RAW),
-                "mean_generation": int(self._mean_generation),
-                "exact_tolerance": self._exact_tolerance if centered else None,
                 "dist_scale": float(self._dist_scale),
                 "max_lambda": float(self._max_lambda),
             }
@@ -336,6 +331,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
         with self._lock:
             centered = self._query_mu_n >= self.MU_READY_N
             return {
+                "generation": int(self._content_generation),
                 "mean_generation": int(self._mean_generation),
                 "mu": (self._query_mu if centered else np.zeros(self._dim, dtype=np.float32)).copy(),
                 "gate": float(self.MIN_SIM_CENTERED if centered else self.MIN_SIM_RAW),

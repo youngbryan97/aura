@@ -153,3 +153,45 @@ def test_the_positions_of_a_pass_are_recalled_as_each_would_be_and_the_keys_are_
     assert together.entries["keys"].read == 2, "another pass is another reading"
     at_its_end = np.asarray(together(None, logits[1], hidden=again[-1], of_a_pass=(again, -1)))
     assert at_its_end.shape == (1, VOCABULARY) and together.entries["keys"].read == 2
+
+
+def test_an_unapplied_neighbor_cannot_suppress_the_next_valid_match(tmp_path):
+    memory = NonParametricMemory(DIM, tmp_path / "one")
+    key = np.zeros(DIM, dtype=np.float32)
+    key[0] = 1.0
+    assert memory.add(key, 7, "match", provenance=EntryProvenance(source_id="test", principal="owner"))
+    recall = RecallOnTheGpu(memory, principal="owner")
+    logits = mx.zeros((1, VOCABULARY), dtype=mx.float32)
+    far = mx.array(np.roll(key, 1))
+    np.testing.assert_array_equal(np.asarray(recall(None, logits, hidden=far)), np.asarray(logits))
+    changed = _softmax(np.asarray(recall(None, logits, hidden=mx.array(key))))
+    assert changed[7] > 1 / VOCABULARY
+
+
+def test_gpu_cache_reuses_only_the_current_principal_and_revision(store):
+    memory, _ = store
+    owner = RecallOnTheGpu(memory, principal="bryan")
+    assert RecallOnTheGpu(memory, principal="bryan").entries is owner.entries
+    other = RecallOnTheGpu(memory, principal="someone-else")
+    assert list(np.asarray(other.entries["token_ids"])) == [40]
+    current = RecallOnTheGpu(memory, principal="bryan")
+    assert current.entries is not owner.entries
+    assert current.entries["n"] == owner.entries["n"]
+    assert memory.revoke_source("test") == owner.entries["n"] + other.entries["n"]
+    assert RecallOnTheGpu(memory, principal="bryan").entries["n"] == 0
+    assert owner.entries["n"] == 300
+
+
+def test_gpu_recall_ignores_entries_outside_the_current_vocabulary(tmp_path):
+    memory = NonParametricMemory(DIM, tmp_path / "vocabulary")
+    key = np.zeros(DIM, dtype=np.float32)
+    key[0] = 1.0
+    provenance = EntryProvenance(source_id="test", principal="owner")
+    assert memory.add(key, VOCABULARY + 1, "other vocabulary", provenance=provenance)
+    recall = RecallOnTheGpu(memory, principal="owner")
+    logits = mx.zeros((1, VOCABULARY), dtype=mx.float32)
+    np.testing.assert_array_equal(np.asarray(recall(None, logits, hidden=mx.array(key))), np.asarray(logits))
+    assert memory.add(key, 5, "same vocabulary", provenance=provenance)
+    recall = RecallOnTheGpu(memory, principal="owner", k=1)
+    probabilities = _softmax(np.asarray(recall(None, logits, hidden=mx.array(key))))
+    assert probabilities[5] > 1 / VOCABULARY
