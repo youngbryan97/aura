@@ -218,7 +218,10 @@ _GIT_EFFECTS = {"workspace": "file_write", "merge": "self_modification", "fetch"
                 "push": "self_modification"}
 
 
-def _git(*args: str, cwd: Path, timeout: float = 120.0, effect: str = "") -> subprocess.CompletedProcess:
+def _git(
+    *args: str, cwd: Path, timeout: float = 120.0, effect: str = "", text: bool = True,
+    input: bytes | None = None,
+) -> subprocess.CompletedProcess:
     """git through the subprocess gateway: read-only, or an effect (making her workspace, merging her draft into the
     source she runs on) inside a governed scope of its own (Master Todo Q06)."""
     from core.governance_context import local_internal_governed_scope
@@ -227,11 +230,11 @@ def _git(*args: str, cwd: Path, timeout: float = 120.0, effect: str = "") -> sub
     argv, source = ["git", "-c", "core.fsmonitor=false", *args], f"her_goal_at_work.git.{effect or 'read'}"
     if not effect:
         return get_subprocess_gateway().run(argv, cwd=cwd, timeout=timeout, read_only=True, source=source,
-                                            accelerator_capability="none")
+                                            accelerator_capability="none", text=text, input=input)
     with local_internal_governed_scope(source, domain=_GIT_EFFECTS[effect], receipt_prefix="her-goal-git",
                                        constraints={"artifact": "aura.her_goal_git.v1", "operation": effect}):
         return get_subprocess_gateway().run(argv, cwd=cwd, timeout=timeout, source=source,
-                                            accelerator_capability="none")
+                                            accelerator_capability="none", text=text, input=input)
 
 
 def source_head() -> str:
@@ -324,6 +327,87 @@ def _put_back_her_fault_tests(workspace: Path) -> None:
     _git("checkout", "--", *paths, cwd=workspace, effect="workspace")
 
 
+def _merge_disjoint_source_changes(base: bytes, current: bytes, draft: bytes) -> bytes | None:
+    """Replay both sets of edits on base coordinates after checking for overlap."""
+    from difflib import SequenceMatcher
+
+    if any(b"\x00" in version for version in (base, current, draft)):
+        return None
+    lines = base.splitlines(keepends=True)
+
+    def edits(version: bytes) -> list[tuple[int, int, tuple[bytes, ...]]]:
+        changed = version.splitlines(keepends=True)
+        return [(start, end, tuple(changed[left:right]))
+                for tag, start, end, left, right in SequenceMatcher(None, lines, changed).get_opcodes()
+                if tag != "equal"]
+
+    both = sorted(set(edits(current) + edits(draft)))
+    result: list[bytes] = []
+    end = 0
+    previous = None
+    for start, stop, replacement in both:
+        if start < end or (previous == (start, start) and start == stop):
+            return None
+        result.extend(lines[end:start])
+        result.extend(replacement)
+        end, previous = stop, (start, stop)
+    result.extend(lines[end:])
+    return b"".join(result)
+
+
+def _resolve_disjoint_rebase_paths(workspace: Path) -> bool:
+    """Stage only complete three-blob merges without touching the live tree."""
+    staged = _git("ls-files", "-u", "-z", cwd=workspace, text=False)
+    if staged.returncode != 0 or not staged.stdout:
+        return False
+    paths: dict[str, dict[bytes, tuple[bytes, bytes]]] = {}
+    for row in staged.stdout.split(b"\0"):
+        if not row:
+            continue
+        metadata, _, raw_name = row.partition(b"\t")
+        tokens = metadata.split()
+        if len(tokens) != 3 or not raw_name:
+            return False
+        mode, digest, stage = tokens
+        try:
+            name = raw_name.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        paths.setdefault(name, {})[stage] = (mode, digest)
+    resolved = {}
+    for name, stages in paths.items():
+        modes = {mode for mode, _ in stages.values()}
+        if stages.keys() != {b"1", b"2", b"3"} or modes not in ({b"100644"}, {b"100755"}):
+            return False
+        contents = []
+        for stage in (b"1", b"2", b"3"):
+            digest = stages[stage][1].decode("ascii")
+            size = _git("cat-file", "-s", digest, cwd=workspace)
+            # Keep the line comparison bounded even when the rebase includes
+            # large generated or binary artifacts.
+            if size.returncode != 0 or not size.stdout.strip().isdecimal() or int(size.stdout) > 256 * 1024:
+                return False
+            blob = _git("cat-file", "blob", digest, cwd=workspace, text=False)
+            if blob.returncode != 0 or len(blob.stdout) != int(size.stdout):
+                return False
+            contents.append(blob.stdout)
+        combined = _merge_disjoint_source_changes(*contents)
+        if combined is None:
+            return False
+        resolved[name] = (stages[b"2"][0].decode("ascii"), combined)
+    for name, (mode, combined) in resolved.items():
+        blob = _git("hash-object", "-w", "--stdin", cwd=workspace, effect="workspace", text=False, input=combined)
+        if blob.returncode != 0 or not blob.stdout.strip():
+            return False
+        digest = blob.stdout.strip().decode("ascii")
+        if _git("update-index", "--add", "--cacheinfo", mode, digest, name, cwd=workspace,
+                effect="workspace").returncode != 0:
+            return False
+        if _git("checkout-index", "-f", "--", name, cwd=workspace, effect="workspace").returncode != 0:
+            return False
+    return True
+
+
 def _bring_it_up_to_the_source(record: GoalRecord) -> None:
     """Her workspace moved to the commit her source is at, carrying her uncommitted edits where git can.
 
@@ -360,6 +444,14 @@ def _bring_it_up_to_the_source(record: GoalRecord) -> None:
         # rebase needs a clean tree, and an autostash would use the stash this checkout shares, so a branch that is
         # both ahead and dirty stays where it is.
         moved = _git("rebase", head, cwd=record.workspace, effect="workspace")
+        try:
+            for _ in range(ahead):
+                if moved.returncode == 0 or not _resolve_disjoint_rebase_paths(record.workspace):
+                    break
+                moved = _git("-c", "core.editor=true", "rebase", "--continue", cwd=record.workspace, effect="workspace")
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            _git("rebase", "--abort", cwd=record.workspace, effect="workspace")
+            raise
         if moved.returncode != 0:
             unmerged = _git("diff", "--name-only", "--diff-filter=U", "-z", cwd=record.workspace)
             aborted = _git("rebase", "--abort", cwd=record.workspace, effect="workspace")
@@ -833,7 +925,11 @@ def take_it_herself(slug: str) -> dict[str, Any]:
             replayed = brought_up(record, head)
         except WorkspaceEvidenceUnavailable as exc:
             return {"ok": False, "why": str(exc)}
-        record = load(slug, require_readable=True) or record
+        current = load(slug, require_readable=True)
+        if (current is None or current.status != OFFERED or current.offer.get("commit") != commit):
+            return {"ok": False, "why": "the offer changed while its workspace was being reconciled"}
+        current.base, current.last_check, current.replay_conflict = record.base, record.last_check, record.replay_conflict
+        record = current
         if not replayed:
             record.status, record.quiet_passes = WORKING, 0
             record.said.append({"words": "My draft could not be carried onto my source as it is now, so it is mine to "

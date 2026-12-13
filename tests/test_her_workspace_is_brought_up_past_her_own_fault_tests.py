@@ -92,3 +92,39 @@ def test_a_proved_replay_conflict_waits_for_new_source_without_losing_the_draft(
     assert restored.base == _git(source, "rev-parse", "HEAD")
     assert not restored.replay_conflict
     assert (work / "app.py").read_text().endswith("return 2\n")
+
+
+def test_adjacent_but_disjoint_commits_reconcile_using_each_original_git_blob(workspace):
+    record, work, source = workspace
+    (source / "app.py").write_bytes(b"def f(default=0):\n    return 1\n")
+    _git(source, "commit", "-qam", "add a default argument")
+    head = _git(source, "rev-parse", "HEAD")
+
+    goals._bring_it_up_to_the_source(record)
+
+    assert record.base == head and not record.replay_conflict, record.said
+    assert (work / "app.py").read_bytes() == b"def f(default=0):\n    return 2\n"
+    assert _git(work, "show", "HEAD:app.py") == "def f(default=0):\n    return 2"
+    assert _git(work, "status", "--porcelain") == ""
+    assert _git(work, "rev-parse", "HEAD^") == head
+
+
+def test_a_live_offer_keeps_the_observed_conflict_after_reloading_its_record(workspace, monkeypatch, tmp_path):
+    record, work, source = workspace
+    monkeypatch.setattr(goals, "source_root", lambda: source)
+    monkeypatch.setattr(goals, "records_dir", lambda: tmp_path / "records")
+    monkeypatch.setattr(goals, "MEASURING_HOLD", tmp_path / "no-hold")
+    draft = _git(work, "rev-parse", "HEAD")
+    record.status = goals.OFFERED
+    record.offer = {"commit": draft, "files": ["app.py"]}
+    goals._write_now(record)
+    (source / "app.py").write_text("def f():\n    return 5\n")
+    _git(source, "commit", "-qam", "cannot merge another edit to the same value")
+    head = _git(source, "rev-parse", "HEAD")
+
+    result = goals.take_it_herself(record.slug)
+
+    assert not result["ok"]
+    restored = goals.load(record.slug, require_readable=True)
+    assert restored.replay_conflict == {"base": record.base, "source": head, "draft": draft, "files": ["app.py"]}
+    assert restored.offer["commit"] == draft and _git(work, "rev-parse", "HEAD") == draft
