@@ -21,7 +21,7 @@ class AffineResidue:
 
 def _axis_counts(
     values: IntegerChoices, weights: tuple[int, ...], moduli: tuple[int, ...], work: AffineWork,
-) -> tuple[Counter[_Residue], bool]:
+) -> Counter[_Residue]:
     def residue(value: int) -> _Residue:
         return tuple((weight * (value % modulus)) % modulus for weight, modulus in zip(weights, moduli, strict=True))
 
@@ -29,7 +29,7 @@ def _axis_counts(
     if isinstance(values, frozenset):
         work.charge(len(values) * (1 + len(weights)))
         count.update(map(residue, values))
-        return count, False
+        return count
 
     cycle = lcm(*(abs(modulus) // gcd(modulus, weight) for weight, modulus in zip(weights, moduli, strict=True)))
     work.check(cycle)
@@ -42,33 +42,68 @@ def _axis_counts(
         work.charge(1 + representatives * (1 + len(weights)))
         for index in range(representatives):
             count[residue(piece[index])] += copies + (index < remaining)
-    return count, isinstance(values, range) and remaining == 0
+    return count
 
 
-def _convolve_full_cycle(
-    counts: Counter[_Residue], cycle: Counter[_Residue], moduli: tuple[int, ...], work: AffineWork,
+def _convolve_progression(
+    counts: Counter[_Residue], values: range, weights: tuple[int, ...], moduli: tuple[int, ...], work: AffineWork,
 ) -> Counter[_Residue]:
-    """One sum per coset when an axis covers every member of its cycle equally."""
-    offset, copies = next(iter(cycle.items()))
-    work.charge(len(cycle) * (1 + len(moduli)))
-    moves = tuple(tuple((a - b) % m for a, b, m in zip(row, offset, moduli, strict=True)) for row in cycle)
-    representatives: dict[_Residue, _Residue] = {}
-    sums: Counter[_Residue] = Counter()
+    """Sweep the wrapped intervals laid down by an arithmetic progression on each coset."""
+    steps = tuple(weight * (values.step % m) % m for weight, m in zip(weights, moduli, strict=True))
+    offset = tuple(weight * (values.start % m) % m for weight, m in zip(weights, moduli, strict=True))
+    work.charge(len(moduli))
+    period = 1
+    coordinates = []
+    for step, signed_modulus in zip(steps, moduli, strict=True):
+        modulus = abs(signed_modulus)
+        stride = step * period
+        divisor = gcd(modulus, stride)
+        phases = modulus // divisor
+        inverse = pow(stride // divisor, -1, phases)
+        coordinates.append((step, modulus, divisor, period, phases, inverse))
+        period *= phases
+        work.check(period)
+
+    # Normalize one coordinate at a time. Only shifts by the period of the
+    # preceding coordinates are allowed, so later coordinates preserve them.
+    groups: dict[_Residue, Counter[int]] = {}
+    work.charge(len(counts) * (1 + len(moduli)))
     for row, count in counts.items():
-        work.charge(1)
-        representative = representatives.get(row)
-        if representative is None:
-            representative = row
-            work.charge(len(moves) * (1 + len(moduli)))
-            for move in moves:
-                member = tuple((a + b) % m for a, b, m in zip(row, move, moduli, strict=True))
-                representatives[member] = row
-        sums[representative] += count
-    work.charge(len(representatives) * (1 + len(moduli)))
-    return Counter({
-        tuple((a + b) % m for a, b, m in zip(row, offset, moduli, strict=True)): sums[representative] * copies
-        for row, representative in representatives.items()
-    })
+        shift = 0
+        representative = []
+        for value, (step, modulus, divisor, prior_period, phases, inverse) in zip(row, coordinates, strict=True):
+            position = (value + step * shift) % modulus
+            first = position % divisor
+            shift += prior_period * (((first - position) // divisor * inverse) % phases)
+            representative.append(first)
+        groups.setdefault(tuple(representative), Counter())[-shift % period] += count
+
+    cycles, tail = divmod(choices_size(values), period)
+    updated: Counter[_Residue] = Counter()
+    for representative, counts_by_phase in groups.items():
+        changes: Counter[int] = Counter({0: cycles * sum(counts_by_phase.values()), period: 0})
+        work.charge(len(counts_by_phase))
+        if tail:
+            for phase, count in counts_by_phase.items():
+                changes[phase] += count
+                end = phase + tail
+                if end >= period:
+                    changes[0] += count
+                    end -= period
+                changes[end] -= count
+        work.charge(len(changes) * (1 + len(changes).bit_length()))
+        frame = tuple(a + b for a, b in zip(representative, offset, strict=True))
+        level = start = 0
+        for stop, difference in sorted(changes.items()):
+            if level:
+                work.check(level)
+                work.charge((stop - start) * (1 + len(moduli)))
+                for phase in range(start, stop):
+                    row = tuple((base + step * phase) % m for base, step, m in zip(frame, steps, moduli, strict=True))
+                    updated[row] = level
+            level += difference
+            start = stop
+    return updated
 
 
 def count_integer_residues(
@@ -89,7 +124,7 @@ def count_integer_residues(
             weights[name][index] = (weights[name][index] + weight) % moduli[index]
     vectors = {name: tuple(components) for name, components in weights.items()}
     offset = tuple(row.expression.offset % row.modulus for row in measurements)
-    local: dict[tuple[IntegerChoices, tuple[int, ...]], tuple[Counter[_Residue], bool]] = {}
+    local: dict[tuple[IntegerChoices, tuple[int, ...]], Counter[_Residue]] = {}
     total: Counter[_Residue] = Counter()
     _, terms = worlds.retained_worlds_key()
     for domain, coefficient in terms:
@@ -102,13 +137,13 @@ def count_integer_residues(
                 scale *= choices_size(values)
                 work.check(scale)
                 continue
+            if isinstance(values, range) and len(counts) > 1 and choices_size(values) > 1:
+                counts = _convolve_progression(counts, values, vector, moduli, work)
+                continue
             key = values, vector
             if key not in local:
                 local[key] = _axis_counts(values, vector, moduli, work)
-            histogram, complete_cycle = local[key]
-            if complete_cycle and len(counts) > 1 and len(histogram) > 1:
-                counts = _convolve_full_cycle(counts, histogram, moduli, work)
-                continue
+            histogram = local[key]
             work.charge(len(counts) * len(histogram) * (1 + len(moduli)))
             updated: Counter[_Residue] = Counter()
             for before, count in counts.items():

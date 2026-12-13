@@ -2462,6 +2462,20 @@ took a median 2.24 ms over seven runs. Disabling the residue counter left
 the same request unresolved at its two-cell partition budget. Unsupported
 measurements and over-budget distributions still use the existing proof path.
 
+An axis that ends mid-cycle can be counted in the same representation.
+Successive modular reductions identify a representative and phase for each
+retained residue tuple. Complete cycles add the same count at every phase.
+Each partial cycle contributes a wrapped interval whose count changes at
+its endpoints. The kernel sweeps those endpoints and writes each occupied
+residue once. The ordinary chat regression conditions two such axes with
+more than 10¹⁰⁹ positions and checks the result by counting the pairs
+of tail positions algebraically. For the distribution alone, the sweep
+used 22,550 charged steps and took a warm median of 12.3 ms. The previous
+kernel needed 2,104,330 charged steps and a warm median of 1.75 s when given
+a larger budget. It could not finish within the 40,000-step distribution
+budget of this chat request. Direct enumeration also agreed on 1,000 small
+products with mixed signs, strides, moduli, and an excluded point.
+
 Repeated affine transitions compose algebraically before the specified
 endpoint observation is applied. An isolated owner `/api/chat` run composed
 10⁶⁵ + 1 updates, checked a measurement in the resulting frame, and

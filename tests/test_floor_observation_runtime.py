@@ -591,6 +591,45 @@ async def test_chat_counts_coupled_residues_without_visiting_the_retained_positi
     assert not turn.model_generation
 
 
+async def test_chat_counts_incomplete_cycles_without_crossing_their_residue_tables():
+    modulus, phase = 1024, 100
+    x_cycles, y_cycles = 10**52, 10**51
+    x_tail, y_tail = 681, 779
+    residue = _operation("left over", _operation("plus", _given(0), _given(1)), _number(modulus))
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "fuel": 120_000,
+        "space": 2,
+        "problem": {
+            "kind": "observation",
+            "state_space": {
+                "x": {"start": -modulus * x_cycles, "stop": x_tail},
+                "y": {"start": 0, "stop": modulus * y_cycles + y_tail},
+            },
+            "hypothesis": residue,
+            "probes": {"observed": {"measure": residue, "cost_in_bits": 0.0}},
+            "readings": [{"probe": "observed", "value": phase}],
+        },
+    }
+
+    with recording_turn("partially covered residue cycles", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved", reply
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+
+    uniform = modulus * x_cycles * y_cycles + x_cycles * y_tail + y_cycles * x_tail
+
+    def tail_pairs_at(total):
+        return max(0, min(x_tail - 1, total) - max(0, total - y_tail + 1) + 1)
+
+    expected = str(uniform + tail_pairs_at(phase) + tail_pairs_at(phase + modulus))
+    assert receipt["counting_method"] == "cyclic_residue_distribution"
+    assert receipt["readings"][-1]["remaining"] == expected
+    assert receipt["hypothesis_counts"] == {str(phase): expected}
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert not turn.model_generation
+
+
 def test_residue_distributions_match_enumeration_for_signed_and_strided_regions():
     from collections import Counter
     from itertools import product
@@ -604,7 +643,7 @@ def test_residue_distributions_match_enumeration_for_signed_and_strided_regions(
         (range(-6, 7, 2), range(-9, 6, 3)),
         (IntegerProgressions((range(-6, -2, 2), range(1, 8, 2))), {-9, 0, 4}),
     )
-    for (xs, ys), (a, b) in product(domains, ((4, -3), (2, 6), (-7, 5))):
+    for (xs, ys), (a, b) in product(domains, ((4, -3), (2, 6), (-7, 5), (24, -12))):
         worlds = IntegerPossibilities({"x": xs, "y": ys})
         worlds.exclude_products((({"x": {next(iter(xs))}, "y": {next(iter(ys))}}, "one observed exclusion"),))
         forms = (AffineResidue(AffineExpression((("x", -2), ("y", 3)), -1), a),
