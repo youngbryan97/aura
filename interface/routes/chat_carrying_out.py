@@ -150,7 +150,7 @@ async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
             if (words := str(exchange.get(key) or "").strip())]
 
 
-async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness:
+async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness | None:
     """Read the local Work catalogue only for its admitted owner."""
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import record_turn_work_subjects

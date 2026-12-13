@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from core.runtime.named_referents import name_by_role, named_referents
-from core.understanding.project_lifecycle import saved_project
+from core.understanding.project_lifecycle import SavedProject, saved_project
 from core.understanding.requests_of_her import HERSELF, WORKING, Request, RequestsOfHer, line_of
 from core.understanding.workbench import SavedProgramChecks, Work, Workbench
 
@@ -22,14 +22,20 @@ def work_design(work: Work | None) -> dict[str, Any]:
     return {}
 
 
-def work_design_identity(request: Request | None, work: Work | None) -> tuple[str, str]:
+def _recorded_design(request: Request | None, work: Work | None) -> tuple[str, str]:
     work_record = work_design(work)
     name = work_record.get("name") or (request.project_name if request else "")
     about = work_record.get("about") or (request.project_about if request else "")
+    return " ".join(str(name or "").split())[:120], _excerpt(about, 300)
+
+
+def work_design_identity(request: Request | None, work: Work | None) -> tuple[str, str]:
+    name, about = _recorded_design(request, work)
     if (not name or not about) and request is not None and request.effect in {"program", "program_changed"}:
         saved = saved_project(request)
-        name, about = name or saved.name, about or saved.about
-    return " ".join(str(name or "").split())[:120], _excerpt(about, 300)
+        name = name or " ".join(saved.name.split())[:120]
+        about = about or _excerpt(saved.about, 300)
+    return name, about
 
 
 def is_catalogued_program(request: Request) -> bool:
@@ -221,25 +227,32 @@ def observe_work(
     """Read the admitted conversation's work and Aura's own projects by their recorded names."""
     scope = line_of(conversation)
     works = {work.id: work for work in bench.all()}
-    observations: list[WorkObservation] = []
+    active: list[WorkObservation] = []
     eligible: dict[str, WorkObservation] = {}
+    restored: dict[str, SavedProject] = {}
     for request in ledger.all():
         if request.removed_at or request.legacy_model_offer:
             continue
         in_conversation = request.conversation in {scope, HERSELF}
         if not in_conversation and not (include_desktop_catalogue and is_catalogued_program(request)):
             continue
+        if project_id and request.id != project_id and not in_conversation:
+            continue
         work = works.get(request.id)
-        name, description = work_design_identity(request, work)
+        name, description = _recorded_design(request, work)
         phase = work.state if work is not None else ""
-        step = _excerpt(work.now.get("what") if work is not None else request.now, 180) if (
-            phase in {"going", "held"} or request.stands == WORKING
-        ) else ""
+        current = phase in {"going", "held"} or request.stands == WORKING
+        visible_by_id = not project_id or project_id == request.id or (current and in_conversation)
+        if not name and visible_by_id and request.effect in {"program", "program_changed"}:
+            saved = restored[request.id] = saved_project(request)
+            name = " ".join(saved.name.split())[:120]
+            description = description or _excerpt(saved.about, 300)
+        step = _excerpt(work.now.get("what") if work is not None else request.now, 180) if current else ""
         observation = WorkObservation(
             request, name, description, phase, step,
         )
-        if in_conversation:
-            observations.append(observation)
+        if current and in_conversation:
+            active.append(observation)
         eligible[request.id] = observation
 
     if project_id:
@@ -250,9 +263,14 @@ def observe_work(
     for project_id, observation in named.items():
         work = works.get(project_id)
         checks = work.saved_checks() if work is not None else None
-        if checks is None and observation.request.effect in {"program", "program_changed"}:
-            checks = saved_project(observation.request).checks
-        named[project_id] = replace(observation, saved_checks=checks)
-    observations.sort(key=lambda item: (item.request.changed_at, item.request.opened_at), reverse=True)
-    active = tuple(item for item in observations if item.phase in {"going", "held"} or item.request.stands == WORKING)
-    return WorkAwareness(tuple(named.values()), active)
+        description = observation.description
+        if (not description or checks is None) and observation.request.effect in {"program", "program_changed"}:
+            saved = restored.get(project_id)
+            if saved is None:
+                saved = saved_project(observation.request)
+            description = description or _excerpt(saved.about, 300)
+            if checks is None:
+                checks = saved.checks
+        named[project_id] = replace(observation, description=description, saved_checks=checks)
+    active.sort(key=lambda item: (item.request.changed_at, item.request.opened_at), reverse=True)
+    return WorkAwareness(tuple(named.values()), tuple(named.get(item.request.id, item) for item in active))

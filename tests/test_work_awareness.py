@@ -695,3 +695,35 @@ async def test_work_retry_requires_progress_on_the_same_checks(tmp_path):
     assert len(request.tries) == 2
     assert request.exhausted_basis == request.retry_basis()
     assert [part.what for part in request.missing()] == ["a"]
+
+
+def test_work_catalogue_resolves_labels_before_loading_project_manifests(tmp_path, monkeypatch):
+    from core.understanding import work_awareness
+    from core.understanding.project_lifecycle import SavedProject
+    from core.understanding.workbench import SavedProgramChecks
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    bench = Workbench()
+    unrelated = [
+        ledger.asked(f"Build test project {number}.", effect="program", conversation=SESSION)
+        for number in range(20)
+    ]
+    for number, request in enumerate(unrelated):
+        request.project_name = f"Test project {number}"
+    legacy = ledger.asked("An older owned build.", effect="program", conversation=HERSELF)
+    seen = []
+
+    def saved(request):
+        seen.append(request.id)
+        return SavedProject("Evidence browser", "Browse retained receipts.", SavedProgramChecks(4, 6))
+
+    monkeypatch.setattr(work_awareness, "saved_project", saved)
+    [project] = observe_work("What is the Evidence browser for?", conversation=SESSION, ledger=ledger, bench=bench).named
+    assert project.request.id == legacy.id and project.description == "Browse retained receipts."
+    assert project.saved_checks == SavedProgramChecks(4, 6)
+    assert seen == [legacy.id]
+
+    seen.clear()
+    [project] = observe_work("", conversation=SESSION, ledger=ledger, bench=bench, project_id=unrelated[0].id).named
+    assert project.request.id == unrelated[0].id and project.name == "Test project 0"
+    assert seen == [unrelated[0].id]
