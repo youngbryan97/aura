@@ -11267,6 +11267,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             session_id=_chat_session_id,
             is_benchmark=is_benchmark,
             pending_exchange_id=pending_exchange_id,
+            original_message=_original_user_message,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response
@@ -11344,6 +11345,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         from core.conversation.runtime_notice import is_the_runtimes_notice
 
         if is_the_runtimes_notice(_final_reply):
+            if not is_benchmark:
+                recovered = await _chat_no_reply.recover_complete_runtime_answer(
+                    _original_user_message, lane=lane_status, failed_status="runtime_notice",
+                    exchange_id=pending_exchange_id, session_id=_chat_session_id,
+                )
+                if recovered is not None:
+                    return recovered
             return await _chat_no_reply.no_reply_response(
                 why=_final_reply,
                 status="runtime_notice",
@@ -11368,6 +11376,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             semantic_message=_semantic_user_message,
             session_id=_chat_session_id,
             pending_exchange_id=pending_exchange_id,
+            original_message=_original_user_message,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response

@@ -413,6 +413,7 @@ async def _fail_closed_on_an_unproven_full_mind_contract(
     semantic_message: str,
     session_id: str,
     pending_exchange_id: str | None = None,
+    original_message: str | None = None,
 ) -> tuple[Any, Any]:
     """Recover a proved native result or leave an attributed terminal notice."""
     from .chat import (
@@ -424,7 +425,7 @@ async def _fail_closed_on_an_unproven_full_mind_contract(
         if _full_mind_unproven:
             if not is_benchmark:
                 recovered = await _chat_no_reply.recover_complete_runtime_answer(
-                    semantic_message,
+                    semantic_message if original_message is None else original_message,
                     lane=lane_status,
                     failed_status="desktop_full_mind_contract_not_proven",
                     exchange_id=pending_exchange_id,
@@ -590,6 +591,7 @@ async def _fail_closed_on_an_unproven_output_contract(
     session_id: str,
     is_benchmark: bool = False,
     pending_exchange_id: str | None = None,
+    original_message: str | None = None,
 ) -> Any:
     """Resolve terminal output using current-turn evidence and the requested form."""
     from .chat import _SEAM_FELL_THROUGH
@@ -610,7 +612,7 @@ async def _fail_closed_on_an_unproven_output_contract(
             if final_live_turn_contract.get("final_requested_output_contract_required") is True else None
         )
         recovered = await _chat_no_reply.recover_complete_runtime_answer(
-            semantic_message, lane=lane_status, failed_status=status,
+            semantic_message if original_message is None else original_message, lane=lane_status, failed_status=status,
             exchange_id=pending_exchange_id, session_id=session_id, required_output_kind=required_kind,
         )
         if recovered is not None:

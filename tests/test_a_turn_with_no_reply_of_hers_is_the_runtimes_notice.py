@@ -659,7 +659,8 @@ async def test_late_whole_turn_failure_checks_native_answer_custody_and_shape(
         response, _proof = await chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
             _final_reply="An unproven draft.", _full_mind_unproven=True, _live_turn_contract=lambda **fields: fields,
             _live_turn_trace={}, final_live_turn_contract={}, is_benchmark=False, lane_status={},
-            semantic_message=message, session_id=session, pending_exchange_id="exchange",
+            semantic_message="Find the product of the two integers.", original_message=message,
+            session_id=session, pending_exchange_id="exchange",
         )
     payload = json.loads(response.body)
     if recovers:

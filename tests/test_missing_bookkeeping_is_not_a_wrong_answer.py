@@ -91,8 +91,9 @@ def test_the_route_consults_it_before_replacing_the_reply() -> None:
 async def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monkeypatch, gate):
     from interface.routes import chat_no_reply, chat_refusals
 
-    def held(message, *, session_id):
+    def held(message, *, session_id, include_tool_observations, include_partial_self):
         assert (message, session_id) == ("the message", "this session")
+        assert include_tool_observations and include_partial_self
         return "Tool results from this turn\n\nThe file has 17 entries."
 
     monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", held)
