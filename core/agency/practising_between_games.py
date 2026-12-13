@@ -1005,24 +1005,25 @@ def another_round_at_once() -> bool:
     return _ANOTHER_AT_ONCE
 
 
-def _then_another(orch: Any, track: Any) -> Callable[[asyncio.Task], None]:
+def _then_another(orch: Any, track: Any, held_off: Callable[[], bool] | None) -> Callable[[asyncio.Task], None]:
     """What a round of practice does as it ends: the next is looked to there and then, where this one found something to
-    do. MEASURED 13 December 2026: the pulse that asks (``another_round_at_once``) comes once a minute, so the gap it was
+    do and ``held_off`` says nothing holds heavy work off. Where something does, or nobody said how to ask, it waits for
+    the pulse. MEASURED 13 December 2026: the pulse that asks (``another_round_at_once``) comes once a minute, so the gap it was
     to close was still 49 seconds in the middle case, and 13 minutes of each hour she was left to practise in."""
     def ended(round_of_practice: asyncio.Task) -> None:
         from core.runtime.shutdown_coordinator import is_shutdown_requested
 
         if round_of_practice.cancelled() or round_of_practice.exception() is not None or is_shutdown_requested():
             return
-        if another_round_at_once():
-            practise_when_idle(orch, track)
+        if another_round_at_once() and held_off is not None and not held_off():
+            practise_when_idle(orch, track, held_off)
 
     return ended
 
 
-def practise_when_idle(orch: Any, track: Any = None) -> bool:
+def practise_when_idle(orch: Any, track: Any = None, held_off: Callable[[], bool] | None = None) -> bool:
     """A round of practice, where she is idle, no game of hers is being played, and none is under way. Whether one
-    was begun."""
+    was begun. ``held_off`` says whether heavy work is to wait, asked before another round follows this one."""
     global _ANOTHER_AT_ONCE, _RUNNING
     if _PLAYING or (_RUNNING is not None and not _RUNNING.done()):
         return False
@@ -1054,5 +1055,5 @@ def practise_when_idle(orch: Any, track: Any = None) -> bool:
     if not isinstance(_RUNNING, asyncio.Task):
         _RUNNING = None
     else:
-        _RUNNING.add_done_callback(_then_another(orch, track))
+        _RUNNING.add_done_callback(_then_another(orch, track, held_off))
     return True

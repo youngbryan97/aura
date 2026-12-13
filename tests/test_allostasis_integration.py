@@ -140,6 +140,40 @@ class TestMetabolicConsumers:
         )
         assert coordinator._is_resource_constrained() is True
 
+    def test_what_begins_between_cycles_is_held_off_as_a_cycle_is(self, service_container, monkeypatch):
+        from types import SimpleNamespace
+
+        from core.coordinators import metabolic_coordinator as module
+
+        coordinator = module.MetabolicCoordinator(orch=SimpleNamespace(kernel=None))
+        service_container.register_instance(
+            "allostasis_engine", _DeterministicAllostasis(defer=True), required=False,
+        )
+        assert coordinator.holds_off_heavy_work() is True
+        service_container.register_instance(
+            "allostasis_engine", _DeterministicAllostasis(defer=False), required=False,
+        )
+        monkeypatch.setattr(module.MetabolicCoordinator, "_is_saturated", staticmethod(lambda volition: volition == 2))
+        coordinator = module.MetabolicCoordinator(orch=SimpleNamespace(kernel=SimpleNamespace(volition_level=2)))
+        assert coordinator.holds_off_heavy_work() is True
+        coordinator = module.MetabolicCoordinator(orch=SimpleNamespace(kernel=SimpleNamespace(volition_level=3)))
+        assert coordinator.holds_off_heavy_work() is False
+
+    def test_the_pulse_tells_practice_how_to_ask(self, service_container, monkeypatch):
+        """A round begun from the pulse is given the check the pulse itself goes by, for the rounds that follow it."""
+        import ast
+        import inspect
+        import textwrap
+
+        from core.coordinators.metabolic_coordinator import MetabolicCoordinator
+
+        body = ast.parse(textwrap.dedent(inspect.getsource(MetabolicCoordinator.update_liquid_pacing)))
+        begun = [call for call in ast.walk(body) if isinstance(call, ast.Call)
+                 and getattr(call.func, "id", "") == "practise_when_idle"]
+        assert len(begun) == 1
+        given = {kw.arg: ast.unparse(kw.value) for kw in begun[0].keywords}
+        assert given == {"held_off": "self.holds_off_heavy_work"}
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Health contract / service names / container

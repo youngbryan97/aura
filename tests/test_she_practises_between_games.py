@@ -125,14 +125,19 @@ def test_the_next_round_begins_as_the_last_ends_with_nobody_asking_again(monkeyp
 
     monkeypatch.setattr(practice, "_one_round", a_round)
 
-    async def asked_once() -> None:
-        assert practice.practise_when_idle(None)
+    async def asked_once(held_off) -> None:
+        assert practice.practise_when_idle(None, held_off=held_off)
         while practice._RUNNING is not None and not practice._RUNNING.done():
             await asyncio.wait([practice._RUNNING])
             await asyncio.sleep(0)  # what the round does as it ends
 
-    asyncio.run(asyncio.wait_for(asked_once(), 10.0))
+    asyncio.run(asyncio.wait_for(asked_once(lambda: False), 10.0))
     assert ran == [0, 1, 2], "three rounds for one asking, and none after the one that found nothing to do"
+    # Where heavy work is to wait, or nobody said how to ask, the next waits for the pulse.
+    for held_off in (lambda: True, None):
+        ran.clear()
+        asyncio.run(asyncio.wait_for(asked_once(held_off), 10.0))
+        assert ran == [0] and practice.another_round_at_once()
 
 
 def test_a_round_that_could_play_no_pair_gives_its_turn_to_another_kind(monkeypatch) -> None:

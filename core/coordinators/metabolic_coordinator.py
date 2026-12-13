@@ -216,6 +216,26 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             )
             return False
 
+    def holds_off_heavy_work(self) -> bool:
+        """Whether a cycle begun now would stop for want of resources before it came to its work, as
+        ``_process_cycle_inner`` decides it. What begins between cycles asks this first: LIVE 13 December 2026 rounds of
+        practice that followed one another went on while allostasis was protecting her memory, which had stopped them
+        when only a cycle could begin one."""
+        kernel = getattr(self.orch, "kernel", None)
+        volition = getattr(kernel, "volition_level", 0) if kernel else 0
+        return self._is_resource_constrained() if volition == 0 else self._is_saturated(volition)
+
+    @staticmethod
+    def _is_saturated(volition: int) -> bool:
+        """Whether the machine's memory is past what each level of willingness to spend it allows, up to 93%."""
+        try:
+            from core.runtime import resource_psutil as psutil
+
+            return bool(psutil.virtual_memory().percent > (90 + volition))
+        except ImportError as _exc:
+            logger.debug("Suppressed ImportError: %s", _exc)
+            return False
+
     def _allostasis_defers(self) -> bool:
         """True when the allostasis engine asks for deferrable load to wait.
 
@@ -402,15 +422,10 @@ class MetabolicCoordinator(_TriggersTheImpulses):
 
             # Levels 1-3 are progressively more willing to spend resources
             if volition > 0:
-                # Level 1-3 allows higher thresholds (95% mem instead of 90%)
-                try:
-                    from core.runtime import resource_psutil as psutil
-                    mem = psutil.virtual_memory().percent
-                    if mem > (90 + volition): # Level 3 allows up to 93%
-                         logger.warning("Metabolism: Throttling. System saturated.")
-                         return False
-                except ImportError as _exc:
-                    logger.debug("Suppressed ImportError: %s", _exc)
+                # Level 1-3 allows higher thresholds (up to 93% of memory instead of 90%)
+                if self._is_saturated(volition):
+                    logger.warning("Metabolism: Throttling. System saturated.")
+                    return False
 
             result = await self._process_metabolic_tasks(volition)
 
@@ -845,7 +860,7 @@ class MetabolicCoordinator(_TriggersTheImpulses):
         if time.time() - getattr(orch, "_last_practice_check", 0.0) > 60 or another_round_at_once():
             # Between games she practises the last one she played (core/agency/practising_between_games.py).
             orch._last_practice_check = time.time()
-            practise_when_idle(orch, self.track_metabolic_task)
+            practise_when_idle(orch, self.track_metabolic_task, held_off=self.holds_off_heavy_work)
         if idle_time > 60 and not getattr(orch, "_what_she_holds_backfill_begun", False):
             # Once a run, idle: what she has said of herself in the history she keeps, read as when she said it
             # (core/self/what_she_holds_over_time.py); it does nothing once it has been done.
