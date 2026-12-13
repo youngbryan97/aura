@@ -111,6 +111,78 @@ async def test_the_history_both_windows_read_carries_her_remarks(monkeypatch):
     assert recent[-1]["said_after"] == ["That form wants one thing you built, five levels down."]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")
+def test_recovered_history_and_delivery_share_the_same_reply_identity():
+    start = AURA_JS.index("function withEntryTimestamp")
+    end = AURA_JS.index("// The lane-status text", start)
+    rendered = AURA_JS.index("function successorOfExchange")
+    rendered_end = AURA_JS.index("\n}\n", AURA_JS.index("function hydrateRecentConversation", rendered)) + 3
+    delivery = AURA_JS.index("async function renderChatDeliveryAnswer")
+    delivery_end = AURA_JS.index("function showTerminalFile", delivery)
+    program = AURA_JS[start:end] + AURA_JS[rendered:rendered_end] + AURA_JS[delivery:delivery_end]
+    program += """
+    const assert = require('node:assert/strict');
+    const VISIBLE_CHAT_EXCHANGES = 100;
+    const messages = {children: [], set innerHTML(value) { this.children.length = 0; }};
+    const DOM = {messages};
+    const state = {chatSendQueue: []};
+    const input = {dataset: {bindingReplyTo: 'pending'}};
+    const $ = () => input;
+    const setChatBindingReply = key => {input.dataset.bindingReplyTo = key;};
+    const transcriptIsEmpty = messages => !messages.children.length;
+    const updateLanePlaceholder = () => {};
+    const chatFormingBubble = () => null;
+    const markReplyConfidence = () => {};
+    const discardChatDraft = () => {};
+    const oldId = 'a'.repeat(32);
+    const nextId = 'b'.repeat(32);
+    const chatUserBubble = () => messages.children.find(node =>
+        node.dataset.historyTurnId === oldId && node.dataset.historyRole === 'user');
+    function appendMsg(role, text, isHtml, metadata = {}, before = null) {
+        const node = {
+            text,
+            dataset: {historyRole: role, historyTurnId: metadata.historyTurnId,
+                      deliveryTurnId: metadata.deliveryTurnId},
+            get nextSibling() { return messages.children[messages.children.indexOf(this) + 1] || null; },
+            querySelector: () => metadata.bindingReplyTo ? {dataset: {bindingReplyKey: metadata.bindingReplyTo}} : null,
+            remove() {messages.children.splice(messages.children.indexOf(this), 1);},
+        };
+        messages.children.splice(before ? messages.children.indexOf(before) : messages.children.length, 0, node);
+        return node;
+    }
+    const failed = {id: oldId, user: 'What changed?', unanswered: true, notice: 'No reply yet', binding_reply_to: 'pending'};
+    const answered = {id: oldId, user: failed.user, aura: 'I recovered the result'};
+    const following = {id: nextId, user: failed.user, aura: answered.aura};
+    const item = {idempotencyKey: 'delivery', turnId: 'turn'};
+    const delivered = {history_exchange_id: oldId, turn_id: item.turnId, response: answered.aura};
+    const entries = () => messages.children.map(node => [node.dataset.historyRole, node.dataset.historyTurnId, node.text]);
+    (async () => {
+        hydrateRecentConversation([failed]);
+        appendMsg('system', 'Another connection rejoined', false);
+        await renderChatDeliveryAnswer(item, delivered);
+        assert.equal(input.dataset.bindingReplyTo, '');
+        assert.deepEqual(entries(), [
+            ['user', oldId, failed.user], ['aura', oldId, answered.aura],
+            ['system', undefined, 'Another connection rejoined'],
+        ]);
+        // An older response can arrive after a verified reply.
+        await renderChatDeliveryAnswer(item, {history_exchange_id: oldId, turn_id: item.turnId, notice: failed.notice});
+        hydrateRecentConversation([failed]);
+        assert.equal(messages.children.length, 3);
+        // A loose diagnostic cannot hold back later committed exchanges.
+        hydrateRecentConversation([answered, following]);
+        hydrateRecentConversation([answered, following]);
+        assert.deepEqual(entries().slice(3), [['user', nextId, following.user], ['aura', nextId, following.aura]]);
+        assert.equal(conversationEntriesToMessages([{role: 'aura', content: 'Retained'}])[0].role, 'aura');
+    })().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+    """
+    result = subprocess.run(["node", "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
 def test_after_a_restart_a_remark_is_kept_with_the_last_exchange_on_disk(monkeypatch):
     from interface.routes import chat_memory_state
 

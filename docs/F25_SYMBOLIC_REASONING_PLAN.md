@@ -2638,6 +2638,13 @@ desktop restart and kept its place ahead of eleven more recent excluded
 records across five recall paths. None of those excluded records gained a
 recall count.
 
+The chat pane joins durable history and final delivery by the exchange ID
+and speaker role. A recovered reply retires the diagnostic for its own
+exchange, and a delayed diagnostic cannot cover a delivered reply. Loose
+system notices leave later committed exchanges visible. Chromium and WebKit
+both exercised this order using the pane's production renderer and replayed
+delivery and history payloads.
+
 ### Agency reads checked results for its pending goals
 
 The supervised cognitive-loop pathway used to send the current monologue

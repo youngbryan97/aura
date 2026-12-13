@@ -1859,7 +1859,8 @@ function conversationEntriesToMessages(entries) {
     const out = [];
     for (const entry of entries) {
         if (!entry || typeof entry !== 'object') continue;
-        const role = entry.role === 'assistant' ? 'aura' : (entry.role === 'user' ? 'user' : null);
+        const role = entry.role === 'assistant' || entry.role === 'aura'
+            ? 'aura' : (entry.role === 'user' ? 'user' : null);
         if (role) {
             const content = entry.content || entry.message || '';
             if (String(content).trim()) {
@@ -1971,6 +1972,21 @@ function successorOfExchange(messages, exchangeId) {
     return children[after] || null;
 }
 
+function isHistoryMessage(node, item) {
+    return Boolean(item.metadata.historyTurnId)
+        && node.dataset.historyTurnId === item.metadata.historyTurnId
+        && node.dataset.historyRole === item.role;
+}
+
+function dismissSupersededChatNotice(messages, exchangeId, deliveryId = '') {
+    const notice = Array.from(messages.children).find(node => node.dataset.historyRole === 'system'
+        && ((exchangeId && node.dataset.historyTurnId === exchangeId + ':notice')
+            || (deliveryId && node.dataset.deliveryTurnId === deliveryId)));
+    const bindingKey = notice?.querySelector('[data-binding-reply-key]')?.dataset.bindingReplyKey;
+    if (bindingKey && $('chat-input')?.dataset.bindingReplyTo === bindingKey) setChatBindingReply('');
+    notice?.remove();
+}
+
 function hydrateRecentConversation(entries) {
     const messages = DOM.messages || $('messages');
     if (!messages || !Array.isArray(entries) || !entries.length) return;
@@ -1981,17 +1997,14 @@ function hydrateRecentConversation(entries) {
         // An active delivery owns its bubbles. A late history read may add
         // older exchanges before the first known turn without replaying it.
         if (state.isSubmitting || state.activeChatRequest || state.chatSendQueue.length) return;
-        const first = messages.children[0];
-        const anchor = first && first.dataset.historyTurnId;
-        const anchorAt = anchor ? restored.findIndex(item =>
-            item.metadata.historyTurnId === anchor) : -1;
+        const first = Array.from(messages.children).find(node => node.dataset.historyTurnId);
+        const anchorAt = first ? restored.findIndex(item => isHistoryMessage(first, item)) : -1;
         if (anchorAt > 0) {
-            const knownIds = new Set(Array.from(messages.children)
-                .map(node => node.dataset.historyTurnId).filter(Boolean));
-            const present = Array.from(messages.children).filter(node => node.dataset.historyRole === 'user').length;
+            const children = Array.from(messages.children);
+            const present = children.filter(node => node.dataset.historyRole === 'user').length;
             const capacity = Math.max(0, VISIBLE_CHAT_EXCHANGES - present);
             const older = restored.slice(0, anchorAt).filter(item =>
-                item.metadata.historyTurnId && !knownIds.has(item.metadata.historyTurnId));
+                item.metadata.historyTurnId && !children.some(node => isHistoryMessage(node, item)));
             const questions = older.flatMap((item, index) => item.role === 'user' ? [index] : []);
             const start = capacity && questions.length
                 ? questions.at(-Math.min(capacity, questions.length)) : undefined;
@@ -2003,14 +2016,16 @@ function hydrateRecentConversation(entries) {
             const id = item.metadata.historyTurnId;
             const parentId = item.metadata.historyParentId || (item.role === 'aura' ? id : '');
             if (!parentId || !id) continue;
+            if (item.role === 'aura' && id === parentId) dismissSupersededChatNotice(messages, parentId);
             const children = Array.from(messages.children);
-            if (children.some(node => node.dataset.historyTurnId === id
-                && node.dataset.historyRole === item.role)) continue;
+            if (children.some(node => isHistoryMessage(node, item))) continue;
             if (item.metadata.transcript_remark_id || id.startsWith(`${parentId}:after:`)) {
                 const successor = successorOfExchange(messages, parentId);
                 if (successor !== undefined) appendMsg(item.role, item.text, false, item.metadata, successor);
                 continue;
             }
+            if (item.role === 'system' && children.some(node =>
+                node.dataset.historyTurnId === parentId && node.dataset.historyRole === 'aura')) continue;
             const at = children.findIndex(node => node.dataset.historyTurnId === parentId
                 && node.dataset.historyRole === 'user');
             if (at < 0) continue;
@@ -2023,14 +2038,17 @@ function hydrateRecentConversation(entries) {
         }
         // A passive pane can lag behind a turn opened by another window.
         // Extend only from an exact shared exchange, never from matching text.
-        const children = Array.from(messages.children)
-            .filter(node => node.dataset.transcriptEvent !== 'true');
-        const lastId = children.at(-1)?.dataset.historyTurnId;
-        const tailAt = lastId && children.every(node => node.dataset.historyTurnId)
-            ? restored.findLastIndex(item => item.metadata.historyTurnId === lastId) : -1;
+        const children = Array.from(messages.children).filter(node =>
+            node.dataset.transcriptEvent !== 'true'
+            && (node.dataset.historyTurnId || node.dataset.historyRole !== 'system'));
+        const last = children.at(-1);
+        const tailAt = last && children.every(node => node.dataset.historyTurnId)
+            ? restored.findLastIndex(item => isHistoryMessage(last, item)) : -1;
         if (tailAt >= 0) {
             for (const item of restored.slice(tailAt + 1)) {
-                appendMsg(item.role, item.text, false, item.metadata);
+                if (!children.some(node => isHistoryMessage(node, item))) {
+                    appendMsg(item.role, item.text, false, item.metadata);
+                }
             }
         }
         updateLanePlaceholder();
@@ -3450,9 +3468,15 @@ async function renderChatDeliveryAnswer(item, data) {
             user.dataset.historyRole = 'user';
         }
     }
-    const existing = Array.from(messages.children).find(node =>
-        node.dataset.deliveryTurnId === identity
-        || (historyId && node.dataset.historyTurnId === historyId && node.dataset.historyRole === role));
+    const reply = Array.from(messages.children).find(node => node.dataset.historyRole === 'aura'
+        && (node.dataset.deliveryTurnId === identity || (exchangeId && node.dataset.historyTurnId === exchangeId)));
+    if (notice && reply) {
+        discardChatDraft(item);
+        return;
+    }
+    if (!notice) dismissSupersededChatNotice(messages, exchangeId, identity);
+    const existing = Array.from(messages.children).find(node => node.dataset.historyRole === role
+        && (node.dataset.deliveryTurnId === identity || (historyId && node.dataset.historyTurnId === historyId)));
     if (existing) {
         if (!notice) markReplyConfidence(existing, data.response_confidence);
         if (notice) {
