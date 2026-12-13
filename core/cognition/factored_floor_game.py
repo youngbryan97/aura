@@ -546,7 +546,9 @@ def prove_floor_turn(
             root_bound = upper if game.decisions[len(game.observed_prefix)].objective == "max" else lower
         exchanges: list[tuple[int, ...]] = []
         cycles: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
-        if symbolic_coverage and max_cache_entries and depth > 1:
+
+        def discover_reuse() -> None:
+            nonlocal exchanges
             free = tuple(decision.name for decision in game.decisions[origin:])
             generators = proved_payoff_rotations(game.payoff, domains, free, meter=meter)
             # Transpositions generate all exchanges in their connected classes.
@@ -575,7 +577,23 @@ def prove_floor_turn(
                 cycles.append((axes, cycle))
                 occupied.update(axes)
 
-        def key_for(prefix: tuple[int, ...]) -> tuple[int, ...]:
+        first_action: int | None = None
+        attempted = False
+
+        def key_for(prefix: tuple[int, ...]) -> tuple[int, ...] | None:
+            nonlocal first_action, attempted
+            # An attained root bound can settle the turn on its very first
+            # action. Let that branch finish without spending on a proof
+            # of equivalent histories that the search may never need.
+            if not attempted:
+                action = prefix[origin]
+                if first_action is None or action == first_action:
+                    first_action = action
+                    return None
+                attempted = True
+                discover_reuse()
+            if not (exchanges or cycles):
+                return None
             representatives = list(prefix)
             meter.step(len(exchanges) + len(cycles))
             for group in exchanges:
@@ -593,7 +611,7 @@ def prove_floor_turn(
                         representatives[index] = value
             return tuple(representatives)
 
-        reuse = bool(exchanges or cycles)
+        reuse = symbolic_coverage and max_cache_entries > 0 and depth > 1
         found = search_choices(
             game.observed_prefix,
             legal=lambda prefix: _ordered(domains[game.decisions[len(prefix)].name]),

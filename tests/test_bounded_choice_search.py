@@ -69,3 +69,13 @@ def test_cancellation_preserves_the_scope_of_the_action_set():
         maximum_depth=12, stop_requested=lambda: True, root_actions=("two",),
     )
     assert result.action is None and result.visited == 0
+
+
+def test_unavailable_custom_keys_leave_distinct_values_uncached():
+    result = search_choices(
+        "root", legal=lambda _state: ("low", "high"), follow=lambda _state, action: action,
+        maximizing=lambda _state: True, evaluate=lambda state, _depth: {"low": 1, "high": 2}[state],
+        maximum_depth=1, value_key=lambda _state: None,
+    )
+    assert (result.value, result.action) == (2, "high")
+    assert result.reused == 0

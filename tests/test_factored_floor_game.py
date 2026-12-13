@@ -628,3 +628,26 @@ def test_current_position_search_reuses_proved_cycles_that_fix_the_future():
     assert plain.reason is None and reused.reason is None
     assert (reused.value, reused.next_action) == (plain.value, plain.next_action)
     assert reused.equivalent_positions_reused > 0 and reused.evaluated < plain.evaluated
+
+
+def test_current_position_search_can_attain_a_bound_before_trying_symmetry(monkeypatch):
+    from core.cognition import factored_floor_game as floor
+
+    names = tuple("abcdef")
+    widths = (3, 2, 2, 3, 2, 4)
+    decisions = tuple(FloorDecision(name, "min", range(width)) for name, width in zip(names, widths, strict=True))
+    terms = [PLUS(x, TIMES(x, x)) for x in map(V, names)]
+    gap = MINUS(reduce(PLUS, terms, N(0)), N(16))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(gap, gap)), names)
+    game = solve_factored_floor_game(decisions, payoff, fuel=100_000, max_table_entries=1)
+    assert game.unresolved
+
+    plain = floor.prove_floor_turn(game, max_cache_entries=0, fuel=100_000)
+    assert plain.reason is None and plain.value == -256
+
+    def unnecessary(*_args, **_kwargs):
+        pytest.fail("the exact root bound should settle the first action before symmetry discovery")
+
+    monkeypatch.setattr(floor, "proved_payoff_rotations", unnecessary)
+    settled = floor.prove_floor_turn(game, fuel=plain.work)
+    assert settled == plain

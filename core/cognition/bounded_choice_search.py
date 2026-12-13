@@ -73,7 +73,8 @@ def search_choices(
     The transition model and action order must stay stable during the search.
     Disable pruning when evaluating every terminal continuation is required.
     A custom value key may group states only if every horizon has the same
-    value. Preferred moves remain in their original state frame.
+    value. Returning `None` from that function leaves this state uncached.
+    Preferred moves remain in their original state frame.
     At the requested final horizon, a proved upper bound for a maximizing
     root (or lower bound for a minimizing root) allows a cutoff on attainment.
     """
@@ -96,8 +97,8 @@ def search_choices(
         check_budget()
         visited += 1
         state_key = state if value_key is None else value_key(state)
-        key = state_key, depth
-        entry = table.get(key)
+        key = (state_key, depth) if value_key is None or state_key is not None else None
+        entry = table.get(key) if key is not None else None
         if entry is not None and (
             entry.bound is _Bound.EXACT
             or (entry.bound is _Bound.LOWER and entry.value >= beta)
@@ -108,19 +109,19 @@ def search_choices(
 
         value = evaluate(state, depth)
         if value is not None:
-            if len(table) < cache_entries:
+            if key is not None and len(table) < cache_entries:
                 table[key] = _Entry(value, _Bound.EXACT, None)
             return value
         if depth == 0:
             raise ValueError("a horizon state must have a value")
 
-        previous = table.get((state_key, depth - 1)) if entry is None else entry
+        previous = table.get((state_key, depth - 1)) if entry is None and key is not None else entry
         preferred = previous.action if previous is not None and previous.action_state == state else None
         actions = _first(legal(state), preferred)
         action, value = compare(state, actions, depth, alpha, beta)
         if action is None:
             raise ValueError("a state without legal actions must have a terminal value")
-        if key in table or len(table) < cache_entries:
+        if key is not None and (key in table or len(table) < cache_entries):
             bound = _Bound.UPPER if value <= alpha else _Bound.LOWER if value >= beta else _Bound.EXACT
             table[key] = _Entry(value, bound, action, state)
         return value
