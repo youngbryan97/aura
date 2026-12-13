@@ -35,6 +35,17 @@ _PLANTED = textwrap.dedent('''
         return round(total / parts, rounding)
 
 
+    def share_in_stages(total, parts):
+        yield total
+        yield round(total / parts)
+
+
+    async def share_in_async_stages(total, parts):
+        yield total
+        await asyncio.sleep(0)
+        yield round(total / parts)
+
+
     def save_record():
         cause = sqlite3.OperationalError("storage refused the write")
         cause.sqlite_errorcode = 19
@@ -234,6 +245,27 @@ def test_a_fault_is_reproduced_when_its_test_raises_what_she_raised(planted, tmp
     assert not mended.reproduced
     with pytest.raises(ValueError):
         faults.as_defect(mended)
+
+
+@pytest.mark.parametrize("iteration", ["sync", "async"])
+def test_iteration_replays_a_failure_after_the_first_yield(planted, tmp_path, iteration):
+    async def observe_async():
+        return [part async for part in planted.share_in_async_stages(10, 0)]
+
+    def observe():
+        if iteration == "async":
+            return asyncio.run(observe_async())
+        return list(planted.share_in_stages(10, 0))
+
+    call = the_call_that_failed(_raised(observe))
+    assert isinstance(call, FailedCall) and call.iteration == iteration
+    fault = faults.HeardFault(call, "planted", 0.0, 0.0)
+    replay = asyncio.run(faults.reproduce(fault, tmp_path))
+    assert replay.observed and replay.reproduced
+
+    Path(planted.__file__).write_text(_PLANTED.replace("total / parts", "total / (parts or 1)"), encoding="utf-8")
+    repaired = asyncio.run(faults.reproduce(fault, tmp_path))
+    assert repaired.observed and not repaired.reproduced
 
 
 def test_why_a_fault_cannot_be_made_again_is_said_once(planted, caplog):

@@ -23,7 +23,7 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import CodeType, FrameType
-from typing import Any
+from typing import Any, Literal
 
 from core.runtime.exception_evidence import exception_evidence
 
@@ -76,6 +76,7 @@ class FailedCall:
     #: given itself, written back the same way: where a refusal was right, what should change is there. None where no
     #: such call of hers was in the traceback, or it could not be written back.
     caller: FailedCall | None = None
+    iteration: Literal["sync", "async"] | None = None
 
     @property
     def fingerprint(self) -> tuple[str, str, str]:
@@ -390,6 +391,11 @@ def a_call_written_back(frame: FrameType, *, raised: bool = False) -> FailedCall
         if source is None:
             return f"{name} is a {type(values[name]).__name__}, not a plain value"
         written[name] = source
+    iteration = None
+    if code.co_flags & inspect.CO_ASYNC_GENERATOR:
+        iteration = "async"
+    elif code.co_flags & inspect.CO_GENERATOR:
+        iteration = "sync"
     return FailedCall(
         module=module,
         qualname=qualname,
@@ -405,6 +411,7 @@ def a_call_written_back(frame: FrameType, *, raised: bool = False) -> FailedCall
         receiver_module=receiver.get("module", ""),
         receiver_class=receiver.get("class", ""),
         receiver_state=tuple(sorted((k, v) for k, v in receiver.items() if k not in ("module", "class"))),
+        iteration=iteration,
     )
 
 

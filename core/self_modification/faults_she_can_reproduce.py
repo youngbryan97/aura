@@ -418,6 +418,38 @@ def _complete_call(value):
     return value
 '''
 
+
+_COMPLETE_SYNC_ITERATION = '''
+
+def _complete_call(value):
+    if not inspect.isgenerator(value):
+        raise TypeError("the replay no longer returns a generator")
+    for _ in value:
+        pass
+'''
+
+_COMPLETE_ASYNC_ITERATION = '''
+
+def _complete_call(value):
+    if not inspect.isasyncgen(value):
+        raise TypeError("the replay no longer returns an async generator")
+
+    async def drain():
+        async for _ in value:
+            pass
+
+    asyncio.run(drain())
+'''
+
+
+def _completion_source(call: FailedCall) -> str:
+    if call.iteration == "sync":
+        return _COMPLETE_SYNC_ITERATION
+    if call.iteration == "async":
+        return _COMPLETE_ASYNC_ITERATION
+    return _COMPLETE_CALL
+
+
 #: Past the five seconds Python's sqlite3 waits for a held database by default (sqlite3.connect's ``timeout``).
 _HELD_SECONDS = 6.0
 
@@ -481,7 +513,7 @@ def test_source(fault: HeardFault) -> str:
         imports.append(f"from {call.module} import {owner}\n")
         made = f"    _complete_call({call.call_source(callee)})\n"
     return (
-        head + "".join(imports) + _RECORDED_AGAIN + _COMPLETE_CALL + (_HELD_BY_ANOTHER if held else "") + "\n\n"
+        head + "".join(imports) + _RECORDED_AGAIN + _completion_source(call) + (_HELD_BY_ANOTHER if held else "") + "\n\n"
         f"def {Path(name_of(fault)).stem}({'monkeypatch' if held else ''}):\n"
         + ("    monkeypatch.setattr(sqlite3, \"connect\", _held_by_another())\n" if held else "")
         + "    before = _records()\n"
@@ -591,7 +623,7 @@ def still_refuses_source(fault: HeardFault, rests: Any) -> str:
         f"POSITIONAL = {tuple(call.positional_names)!r}\n"
         "GIVEN = {" + ", ".join(f"{name!r}: {value}" for name, value in made.items()) + "}\n"
         "FIELDS = {" + ", ".join(f"{name!r}: {value}" for name, value in held.items()) + "}\n"
-        + _COMPLETE_CALL + _TRIED_WITH + "\n\n"
+        + _completion_source(call) + _TRIED_WITH + "\n\n"
         "def _refuses_with(given, fields):\n" + receiver +
         "    values = {**{name: make() for name, make in GIVEN.items()}, **given}\n"
         "    positional = [values.pop(name) for name in POSITIONAL]\n"
