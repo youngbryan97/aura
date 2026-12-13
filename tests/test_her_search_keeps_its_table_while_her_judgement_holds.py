@@ -3,6 +3,8 @@ is the same (rust_extensions/aura_board_search, kept_table). How she searches is
 her weights, the table was thrown away with every game."""
 from __future__ import annotations
 
+import statistics
+
 from dataclasses import replace
 
 import pytest
@@ -30,20 +32,29 @@ def test_a_change_to_how_she_searches_keeps_what_her_last_look_found() -> None:
 
 def test_what_was_looked_into_furthest_is_kept_where_there_is_room_for_little() -> None:
     """LIVE 12 December 2026 the last position to come took the place of whatever was there, however far that had been
-    looked into: a look that writes each place over many times then finds next to nothing of its own work."""
+    looked into: a look that writes each place over many times then finds next to nothing of its own work.
+
+    Read by how many positions it takes to look as far, since the last whole depth a look ends on comes by leaps. With
+    a table kept the old way these five took 1.7 times as many in a sixty-fourth of the room, and now 0.9."""
     from core.agency.searching_by_kind import described, first_weights, placed
     from tests.fixtures.a_game_of_pieces_to_learn import CHESS, from_fen
 
     weights = first_weights(CHESS).as_json()
-    depths = []
+    more = []
     for fen in ("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ -",
-                "r3kb1r/1bppqppp/ppn2n2/8/3P4/2P1BN1P/PP2BPP1/RN1QK2R w KQkq -"):
+                "r3kb1r/1bppqppp/ppn2n2/8/3P4/2P1BN1P/PP2BPP1/RN1QK2R w KQkq -",
+                "r1bqkbnr/pp1ppppp/2n5/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -",
+                "rnbqkb1r/ppp1pppp/5n2/3p4/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -",
+                "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -"):
         at = placed(from_fen(fen))
-        little, ample = (engine.search(described(CHESS), at, weights, 60.0, nodes=3_000_000, hash_mb=mb)
-                         for mb in (1, 64))
-        # Sixty-four times the room is worth a ply or so, not the whole of what it kept.
-        depths.append((little["depth"], ample["depth"]))
-        assert ample["depth"] - 2 <= little["depth"] <= ample["depth"] + 1, depths
+        looked = []
+        for megabytes in (1, 64):
+            engine.let_go_of_the_table()
+            found = engine.search(described(CHESS), at, weights, 60.0, deepest=14, hash_mb=megabytes)
+            assert found["depth"] == 14
+            looked.append(found["nodes"])
+        more.append(looked[0] / looked[1])
+    assert statistics.geometric_mean(more) < 1.35, more
 
 
 def test_a_larger_table_begins_with_what_the_smaller_one_kept() -> None:
