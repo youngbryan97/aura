@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = ["POINTS", "THEIR_STRENGTH", "KeepOnTrial", "Ladder", "came_from_a_game", "open_a_trial",
-           "the_setting_to_play"]
+           "the_setting_to_play", "the_strength_in"]
 
 #: The setting a game against the other player is played at, as a goal names it.
 THEIR_STRENGTH = "the other player's strength"
@@ -38,6 +38,19 @@ POINTS = {"won": 1.0, "lost": 0.0, "drawn": 0.5}
 #: Games after a keep that its trial is given: about an evening of games in the world. A test of as many pairs tells a
 #: loss of about one game in eight.
 GAMES_A_TRIAL = 40
+
+
+def the_strength_in(*settings: Any) -> float | None:
+    """The other player's strength, as the first of ``settings`` that gives one has it; None where none does."""
+    for given in settings:
+        try:
+            at = float((given or {}).get(THEIR_STRENGTH, ""))
+        # not a failure: that did not say what it was at, and the next may
+        except (TypeError, ValueError):
+            continue
+        if at > 0:
+            return at
+    return None
 
 
 @dataclass

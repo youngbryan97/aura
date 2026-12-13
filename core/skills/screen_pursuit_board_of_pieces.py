@@ -322,6 +322,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         a_board_of_two_sides_at_its_start,
         play_pieces_by_kind,
     )
+    from core.agency.where_her_results_vary import the_strength_in
     from core.capabilities import window_server
     from core.capabilities.host_automation import get_host_automation
     from core.perception.what_the_pixels_show import _the_pixels_of
@@ -618,7 +619,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          endings=kept.get("endings"), read_end=read_end, session=playing.session,
                                          still_hers=still_hers, screen_back=screen_back, goes=goes,
                                          # A game is paced as one pursuit of hers runs, not by the end it may run to.
-                                         paced_s=time_for(), goes_on_after=goes_on_after)
+                                         paced_s=time_for(), goes_on_after=goes_on_after,
+                                         against=the_strength_in(keep.get("settings_set"), keep.get("settings_shown")),
+                                         practising=bool(FOR_HER_PRACTICE.get()))
         if came.get("ended") == "resume unavailable":
             return came
         if goes_on_after and came.get("ended") == "out of time" and not came.get("on_a_clock"):
@@ -829,15 +832,10 @@ def _counted_where_her_results_vary(rehearsal: Any, ended: Any, played_at: dict[
     LIVE 29 November 2026 she won a game at one setting and lost two at full strength, all asked for by Bryan, and the
     record that judges what her practice keeps had no game in it.
     """
-    from core.agency.where_her_results_vary import POINTS, THEIR_STRENGTH, came_from_a_game
+    from core.agency.where_her_results_vary import POINTS, came_from_a_game, the_strength_in
 
-    points = POINTS.get(str(ended or ""))
-    try:
-        setting = float(played_at.get(THEIR_STRENGTH, ""))
-    # not a failure: a game whose strength nothing read is not counted at one
-    except ValueError:
-        return None
-    if points is None or setting <= 0:
+    points, setting = POINTS.get(str(ended or "")), the_strength_in(played_at)
+    if points is None or setting is None:
         return None
     said = came_from_a_game(rehearsal, setting, points)
     logger.info("a game asked for, at %s of the other player's strength: %s%s", setting, points,

@@ -879,17 +879,9 @@ def _the_strength_it_was_at(game: dict[str, Any]) -> float | None:
 
     LIVE 7 to 13 December 2026 no press of hers set it, and no game of her practice against the world's other player
     was counted at any strength, though each had one."""
-    from core.agency.where_her_results_vary import THEIR_STRENGTH
+    from core.agency.where_her_results_vary import the_strength_in
 
-    for settings in (game.get("settings_set"), game.get("settings_played_at"), game.get("settings_shown")):
-        try:
-            at = float((settings or {}).get(THEIR_STRENGTH, ""))
-        # not a failure: that did not say what it was at, and the next may
-        except (TypeError, ValueError):
-            continue
-        if at > 0:
-            return at
-    return None
+    return the_strength_in(game.get("settings_set"), game.get("settings_played_at"), game.get("settings_shown"))
 
 
 async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] | None:
