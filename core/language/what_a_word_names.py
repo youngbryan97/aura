@@ -60,7 +60,12 @@ class _Nouns:
             self.first = self.index.index(b"\n", self.first) + 1
 
     def _line_at(self, at: int) -> tuple[int, bytes]:
-        start = self.index.rfind(b"\n", self.first, at) + 1 if at > self.first else self.first
+        # Inside the first word's line no newline lies between the first word and ``at``: the line starts at the first
+        # word, not at the top of the file. Read from the top, the search met the header, whose empty word sorts below
+        # every key, and stepped back into it for good: LIVE 12 December 2026 '"_king' (a quote mark read as the word
+        # before "king") held her board reader for 25 minutes.
+        newline = self.index.rfind(b"\n", self.first, at) if at > self.first else -1
+        start = newline + 1 if newline >= 0 else self.first
         end = self.index.find(b"\n", start)
         return start, self.index[start:end if end >= 0 else len(self.index)]
 
