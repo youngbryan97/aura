@@ -89,3 +89,30 @@ async def test_symmetry_receipt_reaches_the_regular_foreground_proof_path():
     text, status = await read_explicit_floor_problem(message)
     assert status == "floor_proved"
     assert "9 retained positions into 3 equivalence classes" in text
+
+
+@pytest.mark.parametrize("preserve", [True, False])
+def test_the_same_world_rotation_has_to_also_preserve_the_payoff(preserve):
+    from core.cognition.the_floor_she_stands_on import N, PLUS, TIMES, V, build, written_down
+
+    x, y = V("x"), V("y")
+    payoff = PLUS(TIMES(x, x), TIMES(y, y)) if preserve else PLUS(x, N(1))
+    request = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "symmetry",
+            "state_space": {axis: {"start": -(10**16), "stop": 10**16 + 1} for axis in ("x", "y")},
+            "generator": {
+                "x": {"source": "y", "scale": -1, "offset": 0},
+                "y": {"source": "x", "scale": 1, "offset": 0},
+            },
+            "payoff": written_down(build(payoff, ("x", "y"))),
+        },
+    })
+    receipt = solve_floor_problem(request)
+    assert receipt["scope"] == "retained_state_and_payoff"
+    assert receipt["status"] == ("proved" if preserve else "refuted")
+    assert (receipt["orbits"] is not None) is preserve
+    if not preserve:
+        point = receipt["counterexample"]
+        assert point["x"] != -point["y"]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from itertools import product
 
 from core.cognition.floor_classes import (
     IntegerChoices,
@@ -9,7 +10,15 @@ from core.cognition.floor_classes import (
     bound_integer_floor_program,
 )
 from core.cognition.floor_polynomial import polynomial_floor_form
-from core.cognition.the_floor_she_stands_on import OutOfFuel, _Meter
+from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+from core.cognition.the_floor_she_stands_on import (
+    Code,
+    FloorResourceLimit,
+    OutOfFuel,
+    Stuck,
+    _Meter,
+    run,
+)
 
 type CoordinatePermutation = tuple[int, ...]
 
@@ -92,3 +101,36 @@ def payoff_orbit(
                 seen.add(image)
                 frontier.append(image)
                 yield image
+
+
+def payoff_counterexample(
+    equality: Code, scope: tuple[str, ...], worlds: IntegerPossibilities, *, fuel: int, integer_bits: int,
+) -> tuple[dict[str, int] | None, int]:
+    """Try exact support corners to witness a failed scalar symmetry."""
+    meter = _Meter(fuel, integer_bits=integer_bits)
+    endpoints = []
+    for name in scope:
+        values = worlds.unknowns[name]
+        if isinstance(values, range):
+            ends = (values[0], values[-1])
+        elif isinstance(values, IntegerProgressions):
+            ends = (values.pieces[0][0], values.pieces[-1][-1])
+        elif len(values) <= meter.limit - meter.used:
+            meter.step(len(values))
+            ends = (min(values), max(values))
+        else:
+            return None, meter.used
+        endpoints.append(tuple(dict.fromkeys(ends)))
+    try:
+        for point in product(*endpoints):
+            meter.step(len(scope) + 1)
+            bindings = dict(zip(scope, point, strict=True))
+            present, work = worlds.count_within(meter.limit - meter.used, **bindings)
+            if present is None:
+                break
+            meter.step(work)
+            if present and run(equality, point[::-1], meter=meter) == 0:
+                return bindings, meter.used
+    except (OutOfFuel, FloorResourceLimit, Stuck):
+        pass
+    return None, meter.used

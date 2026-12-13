@@ -144,8 +144,10 @@ async def work_out_floor_problem(
         else:
             summary = "I proved the number of rotational equivalence classes. The exact counts are in the receipt."
         summary += f" The rotation has order {receipt['group_order']}."
+        if receipt["scope"] == "retained_state_and_payoff":
+            summary += " Each position in a class has the same payoff."
     elif receipt["kind"] == "symmetry" and status == "refuted":
-        summary = "The proposed transformation changes which positions are retained."
+        summary = "The proposed symmetry does not hold. " + receipt["reason"].capitalize() + "."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

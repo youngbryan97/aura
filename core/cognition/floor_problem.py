@@ -142,6 +142,7 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
 class FloorSymmetryProblem(_FloorState):
     kind: Literal["symmetry"]
     generator: dict[_Name, FloorAffineChange] = Field(max_length=16)
+    payoff: FloorTerm | None = None
 
 
 class FloorObservationProbe(_Request):
@@ -358,7 +359,10 @@ def _source_worlds(
     return worlds, work, ""
 
 
-def _symmetry(request: FloorProblemRequest, problem: FloorSymmetryProblem) -> dict[str, Any]:
+def _symmetry(
+    request: FloorProblemRequest, problem: FloorSymmetryProblem, compiler: _Compiler,
+) -> dict[str, Any]:
+    from core.cognition.floor_symmetry import payoff_counterexample
     from core.cognition.integer_symmetry import count_integer_orbits
 
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
@@ -371,6 +375,44 @@ def _symmetry(request: FloorProblemRequest, problem: FloorSymmetryProblem) -> di
     if any(axis.offset.bit_length() > _MAX_BITS for axis in coordinates.values()):
         raise ValueError("symmetry translation exceeds the Floor integer budget")
     result = count_integer_orbits(worlds, coordinates, max_work=request.fuel - work, max_powers=request.space)
+    status, reason = result.status, result.reason
+    counterexample = None
+    work += result.work
+    if status == "proved" and problem.payoff is not None:
+        if work >= request.fuel:
+            status, reason = "unresolved", "no fuel remains to check payoff invariance"
+        else:
+            from core.cognition.floor_regime import _call
+
+            scope = tuple(worlds.unknowns)
+            payoff = compiler.program(problem.payoff, scope)
+            moved = []
+            for name in scope:
+                axis = coordinates.get(name, IntegerAffineCoordinate(name, 1, 0))
+                assert axis.source is not None
+                coordinate = build(V(axis.source), scope)
+                if axis.scale == -1:
+                    coordinate = Code("minus", (Code("a number", value=axis.offset), coordinate))
+                elif axis.offset:
+                    coordinate = Code("plus", (coordinate, Code("a number", value=axis.offset)))
+                moved.append(coordinate)
+            equal = Code("same as", (payoff.code, _call(payoff, tuple(moved))))
+            counterexample, spent = payoff_counterexample(
+                equal, scope, worlds, fuel=(request.fuel - work) // 16, integer_bits=_MAX_BITS,
+            )
+            work += spent
+            if counterexample is not None:
+                status, reason = "refuted", "the transformation changes the payoff on a retained position"
+            else:
+                checked = classify_floor_program(
+                    OpenFloorProgram(equal, scope), worlds, fuel=request.fuel - work, max_cells=request.space,
+                )
+                work += checked.steps
+                if dict(checked.counts).get(0):
+                    status, reason = "refuted", "the transformation changes the payoff on a retained position"
+                elif not checked.complete:
+                    status, reason = "unresolved", "payoff invariance could not be proved over every retained position"
+
     def encoded_count(value: int | None) -> str | None:
         return None if value is None else _population(value) or hex(value)
 
@@ -378,11 +420,13 @@ def _symmetry(request: FloorProblemRequest, problem: FloorSymmetryProblem) -> di
     fixed = (tuple(encoded_count(count) for count in result.fixed_counts)
              if sum(3 + (count.bit_length() + 2) // 3 for count in result.fixed_counts) < 32_000 else None)
     return {
-        "status": result.status, "reason": result.reason, "work": work + result.work,
-        "scope": "retained_state_space", "population": encoded_count(result.population),
-        "orbits": encoded_count(result.count),
+        "status": status, "reason": reason, "work": work,
+        "scope": "retained_state_and_payoff" if problem.payoff is not None else "retained_state_space",
+        "population": encoded_count(result.population),
+        "orbits": encoded_count(result.count) if status == "proved" else None,
         "group_order": len(result.fixed_counts) if result.fixed_counts else None,
         "fixed_counts": fixed,
+        "counterexample": counterexample,
     }
 
 
@@ -943,7 +987,7 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem)
     elif isinstance(problem, FloorSymmetryProblem):
-        answer = _symmetry(request, problem)
+        answer = _symmetry(request, problem, compiler)
     elif isinstance(problem, FloorObservationProblem):
         answer = _observations(request, problem, compiler)
     else:

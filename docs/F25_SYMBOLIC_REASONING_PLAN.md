@@ -97,8 +97,10 @@ original position's frame.
   a square with `10**32 + 1` integer positions on each axis and a quarter turn.
   Adding a single forbidden corner refuted that symmetry. The typed Floor
   request with `kind: symmetry` returns a sealed count through the ordinary
-  proof path. The count establishes state equivalence under the supplied
-  transformation. Payoff and transition invariance are separate obligations.
+  proof path. An optional scalar payoff adds a separate equality proof across
+  the transformation. A checked counterexample can refute that payoff even
+  when the set of positions stays fixed. Transition invariance remains a
+  separate obligation.
 - [Polynomial bounds](../core/cognition/floor_polynomial.py) prove swaps by
   matching coefficients. In a group of equally bounded exchangeable
   coordinates, a corner is determined by the count of upper endpoints.
