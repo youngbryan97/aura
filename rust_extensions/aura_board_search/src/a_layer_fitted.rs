@@ -7,6 +7,10 @@
 //! there is given, its parts go through the same rows of weights a second time under those numbers, into hidden units
 //! of the other side's own, and the output weighs each side's units apart.
 //!
+//! And a thing may have an image, of which what is judged of it holds as well: a position in a mirror, where the rules
+//! are the same in one. Where the number each part has in the image is given, a thing numbered past the last is the
+//! image of the one that many before it, so that fitting on both takes no more room than one.
+//!
 //! The things of one step are shared among threads. Each adds up what its own things ask of the weights; then each
 //! takes a share of the weights, sums what every thread asked of it, and moves it.
 
@@ -46,6 +50,10 @@ struct Things<'a, P: Number> {
     /// The number each part has as the other side sees it; none where a thing is seen from one side.
     across: &'a [i32],
     sides: usize,
+    /// The number each part has in the thing's image, and what the glance says of each image; none where things have
+    /// none.
+    image: &'a [i32],
+    glance_of_image: &'a [f32],
     glance: &'a [f32],
     target: &'a [f32],
     scale: f32,
@@ -63,8 +71,18 @@ impl<P: Number> Things<'_, P> {
 
     /// The parts of thing ``n`` as ``side`` sees them.
     fn seen(&self, n: usize, side: usize) -> impl Iterator<Item = usize> + '_ {
+        let (n, imaged) = if n < self.glance.len() { (n, false) } else { (n - self.glance.len(), true) };
         let here = self.parts[n * self.width..(n + 1) * self.width].iter().map(|p| p.part()).filter(|&p| p >= 0);
-        here.map(move |p| if side == 0 { p as usize } else { self.across[p as usize] as usize })
+        here.map(move |p| {
+            let p = if imaged { self.image[p as usize] as usize } else { p as usize };
+            if side == 0 { p } else { self.across[p] as usize }
+        })
+    }
+
+    /// What the glance says of thing ``n``, and the chance the slower judgement implies.
+    fn told(&self, n: usize) -> (f32, f32) {
+        let things = self.glance.len();
+        if n < things { (self.glance[n], self.target[n]) } else { (self.glance_of_image[n - things], self.target[n - things]) }
     }
 
     /// The hidden units of thing ``n`` before they are cut at nought, each side's after the last's, and the chance read
@@ -86,14 +104,14 @@ impl<P: Number> Things<'_, P> {
                 added += x.max(0.0) * o;
             }
         }
-        1.0 / (1.0 + (-(self.glance[n] + added * self.unit) / self.scale).exp())
+        1.0 / (1.0 + (-(self.told(n).0 + added * self.unit) / self.scale).exp())
     }
 
     /// What thing ``n`` asks of the weights, added to ``grad``, in a step of ``things`` things.
     fn asks(&self, w: &[f32], n: usize, things: usize, inner: &mut [f32], back: &mut [f32], grad: &mut [f32]) {
         let h = self.hidden;
         let p = self.read(w, n, inner);
-        let g = 2.0 * (p - self.target[n]) * p * (1.0 - p) / self.scale * self.unit / things as f32;
+        let g = 2.0 * (p - self.told(n).1) * p * (1.0 - p) / self.scale * self.unit / things as f32;
         grad[self.weights() - 1] += g;
         for side in 0..self.sides {
             let units = &inner[side * h..(side + 1) * h];
@@ -127,7 +145,7 @@ impl<P: Number> Things<'_, P> {
                         let mut inner = vec![0f32; self.sides * self.hidden];
                         let mut sum = 0f64;
                         for &n in share {
-                            let e = (self.read(w, n as usize, &mut inner) - self.target[n as usize]) as f64;
+                            let e = (self.read(w, n as usize, &mut inner) - self.told(n as usize).1) as f64;
                             sum += e * e;
                         }
                         sum
@@ -284,8 +302,9 @@ fn fitted<P: Number>(seen: &Things<'_, P>, fitted_on: &[i64], held: &[i64], how:
         weights[k] = 0.05 * drawn.normal();
     }
     let glance_alone: f64 = held.iter().map(|&n| {
-        let p = 1.0 / (1.0 + (-seen.glance[n as usize] / seen.scale).exp());
-        ((p - seen.target[n as usize]) as f64).powi(2)
+        let (glance, target) = seen.told(n as usize);
+        let p = 1.0 / (1.0 + (-glance / seen.scale).exp());
+        ((p - target) as f64).powi(2)
     }).sum::<f64>() / held.len().max(1) as f64;
     let mut best = seen.loss(&weights, held, how.threads);
     let mut kept = weights.clone();
@@ -323,6 +342,9 @@ fn fitted<P: Number>(seen: &Things<'_, P>, fitted_on: &[i64], held: &[i64], how:
 
 /// One layer fitted: ``parts`` holds each thing's parts present, ``width`` numbers a thing padded with -1 (int16 or
 /// int32), and ``across``, where given, the number each part has as the thing's other side sees it (int32);
+/// ``image`` and ``glance_of_image``, given together, the number each part has in the thing's image (int32) and what the
+/// glance says of each thing's image (float32): ``fitted_on`` and ``held`` then name the image of thing ``n`` as ``n``
+/// and as many more as there are things;
 /// ``glance`` and ``target`` (float32) what the glance said and the chance the slower judgement implies; ``fitted_on``
 /// and ``held`` (int64) which things it is fitted on and judged by. Each pass foretelling the held things no better
 /// than the best so far is one waited; after ``patience`` of them the steps are made ``smaller`` times smaller from the
@@ -330,13 +352,14 @@ fn fitted<P: Number>(seen: &Things<'_, P>, fitted_on: &[i64], held: &[i64], how:
 /// rows, the layer's bias, its output's weights for each side, the output's bias), and the loss after each pass.
 #[pyfunction]
 #[pyo3(signature = (parts, width, glance, target, fitted_on, held, *, inputs, hidden, scale, unit, batch, rate, pull,
-                    passes, patience, seed, across=None, threads=1, smaller=1.0, times=0))]
+                    passes, patience, seed, across=None, threads=1, smaller=1.0, times=0, image=None,
+                    glance_of_image=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn a_layer_fitted<'py>(
     py: Python<'py>, parts: &Bound<'py, PyAny>, width: usize, glance: PyBuffer<f32>, target: PyBuffer<f32>,
     fitted_on: PyBuffer<i64>, held: PyBuffer<i64>, inputs: usize, hidden: usize, scale: f32, unit: f32, batch: usize,
     rate: f32, pull: f32, passes: usize, patience: usize, seed: u64, across: Option<PyBuffer<i32>>, threads: usize,
-    smaller: f32, times: usize,
+    smaller: f32, times: usize, image: Option<PyBuffer<i32>>, glance_of_image: Option<PyBuffer<f32>>,
 ) -> PyResult<(f64, f64, Bound<'py, PyBytes>, Vec<f64>)> {
     let how = How { batch, rate, pull, passes, patience, smaller, times, seed, threads: threads.clamp(1, 64) };
     let (glance, target) = (numbers(py, &glance, "glance")?, numbers(py, &target, "target")?);
@@ -345,6 +368,20 @@ pub fn a_layer_fitted<'py>(
         Some(numbered) => numbers(py, numbered, "across")?,
         None => &[],
     };
+    let image: &[i32] = match &image {
+        Some(numbered) => numbers(py, numbered, "image")?,
+        None => &[],
+    };
+    let glance_of_image: &[f32] = match &glance_of_image {
+        Some(said) => numbers(py, said, "glance_of_image")?,
+        None => &[],
+    };
+    if image.is_empty() != glance_of_image.is_empty()
+        || (!image.is_empty() && (image.len() != inputs || image.iter().any(|&p| p < 0 || p >= inputs as i32)
+                                  || glance_of_image.len() != glance.len()))
+    {
+        return Err(PyValueError::new_err("the image's numbers are not one for each part, or its glances one for each thing"));
+    }
     let sides = if across.is_empty() { 1 } else { 2 };
     if sides == 2 && (across.len() != inputs || across.iter().any(|&p| p < 0 || p >= inputs as i32)) {
         return Err(PyValueError::new_err("the other side's numbers are not one for each part"));
@@ -359,7 +396,7 @@ pub fn a_layer_fitted<'py>(
             return Err(PyValueError::new_err("the things, their parts and their judgements are not as many"));
         }
         if seen.parts.iter().any(|p| p.part() >= seen.inputs as i32)
-            || fitted_on.iter().chain(held).any(|&i| i < 0 || i >= things as i64)
+            || fitted_on.iter().chain(held).any(|&i| i < 0 || i >= (things + seen.glance_of_image.len()) as i64)
         {
             return Err(PyValueError::new_err("a part or a thing is numbered past how many there are"));
         }
@@ -368,12 +405,14 @@ pub fn a_layer_fitted<'py>(
 
     let (before, best, weights, came) = if let Ok(parts) = parts.extract::<PyBuffer<i16>>() {
         let parts = numbers(py, &parts, "parts")?;
-        checked(py, Things { parts, width, across, sides, glance, target, scale, unit, inputs, hidden }, fitted_on, held,
+        checked(py, Things { parts, width, across, sides, image, glance_of_image, glance, target, scale, unit, inputs,
+                             hidden }, fitted_on, held,
                 &how)?
     } else {
         let parts: PyBuffer<i32> = parts.extract()?;
         let parts = numbers(py, &parts, "parts")?;
-        checked(py, Things { parts, width, across, sides, glance, target, scale, unit, inputs, hidden }, fitted_on, held,
+        checked(py, Things { parts, width, across, sides, image, glance_of_image, glance, target, scale, unit, inputs,
+                             hidden }, fitted_on, held,
                 &how)?
     };
     Ok((before, best, as_bytes(py, &weights), came))

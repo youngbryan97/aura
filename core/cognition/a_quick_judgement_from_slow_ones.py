@@ -21,6 +21,13 @@ and 0.01130. Her search with the layer from both sides, at 30,000 positions a mo
 day, won 0.549 +- 0.024 a game taught 0.49 million, 0.641 +- 0.023 taught 1.7 million and 0.674 +- 0.022 taught 2.9
 million: what such a layer is worth goes on growing with how much it is taught.
 
+And a thing may have an image of which what was judged of it holds as well: a position in a mirror, where the rules of
+its game are the same in one. Where the number each part has in the image is given, with what the glance says of it, the
+layer is fitted on both and judged on the things themselves. MEASURED 12 December 2026, the error on games held back at
+128 units: with 0.49 million positions 0.01221 without their images and 0.01131 with them, with 4.6 million 0.00872 and
+0.00864; a layer taught by those images, over a first look by its pieces alone
+(core/agency/what_pieces_say_alone.py), won 0.550 +- 0.019 a game against one taught without, at 30,000 positions a move.
+
 The fit itself is compiled where the compiled search is built with it (rust_extensions/aura_board_search, a_layer_fitted),
 which reads only the rows of the parts present and shares a step among threads; here it is the same fit in numpy, for
 where it is not.
@@ -71,8 +78,9 @@ PULL = 1e-5
 BATCH = 1024
 #: The unit the layer's output is learned in, in the judgement's own units: the layer is fitted on numbers near one.
 UNIT = 100.0
-#: The background operation owns at most thirty minutes, including its child.
-FIT_WORKER_BUDGET_S = 1800.0
+#: The background operation owns at most two hours, including its child. MEASURED 12 December 2026: 128 units on 4.6
+#: million positions and their images took five threads 591 seconds, and she keeps up to seventeen million.
+FIT_WORKER_BUDGET_S = 7200.0
 
 
 @dataclass
@@ -152,12 +160,17 @@ def _compiled_fit() -> Any | None:
 
 def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float,
                   fitted_on: np.ndarray, held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator,
-                  across: np.ndarray | None, threads: int) -> tuple[float, list[np.ndarray]]:
+                  across: np.ndarray | None, threads: int, image: np.ndarray | None = None,
+                  glance_of_image: np.ndarray | None = None) -> tuple[float, list[np.ndarray]]:
+    seen_too = {} if across is None else {"across": across.astype(np.int32)}
+    if image is not None and glance_of_image is not None:
+        fitted_on = np.concatenate([fitted_on, fitted_on + len(parts)])
+        seen_too |= {"image": image.astype(np.int32), "glance_of_image": glance_of_image.astype(np.float32)}
     _before, best, flat, _came = compiled(
         parts, parts.shape[1], glance.astype(np.float32), target.astype(np.float32), fitted_on.astype(np.int64),
         held.astype(np.int64), inputs=inputs, hidden=hidden, scale=scale, unit=UNIT, batch=BATCH, rate=RATE, pull=PULL,
         passes=PASSES_AT_MOST, patience=PATIENCE, seed=int(rng.integers(1 << 62)), threads=threads, smaller=SMALLER,
-        times=MADE_SMALLER, **({} if across is None else {"across": across.astype(np.int32)}))
+        times=MADE_SMALLER, **seen_too)
     w = np.frombuffer(flat, dtype=np.float32)
     rows = inputs * hidden
     return best, [w[:rows].reshape(inputs, hidden), w[rows:rows + hidden], w[rows + hidden:-1], w[-1:]]
@@ -222,9 +235,11 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
     return best, best_weights
 
 
-#: Some of the things learned from, as ``learned_from_slow_ones`` names them: parts, glance, slow and occasions.
-Block = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
-_BLOCK = ("parts", "glance", "slow", "occasions")
+#: Some of the things learned from, as ``learned_from_slow_ones`` names them: parts, glance, slow and occasions, and
+#: where the things have images, what the glance says of each one's.
+Block = tuple[np.ndarray, ...]
+_BLOCK = ("parts", "glance", "slow", "occasions", "glance_of_image")
+_KINDS = (np.int32, np.float64, np.float64, np.int64, np.float64)
 
 
 def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
@@ -245,21 +260,25 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
 
 def learned_a_block_at_a_time(blocks: Callable[[], Iterable[Block]], *, inputs: int, scale: float, seed: int = 0,
                               widths: tuple[int, ...] = WIDTHS, across: np.ndarray | None = None,
-                              threads: int = 1) -> LearnedJudgement | None:
+                              threads: int = 1, image: np.ndarray | None = None) -> LearnedJudgement | None:
     """``learned_from_slow_ones``, of things given some at a time: ``blocks`` goes through them all from the first, as
     often as it is called. The caller holds one block and the child holds them all, so what is learned from may be more
-    than the caller has room for."""
-    if across is not None:
-        across = np.asarray(across, dtype=np.int32)
-        if not np.array_equal(np.sort(across), np.arange(int(inputs))):
-            raise ValueError("a part has no number of its own from the other side")
+    than the caller has room for. ``image``, where what is judged of a thing holds of its image too, is the number each
+    part has there, a part for each number, and each block then ends with what the glance says of each thing's image."""
+    numbered: dict[str, np.ndarray] = {}
+    for name, given in (("across", across), ("image", image)):
+        if given is None:
+            continue
+        numbered[name] = np.asarray(given, dtype=np.int32)
+        if not np.array_equal(np.sort(numbered[name]), np.arange(int(inputs))):
+            raise ValueError("a part has no number of its own from the other side or in the image")
     asked = {
         "inputs": np.array(int(inputs)),
         "scale": np.array(float(scale)),
         "seed": np.array(int(seed)),
         "widths": np.asarray(widths, dtype=np.int64),
         "threads": np.array(max(1, int(threads))),
-        **({} if across is None else {"across": across}),
+        **numbered,
     }
     found = _in_a_process_of_its_own(asked, blocks)
     if found is None:
@@ -268,9 +287,10 @@ def learned_a_block_at_a_time(blocks: Callable[[], Iterable[Block]], *, inputs: 
         if runtime_profile() is RuntimeProfile.LIVE:
             return None
         held = [[np.asarray(column) for column in block] for block in blocks()]
-        together = _put_together([block[0].shape for block in held], lambda n, k: held[n][k], int(inputs))
-        return _learned_here(*together, inputs=inputs, scale=scale, seed=seed, widths=widths, across=across,
-                             threads=threads)
+        together = _put_together([block[0].shape for block in held], lambda n, k: held[n][k], int(inputs),
+                                 image is not None)
+        return _learned_here(*together, inputs=inputs, scale=scale, seed=seed, widths=widths, threads=threads,
+                             **numbered)
     if not bool(found["learned"]):
         return None
     return LearnedJudgement(first=found["first"], first_bias=found["first_bias"], out=found["out"],
@@ -282,20 +302,20 @@ def _number_of_a_part(inputs: int) -> type[np.signedinteger]:
     return np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32
 
 
-def _put_together(shapes: Sequence[Sequence[int]], column: Callable[[int, int], np.ndarray], inputs: int) -> Block:
+def _put_together(shapes: Sequence[Sequence[int]], column: Callable[[int, int], np.ndarray], inputs: int,
+                  with_images: bool = False) -> Block:
     """Every block as one: ``shapes`` the shape of each one's parts, ``column`` of a block's number and which of its
-    four arrays is wanted. Room for all of them is made once, and each is read into its place and let go."""
+    arrays is wanted, the last of them only ``with_images``. Room for all of them is made once, and each is read into its place and let go."""
     many, wide = sum(int(shape[0]) for shape in shapes), max((int(shape[1]) for shape in shapes), default=0)
     parts = np.full((many, wide), -1, dtype=_number_of_a_part(inputs))
-    glance, slow = np.empty(many, dtype=np.float64), np.empty(many, dtype=np.float64)
-    occasions = np.empty(many, dtype=np.int64)
+    rest = [np.empty(many, dtype=kind) for kind in _KINDS[1:len(_BLOCK) if with_images else len(_BLOCK) - 1]]
     at = 0
     for n, (rows, columns) in enumerate(shapes):
         parts[at:at + rows, :columns] = column(n, 0)
-        for k, into in enumerate((glance, slow, occasions), start=1):
+        for k, into in enumerate(rest, start=1):
             into[at:at + rows] = column(n, k)
         at += int(rows)
-    return parts, glance, slow, occasions
+    return parts, *rest
 
 
 def _asked_for(request: IO[bytes], asked: dict[str, np.ndarray], blocks: Iterable[Block]) -> None:
@@ -307,7 +327,7 @@ def _asked_for(request: IO[bytes], asked: dict[str, np.ndarray], blocks: Iterabl
     number, shapes = _number_of_a_part(int(asked["inputs"])), []
     with ZipFile(request, "w", ZIP_STORED) as written:
         for n, block in enumerate(blocks):
-            for name, column, kind in zip(_BLOCK, block, (number, np.float64, np.float64, np.int64), strict=True):
+            for name, column, kind in zip(_BLOCK, block, (number, *_KINDS[1:]), strict=False):
                 add(f"{name}-{n}", np.asarray(column, dtype=kind))
             shapes.append(np.shape(block[0]))
         for name, array in asked.items():
@@ -359,9 +379,10 @@ def _in_a_process_of_its_own(asked: dict[str, np.ndarray],
         return None
 
 
-def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
-                  inputs: int, scale: float, seed: int = 0, widths: tuple[int, ...] = WIDTHS,
-                  across: np.ndarray | None = None, threads: int = 1) -> LearnedJudgement | None:
+def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray,
+                  glance_of_image: np.ndarray | None = None, *, inputs: int, scale: float, seed: int = 0,
+                  widths: tuple[int, ...] = WIDTHS, across: np.ndarray | None = None, threads: int = 1,
+                  image: np.ndarray | None = None) -> LearnedJudgement | None:
     """``learned_from_slow_ones``, fitted in this process."""
     if len(parts) < 2:
         return None
@@ -376,10 +397,15 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
     before = float(np.mean((chance_of(glance[held], scale) - target[held]) ** 2))
     compiled = _compiled_fit()
     best: tuple[float, list[np.ndarray]] | None = None
+    if image is not None and glance_of_image is not None and compiled is None:
+        # In numpy the images are written out beside the things: the number -1 of no part is none in the image either.
+        fitted_on = np.concatenate([fitted_on, fitted_on + len(parts)])
+        parts = np.concatenate([parts, np.append(image, -1)[parts].astype(parts.dtype)])
+        glance, target = np.concatenate([glance, glance_of_image]), np.concatenate([target, target])
     for hidden in widths:
         if compiled is not None:
             tried = _fit_compiled(compiled, parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across,
-                                  threads)
+                                  threads, image, glance_of_image)
         else:
             tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across)
         if best is not None and tried[0] >= best[0]:
@@ -407,11 +433,11 @@ def _answer_one() -> int:
         os.nice(10)
     with np.load(sys.stdin.buffer, allow_pickle=False) as asked:
         together = _put_together(asked["shapes"].tolist(), lambda n, k: asked[f"{_BLOCK[k]}-{n}"],
-                                 int(asked["inputs"]))
+                                 int(asked["inputs"]), "image" in asked.files)
         learned = _learned_here(*together,
                                 inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
                                 widths=tuple(int(w) for w in asked["widths"]),
-                                across=asked["across"] if "across" in asked.files else None,
+                                **{name: asked[name] for name in ("across", "image") if name in asked.files},
                                 threads=int(asked["threads"]))
     if learned is None:
         np.savez(sys.stdout.buffer, learned=np.array(False))

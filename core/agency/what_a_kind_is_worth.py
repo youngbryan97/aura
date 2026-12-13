@@ -43,7 +43,7 @@ import io
 import logging
 import math
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -52,6 +52,7 @@ import numpy as np
 from core.agency.pieces_by_their_kind import Family, Position
 from core.agency.searching_by_kind import PER_SQUARE, Weights, described, first_weights, placed
 from core.agency.what_lies_beyond_the_horizon import WhatGamesCameTo, beyond_at
+from core.agency.what_pieces_say_alone import PiecesAlone, each_part_in_a_mirror
 from core.utils.compressed_arrays import arrays_as_bytes
 
 logger = logging.getLogger("Aura.WhatAKindIsWorth")
@@ -151,6 +152,8 @@ class Together:
     columns: int
     around: int | None
     across: np.ndarray
+    #: Whether the first look it was learned over is the pieces' alone (core/agency/what_pieces_say_alone.py).
+    by_pieces_alone: bool = False
 
     def as_weights(self) -> dict[str, Any]:
         """As her compiled search reads it, and as she keeps it."""
@@ -167,6 +170,8 @@ class Together:
                "held_out": [round(learned.held_out_before, 6), round(learned.held_out_after, 6)]}
         if learned.out_across is not None:
             out["across"] = [round(float(x), 5) for x in learned.out_across]
+        if self.by_pieces_alone:
+            out["by_pieces_alone"] = True
         if self.around:
             # Per kind, its pieces' rows by (theirs, whose royal, steps away): 4 * span rows each.
             at, each = counted_at + self.squares + 1, 4 * self.around
@@ -218,10 +223,12 @@ def learned_together(pieces: np.ndarray, glance: np.ndarray, slow: np.ndarray, g
 
 def learned_together_from(some: Callable[[], Iterable[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]], *,
                           kinds: Sequence[str], squares: int, columns: int, scale: float, seed: int = 0,
-                          royal: Sequence[str] = (), widths: tuple[int, ...] | None = None,
-                          threads: int = 1) -> Together | None:
+                          royal: Sequence[str] = (), widths: tuple[int, ...] | None = None, threads: int = 1,
+                          alone: PiecesAlone | None = None, mirrored: bool = False) -> Together | None:
     """``learned_together``, of positions given some at a time, as ``learned_a_block_at_a_time`` takes them: ``some``
-    goes through all of them from the first, as often as it is called."""
+    goes through all of them from the first, as often as it is called. ``alone``, where given, is the first look it is
+    learned over in place of each position's own: what the pieces say by themselves. Then, ``mirrored``, each position
+    also teaches as it stands in a mirror (core/agency/what_pieces_say_alone.py)."""
     from core.agency.standing_to_what_is_kept_safe import span, with_standing_parts
     from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_a_block_at_a_time
 
@@ -239,11 +246,20 @@ def learned_together_from(some: Callable[[], Iterable[tuple[np.ndarray, np.ndarr
         parts[np.arange(len(pieces)), piece_counts] = counted_at + np.minimum(piece_counts, squares)
         return parts, piece_counts
 
+    image = each_part_in_a_mirror(len(kinds), squares, columns) if alone is not None and mirrored else None
+
+    def blocks() -> Iterator[tuple[np.ndarray, ...]]:
+        for pieces, glance, slow, games in some():
+            if alone is not None:
+                glance = alone.look(pieces)
+            # The number -1 of no piece is none in the mirror either.
+            seen = () if image is None else (alone.look(np.append(image, -1)[pieces]),)
+            yield counted(pieces)[0], glance, slow, games, *seen
+
     across = _from_the_other_side(len(kinds), squares, columns, None)
-    learned = learned_a_block_at_a_time(lambda: ((counted(pieces)[0], *rest) for pieces, *rest in some()),
-                                        inputs=around_at, scale=scale, seed=seed, widths=widths, across=across,
-                                        threads=threads)
-    found = None if learned is None else Together(learned, kinds, squares, columns, None, across)
+    learned = learned_a_block_at_a_time(blocks, inputs=around_at, scale=scale, seed=seed, widths=widths, across=across,
+                                        threads=threads, image=image)
+    found = None if learned is None else Together(learned, kinds, squares, columns, None, across, alone is not None)
     slots = [k for k, letter in enumerate(kinds) if letter in set(royal)]
     if not slots or not columns:
         return found

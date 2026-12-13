@@ -47,7 +47,7 @@ from core.agency.games_against_another_player import a_game, an_opening, paired_
 from core.agency.games_against_another_player import place_of as _place
 from core.agency.games_against_another_player import position_of as _position
 from core.agency.pieces_by_their_kind import FIRST, SECOND, Family, Position, after
-from core.agency.searching_by_kind import described, placed, search
+from core.agency.searching_by_kind import Weights, described, placed, search
 from core.agency.what_a_kind_is_worth import (
     GAME_PLIES_AT_MOST,
     HER_LONGER_LOOK,
@@ -61,6 +61,7 @@ from core.agency.what_a_kind_is_worth import (
     learned_together_from,
     side_by_side,
 )
+from core.agency.what_pieces_say_alone import PiecesAlone, the_same_in_a_mirror
 from core.agency.where_her_results_vary import LOWEST, Ladder
 from core.cognition.a_quick_judgement_from_slow_ones import chance_of, held_back
 from core.cognition.learning_from_a_better_one import (
@@ -1021,13 +1022,14 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     did["told"] = told
     # With no examiner what each teacher said is kept and her record goes on, and the fit waits for one.
     if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST):
-        learning.to_be_tested(_fitted(better, seed=seed, threads=threads, did=did))
+        learning.to_be_tested(_fitted(better, family, rehearsal.weights, seed=seed, threads=threads, did=did))
         part_done("the fit")
     better.rounds += 1
     return did
 
 
-def _fitted(better: ABetterOne, *, seed: int, threads: int, did: dict[str, Any]) -> dict[str, Any]:
+def _fitted(better: ABetterOne, family: Family, weights: Weights, *, seed: int, threads: int,
+            did: dict[str, Any]) -> dict[str, Any]:
     """A judgement learned from what each teacher said, and of them the one to be tested: the one that best foretells
     what the judges outside her said of positions none of them was fitted on. Its teacher gives her lessons until the
     next fit (``LearningFromABetterOne.best_taught``).
@@ -1037,8 +1039,15 @@ def _fitted(better: ABetterOne, *, seed: int, threads: int, did: dict[str, Any])
     word in turn and the errors averaged, so that no teacher's is favoured for speaking as it was taught. MEASURED 12
     December 2026, the error on positions held back put five layers in the order their matches against the judgement
     she kept did, from 0.01298 and 0.549 a game to 0.00929 and 0.681. And a layer more on test makes the test longer:
-    a game more with it from every opening, and a higher bound to pass."""
+    a game more with it from every opening, and a higher bound to pass.
+
+    It is learned over what the pieces say alone, and from each position's image as well where her rules are the same in
+    a mirror (core/agency/what_pieces_say_alone.py), with no layer narrower than the one she keeps: what she is taught
+    by only grows, and the more of it, the wider the layer that foretold best (``WIDTHS_TAUGHT``)."""
     store, learning = better.taught, better.learning
+    alone = PiecesAlone.of(weights, store.kinds, family)
+    kept = min(int((weights.learned or {}).get("hidden") or 0), WIDTHS_TAUGHT[-1])
+    widths = tuple(width for width in WIDTHS_TAUGHT if width >= kept)
     scale = float(np.median(store.scales)) if store.scales else 0.0
     fitted, told, did["fitted"] = {}, {}, {}
     for teacher in learning.teachers:
@@ -1048,7 +1057,8 @@ def _fitted(better: ABetterOne, *, seed: int, threads: int, did: dict[str, Any])
         found = None
         if scale > 0.0 and games:
             found = learned_together_from(by, kinds=store.kinds, squares=store.squares, columns=store.columns,
-                                          scale=scale, seed=seed, widths=WIDTHS_TAUGHT, threads=threads)
+                                          scale=scale, seed=seed, widths=widths, threads=threads, alone=alone,
+                                          mirrored=the_same_in_a_mirror(family))
         did["fitted"][teacher] = None if found is None else {
             "positions": len(told[teacher][1]), "hidden": int(found.layer.first.shape[1]),
             "held_out": [round(found.layer.held_out_before, 6), round(found.layer.held_out_after, 6)]}
@@ -1063,13 +1073,13 @@ def _fitted(better: ABetterOne, *, seed: int, threads: int, did: dict[str, Any])
         back = np.flatnonzero(held_back(games, seed))[:HELD_AGAINST_AT_MOST]
         missing: dict[str, list[np.ndarray]] = {teacher: [] for teacher in fitted}
         at = 0
-        for pieces, glance, slow, _games in by():
+        for pieces, _glance, slow, _games in by():
             here = back[(back >= at) & (back < at + len(pieces))] - at
             at += len(pieces)
             if len(here):
                 said = chance_of(slow[here], scale)
                 for teacher, found in fitted.items():
-                    missing[teacher].append(chance_of(glance[here] + found.added(pieces[here]), scale) - said)
+                    missing[teacher].append(chance_of(alone.look(pieces[here]) + found.added(pieces[here]), scale) - said)
             if not len(back) or at > back[-1]:
                 break
         for teacher, each in missing.items():
