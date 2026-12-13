@@ -406,6 +406,24 @@ def test_without_tools_the_fast_route_still_wins(cloud_off):
     assert _run(_engine(router).think("chat"))["route"] == "fast"
 
 
+@pytest.mark.parametrize("kind", ["reflection", "tool_withdrawn", "untrusted_receipt"])
+def test_text_generation_keeps_its_effect_boundary_when_only_an_agentic_endpoint_is_ready(cloud_off, kind):
+    from core.security.content_provenance import ProvenanceClass, record_ingest, turn_scope
+
+    endpoint = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
+    router = _Router({DEEP_ENDPOINT: endpoint})
+    kwargs = {"context": {"untrusted_data": True}} if kind == "reflection" else {"tools": {"candidate": 1}}
+    if kind == "tool_withdrawn":
+        kwargs["allow_tools"] = False
+    with turn_scope():
+        if kind == "untrusted_receipt":
+            record_ingest(ProvenanceClass.WEB, "test observation")
+        answer = _run(_engine(router).think("Write an account of the observations.", **kwargs))
+    assert answer["content"] == "routed answer"
+    assert endpoint.client.seen is None
+    assert len(router.calls) == 1 and router.calls[0]["allow_tools"] is False
+
+
 def test_a_context_flag_can_require_tools(cloud_off):
     agentic = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
     router = _Router({PRIMARY_ENDPOINT: _endpoint(PRIMARY_ENDPOINT), DEEP_ENDPOINT: agentic})

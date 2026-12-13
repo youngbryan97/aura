@@ -982,6 +982,8 @@ class AutonomousCognitiveEngine:
 
     async def _route(self, request: ThinkRequest) -> dict[str, Any]:
         """Pick and run one lane. All lanes share the resource arbiter."""
+        from core.security.content_provenance import current_provenance
+
         selection = self._select_endpoints(request)
 
         if request.is_background:
@@ -1009,10 +1011,12 @@ class AutonomousCognitiveEngine:
         # i.e. in normal operation — supplied tools and the skill router were
         # silently ignored. Tool requirement is now detected first and is an
         # explicit routing decision, not a leftover branch.
-        wants_tools = request.caller_tools is not None or bool(
-            request.context.get("require_tools")
+        wants_tools = (
+            request.passthrough.get("allow_tools", True) is not False
+            and (request.caller_tools is not None or request.context.get("require_tools") is True)
         )
-        if wants_tools and selection["agentic"] is not None and not request.measured_unhealthy:
+        trusted_context = not (request.context.get("untrusted_data") is True or current_provenance().untrusted)
+        if wants_tools and trusted_context and selection["agentic"] is not None and not request.measured_unhealthy:
             return await self._agentic_call(request, selection["agentic"])
         if wants_tools and request.measured_unhealthy:
             logger.info(
@@ -1035,14 +1039,14 @@ class AutonomousCognitiveEngine:
                 prefer_endpoint=name, prefer_tier="primary", deep_handoff=False,
             )
 
-        if selection["agentic"] is not None and not request.measured_unhealthy:
-            return await self._agentic_call(request, selection["agentic"])
-
-        self._trace("No usable conversational or agentic endpoint. Standard router thinking.")
+        endpoint = selection["deep"]
+        self._trace("Trying standard text generation.")
         return await self._router_call(
             request, lane="foreground", route="router_default",
-            prefer_endpoint=self._authorized_endpoint(request, request.requested_endpoint),
-            prefer_tier="primary", deep_handoff=False,
+            prefer_endpoint=self._authorized_endpoint(request, request.requested_endpoint) or (
+                endpoint.name if endpoint is not None else None
+            ),
+            prefer_tier="secondary" if endpoint is not None else "primary", deep_handoff=False,
         )
 
     async def _router_call(
@@ -1063,6 +1067,8 @@ class AutonomousCognitiveEngine:
             deep_handoff=deep_handoff,
             allow_cloud=allow_cloud,
         )
+        kwargs["allow_tools"] = False
+        kwargs.pop("tool_choice", None)
         async with self._lane(lane):
             text = await self.llm_router.think(request.objective, **kwargs)
         return self._result(request, route=route, endpoint=prefer_endpoint, content=text)
