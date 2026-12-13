@@ -1043,6 +1043,22 @@ async def test_an_owner_that_holds_its_lane_again_is_restored_and_the_lanes_rese
     assert brainstem.request_id == "brainstem-after"
 
 
+@pytest.mark.asyncio
+async def test_a_reused_owner_id_cannot_certify_restoration_of_another_model(tmp_path: Path) -> None:
+    alive = AliveTable(459, 460)
+    old = _owner("resident-reader", "/m/intended-reader", 25.0, 460)
+    controller, failed = await _cancelled_with_owner_pending(tmp_path, alive, old, "failed-reader-switch")
+    controller.release_owner_sync(old.owner_id)
+    candidate = controller.reserve_sync(LaneClaim(
+        owner_id=old.owner_id, model_path="/m/different-reader", request_gb=25.0, request_id="different-reader",
+    ))
+    controller.commit_sync(candidate, process=old.process, observed_gb=25.0)
+    await controller.reconcile_expired_compensations(compensate=lambda *_args: False)
+    reservation = _reservation(controller, failed.request_id)
+    assert reservation["compensation_pending_owner_ids"] == [old.owner_id]
+    assert not reservation["terminal_receipt_id"]
+
+
 def test_only_an_owner_declaring_reload_on_demand_is_left_to_reload(tmp_path: Path) -> None:
     controller = _controller(tmp_path, AliveTable())
     left = acquire_synchronous_in_process_model_lane(

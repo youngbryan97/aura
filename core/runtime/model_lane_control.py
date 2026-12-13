@@ -1742,11 +1742,14 @@ class ModelLaneController(LockedLaneSteps):
             if not pending or ended <= 0.0:
                 continue
             claims = record.get("compensation_claims") or {}
+            displaced = {**dict(record.get("evicted_owners") or {}), **dict(record.get("compensation_owners") or {})}
             for owner_id in pending:
-                holding = owners.get(owner_id)
-                if owner_id in claims or not isinstance(holding, Mapping):
+                holding, original = owners.get(owner_id), displaced.get(owner_id)
+                if owner_id in claims or not isinstance(holding, Mapping) or not isinstance(original, Mapping):
                     continue
-                if float(holding.get("registered_at") or 0.0) <= ended:
+                if (float(holding.get("registered_at") or 0.0) <= ended
+                        or holding.get("model_path") != original.get("model_path")
+                        or holding.get("purpose") != original.get("purpose")):
                     continue
                 record.setdefault("compensation", {})[owner_id] = True
                 record["compensation_pending_owner_ids"] = [
