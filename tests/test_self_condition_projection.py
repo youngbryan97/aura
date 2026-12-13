@@ -784,8 +784,8 @@ def test_a_measured_condition_question_can_address_someone_without_supplying_a_q
 
 
 async def test_present_condition_uses_the_current_observation_without_reporting_its_focus(monkeypatch):
-    from dataclasses import replace
     import json
+    from dataclasses import replace
     from uuid import uuid4
 
     from starlette.requests import Request
