@@ -1409,7 +1409,7 @@ class ConversationPersistence:
                 where.append("t.role = ?")
                 parameters.append(role)
             return self._read_turn_history(
-                con, " AND ".join(where), tuple(parameters), limit, earliest=earliest,
+                con, " AND ".join(where), tuple(parameters), limit, earliest=earliest, before=before,
                 include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
             )
@@ -1549,7 +1549,8 @@ class ConversationPersistence:
                 where += " AND t.created_at < ?"
                 parameters = (before,)
             return self._read_turn_history(
-                con, where, parameters, limit, include_terminal_notices=bool(principal and include_terminal_notices),
+                con, where, parameters, limit, before=before,
+                include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
             )
 
@@ -1610,6 +1611,7 @@ class ConversationPersistence:
         limit: int,
         *,
         earliest: bool = False,
+        before: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
@@ -1622,20 +1624,23 @@ class ConversationPersistence:
         notice_column = ", n.notice AS terminal_notice, n.binding_reply_to " if include_terminal_notices else " "
         notice_join = ("LEFT JOIN conversation_terminal_notices n ON n.user_turn_id = t.id "
                        if include_terminal_notices else "")
+        revision_text = "r.content AS revision_content, " if before is not None else ""
+        revision_cutoff = " AND r2.updated_at < ?" if before is not None else ""
+        revision_parameters = (before,) if before is not None else ()
         rows = con.execute(
             "SELECT * FROM ("
             "SELECT t.*, t.rowid AS history_position, r.revision AS revision, "
-            f"r.content_sha256 AS revision_content_sha256{notice_column}"
+            f"{revision_text}r.content_sha256 AS revision_content_sha256{notice_column}"
             "FROM turns t JOIN sessions s ON s.id = t.session_id "
             f"{notice_join}"
             "LEFT JOIN turn_revisions r "
             "ON r.turn_id = t.id AND r.revision = ("
             "SELECT MAX(r2.revision) FROM turn_revisions r2 "
-            "WHERE r2.turn_id = t.id) "
+            f"WHERE r2.turn_id = t.id{revision_cutoff}) "
             f"WHERE {where} "
             f"ORDER BY t.created_at {direction}, t.rowid {direction} LIMIT ?"
             ") ORDER BY created_at ASC, history_position ASC",
-            (*parameters, limit),
+            (*revision_parameters, *parameters, limit),
         ).fetchall()
         history: list[dict[str, Any]] = []
         for row in rows:
@@ -1646,6 +1651,9 @@ class ConversationPersistence:
             if not item.get("binding_reply_to"):
                 item.pop("binding_reply_to", None)
             item["metadata"] = _turn_metadata(item.pop("metadata_json", "{}"))
+            revision_content = item.pop("revision_content", None)
+            if revision_content is not None:
+                item["content"] = revision_content
             item["revision"] = int(item.get("revision") or 1)
             item["content_sha256"] = str(
                 item.pop("revision_content_sha256", "")

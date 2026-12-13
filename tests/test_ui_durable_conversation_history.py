@@ -73,6 +73,35 @@ async def test_previous_reply_survives_restart_and_excludes_replies_completed_af
     assert answer.text == "My previous reply was:\n\nThe reply that was already visible."
 
 
+async def test_transcript_as_of_admission_keeps_the_reply_revision_visible_then(history_store):
+    original = "Earlier wording"
+    replacement = "Replacement after admission"
+    digest = hashlib.sha256(original.encode()).hexdigest()
+    record(history_store, "revision-as-of", answer=original)
+    cutoff = time.time()
+    history_store.replace_aura_turn(
+        exchange_id="revision-as-of", replacement_content=replacement, session_id=DESKTOP,
+        expected_revision=1, expected_content_sha256=digest, principal_id="owner-a", principal_surface="owner",
+    )
+    chat_memory_state._conversation_log.append({
+        "id": "revision-as-of", "session_id": DESKTOP, "status": "complete", "revision": 2,
+        "timestamp": str(cutoff - 2), "completed_at": str(cutoff - 1), "regenerated": True,
+        "regenerated_at": str(cutoff + 1), "user": "same question", "aura": replacement,
+        "principal_id": "owner-a", "principal_surface": "owner",
+    })
+    for read in (history_store.get_recent_history, lambda **kwargs: history_store.get_session_history(DESKTOP, **kwargs)):
+        [past] = [row for row in read(before=cutoff) if row["role"] == "aura"]
+        [now] = [row for row in read() if row["role"] == "aura"]
+        assert (past["content"], past["revision"], past["content_sha256"]) == (original, 1, digest)
+        assert (now["content"], now["revision"]) == (replacement, 2)
+
+    [answer] = await chat_memory_state._recent_completed_conversation_exchanges(
+        current_user_message="What did you say?", session_id=DESKTOP, limit=1, allow_cross_session=False, before=cutoff,
+    )
+    assert answer["exchange_id"] == "revision-as-of"
+    assert answer["aura"] == original
+
+
 @pytest.mark.asyncio
 async def test_bootstrap_restores_full_exchange_and_original_identity(history_store):
     answer = "A complete answer.\n\n" + "Still part of the answer. " * 100

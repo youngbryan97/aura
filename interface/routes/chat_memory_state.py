@@ -1673,8 +1673,12 @@ async def _recent_completed_conversation_exchanges(
         for entry in reversed(_conversation_log):
             if str(entry.get("status") or "complete").strip().lower() != "complete":
                 continue
-            if before is not None and not exchange_completed_before(entry, before):
-                continue
+            if before is not None:
+                if not exchange_completed_before(entry, before):
+                    continue
+                if entry.get("regenerated") and not recorded_before(entry.get("regenerated_at"), before):
+                    # The saved revision ledger can supply the earlier wording.
+                    continue
             if not (str(entry.get("user") or "").strip() or str(entry.get("aura") or "").strip()):
                 continue
             if not _conversation_record_visible_to_principal(entry, principal_id=principal_id,

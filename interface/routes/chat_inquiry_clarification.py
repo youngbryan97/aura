@@ -427,6 +427,7 @@ async def run_bound_inquiry(
     if topic_needed or not bound:
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
+            before=scope.admitted_at,
         )
         if recent and recent[-1].get("exchange_id"):
             prior = recent[-1]
