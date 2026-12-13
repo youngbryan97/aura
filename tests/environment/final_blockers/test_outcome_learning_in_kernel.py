@@ -6,6 +6,7 @@ import pytest
 from core.environment.environment_kernel import EnvironmentKernel
 from core.environment.adapter import EnvironmentUnavailableError
 from core.environment.command import ActionIntent, CommandSpec, CommandStep
+from core.environment.governance_bridge import GovernanceDecision
 from core.environment.parsed_state import ParsedState
 
 
@@ -159,3 +160,52 @@ async def test_concurrent_steps_see_only_their_own_action_interval(fake_adapter,
     assert not fake_adapter.is_alive()
     with pytest.raises(EnvironmentUnavailableError, match="active run"):
         await kernel.step(ActionIntent(name="move_east"))
+
+
+@pytest.mark.asyncio
+async def test_cancellation_keeps_the_admitted_action_until_a_reading_is_recorded(fake_adapter, monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    execute = fake_adapter.execute
+
+    async def delayed(command):
+        entered.set()
+        await release.wait()
+        return await execute(command)
+
+    monkeypatch.setattr(fake_adapter, "execute", delayed)
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    await kernel.start(run_id="cancelled-waiter")
+
+    async with asyncio.TaskGroup() as group:
+        action = group.create_task(kernel.step(ActionIntent(name="move_east", expected_effect="position_changed")))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        action.cancel()
+        close = group.create_task(kernel.close())
+        await asyncio.sleep(0)
+        assert not action.done() and not close.done()
+        release.set()
+
+    assert action.cancelled()
+    assert len(fake_adapter.executed) == 1
+    frame = kernel.frames[-1]
+    assert frame.receipt.observation_after_id == frame.post_observation.stable_hash()
+
+
+@pytest.mark.asyncio
+async def test_an_approval_without_a_receipt_cannot_execute(fake_adapter, monkeypatch):
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+
+    async def unreceipted(_intent):
+        return GovernanceDecision(approved=True)
+
+    monkeypatch.setattr(kernel.governance_bridge, "decide_action", unreceipted)
+    await kernel.start(run_id="unreceipted-approval")
+    frame = await kernel.step(ActionIntent(name="move_east", expected_effect="position_changed"))
+
+    assert frame.receipt.status == "blocked"
+    assert frame.gateway_decision.reason == "governance_receipt_missing"
+    assert kernel.command_compiler.calls == fake_adapter.executed == []

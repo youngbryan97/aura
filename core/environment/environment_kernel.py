@@ -11,14 +11,17 @@ from typing import Any
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock
+from core.runtime.task_ownership import drain_owned_awaitable
 
 from .action_gateway import EnvironmentActionGateway, GatewayDecision
+from .action_semantics import ActionSemanticDecision
 from .adapter import EnvironmentAdapter, EnvironmentUnavailableError, ExecutionResult
 from .belief_graph import EnvironmentBeliefGraph
 from .blackbox import BlackBoxRecorder, BlackBoxRow
-from .command import ActionIntent, CommandCompiler
+from .command import ActionIntent, CommandCompiler, CommandSpec
 from .crisis import CrisisManager
 from .episode_manager import EpisodeManager
+from .governance_bridge import GovernanceDecision
 from .homeostasis import Homeostasis
 from .modal import ModalManager
 from .observation import Observation
@@ -27,7 +30,7 @@ from .outcome_attribution import OutcomeAssessment, OutcomeAttributor
 from .parsed_state import ParsedState
 from .prediction_error import PredictionErrorComputer
 from .receipt_chain import EnvironmentActionReceipt
-from .simulation import TacticalSimulator
+from .simulation import SimulationBundle, TacticalSimulator
 from .state_compiler import StateCompiler
 
 logger = logging.getLogger(__name__)
@@ -285,17 +288,18 @@ class EnvironmentKernel:
         sim = self.simulator.simulate(self.belief, intent)
         
         gov_decision = await self.governance_bridge.decide_action(intent)
-        if not gov_decision.approved:
+        will_id = gov_decision.will_receipt_id if gov_decision.approved else None
+        auth_id = gov_decision.authority_receipt_id if gov_decision.approved else None
+        if not gov_decision.approved or not (will_id or auth_id):
+            reason = "governance_receipt_missing" if gov_decision.approved else gov_decision.reason or "governance_veto"
             decision = GatewayDecision(
                 approved=False,
                 action_intent=None,
-                reason=gov_decision.reason or "governance_veto",
-                vetoes=[gov_decision.reason or "governance_veto"],
+                reason=reason,
+                vetoes=[reason],
                 decision_id="gov_veto",
             )
             decision_id = decision.decision_id
-            will_id = None
-            auth_id = None
         else:
             decision = self.gateway.approve(
                 intent,
@@ -306,8 +310,6 @@ class EnvironmentKernel:
                 authority_receipt_id=gov_decision.authority_receipt_id,
             )
             decision_id = decision.decision_id
-            will_id = gov_decision.will_receipt_id
-            auth_id = gov_decision.authority_receipt_id
             
         frame.action_intent = intent
         frame.gateway_decision = decision
@@ -379,7 +381,28 @@ class EnvironmentKernel:
             self._trace(frame, latency_ms=(time.time() - started) * 1000)
             return frame
         receipt.command_id = command.command_id
-        result = await self.adapter.execute(command)
+        completion = await drain_owned_awaitable(
+            self._execute_and_observe(frame, gov_decision, command, semantic_decision, sim, intent, started),
+            name=f"EnvironmentOutcome:{receipt.receipt_id}", owner="environment_kernel",
+        )
+        outcome = completion.task.result()
+        if completion.cancellation is not None:
+            raise completion.cancellation
+        return outcome
+
+    async def _execute_and_observe(
+        self, frame: EnvironmentFrame, gov_decision: GovernanceDecision, command: CommandSpec,
+        semantic_decision: ActionSemanticDecision, sim: SimulationBundle, intent: ActionIntent, started: float,
+    ) -> EnvironmentFrame:
+        receipt = frame.receipt
+        parsed = frame.parsed_state
+        assert receipt is not None
+        try:
+            result = await self.adapter.execute(command)
+        except (EnvironmentUnavailableError, OSError, RuntimeError) as exc:
+            record_degradation("environment_kernel", exc, severity="warning",
+                               action="retained the attempt without attributing a world outcome")
+            result = ExecutionResult(False, command.command_id, None, error=str(exc) or type(exc).__name__)
         frame.execution_result = result
         matches_command = result.command_id == command.command_id
         self._finalize_environment_authority(gov_decision, success=matches_command and bool(result.ok))
