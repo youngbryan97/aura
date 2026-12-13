@@ -186,7 +186,8 @@ class _FakeSci:
         self.experiments.append(hyp_id)
         return f"rcpt-{hyp_id}"
 
-    def observe(self, hyp_id, observed, note=""):
+    def observe(self, hyp_id, observed, note="", *, experiment_id):
+        assert experiment_id == f"rcpt-{hyp_id}"
         self.observed.append((hyp_id, observed, note))
         return hyp_id
 

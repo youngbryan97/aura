@@ -2559,3 +2559,14 @@ exchange and its selected version to belong to that window. A damaged
 policy stops the read. Independently dated recall can still find earlier
 readable statements, and the authenticated transcript remains visible to
 its owner.
+
+### Scientific belief and measured outcomes
+
+Each scientific experiment opens its own ledger receipt, even where
+two hypotheses make the same prediction. Settlement checks the receipt's
+category, action and hypothesis contributor. The belief update and the
+record of applying the receipt commit in one SQLite transaction. If the
+ledger commits first and the process stops, a retry can recover the
+same measurement. Two readers, a conflicting retry, an expired receipt
+and a receipt belonging to another hypothesis cannot add extra trials.
+The isolated tests exercise both orders of settlement and recovery.

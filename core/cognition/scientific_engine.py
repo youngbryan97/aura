@@ -11,8 +11,8 @@ the belief.
 
     h = engine.form_hypothesis("retrying flaky tool fixes it", predicted="success_rate",
                                expected=0.8, prior_confidence=0.5)
-    engine.run_experiment(h)              # opens an OutcomeLedger receipt
-    engine.observe(h, observed=0.9)       # resolves the receipt + revises the belief up
+    receipt = engine.run_experiment(h)
+    engine.observe(h, observed=0.9, experiment_id=receipt, require_experiment=True)
 
 Hypotheses persist in SQLite, so an experiment opened in one session can be observed and
 fold into beliefs in another — a genuinely long-horizon inquiry loop. Confidence updates
@@ -28,14 +28,23 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from numbers import Real
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from core.config import config
 from core.runtime.errors import record_degradation
 from core.runtime.sqlite_support import connecting
 
+if TYPE_CHECKING:
+    from core.cognition.outcome_ledger import OutcomeReceipt
+
 logger = logging.getLogger("Cognition.ScientificEngine")
+
+_HYPOTHESES = (
+    "SELECT hypothesis_id, claim, predicted_observable, expected, confidence, status, "
+    "trials, supports, created_at, updated_at, receipt_id, evidence_json FROM hypotheses"
+)
 
 
 def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -120,6 +129,9 @@ class ScientificEngine:
                         evidence_json TEXT
                     )"""
                 )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS applied_experiments (receipt_id TEXT PRIMARY KEY)"
+                )
                 conn.commit()
         except (sqlite3.Error, OSError) as e:
             record_degradation("scientific_engine", e)
@@ -151,19 +163,20 @@ class ScientificEngine:
         except (sqlite3.Error, OSError) as e:
             record_degradation("scientific_engine", e)
 
+    @staticmethod
+    def _hypothesis(row: tuple) -> Hypothesis:
+        return Hypothesis(
+            hypothesis_id=row[0], claim=row[1], predicted_observable=row[2], expected=row[3],
+            confidence=row[4], status=row[5], trials=row[6], supports=row[7], created_at=row[8],
+            updated_at=row[9], receipt_id=row[10], evidence=json.loads(row[11] or "[]"),
+        )
+
     def _load(self) -> None:
         try:
             with connecting(self._connect()) as conn:
-                rows = conn.execute(
-                    "SELECT hypothesis_id, claim, predicted_observable, expected, confidence, status, "
-                    "trials, supports, created_at, updated_at, receipt_id, evidence_json FROM hypotheses"
-                ).fetchall()
-            for r in rows:
-                self._cache[r[0]] = Hypothesis(
-                    hypothesis_id=r[0], claim=r[1], predicted_observable=r[2], expected=r[3],
-                    confidence=r[4], status=r[5], trials=r[6], supports=r[7], created_at=r[8],
-                    updated_at=r[9], receipt_id=r[10], evidence=json.loads(r[11] or "[]"),
-                )
+                for row in conn.execute(_HYPOTHESES):
+                    h = self._hypothesis(row)
+                    self._cache[h.hypothesis_id] = h
         except (sqlite3.Error, OSError, ValueError) as e:
             record_degradation("scientific_engine", e)
 
@@ -191,85 +204,142 @@ class ScientificEngine:
         return h.hypothesis_id
 
     def run_experiment(self, hypothesis_id: str, *, horizon_s: float = 3600.0) -> Optional[str]:
-        """Open an Outcome-Ledger receipt carrying the hypothesis's prediction.
-
-        The experiment *is* a receipt: the ledger will compute expected-vs-observed and
-        assign credit to this hypothesis when it's resolved.
-        """
-        with self._lock:
-            h = self._cache.get(hypothesis_id)
-            if h is None:
-                return None
+        """Open and retain one independently measurable prediction."""
+        h = self.get(hypothesis_id)
+        if h is None:
+            return None
         try:
             from core.cognition.outcome_ledger import CreditSource, get_outcome_ledger
+
             receipt_id = get_outcome_ledger().open(
-                action=f"experiment:{h.claim}",
-                expected=h.expected,
+                action=f"experiment:{h.claim}", expected=h.expected,
                 sources=[CreditSource("hypothesis", h.hypothesis_id, 1.0)],
-                category="experiment",
-                horizon_s=horizon_s,
-                context={"predicted_observable": h.predicted_observable},
+                category="experiment", horizon_s=horizon_s, collapse_window_s=0,
+                context={"predicted_observable": h.predicted_observable, "hypothesis_id": h.hypothesis_id},
             )
-        except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as e:
-            record_degradation("scientific_engine", e, severity="debug",
-                               action="ran experiment without ledger receipt")
-            receipt_id = None
-        with self._lock:
-            h.receipt_id = receipt_id
-            h.updated_at = time.time()
-            self._persist(h)
-        return receipt_id
+            with self._lock, connecting(self._connect()) as conn, conn:
+                conn.execute(
+                    "UPDATE hypotheses SET receipt_id=?, updated_at=? WHERE hypothesis_id=?",
+                    (receipt_id, time.time(), hypothesis_id),
+                )
+                row = conn.execute(_HYPOTHESES + " WHERE hypothesis_id=?", (hypothesis_id,)).fetchone()
+                conn.commit()
+                if row is not None:
+                    self._cache[hypothesis_id] = self._hypothesis(row)
+            return receipt_id if row is not None else None
+        except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError, sqlite3.Error) as exc:
+            record_degradation("scientific_engine", exc, action="left the hypothesis without a new experiment")
+            return None
 
-    def observe(self, hypothesis_id: str, observed: float, *, note: str = "") -> Optional[Hypothesis]:
-        """Fold an observation into the hypothesis: resolve its receipt + revise the belief.
+    @staticmethod
+    def _measure_experiment(
+        h: Hypothesis, receipt_id: str, observed: float, note: str,
+    ) -> OutcomeReceipt | None:
+        from core.cognition.outcome_ledger import get_outcome_ledger
 
-        Confidence moves toward support when |observed - expected| is small and away when it
-        is large, by a learning-rate-scaled signal in [-1, 1]. After enough evidence the
-        status settles to supported / refuted.
-        """
-        observed = _clamp(float(observed))
-        with self._lock:
-            h = self._cache.get(hypothesis_id)
-            if h is None:
+        ledger = get_outcome_ledger()
+        subject = ("experiment", f"experiment:{h.claim}")
+        source = ("hypothesis", h.hypothesis_id)
+        measurement = ledger.resolve(
+            receipt_id, observed, note=note or "scientific observation",
+            expected_subject=subject, expected_source=source,
+        )
+        if measurement is not None:
+            return measurement
+        # The process may have stopped after settlement but before updating
+        # the belief. Recover only measurements tagged with the new custody
+        # scheme. Older settlements may already have updated the belief.
+        retained = ledger.measured_observation(receipt_id, expected_subject=subject, expected_source=source)
+        if (retained is not None and retained.context.get("hypothesis_id") == h.hypothesis_id
+                and retained.observed == observed):
+            return retained
+        return None
+
+    def observe(
+        self, hypothesis_id: str, observed: float, *, note: str = "",
+        experiment_id: str | None = None, require_experiment: bool = False,
+    ) -> Optional[Hypothesis]:
+        """Apply a measured observation once per experiment, including after restart."""
+        if isinstance(observed, bool) or not isinstance(observed, Real) or not 0 <= observed <= 1:
+            raise ValueError("scientific observation must be a number in [0, 1]")
+        observed = float(observed)
+        try:
+            with connecting(self._connect()) as conn:
+                row = conn.execute(_HYPOTHESES + " WHERE hypothesis_id=?", (hypothesis_id,)).fetchone()
+            if row is None:
                 return None
-            error = abs(observed - h.expected)
-            is_support = error <= self._support_threshold
-            # signal: +1 perfect prediction, -1 maximal miss
-            signal = 1.0 - 2.0 * error
-            old_conf = h.confidence
-            h.confidence = _clamp(h.confidence + self._lr * signal * (1.0 - h.confidence if signal > 0 else h.confidence))
-            h.trials += 1
-            if is_support:
-                h.supports += 1
-            h.evidence.append({
-                "observed": observed, "expected": h.expected, "error": round(error, 4),
-                "signal": round(signal, 4), "conf_before": round(old_conf, 4),
-                "conf_after": round(h.confidence, 4), "at": time.time(), "note": note,
-            })
-            # Settle status once there is enough evidence.
-            if h.trials >= 3:
-                rate = h.supports / h.trials
-                if rate >= 0.66 and h.confidence >= 0.6:
-                    h.status = "supported"
-                elif rate <= 0.34 and h.confidence <= 0.4:
-                    h.status = "refuted"
-                else:
-                    h.status = "inconclusive"
-            h.updated_at = time.time()
-            receipt_id = h.receipt_id
-            self._persist(h)
+            h = self._hypothesis(row)
+            receipt_id = experiment_id if experiment_id is not None else h.receipt_id
+            measurement = None
+            if receipt_id:
+                measurement = self._measure_experiment(h, receipt_id, observed, note)
+                if measurement is None:
+                    return None
+            elif require_experiment or experiment_id is not None:
+                return None
+            current, applied = self._apply_observation(hypothesis_id, observed, note, measurement)
+        except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError, sqlite3.Error) as exc:
+            record_degradation("scientific_engine", exc, action="left the evidence available for another observation")
+            return None
+        if applied and current is not None:
+            self._publish_belief(current)
+        return current
 
-        # Resolve the experiment receipt (outside the lock — calls other subsystems).
-        if receipt_id:
-            try:
-                from core.cognition.outcome_ledger import record_measured_outcome
-                record_measured_outcome(receipt_id, observed, note=note or "scientific observation")
-            except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as e:
-                record_degradation("scientific_engine", e, severity="debug",
-                                   action="observed result without resolving ledger receipt")
+    def _apply_observation(
+        self, hypothesis_id: str, observed: float, note: str, measurement: OutcomeReceipt | None,
+    ) -> tuple[Hypothesis | None, bool]:
+        with self._lock, connecting(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(_HYPOTHESES + " WHERE hypothesis_id=?", (hypothesis_id,)).fetchone()
+            if row is None:
+                return None, False
+            h = self._hypothesis(row)
+            if measurement is not None:
+                applied = conn.execute(
+                    "INSERT OR IGNORE INTO applied_experiments VALUES (?)", (measurement.receipt_id,),
+                )
+                if applied.rowcount == 0:
+                    self._cache[hypothesis_id] = h
+                    return h, False
+            elif h.receipt_id is not None:
+                return None, False  # An experiment opened while this observation was being admitted.
+            self._update_belief(h, observed, note, measurement)
+            conn.execute(
+                "UPDATE hypotheses SET confidence=?, status=?, trials=?, supports=?, updated_at=?, evidence_json=? "
+                "WHERE hypothesis_id=?",
+                (h.confidence, h.status, h.trials, h.supports, h.updated_at,
+                 json.dumps(h.evidence[-50:]), hypothesis_id),
+            )
+            conn.commit()
+            self._cache[hypothesis_id] = h
+            return h, True
 
-        self._publish_belief(h)
-        return h
+    def _update_belief(
+        self, h: Hypothesis, observed: float, note: str, measurement: OutcomeReceipt | None,
+    ) -> None:
+        error = abs(observed - h.expected)
+        is_support = error <= self._support_threshold
+        signal = 1.0 - 2.0 * error
+        old_conf = h.confidence
+        h.confidence = _clamp(h.confidence + self._lr * signal * (1.0 - h.confidence if signal > 0 else h.confidence))
+        h.trials += 1
+        if is_support:
+            h.supports += 1
+        h.evidence.append({
+            "observed": observed, "expected": h.expected, "error": round(error, 4),
+            "signal": round(signal, 4), "conf_before": round(old_conf, 4),
+            "conf_after": round(h.confidence, 4), "at": measurement.resolved_at if measurement else time.time(),
+            "note": note, **({"receipt_id": measurement.receipt_id} if measurement else {}),
+        })
+        if h.trials >= 3:
+            rate = h.supports / h.trials
+            if rate >= 0.66 and h.confidence >= 0.6:
+                h.status = "supported"
+            elif rate <= 0.34 and h.confidence <= 0.4:
+                h.status = "refuted"
+            else:
+                h.status = "inconclusive"
+        h.updated_at = time.time()
 
     def _publish_belief(self, h: Hypothesis) -> None:
         """Best-effort push of the revised belief to whatever belief sink the runtime exposes."""

@@ -220,7 +220,8 @@ def _record_hypothesis(diagnosis: RepositoryDiagnosis, claim: str) -> str:
         )
         # The receipt is what makes it an experiment rather than a note: the
         # ledger scores expected against observed when somebody resolves it.
-        engine.run_experiment(hypothesis_id)
+        if not engine.run_experiment(hypothesis_id):
+            return ""
     except (TypeError, ValueError, RuntimeError, OSError) as exc:
         from core.runtime.errors import record_degradation
 
@@ -236,7 +237,7 @@ def confirm_diagnosis(hypothesis_id: str, *, worked: bool) -> None:
     try:
         from core.cognition.scientific_engine import get_scientific_engine
 
-        get_scientific_engine().observe(hypothesis_id, 1.0 if worked else 0.0)
+        get_scientific_engine().observe(hypothesis_id, 1.0 if worked else 0.0, require_experiment=True)
     except (ImportError, TypeError, ValueError, RuntimeError, OSError) as exc:
         from core.runtime.errors import record_degradation
 

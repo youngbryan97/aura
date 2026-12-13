@@ -447,6 +447,7 @@ class OutcomeLedger:
         now: float,
         note: str = "",
         expected_subject: tuple[str, str] | None = None,
+        expected_source: tuple[str, str] | None = None,
     ) -> list[OutcomeReceipt]:
         """Commit terminal state before assigning credit. SQLite arbitrates across instances."""
         if not pending:
@@ -476,7 +477,8 @@ class OutcomeLedger:
                         continue
                     receipt = self._hydrate_receipt_row(row)
                     if (now < receipt.opened_at or expected_subject is not None
-                            and expected_subject != (receipt.category, receipt.action)):
+                            and expected_subject != (receipt.category, receipt.action) or expected_source is not None
+                            and all(expected_source != (source.kind, source.ref) for source in receipt.sources)):
                         continue
                     if not measured and now - receipt.opened_at < receipt.horizon_s:
                         continue
@@ -622,10 +624,11 @@ class OutcomeLedger:
         note: str = "",
         now: Optional[float] = None,
         expected_subject: tuple[str, str] | None = None,
+        expected_source: tuple[str, str] | None = None,
     ) -> Optional[OutcomeReceipt]:
         """Close a receipt with the observed outcome; assign credit to its sources.
 
-        A caller may bind the observation to its category and action as well as the ID.
+        A caller may also bind the observation to its category, action, and source.
         """
         if isinstance(observed, bool) or not isinstance(observed, Real) or not 0 <= observed <= 1:
             raise ValueError("outcome observation must be a number in [0, 1]")
@@ -636,8 +639,30 @@ class OutcomeLedger:
         with self._lock:
             cached = self._pending.get(receipt_id)
             batch = {receipt_id: replace(cached) if cached is not None else None}
-        closed = self._close(batch, observed=observed, note=note, now=now, expected_subject=expected_subject)
+        closed = self._close(batch, observed=observed, note=note, now=now,
+                             expected_subject=expected_subject, expected_source=expected_source)
         return closed[0] if closed else None
+
+    def measured_observation(
+        self, receipt_id: str, *, expected_subject: tuple[str, str], expected_source: tuple[str, str],
+    ) -> OutcomeReceipt | None:
+        """Reopen a committed measurement under its exact subject and contributor."""
+        with connecting(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT receipt_id, action, category, expected, sources_json, opened_at, "
+                "horizon_s, context_json, repeat_count, observed, resolved_at, prediction_error "
+                "FROM outcome_receipts WHERE receipt_id = ? AND category = ? AND action = ? "
+                "AND status = 'resolved' AND observation = 'measured'",
+                (receipt_id, *expected_subject),
+            ).fetchone()
+        if row is None:
+            return None
+        receipt = self._hydrate_receipt_row(row[:9])
+        receipt.observed, receipt.resolved_at, receipt.prediction_error = row[9:]
+        receipt.status = "resolved"
+        if receipt.is_evidence and any(expected_source == (source.kind, source.ref) for source in receipt.sources):
+            return receipt
+        return None
 
     def add_resolution_observer(
         self, observer: "Callable[[OutcomeReceipt], None]"

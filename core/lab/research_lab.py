@@ -7,6 +7,7 @@ Coordinates the full scientific research loop:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -114,7 +115,7 @@ class ResearchLab:
             cycle.stage = ResearchStage.BELIEF_UPDATE
             self.memory.save_research_outcome(cycle.cycle_id, cycle.conclusion)
             if cycle.conclusion.get("validated"):
-                self._commit_validated_belief(topic, cycle.conclusion, cycle.simulation_result)
+                await asyncio.to_thread(self._commit_validated_belief, topic, cycle.conclusion, cycle.simulation_result)
 
             # 7. PROPOSE NEXT STEP
             cycle.next_step = f"Investigate variables affecting {cycle.hypothesis.variables.get('independent', 'target')}"
@@ -158,7 +159,9 @@ class ResearchLab:
                 expected=1.0,
                 prior_confidence=float(conclusion.get("new_confidence", 0.7) or 0.7),
             )
-            sci.run_experiment(hyp_id)
-            sci.observe(hyp_id, observed=1.0, note=f"research_lab:{conclusion.get('status')}")
+            experiment = sci.run_experiment(hyp_id)
+            if experiment:
+                sci.observe(hyp_id, observed=1.0, note=f"research_lab:{conclusion.get('status')}",
+                            experiment_id=experiment)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("ResearchLab belief commit skipped: %s", exc)

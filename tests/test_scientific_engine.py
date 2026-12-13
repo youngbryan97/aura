@@ -76,3 +76,67 @@ def test_hypotheses_persist_across_instances(tmp_path):
     e2 = ScientificEngine(db_path=path)
     assert e2.get(hid) is not None
     assert e2.get(hid).claim == "durable claim"
+
+
+def test_experiments_stay_distinct_and_project_once_across_restarts(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.cognition import outcome_ledger
+
+    ledger_path = str(tmp_path / "ledger.db")
+    ledger = outcome_ledger.OutcomeLedger(db_path=ledger_path)
+    monkeypatch.setattr(outcome_ledger, "_ledger", ledger)
+    monkeypatch.setattr(ledger, "_distribute_credit", lambda _receipt: None)
+    path = str(tmp_path / "scientific.db")
+    first = ScientificEngine(path)
+    h1 = first.form_hypothesis("shared claim", predicted_observable="same observable", expected=0.8)
+    h2 = first.form_hypothesis("shared claim", predicted_observable="same observable", expected=0.8)
+    a, b = first.run_experiment(h1), first.run_experiment(h2)
+    assert a and b and a != b
+    assert first.observe(h2, 0.8, experiment_id=a) is None
+
+    # The ledger can commit just before shutdown. Two independent readers of
+    # the recovered measurement still make one durable change to the belief.
+    assert ledger.resolve(a, 0.8, expected_source=("hypothesis", h1)) is not None
+    assert first.get(h1).trials == 0
+    reopened = outcome_ledger.OutcomeLedger(db_path=ledger_path)
+    monkeypatch.setattr(outcome_ledger, "_ledger", reopened)
+    monkeypatch.setattr(reopened, "_distribute_credit", lambda _receipt: None)
+    left, right = ScientificEngine(path), ScientificEngine(path)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        observations = [
+            pool.submit(observer.observe, h1, 0.8, experiment_id=a) for observer in (left, right)
+        ]
+        assert [call.result().trials for call in observations] == [1, 1]
+    assert right.observe(h1, 0.9, experiment_id=a) is None
+
+    c = right.run_experiment(h1)
+    assert c and c not in {a, b}
+    assert left.observe(h1, 0.8, experiment_id=c).trials == 2
+    assert first.observe(h2, 0.8, experiment_id=b).trials == 1
+    restored = ScientificEngine(path)
+    assert restored.observe(h1, 0.8, experiment_id=a).trials == 2
+    assert [row["receipt_id"] for row in restored.get(h1).evidence] == [a, c]
+
+
+@pytest.mark.parametrize("observed", [True, "1", float("nan"), float("inf"), -0.1, 1.1])
+def test_invalid_measurements_do_not_become_learning(engine, observed):
+    hid = engine.form_hypothesis("Held", predicted_observable="rate", expected=0.8)
+    with pytest.raises(ValueError):
+        engine.observe(hid, observed)
+    assert engine.get(hid).trials == 0
+    assert not engine.observe(hid, 1.0, require_experiment=True)
+
+
+def test_expired_experiment_is_not_a_measurement(engine, tmp_path, monkeypatch):
+    import time
+
+    from core.cognition import outcome_ledger
+
+    ledger = outcome_ledger.OutcomeLedger(db_path=str(tmp_path / "ledger.db"))
+    monkeypatch.setattr(outcome_ledger, "_ledger", ledger)
+    hid = engine.form_hypothesis("Eventually", predicted_observable="rate", expected=0.8)
+    expired = engine.run_experiment(hid, horizon_s=1)
+    assert [record.receipt_id for record in ledger.sweep(now=time.time() + 2)] == [expired]
+    assert engine.observe(hid, 0.8, experiment_id=expired) is None
+    assert engine.get(hid).trials == 0

@@ -566,7 +566,9 @@ class FrontierDiscoveryEngine:
                 prior_confidence=c.confidence,
             )
             experiment = sci.run_experiment(hyp_id)
-            if not experiment or sci.observe(hyp_id, observed=1.0, note=f"frontier_discovery:{c.domain}") is None:
+            if not experiment or sci.observe(
+                hyp_id, observed=1.0, note=f"frontier_discovery:{c.domain}", experiment_id=experiment,
+            ) is None:
                 return False
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("frontier_commit_sci", exc, severity="warning")
