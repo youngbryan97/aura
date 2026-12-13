@@ -22,13 +22,10 @@ Aura-specific novelty:
 
 Bounded by construction (max entries, weight×recency eviction). Pure numpy.
 
-Retrieval is an EXACT SCAN, not an approximate index. "FAISS optional" was
-in this line and nowhere in the code: `query` computes two matrix-vector
-products over every visible entry while holding the store lock, so
-decode-time cost is O(entries × hidden width) and it blocks concurrent
-adds and persistence (CP126 ``3ac36b7a``). The principal filter bounds the
-candidate set, and the recall receipt reports the store size and the
-neighbours for every call, so that cost is measurable rather than assumed.
+Retrieval computes exact similarities over every visible entry in bounded
+blocks while holding the store lock. Decode-time cost is O(entries × hidden
+width). The principal filter controls which rows reach the scan, and the
+recall receipt reports the store size and the neighbours.
 The datastore + kNN + adaptive-λ interpolation are built and tested here. Populating keys
 from real model hidden states and applying per-token interpolation inside MLX generation is
 the documented seam (`apply_to_logits`), flag-gated (AURA_NONPARAMETRIC_MEMORY).
@@ -622,8 +619,6 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                 rows = np.asarray(visible, dtype=np.int64)
             else:
                 rows = np.arange(n, dtype=np.int64)
-            keys = self._keys[rows]
-            key_norms = self._key_norms[rows]
             # The mode is captured HERE, under the same lock hold that
             # computes the similarities. Reading it again after the lock let
             # a concurrent crossing of MU_READY_N pair raw-mode similarities
@@ -631,13 +626,10 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
             centered = self._query_mu_n >= self.MU_READY_N
             gate_threshold = self.MIN_SIM_CENTERED if centered else self.MIN_SIM_RAW
             mu = self._query_mu if centered else np.zeros_like(q)
-            kq = keys @ q
-            km = keys @ mu
             qm = float(np.dot(q, mu))
             mm = float(np.dot(mu, mu))
-            numerator = kq - km - qm + mm
-            key_centered_sq = np.maximum(key_norms - 2.0 * km + mm, 0.0)
-            q_centered_norm = math.sqrt(max(float(np.dot(q, q)) - 2.0 * qm + mm, 0.0))
+            query_norm_sq = float(np.dot(q, q))
+            q_centered_norm = math.sqrt(max(query_norm_sq - 2.0 * qm + mm, 0.0))
             if q_centered_norm <= _DEGENERATE_NORM:
                 # The query sits on the common direction itself: after
                 # centering it has no direction left to compare, so every
@@ -648,23 +640,33 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                     int(self._stats.get("degenerate_query", 0)) + 1
                 )
                 return []
-            denominator = np.sqrt(key_centered_sq) * q_centered_norm
-            sims_all = np.where(
-                denominator > _DEGENERATE_NORM,
-                numerator / np.maximum(denominator, _DEGENERATE_NORM),
-                -1.0,
-            )
+            sims_all = np.empty(rows.size, dtype=np.float32)
+            query_products = np.empty_like(sims_all)
+            block_rows = self._key_block_rows()
+            for start in range(0, rows.size, block_rows):
+                stop = min(start + block_rows, rows.size)
+                eligible = slice(start, stop) if rows.size == n else rows[start:stop]
+                keys = self._keys[eligible]
+                kq = keys @ q
+                km = keys @ mu if centered else 0.0
+                del keys
+                query_products[start:stop] = kq
+                denominator = np.sqrt(np.maximum(self._key_norms[eligible] - 2.0 * km + mm, 0.0)) * q_centered_norm
+                sims_all[start:stop] = np.where(
+                    denominator > _DEGENERATE_NORM,
+                    (kq - km - qm + mm) / np.maximum(denominator, _DEGENERATE_NORM),
+                    -1.0,
+                )
             kk = min(max(1, int(k)), int(rows.size))
             # Highest similarity first — argpartition on the negated scores.
             idx = np.argpartition(-sims_all, kk - 1)[:kk]
             idx = idx[np.argsort(-sims_all[idx])]
             # Euclidean distance is still REPORTED (callers and telemetry use
             # it), computed only for the k that were selected.
-            selected = keys[idx]
-            diff_sq = key_norms[idx] + float(np.dot(q, q)) - 2.0 * (selected @ q)
+            entries = rows[idx]
+            diff_sq = self._key_norms[entries] + query_norm_sq - 2.0 * query_products[idx]
             dists = np.sqrt(np.maximum(diff_sq, 0.0))
             similarities = sims_all[idx]
-            entries = rows[idx]
             return [
                 Neighbor(
                     self._token_ids[int(i)],

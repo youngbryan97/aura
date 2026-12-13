@@ -73,6 +73,38 @@ def test_query_returns_nearest_first(mem):
     assert nbrs[0].distance <= nbrs[1].distance
 
 
+@pytest.mark.parametrize("centered", [False, True])
+def test_query_bounds_key_gathers_and_keeps_exact_scoped_ranking(mem, monkeypatch, centered):
+    owner = entry_provenance(principal="owner")
+    other = entry_provenance(principal="other")
+    for index in range(47):
+        key = np.array([index / 46, 1 - index / 46, 0.25, 0.0], dtype=np.float32)
+        mem.add(key, index, str(index), provenance=owner if index % 2 else other)
+    if centered:
+        mem._query_mu_n = mem.MU_READY_N
+        mem._query_mu[:] = (0.1, 0.1, 0.05, 0.0)
+
+    query = np.array([0.85, 0.15, 0.21, 0.0], dtype=np.float32)
+    normal = mem.query(query, k=13, principal="owner", update_mean=False)
+    assert len(normal) == 13
+    assert all(neighbor.token_id % 2 == 1 and neighbor.centered == centered for neighbor in normal)
+    gathered = []
+
+    class CountingKeys(np.ndarray):
+        def __getitem__(self, part):
+            if isinstance(part, np.ndarray):
+                gathered.append(part.size)
+            return super().__getitem__(part)
+
+    monkeypatch.setattr(mem, "_keys", mem._keys.view(CountingKeys))
+    monkeypatch.setattr(mem, "_key_block_rows", lambda: 3)
+    bounded = mem.query(query, k=13, principal="owner", update_mean=False)
+    assert max(gathered) == 3 and sum(gathered) == 23
+    assert [row.token_id for row in bounded] == [row.token_id for row in normal]
+    assert [row.similarity for row in bounded] == pytest.approx([row.similarity for row in normal], abs=1e-6)
+    assert [row.distance for row in bounded] == pytest.approx([row.distance for row in normal], abs=1e-6)
+
+
 def test_query_empty_store_returns_nothing(mem):
     assert mem.query(np.array([1.0, 0, 0, 0])) == []
 
