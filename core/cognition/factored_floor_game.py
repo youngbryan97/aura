@@ -24,7 +24,7 @@ from core.cognition.floor_monotonicity import (
     piecewise_integer_extremum,
     separable_polynomial_assignment,
 )
-from core.cognition.floor_symmetry import payoff_orbit, proved_payoff_rotations
+from core.cognition.floor_symmetry import coordinate_cycles, cyclic_payoff_key, payoff_orbit, proved_payoff_rotations
 from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import (
     ENOUGH_STEPS,
@@ -545,7 +545,7 @@ def prove_floor_turn(
             lower, upper = bounds
             root_bound = upper if game.decisions[len(game.observed_prefix)].objective == "max" else lower
         exchanges: list[tuple[int, ...]] = []
-        cycles: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+        cycles: list[tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]] = []
 
         def discover_reuse() -> None:
             nonlocal exchanges
@@ -574,13 +574,13 @@ def prove_floor_turn(
                     continue
                 positions = {axis: index for index, axis in enumerate(axes)}
                 cycle = tuple(positions[permutation[axis - origin] + origin] for axis in axes)
-                cycles.append((axes, cycle))
+                cycles.append((axes, coordinate_cycles(cycle)))
                 occupied.update(axes)
 
         first_action: int | None = None
         attempted = False
 
-        def key_for(prefix: tuple[int, ...]) -> tuple[int, ...] | None:
+        def key_for(prefix: tuple[int, ...]) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
             nonlocal first_action, attempted
             # An attained root bound can settle the turn on its very first
             # action. Let that branch finish without spending on a proof
@@ -595,6 +595,7 @@ def prove_floor_turn(
             if not (exchanges or cycles):
                 return None
             representatives = list(prefix)
+            relative_phases = []
             meter.step(len(exchanges) + len(cycles))
             for group in exchanges:
                 past = tuple(index for index in group if index < len(prefix))
@@ -603,13 +604,14 @@ def prove_floor_turn(
                     values = sorted(prefix[index] for index in past)
                     for index, value in zip(past, values, strict=True):
                         representatives[index] = value
-            for axes, cycle in cycles:
+            for axes, decomposition in cycles:
                 if axes[-1] < len(prefix):
                     values = tuple(prefix[index] for index in axes)
-                    smallest = min(payoff_orbit(values, (cycle,), meter=meter))
-                    for index, value in zip(axes, smallest, strict=True):
+                    canonical, phases = cyclic_payoff_key(values, decomposition, meter=meter)
+                    for index, value in zip(axes, canonical, strict=True):
                         representatives[index] = value
-            return tuple(representatives)
+                    relative_phases.extend(phases)
+            return tuple(representatives), tuple(relative_phases)
 
         reuse = symbolic_coverage and max_cache_entries > 0 and depth > 1
         found = search_choices(

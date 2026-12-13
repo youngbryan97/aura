@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from itertools import product
+from itertools import combinations, product
+from math import gcd
 
 from core.cognition.floor_classes import (
     IntegerChoices,
@@ -123,6 +124,86 @@ def payoff_orbit(
                 seen.add(image)
                 frontier.append(image)
                 yield image
+
+
+def coordinate_cycles(permutation: CoordinatePermutation) -> tuple[tuple[int, ...], ...]:
+    remaining = set(range(len(permutation)))
+    cycles = []
+    for first in range(len(permutation)):
+        if first not in remaining:
+            continue
+        cycle = []
+        position = first
+        while position in remaining:
+            remaining.remove(position)
+            cycle.append(position)
+            position = permutation[position]
+        if position != first:
+            raise ValueError("a rotation requires a coordinate permutation")
+        cycles.append(tuple(cycle))
+    return tuple(cycles)
+
+
+def _least_cyclic_shift(values: tuple[int, ...], meter: _Meter) -> int:
+    """Booth's comparison walk, with no copy of any rotated sequence."""
+    length = len(values)
+    left, right, shared = 0, 1, 0
+    while left < length and right < length and shared < length:
+        meter.step()
+        a, b = values[(left + shared) % length], values[(right + shared) % length]
+        if a == b:
+            shared += 1
+            continue
+        if a > b:
+            left += shared + 1
+            if left == right:
+                left += 1
+        else:
+            right += shared + 1
+            if right == left:
+                right += 1
+        shared = 0
+    return min(left, right)
+
+
+def _cyclic_period(values: tuple[int, ...], meter: _Meter) -> int:
+    """Least positive shift fixing the sequence, from its prefix function."""
+    lengths = [0] * len(values)
+    matched = 0
+    for i in range(1, len(values)):
+        meter.step()
+        while matched and values[i] != values[matched]:
+            meter.step()
+            matched = lengths[matched - 1]
+        if values[i] == values[matched]:
+            matched += 1
+        lengths[i] = matched
+    period = len(values) - matched
+    return len(values) if len(values) % period else period
+
+
+def cyclic_payoff_key(
+    point: tuple[int, ...], cycles: tuple[tuple[int, ...], ...], *, meter: _Meter,
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Identify a cyclic orbit using local rotations and their relative phases."""
+    canonical = list(point)
+    phases = []
+    for cycle in cycles:
+        meter.step(len(cycle))
+        values = tuple(point[i] for i in cycle)
+        shift = _least_cyclic_shift(values, meter)
+        for i, value in zip(cycle, values[shift:] + values[:shift], strict=True):
+            canonical[i] = value
+        phases.append((shift, _cyclic_period(values, meter)))
+
+    # Equal local rotations are in the same global orbit precisely when
+    # their phase differences admit one common shift. The generalized
+    # Chinese remainder theorem checks that pair by pair.
+    relative = []
+    for (earlier, earlier_period), (later, later_period) in combinations(phases, 2):
+        meter.step()
+        relative.append((later - earlier) % gcd(earlier_period, later_period))
+    return tuple(canonical), tuple(relative)
 
 
 def payoff_counterexample(

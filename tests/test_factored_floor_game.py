@@ -630,6 +630,39 @@ def test_current_position_search_reuses_proved_cycles_that_fix_the_future():
     assert reused.equivalent_positions_reused > 0 and reused.evaluated < plain.evaluated
 
 
+def test_cyclic_cache_keys_distinguish_coupled_rotations_with_shared_periods():
+    from itertools import product
+
+    from core.cognition.floor_symmetry import coordinate_cycles, cyclic_payoff_key, payoff_orbit
+    from core.cognition.the_floor_she_stands_on import _Meter
+
+    # Each half can locally rotate into the same arrangement. The joint
+    # rotation must preserve their relative phase, even when either half repeats.
+    permutation = (1, 2, 3, 0, 5, 6, 7, 4)
+    decomposition = coordinate_cycles(permutation)
+    keyed = {}
+    for point in product((0, 1), repeat=len(permutation)):
+        least = min(payoff_orbit(point, (permutation,), meter=_Meter(1_000)))
+        key = cyclic_payoff_key(point, decomposition, meter=_Meter(1_000))
+        assert keyed.setdefault(key, least) == least
+    assert len(keyed) == len(set(keyed.values()))
+
+
+def test_large_coprime_rotation_key_visits_coordinates_instead_of_group_elements():
+    from core.cognition.floor_symmetry import coordinate_cycles, cyclic_payoff_key, payoff_orbit
+    from core.cognition.the_floor_she_stands_on import _Meter
+
+    permutation = (1, 2, 0, 4, 5, 6, 7, 3, 9, 10, 11, 12, 13, 14, 8)
+    initial = tuple(range(len(permutation) - 1, -1, -1))
+    rotated = tuple(initial[i] for i in permutation)
+    regular, compact = _Meter(1_000), _Meter(1_000)
+    assert len(tuple(payoff_orbit(initial, (permutation,), meter=regular))) == 105
+    decomposition = coordinate_cycles(permutation)
+    key = cyclic_payoff_key(initial, decomposition, meter=compact)
+    assert compact.used < regular.used
+    assert key == cyclic_payoff_key(rotated, decomposition, meter=_Meter(1_000))
+
+
 def test_current_position_search_can_attain_a_bound_before_trying_symmetry(monkeypatch):
     from core.cognition import factored_floor_game as floor
 
