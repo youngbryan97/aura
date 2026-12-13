@@ -18,7 +18,8 @@ from core.runtime.sqlite_support import connecting
 from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
 
 if TYPE_CHECKING:
-    from core.memory.gateway_record_index import GatewayRecordEntry, _FileRevision
+    from core.memory.gateway_record_index import GatewayRecordEntry
+    from core.runtime.file_read_gateway import StableFileIdentity
 
 
 class GatewayRecordArchive:
@@ -39,8 +40,8 @@ class GatewayRecordArchive:
 
     def reconcile(
         self,
-        files: list[tuple[_FileRevision, Path]],
-        parse: Callable[[Path, _FileRevision], GatewayRecordEntry | None],
+        files: list[tuple[StableFileIdentity, Path]],
+        parse: Callable[[Path, StableFileIdentity], GatewayRecordEntry | None],
         *,
         limit: int,
     ) -> bool:

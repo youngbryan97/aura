@@ -28,6 +28,7 @@ from typing import Any
 
 from core.memory.gateway_record_format import (
     MEMORY_RECORD_SCHEMA_VERSION,
+    memory_record_identity,
     read_committed_memory_payload,
 )
 from core.memory.gateway_record_index import get_gateway_record_index
@@ -39,6 +40,7 @@ from core.runtime.atomic_writer import (
     ensure_private_directory,
 )
 from core.runtime.errors import record_degradation
+from core.runtime.file_read_gateway import StableFileIdentity
 from core.runtime.gateways import (
     MemoryWriteGateway as MemoryWriteGatewayBase,
 )
@@ -142,6 +144,8 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         }
 
         async def persist() -> MemoryWriteReceiptDC:
+            if await asyncio.to_thread(target.parent.is_symlink):
+                raise PermissionError("a memory family must be a real directory")
             try:
                 await async_atomic_write_json(
                     staged,
@@ -238,8 +242,10 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         target = self._quarantine_dir / f"{family}_{record_id}.json"
 
         async def persist() -> None:
-            if await asyncio.to_thread(_record_stat_identity, candidate) != revision:
+            if await asyncio.to_thread(memory_record_identity, candidate) != revision:
                 raise RuntimeError("memory_quarantine_source_changed")
+            if await asyncio.to_thread(target.parent.is_symlink):
+                raise PermissionError("memory quarantine must be a real directory")
             if await asyncio.to_thread(target.exists):
                 raise FileExistsError(f"quarantine target already exists: {target}")
             try:
@@ -407,21 +413,13 @@ def _record_fingerprint(path: Path) -> tuple[int, str]:
         return os.fstat(record.fileno()).st_size, hashlib.file_digest(record, "sha256").hexdigest()
 
 
-def _record_stat_identity(path: Path) -> tuple[int, int, int, int, int] | None:
-    try:
-        observed = path.stat(follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-    return observed.st_dev, observed.st_ino, observed.st_ctime_ns, observed.st_mtime_ns, observed.st_size
-
-
-def _find_memory_record(root: Path, record_id: str) -> tuple[str, Path, tuple[int, int, int, int, int]] | None:
+def _find_memory_record(root: Path, record_id: str) -> tuple[str, Path, StableFileIdentity] | None:
     match = None
     for family_dir in root.iterdir():
         if not family_dir.is_dir() or family_dir.name.startswith("_"):
             continue
         candidate = family_dir / f"{record_id}.json"
-        revision = _record_stat_identity(candidate)
+        revision = memory_record_identity(candidate)
         if revision is None:
             continue
         if match is not None:

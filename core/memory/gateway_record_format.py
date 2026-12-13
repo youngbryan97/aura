@@ -3,18 +3,42 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
 import uuid
 from pathlib import Path
 from typing import Any
 
+from core.runtime.file_read_gateway import StableFileIdentity, open_stable_readonly_binary
+
 MEMORY_RECORD_SCHEMA_VERSION = 2
 
 
-def read_committed_memory_payload(path: Path) -> dict[str, Any] | None:
-    """Return the payload whose exact envelope was acknowledged by the gateway."""
+def memory_record_identity(path: Path) -> StableFileIdentity | None:
+    """Identify a regular record in its actual family directory."""
     try:
-        raw = path.read_bytes()
+        if not stat.S_ISDIR(path.parent.lstat().st_mode):
+            return None
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return StableFileIdentity.from_stat(info) if stat.S_ISREG(info.st_mode) else None
+
+
+def read_committed_memory_payload(
+    path: Path, *, expected: StableFileIdentity | None = None,
+) -> dict[str, Any] | None:
+    """Return the payload whose exact envelope was acknowledged by the gateway."""
+    revision = memory_record_identity(path)
+    if revision is None or (expected is not None and revision != expected):
+        return None
+    try:
+        with open_stable_readonly_binary(path, max_bytes=revision.size) as (record, opened):
+            if opened != revision:
+                return None
+            raw = record.read(revision.size + 1)
     except FileNotFoundError:
+        return None
+    if len(raw) != revision.size or revision != memory_record_identity(path):
         return None
     envelope = json.loads(raw)
     if not isinstance(envelope, dict) or not isinstance(payload := envelope.get("payload"), dict):

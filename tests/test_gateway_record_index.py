@@ -248,6 +248,23 @@ def test_incremental_refresh_rechecks_a_replaced_record_with_its_old_timestamp(t
     assert index.recent(cause="") == []
 
 
+def test_index_and_named_read_refuse_linked_records(tmp_path):
+    from core.memory.gateway_record_format import read_committed_memory_payload
+
+    root = tmp_path / "real-memory"
+    actual = _write_record(root, "source", "a scoped observation")
+    alias = actual.with_name("linked.json")
+    alias.symlink_to(actual)
+    outside = _write_record(tmp_path / "other", "another", "outside observation")
+    alternate = root / "linked-family"
+    alternate.symlink_to(outside.parent, target_is_directory=True)
+    assert read_committed_memory_payload(alias) is None
+    assert read_committed_memory_payload(alternate / outside.name) is None
+    index = GatewayRecordIndex(root)
+    index.resync()
+    assert [entry.memory_id for entry in index.recent(cause="")] == ["source"]
+
+
 @pytest.mark.skipif(not GatewayRecordArchive.SUPPORTED, reason="SQLite lacks deletable contentless FTS")
 async def test_facade_recalls_overflow_across_restart_in_scope(tmp_path, monkeypatch):
     """A newer weak match and a foreign strong match cannot hide the old evidence."""

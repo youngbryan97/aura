@@ -32,13 +32,13 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from heapq import nlargest
 from math import isfinite
-from os import stat_result
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 from core.memory.gateway_record_archive import GatewayRecordArchive
-from core.memory.gateway_record_format import read_committed_memory_payload
+from core.memory.gateway_record_format import memory_record_identity, read_committed_memory_payload
+from core.runtime.file_read_gateway import StableFileIdentity
 from core.runtime.what_is_not_to_be_read import (
     CannotTellError,
     may_be_read_during,
@@ -71,23 +71,10 @@ def release_the_view() -> None:
     _HELD.clear()
 
 
-@dataclass(frozen=True, slots=True)
-class _FileRevision:
-    modified_ns: int
-    changed_ns: int
-    device: int
-    inode: int
-    size: int
-
-    @classmethod
-    def from_stat(cls, stat: stat_result) -> _FileRevision:
-        return cls(stat.st_mtime_ns, stat.st_ctime_ns, stat.st_dev, stat.st_ino, stat.st_size)
-
-
 @dataclass(frozen=True)
 class GatewayRecordEntry:
     path: str
-    revision: _FileRevision
+    revision: StableFileIdentity
     written_at: float
     memory_id: str
     content: str
@@ -103,9 +90,9 @@ class GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
 
 
-def _parse_record(path: Path, revision: _FileRevision) -> GatewayRecordEntry | None:
+def _parse_record(path: Path, revision: StableFileIdentity) -> GatewayRecordEntry | None:
     try:
-        payload = read_committed_memory_payload(path)
+        payload = read_committed_memory_payload(path, expected=revision)
     # not a failure: text that is not the JSON this expects is not a record it can
     # read back.
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
@@ -160,7 +147,7 @@ class GatewayRecordIndex:
         self._entries: dict[str, GatewayRecordEntry] = {}
         self._built = False
         self._refresh_pending = False
-        self._unreadable_in_pass: dict[str, _FileRevision] = {}
+        self._unreadable_in_pass: dict[str, StableFileIdentity] = {}
         self._last_refresh = 0.0
         self._last_write_hint_scan = 0.0
         self._refresh_running = threading.Lock()  # held only by the refresher
@@ -183,13 +170,13 @@ class GatewayRecordIndex:
             return 0.0
 
     @staticmethod
-    def _file_revision(path: Path) -> _FileRevision | None:
+    def _file_revision(path: Path) -> StableFileIdentity | None:
         try:
-            return _FileRevision.from_stat(path.stat())
+            return memory_record_identity(path)
         except OSError:
             return None
 
-    def _list_record_files(self) -> list[tuple[_FileRevision, Path]]:
+    def _list_record_files(self) -> list[tuple[StableFileIdentity, Path]]:
         files = []
         try:
             for child in self.root.iterdir():
@@ -220,7 +207,7 @@ class GatewayRecordIndex:
         The gateway's own lookup has always skipped them; the index listed
         them, so a quarantined record stayed recallable.
         """
-        return child.is_dir() and not child.name.startswith("_")
+        return not child.name.startswith("_") and not child.is_symlink() and child.is_dir()
 
     def _is_record(self, path: Path) -> bool:
         return (
@@ -237,7 +224,7 @@ class GatewayRecordIndex:
             files = self._list_record_files()
             archived = files[self.MAX_ENTRIES:]
             fresh: dict[str, GatewayRecordEntry] = {}
-            unreadable: dict[str, _FileRevision] = {}
+            unreadable: dict[str, StableFileIdentity] = {}
             pending = False
             parsed = 0
             for revision, path in files[: self.MAX_ENTRIES]:
