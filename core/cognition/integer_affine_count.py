@@ -6,10 +6,16 @@ from collections import Counter
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import product
-from math import comb, prod
+from math import comb, gcd, prod
 
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
-from core.cognition.integer_possibilities import IntegerChoices, IntegerPossibilities, IntegerProgressions, _axis_work, choices_size
+from core.cognition.integer_possibilities import (
+    IntegerChoices,
+    IntegerPossibilities,
+    IntegerProgressions,
+    _axis_work,
+    choices_size,
+)
 
 
 def _floor_sum(length: int, divisor: int, scale: int, offset: int, work: AffineWork) -> int:
@@ -100,7 +106,7 @@ def count_affine_region(
 
     Rectangles wholly inside or outside each constraint need only extrema.
     At an intersecting boundary, count two coordinates with rational lines,
-    or a uniformly weighted integer sum with grouped bounded compositions.
+    or bounds on a shared integer sum with bounded compositions.
     Singleton and inactive axes contribute without expansion.
     """
     rows = []
@@ -147,26 +153,76 @@ def _bounded_sum_upto(lengths: tuple[int, ...], high: int, work: AffineWork) -> 
         return population
     if high > (maximum - 1) // 2:
         return population - _bounded_sum_upto(lengths, maximum - high - 1, work)
-    # Each finite progression contributes (1 - z^length)/(1 - z).
-    # Terms beyond the desired sum cannot contribute to its cumulative count.
-    shifts = {0: 1}
-    for length, multiplicity in Counter(lengths).items():
-        most = min(multiplicity, high // length)
-        work.charge(1 + most * (1 + multiplicity))
-        coefficients = tuple(comb(multiplicity, i) * (-1 if i % 2 else 1) for i in range(most + 1))
-        grouped: dict[int, int] = {}
-        for shift, weight in shifts.items():
-            limit = min(most, (high - shift) // length)
-            work.charge(limit + 1)
-            for i in range(limit + 1):
-                moved = shift + i * length
-                grouped[moved] = grouped.get(moved, 0) + weight * coefficients[i]
-        shifts = {shift: weight for shift, weight in grouped.items() if weight}
+    shifts = _bounded_numerator(lengths, high, work)
     work.charge(len(shifts) * (1 + dimensions))
     return sum(weight * comb(high - shift + dimensions, dimensions) for shift, weight in shifts.items())
 
 
-def _count_uniform_sum(
+def _bounded_numerator(exponents: tuple[int, ...], high: int, work: AffineWork) -> dict[int, int]:
+    """Expand the in-range terms of the product of (1 - z**exponent)."""
+    shifts = {0: 1}
+    for exponent, multiplicity in Counter(exponents).items():
+        most = min(multiplicity, high // exponent)
+        work.charge(1 + most * (1 + multiplicity))
+        coefficients = tuple(comb(multiplicity, i) * (-1 if i % 2 else 1) for i in range(most + 1))
+        grouped: dict[int, int] = {}
+        for shift, weight in shifts.items():
+            limit = min(most, (high - shift) // exponent)
+            work.charge(limit + 1)
+            for i in range(limit + 1):
+                moved = shift + i * exponent
+                grouped[moved] = grouped.get(moved, 0) + weight * coefficients[i]
+        shifts = {shift: weight for shift, weight in grouped.items() if weight}
+    return shifts
+
+
+def _count_weighted_interval(
+    lengths: tuple[int, ...], weights: tuple[int, ...], low: int, high: int, work: AffineWork,
+) -> int:
+    from core.reasoning.counting import rational_coefficient
+    from core.reasoning.read_as_mathematics import TooLargeError
+
+    maximum = sum(weight * (length - 1) for weight, length in zip(weights, lengths, strict=True))
+    population = prod(lengths)
+    # Accumulation adds one factor of 1/(1-z). Reflecting all axes together
+    # lets either endpoint use the smaller tail with exactly the same weights.
+    denominator = [1, -1]
+    coefficients: dict[int, int] = {}
+
+    def upto(cut: int) -> int:
+        if cut < 0:
+            return 0
+        if cut >= maximum:
+            return population
+        if cut > (maximum - 1) // 2:
+            return population - upto(maximum - cut - 1)
+        return sum(sign * coefficient(cut - shift) for shift, sign in _bounded_numerator(
+            tuple(weight * length for weight, length in zip(weights, lengths, strict=True)), cut, work,
+        ).items())
+
+    def coefficient(index: int) -> int:
+        if index not in coefficients:
+            try:
+                coefficients[index] = rational_coefficient(
+                    (1,), denominator, index, charge=work.charge,
+                    max_bits=work.max_bits * len(lengths) + len(denominator),
+                )
+            except TooLargeError as exc:
+                raise AffineProofLimit("weighted series exceeded its coefficient size budget") from exc
+        return coefficients[index]
+
+    for weight in weights:
+        # Multiply in place by (1 - z**weight), visiting source terms before
+        # any shifted term can change them.
+        width = len(denominator)
+        work.charge(width + weight)
+        denominator.extend([0] * weight)
+        for i in range(width - 1, -1, -1):
+            denominator[i + weight] -= denominator[i]
+    return upto(high) - upto(low - 1)
+
+
+def _count_shared_sum(
     axes: Sequence[range], constraints: Sequence[tuple[tuple[int, ...], int]], work: AffineWork,
 ) -> int:
     weights = constraints[0][0]
@@ -174,13 +230,19 @@ def _count_uniform_sum(
     lengths = tuple(choices_size(axis) for axis in axes)
     origins = tuple(axis[0] if sign > 0 else axis[-1] for axis, sign in zip(axes, directions, strict=True))
     strides = tuple(sign * axis.step for axis, sign in zip(axes, directions, strict=True))
-    low, high = 0, sum(length - 1 for length in lengths)
+    steps = tuple(weight * stride for weight, stride in zip(weights, strides, strict=True))
+    if not all(steps):
+        raise AffineProofLimit("the coupled axes have no shared weighted sum")
+    common = gcd(*steps)
+    normalized = tuple(step // common for step in steps)
+    low, high = 0, sum(weight * (length - 1) for weight, length in zip(normalized, lengths, strict=True))
     for weights, limit in constraints:
         work.charge(1 + 2 * len(axes))
         coefficients = tuple(weight * stride for weight, stride in zip(weights, strides, strict=True))
-        scale = coefficients[0]
-        if not scale or any(coefficient != scale for coefficient in coefficients):
-            raise AffineProofLimit("the coupled axes have no shared uniform sum")
+        scale = coefficients[0] // normalized[0]
+        if not scale or any(coefficient != scale * unit
+                            for coefficient, unit in zip(coefficients, normalized, strict=True)):
+            raise AffineProofLimit("the coupled axes have no shared weighted sum")
         available = limit - sum(weight * origin for weight, origin in zip(weights, origins, strict=True))
         if scale > 0:
             high = min(high, available // scale)
@@ -188,7 +250,9 @@ def _count_uniform_sum(
             low = max(low, -(-available // scale))
     if low > high:
         return 0
-    return _bounded_sum_upto(lengths, high, work) - _bounded_sum_upto(lengths, low - 1, work)
+    if all(weight == 1 for weight in normalized):
+        return _bounded_sum_upto(lengths, high, work) - _bounded_sum_upto(lengths, low - 1, work)
+    return _count_weighted_interval(lengths, normalized, low, high, work)
 
 
 def _count_product_region(
@@ -251,9 +315,22 @@ def _count_coupled_product(
 ) -> int:
     if len(axes) > 2:
         ranges = tuple(axis for axis in axes if isinstance(axis, range))
-        if len(ranges) != len(axes):
-            raise AffineProofLimit("the coupled axes lack single integer progressions")
-        return _count_uniform_sum(ranges, constraints, work)
+        if len(ranges) == len(axes):
+            return _count_shared_sum(ranges, constraints, work)
+        # A signed exclusion can leave isolated points or disjoint strides
+        # on an axis. Count the Cartesian product of its components. Each
+        # component is a range, so the recursion cannot take this branch.
+        names = tuple(map(str, range(len(axes))))
+        boundaries = [(dict(zip(names, weights, strict=True)), high) for weights, high in constraints]
+        total = 0
+        for components in product(*map(_components, axes)):
+            work.charge(1 + len(axes))
+            piece = {
+                name: range(first, first + length * (stride or 1), stride or 1)
+                for name, (length, first, stride) in zip(names, components, strict=True)
+            }
+            total += _count_product_region(piece, boundaries, work)
+        return total
     rectangle = [((*coefficients, 0, 0)[:2], limit) for coefficients, limit in constraints]
     parts = [tuple(_components(axis)) for axis in axes]
     while len(parts) < 2:

@@ -2418,6 +2418,22 @@ the surviving states of a 10³⁵-scale interval with two modular readings and
 one excluded state. A third reading was refuted by the retained class.
 [Generalized Chinese remainder theorem](https://archive.nptel.ac.in/content/storage2/courses/111103020/module2_lec4.pdf).
 
+Bounds on one weighted integer sum now use the same rational coefficient
+solver as arithmetic sequence and partition counting. The sum is reduced
+by its common stride before the series is constructed. The numerator
+accounts for each finite range, and a common denominator lets the
+solver extract the interval counts without visiting each intermediate
+total. Signed exclusions are counted on their own exact supports.
+The owner chat proof uses weights 1, 2, and 3 over three ranges with
+more than 10¹⁰⁴ candidate positions. A second computation checks the
+result by summing the even and odd slices algebraically. In a local
+warm run, the counting kernel spent 31,101 proof steps and took 2.2 ms
+on this case. This measures the counter alone. Small ranges
+with mixed signs, strides, and excluded products are also checked
+against direct enumeration. Unaffordable coefficient or support work
+leaves the result open.
+[Bostan and Mori's coefficient algorithm](https://arxiv.org/abs/2008.08822).
+
 Repeated affine transitions compose algebraically before the specified
 endpoint observation is applied. An isolated owner `/api/chat` run composed
 10⁶⁵ + 1 updates, checked a measurement in the resulting frame, and

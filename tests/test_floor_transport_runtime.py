@@ -1,7 +1,11 @@
 import pytest
 
-from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
-from core.cognition.the_floor_she_stands_on import N, PLUS, TIMES, V, build, written_down
+from core.cognition.floor_problem import (
+    FloorProblemRequest,
+    floor_receipt_matches,
+    solve_floor_problem,
+)
+from core.cognition.the_floor_she_stands_on import PLUS, TIMES, N, V, build, written_down
 
 
 def _request(limit, *, shifted_limit=None):
@@ -221,3 +225,86 @@ def test_multiple_target_boundaries_count_independent_axes_before_combining_excl
     assert receipt["population"] == str((size * (size + 1) // 2)**2 - size**2)
     assert receipt["correction"] == "0"
     assert receipt["work"] < 3_000
+
+
+@pytest.mark.asyncio
+async def test_weighted_lattice_count_reuses_a_region_formula_in_chat():
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    n = 10**34
+    weights = {"x": 1, "y": 2, "z": 3}
+    names = tuple(weights)
+    source = PLUS(PLUS(V("x"), TIMES(N(2), V("y"))), TIMES(N(3), V("z")))
+    raw = {
+        "schema": "aura.floor_problem.v1", "fuel": 200_000, "space": 2,
+        "problem": {
+            "kind": "transport",
+            "state_space": {name: {"start": 0, "stop": 6 * n + 1} for name in names},
+            "coordinates": {"total": {"coefficients": weights, "offset": 5}},
+            "target_space": {"total": {"start": 3 * n + 5, "stop": 6 * n + 6}},
+            "source": written_down(build(source, names)),
+            "target": written_down(build(V("total"), ("total",))),
+            "admit_within_target": True,
+        },
+    }
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+
+    def up_to(multiplier):
+        # Sum the allowed (x,y) for even and odd z independently.
+        k = multiplier
+        return 3 * k * (k + 1) * (2 * k + 1) + 3 * k * (k + 1) // 2 + k + 1
+
+    b = n // 2
+    at_lower = 3 * b * (b + 1) + 1
+    assert result["status"] == "proved", result
+    assert result["population"] == str(up_to(n) - up_to(b) + at_lower)
+    assert result["correction"] == "5"
+    assert result["work"] < 50_000 and floor_receipt_matches(result, request)
+    with recording_turn("weighted-region", phases_available=()) as turn:
+        _, status = await read_explicit_floor_problem(request.model_dump_json(by_alias=True))
+    assert status == "floor_proved" and not turn.model_generation
+
+
+def test_weighted_count_matches_enumeration_under_signs_strides_and_exclusions():
+    from itertools import product
+    from random import Random
+
+    from core.cognition.integer_affine_count import count_affine_intervals
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    rng = Random(5417)
+    axes = {"x": range(-2, 5, 2), "y": range(-5, 2), "z": range(1, 10, 3)}
+    support = IntegerPossibilities(axes)
+    support.exclude_products([({"x": [0, 2], "z": [1, 7]}, "previous observation")])
+    for _ in range(60):
+        weights = tuple(rng.choice((-3, -2, -1, 1, 2, 3)) for _ in axes)
+        offset = rng.randrange(-4, 5)
+        form = AffineExpression(tuple(zip(axes, weights, strict=True)), offset)
+        low = rng.randrange(-14, 11)
+        high = low + rng.randrange(0, 20)
+        expected = sum(
+            low <= sum(weight * value for weight, value in zip(weights, point, strict=True)) + offset <= high
+            for point in product(*axes.values())
+            if point[0] not in (0, 2) or point[2] not in (1, 7)
+        )
+        actual = count_affine_intervals(((form, low, high),), support, work=AffineWork(80_000, 1024))
+        assert actual == expected, (weights, offset, low, high)
+
+
+def test_coupled_constraints_and_large_normalized_weights_respect_budget():
+    from core.cognition.integer_affine_count import count_affine_region
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    worlds = IntegerPossibilities({axis: range(100) for axis in "xyz"})
+    first = AffineExpression((("x", 1), ("y", 1)), 0)
+    second = AffineExpression((("y", 2), ("z", 3)), 0)
+    assert count_affine_region(((first, 80), (second, 120)), worlds, work=AffineWork(1000, 48)) is None
+
+    large_weight = AffineExpression((("x", 1), ("y", 10**24), ("z", 3)), 0)
+    work = AffineWork(500, 256)
+    assert count_affine_region(((large_weight, 25 * 10**24),), worlds, work=work) is None
+    assert work.spent <= 500

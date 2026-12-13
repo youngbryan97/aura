@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import ast
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from core.reasoning.read_as_mathematics import TooLargeError, digits_allowed, read_expression
 
-__all__ = ["Piece", "far_term", "how_many_fit", "sum_by_formula", "ways_to_make"]
+__all__ = ["Piece", "far_term", "how_many_fit", "rational_coefficient", "sum_by_formula", "ways_to_make"]
 
 #: How much is gone through to check a count. The slowest of eight such checks took 0.024 s here on 29 November 2026.
 _CHECKED_BOTH_WAYS = 60_000
@@ -47,16 +47,25 @@ def _times(a: Sequence[int], b: Sequence[int], modulo: int) -> list[int]:
     return [value % modulo for value in out] if modulo else out
 
 
-def _coefficient(top: Sequence[int], bottom: Sequence[int], n: int, modulo: int) -> int:
+def rational_coefficient(
+    top: Sequence[int], bottom: Sequence[int], n: int, modulo: int = 0, *,
+    charge: Callable[[int], None] | None = None, max_bits: int | None = None,
+) -> int:
     """The coefficient of ``x ** n`` in ``top / bottom``, where ``bottom`` starts with 1.
 
     Both are multiplied by ``bottom`` with every other sign turned, which leaves only even powers below. Only the even
     or the odd ones above can then give the one wanted, so half of each is left, and it is half as far off.
     """
-    # A number on the way can be longer than the answer, by as many times as there are roots.
-    most_bits = digits_allowed() * _BITS_A_DIGIT * max(1, len(bottom) - 1)
+    if not bottom or bottom[0] != 1 or n < 0 or modulo < 0:
+        raise ValueError("a rational series requires a unit denominator and a nonnegative index and modulus")
+    if charge is not None:
+        charge(1 + len(top) + len(bottom))
+    # Intermediate coefficients can have more digits than the answer.
+    most_bits = max_bits if max_bits is not None else digits_allowed() * _BITS_A_DIGIT * max(1, len(bottom) - 1)
     above, below = list(top) or [0], list(bottom)
     while n:
+        if charge is not None:
+            charge((len(above) + len(below) + 2) * len(below))
         turned = [-value if place % 2 else value for place, value in enumerate(below)]
         above = _times(above, turned, modulo)[n % 2::2] or [0]
         below = _times(below, turned, modulo)[::2]
@@ -86,7 +95,7 @@ def far_term(first: Sequence[int], before: Sequence[int], n: int, *, plus: int =
         top = [a + b for a, b in zip([*top, 0], [0, *(-value for value in top)], strict=True)]
         top[order] += plus
         bottom = _times(bottom, [1, -1], 0)
-    came = _coefficient(top, bottom, n, modulo)
+    came = rational_coefficient(top, bottom, n, modulo)
 
     checked = min(n, _CHECKED_BOTH_WAYS // order)
     terms = [value % modulo if modulo else value for value in first]
@@ -96,7 +105,7 @@ def far_term(first: Sequence[int], before: Sequence[int], n: int, *, plus: int =
         if not modulo and value.bit_length() > digits_allowed() * _BITS_A_DIGIT:
             # Its terms are too long to go on with here, and the one wanted is no nearer.
             checked = len(terms) - 1
-    if terms[checked] != (came if checked == n else _coefficient(top, bottom, checked, modulo)):
+    if terms[checked] != (came if checked == n else rational_coefficient(top, bottom, checked, modulo)):
         raise ArithmeticError("the two ways of working it out disagree")
     return _written(came)
 
@@ -127,7 +136,7 @@ def ways_to_make(total: int, pieces: Sequence[Piece], *, in_order: bool, modulo:
             for used, times in list(counted.items()):
                 if used + over <= of:
                     counted[used + over] = counted.get(used + over, 0) - times
-        came = sum(times * _coefficient([1], bottom, of - used, modulo) for used, times in counted.items() if times)
+        came = sum(times * rational_coefficient([1], bottom, of - used, modulo) for used, times in counted.items() if times)
         return came % modulo if modulo else came
 
     checked = min(total, _CHECKED_BOTH_WAYS // len(pieces))

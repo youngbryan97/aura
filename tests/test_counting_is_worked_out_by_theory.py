@@ -159,8 +159,8 @@ def test_a_formula_that_is_wrong_is_not_told(monkeypatch):
 
 
 def test_where_the_two_ways_disagree_nothing_is_told(monkeypatch):
-    right = counting._coefficient
-    monkeypatch.setattr(counting, "_coefficient", lambda *asked: right(*asked) + 1)
+    right = counting.rational_coefficient
+    monkeypatch.setattr(counting, "rational_coefficient", lambda *asked: right(*asked) + 1)
     for work in (lambda: far_term([0, 1], [1, 1], 10), lambda: far_term([0, 1], [1, 1], 10 ** 6, modulo=97),
                  lambda: ways_to_make(10, [Piece(1), Piece(2)], in_order=False),
                  lambda: ways_to_make(10 ** 6, [Piece(1), Piece(2)], in_order=True, modulo=97)):
