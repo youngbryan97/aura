@@ -207,6 +207,7 @@ def test_verifier_guided_patch_pipeline_uses_self_modifier(tmp_path):
     assert result["applied"] is True
     assert modifier.code_repair.calls[0][0] == "core/module.py"
     assert modifier.code_repair.calls[0][1] == 1
+    assert modifier.code_repair.calls[0][2]["observed_fault"]["statement_kind"] == "Assign"
     assert modifier.applied
 
 
@@ -253,10 +254,23 @@ def test_repair_target_from_context_is_confined_to_the_repository(tmp_path):
     )
     assert absolute is None
 
+    module = repo / "core" / "mod.py"
+    module.parent.mkdir()
+    module.write_text("\n" * 6 + "answer = 42\n", encoding="utf-8")
     inside = pipeline._locate_target(
         "", context={"file_path": "core/mod.py", "line_number": 7}
     )
     assert inside == ("core/mod.py", 7)
+
+
+def test_repair_uses_the_innermost_recorded_source_before_wrapper_or_context(tmp_path):
+    for module in ("wrapper", "fault", "fallback"):
+        (tmp_path / f"{module}.py").write_text("result = 1\n", encoding="utf-8")
+    pipeline = VerifierGuidedRepairPipeline(base_dir=tmp_path, service_resolver=lambda name: None)
+    context = {"file_path": "fallback.py", "line_number": 1}
+    trace = '  File "wrapper.py", line 1, in wrap\n  File "fault.py", line 1, in call'
+    assert pipeline._locate_target(trace, context=context) == ("fault.py", 1)
+    assert pipeline._locate_target(trace.replace('"fault.py", line 1', '"fault.py", line 2'), context=context) is None
 
 
 def test_unavailable_watchdog_telemetry_reports_unknown_not_zero_risk():

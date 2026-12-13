@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import time
+import tokenize
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1020,7 +1021,7 @@ class VerifierGuidedRepairPipeline:
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         context = context or {}
-        target = self._locate_target(stack_trace, context=context)
+        target = await asyncio.to_thread(self._locate_target, stack_trace, context=context)
         if target is None:
             return {
                 "attempted": False,
@@ -1041,7 +1042,7 @@ class VerifierGuidedRepairPipeline:
                 "notes": "self-modification engine unavailable",
             }
 
-        diagnosis = self._diagnosis_for(error_signature, context)
+        diagnosis = await asyncio.to_thread(self._diagnosis_for, error_signature, context, target)
         try:
             success, fix, test_results = await modifier.code_repair.repair_bug(
                 file_path,
@@ -1111,85 +1112,69 @@ class VerifierGuidedRepairPipeline:
         *,
         context: dict[str, Any],
     ) -> tuple[str, int] | None:
-        candidates: list[tuple[str, int]] = []
-        for match in self._TRACEBACK_RE.finditer(str(stack_trace or "")):
-            raw_path = Path(match.group(1)).expanduser()
-            line_number = int(match.group(2))
-            if raw_path.is_absolute():
-                try:
-                    raw_path = raw_path.resolve()
-                except (RuntimeError, AttributeError, TypeError, ValueError):
-                    # not a failure: the unresolved path is still tried
-                    # against base_dir below, which is what decides.
-                    pass
-                try:
-                    rel = raw_path.relative_to(self.base_dir)
-                    candidates.append((str(rel), line_number))
-                except (RuntimeError, AttributeError, TypeError, ValueError):
-                    continue
-            else:
-                candidate = (self.base_dir / raw_path).resolve()
-                if candidate.exists():
-                    candidates.append((str(candidate.relative_to(self.base_dir)), line_number))
-
-        file_path = context.get("file_path")
-        if file_path and context.get("line_number"):
-            # Caller-supplied repair target. A relative "../../" used to be
-            # inserted with no resolution or containment check at all, and an
-            # absolute outside path raised ValueError from relative_to() that
-            # the OSError-only handler did not catch. Both are now resolved and
-            # confined to the repository before they can become a repair target.
+        """Locate the innermost recorded repository frame with available source."""
+        supplied_path = context.get("file_path")
+        supplied_line = context.get("line_number")
+        candidates = [(match.group(1), int(match.group(2)))
+                      for match in reversed(tuple(self._TRACEBACK_RE.finditer(str(stack_trace or ""))))]
+        if supplied_path and supplied_line:
+            candidates.append((supplied_path, supplied_line))
+        for file_path, position in candidates:
             try:
-                base = Path(self.base_dir).resolve()
-                raw = Path(file_path).expanduser()
-                resolved = (raw if raw.is_absolute() else base / raw).resolve()
-                rel = resolved.relative_to(base)
-                candidates.insert(0, (str(rel), int(context["line_number"])))
-            except (OSError, ValueError, RuntimeError, TypeError) as exc:
-                record_degradation(
-                    "autonomous_resilience",
-                    exc,
-                    severity="warning",
-                    action="rejected a repair target outside the repository",
-                )
-
-        if not candidates:
+                line = int(position)
+                path = Path(file_path).expanduser()
+                resolved = (self.base_dir / path).resolve()
+                relative = resolved.relative_to(self.base_dir)
+                if resolved.suffix != ".py":
+                    continue
+            except (OSError, ValueError, RuntimeError, TypeError, SyntaxError) as exc:
+                logger.debug("Could not establish a repository repair frame: %s", type(exc).__name__)
+                continue
+            # Do not redirect to a caller when the fault's source is missing
+            # or the recorded line is no longer present.
+            if line <= 0 or not resolved.is_file():
+                return None
+            try:
+                with tokenize.open(resolved) as source:
+                    if any(index == line for index, _ in enumerate(source, start=1)):
+                        return relative.as_posix(), line
+            except (OSError, SyntaxError, UnicodeError) as exc:
+                logger.debug("Could not read a repository repair frame: %s", type(exc).__name__)
             return None
-        return candidates[0]
+        return None
 
-    @staticmethod
-    def _diagnosis_for(error_signature: str, context: dict[str, Any]) -> dict[str, Any]:
-        error_lower = str(error_signature or "").lower()
-        if "zerodivision" in error_lower:
-            root_cause = "A divisor reached zero without a guard"
-            potential_fix = "Add an explicit zero guard or safe denominator fallback while preserving semantics."
-        elif "attributeerror" in error_lower or "none" in error_lower:
-            root_cause = "A nullable object is being dereferenced without a guard"
-            potential_fix = "Introduce a none-check and safe degraded path before the attribute access."
-        elif "keyerror" in error_lower or "indexerror" in error_lower:
-            root_cause = "Collection access is not defended against absent keys or bounds"
-            potential_fix = "Guard the lookup and degrade gracefully when the requested entry is absent."
-        elif "typeerror" in error_lower:
-            root_cause = "Type contract mismatch or missing normalization"
-            potential_fix = "Normalize or validate inputs before the failing operation."
-        elif "nameerror" in error_lower or "importerror" in error_lower:
-            root_cause = "Symbol wiring or import dependency is broken"
-            potential_fix = "Repair the symbol wiring, import path, or missing definition."
-        else:
-            root_cause = context.get("summary") or f"Runtime failure: {error_signature or 'unknown'}"
-            potential_fix = "Generate the smallest change that resolves the failure and preserves existing behavior."
+    def _diagnosis_for(
+        self, error_signature: str, context: dict[str, Any], target: tuple[str, int],
+    ) -> dict[str, Any]:
+        file, line = target
+        node_type = None
+        try:
+            with tokenize.open(self.base_dir / file) as source:
+                tree = ast.parse(source.read(), filename=file)
+            covering = (
+                node for node in ast.walk(tree)
+                if isinstance(node, ast.stmt) and node.lineno <= line <= (node.end_lineno or node.lineno)
+            )
+            statement = min(covering, key=lambda node: ((node.end_lineno or node.lineno) - node.lineno, -node.col_offset),
+                            default=None)
+            if statement is not None:
+                node_type = type(statement).__name__
+        except (OSError, SyntaxError, UnicodeError, ValueError) as exc:
+            logger.debug("A repair has a trace location without an AST reading: %s", type(exc).__name__)
 
+        summary = f"Observed failure {error_signature or 'of unknown type'} at {file}:{line}."
+        evidence = {"file": file, "line": line, "exception": error_signature, "statement_kind": node_type}
         return {
             "ok": True,
-            "summary": root_cause,
-            "hypotheses": [
-                {
-                    "root_cause": root_cause,
-                    "explanation": context.get("message") or root_cause,
-                    "potential_fix": potential_fix,
-                    "confidence": "medium",
-                }
-            ],
+            "summary": summary,
+            "observed_fault": evidence,
+            "hypotheses": [{
+                "root_cause": "The cause remains unresolved.",
+                "explanation": str(context.get("message") or summary),
+                "potential_fix": "Use the recorded source location to find a change that the verification can test.",
+                "confidence": "low",
+                "observed_fault": evidence,
+            }],
         }
 
 
