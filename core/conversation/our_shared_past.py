@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -26,7 +27,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from core.conversation.transcript_recall import PriorStatement
 from core.conversation.transcript_scope import desktop_transcript_host
+from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Conversation.OurSharedPast")
@@ -36,7 +39,7 @@ __all__ = [
     "may_read_local_watch_history", "our_shared_past", "the_same_thing", "when_we_watched",
 ]
 
-#: How far back what the person said counts, in seconds: four weeks.
+#: Recent context window. Cued recall can reach older retained statements.
 SAID_WITHIN_S = 28 * 24 * 3600.0
 #: The most of the person's turns read, newest first, and the most of each kept.
 MOST_TURNS, MOST_OF_A_TURN = 200, 400
@@ -98,38 +101,34 @@ def may_read_local_watch_history() -> bool:
     return scope is None or scope.includes_local_watch_history
 
 
-def _what_they_said(scope: SharedPastScope, now: float) -> list[str]:
+def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[str], list[str]]:
     try:
         from core.conversation.persistence import get_persistence
 
         store = get_persistence()
-        reader_options = {
-            "limit": MOST_TURNS * 2,
-            "principal_id": scope.principal_id,
-            "principal_surface": scope.principal_surface,
-        }
-        host = scope.desktop_host
-        if host is None:
-            stored = store.get_session_history(scope.session_id, **reader_options)
-        else:
-            stored = store.get_recent_history(desktop_host=host, **reader_options)
-    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        reader_options = dict(principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+                              desktop_host=scope.desktop_host)
+        recent = store.prior_statements(scope.session_id, before=now, limit=MOST_TURNS, **reader_options)
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
         logger.debug("what the person said could not be read: %s", exc)
-        return []
-    said: list[str] = []
-    for turn in stored:
-        if str(turn.get("role", "")).lower() != "user":
-            continue
+        return [], []
+    related = []
+    if cue:
         try:
-            at = float(turn.get("created_at") or 0.0)
-        except (TypeError, ValueError):
-            # not a failure: a turn with no readable time is not one said within the window
-            at = 0.0
-        content = " ".join(str(turn.get("content", "") or "").split())
-        if content and 0 < at <= now and now - at <= SAID_WITHIN_S:
-            at_utc = datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
-            said.append(f"[{at_utc}] {json.dumps(content[:MOST_OF_A_TURN], ensure_ascii=False)}")
-    return said[-MOST_TURNS:]
+            related = store.prior_statements(scope.session_id, before=now, limit=2 * ITEMS, cue=cue, **reader_options)
+        except (sqlite3.Error, OSError, RuntimeError) as exc:
+            record_degradation("our_shared_past", exc, action="used recent speech without historical passages")
+    related_ids = {turn.turn_id for turn in related}
+    dated = [turn for turn in recent if now - SAID_WITHIN_S <= turn.created_at and turn.turn_id not in related_ids]
+
+    def describe(turn: PriorStatement, *, cite: bool) -> str:
+        at_utc = datetime.fromtimestamp(turn.created_at, UTC).isoformat(timespec="seconds")
+        content = " ".join(turn.passage.split())
+        quote = json.dumps(content[:MOST_OF_A_TURN] + ("…" if len(content) > MOST_OF_A_TURN else ""), ensure_ascii=False)
+        return f"[{at_utc} · turn {turn.turn_id}] {quote}" if cite else f"[{at_utc}] {quote}"
+
+    passages = sorted(related, key=lambda turn: (turn.created_at, turn.turn_id))
+    return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages]
 
 
 def _what_they_watched() -> list[str]:
@@ -178,16 +177,17 @@ def _packed(lines: list[str], *, head: str, items: int) -> list[str]:
     return packed[:items]
 
 
-def our_shared_past(scope: SharedPastScope, *, now: float | None = None) -> list[str]:
+def our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> list[str]:
     """Read dated user speech and local watch receipts within the authorized scope."""
     if not scope.session_id or not scope.principal_id or not scope.principal_surface:
         return []
     now = time.time() if now is None else now
     watched = list(dict.fromkeys(_what_they_watched())) if scope.includes_local_watch_history else []
-    said = list(reversed(_what_they_said(scope, min(now, scope.admitted_at))))
+    said, related = _what_they_said(scope, min(now, scope.admitted_at), cue)
     return [
         *_packed(watched, head="What we watched together: ", items=1),
-        *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1),
+        *_packed(related, head="Dated excerpts in chronological order from this transcript: ", items=1),
+        *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1 - bool(related)),
     ]
 
 

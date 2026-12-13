@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from core.config import config
+from core.conversation import transcript_recall
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.sqlite_support import connecting
 from core.utils.task_tracker import get_task_tracker
@@ -368,6 +369,49 @@ class ConversationPersistence:
                     "TEXT NOT NULL DEFAULT '{}'"
                 )
             con.commit()
+            con.executescript("BEGIN IMMEDIATE;\n" + transcript_recall.SCHEMA + "\nCOMMIT;")
+
+    def prior_statements(
+        self, session_id: str, *, principal_id: str, principal_surface: str, before: float,
+        limit: int, cue: str | None = None, desktop_host: str | None = None,
+    ) -> list[transcript_recall.PriorStatement]:
+        """Read dated speech strictly within the admitted transcript."""
+        from core.conversation.transcript_scope import desktop_transcript_host
+
+        sid = _safe_text(session_id, max_chars=64)
+        principal, surface = _principal_binding(principal_id, principal_surface)
+        if not sid or not principal or not math.isfinite(before):
+            raise ValueError("speech recall needs an authenticated transcript and a read cutoff")
+        if desktop_host is not None and (surface != "owner" or desktop_transcript_host(sid) != desktop_host):
+            raise ValueError("desktop continuity does not belong to this conversation")
+        with connecting(self._connect()) as con:
+            where = self._transcript_filter(con, principal, surface, desktop_host)
+            scope_args: tuple[str, ...] = ()
+            if desktop_host is None:
+                where += " AND s.id = ?"
+                scope_args = (sid,)
+            return transcript_recall.read_statements(
+                con, scope_filter=where, scope_args=scope_args, before=before,
+                limit=_safe_limit(limit, 1), cue=cue,
+            )
+
+    def _backfill_speech_page(self) -> bool:
+        with connecting(self._connect()) as con, con:
+            if not transcript_recall.needs_backfill(con):
+                return False
+            con.execute("BEGIN IMMEDIATE")
+            return transcript_recall.backfill(con)
+
+    async def _index_retained_speech(self) -> None:
+        try:
+            while await asyncio.to_thread(self._backfill_speech_page):
+                # Each worker page yields the loop and releases the SQLite writer.
+                continue
+        except _PERSISTENCE_ERRORS as exc:
+            _record_persistence_degradation(
+                exc, action="kept transcript recall available while the historical index awaits another pass",
+                severity="warning",
+            )
 
     def start_session(self, metadata: dict[str, Any] | None = None) -> str:
         session_id = str(uuid.uuid4())[:16]
@@ -1770,8 +1814,8 @@ class ConversationPersistence:
             return row["id"]
         return None
 
-    def prune_old_sessions(self, keep_days: int = DEFAULT_CONVERSATION_RETENTION_DAYS):
-        """Remove sessions and their turns older than `keep_days` days."""
+    def prune_old_sessions(self, keep_days: int = DEFAULT_CONVERSATION_RETENTION_DAYS, *, preserve_owner: bool = False):
+        """Remove idle sessions, optionally keeping the authenticated owner's history."""
         try:
             keep_days = int(keep_days)
         except (TypeError, ValueError, OverflowError):
@@ -1779,13 +1823,25 @@ class ConversationPersistence:
         keep_days = max(1, min(3650, keep_days))
         cutoff = time.time() - (keep_days * SECONDS_PER_DAY)
         with self._write_lock, connecting(self._connect()) as con:
+            eligible = "last_active < ?"
+            if preserve_owner:
+                def is_owner(metadata: str) -> bool:
+                    try:
+                        principal, surface = _metadata_principal_binding(metadata)
+                    except ValueError:
+                        # An unreadable binding does not authorize deleting its source.
+                        return True
+                    return bool(principal and surface == "owner")
+
+                con.create_function("retain_bound_owner", 1, is_owner, deterministic=True)
+                eligible += " AND NOT retain_bound_owner(metadata)"
             # Manually cascade to be absolutely sure (Audit-33 fix)
             con.execute(
-                "DELETE FROM turns WHERE session_id IN (SELECT id FROM sessions WHERE last_active < ?)",
+                f"DELETE FROM turns WHERE session_id IN (SELECT id FROM sessions WHERE {eligible})",
                 (cutoff,),
             )
             deleted = con.execute(
-                "DELETE FROM sessions WHERE last_active < ?", (cutoff,)
+                f"DELETE FROM sessions WHERE {eligible}", (cutoff,)
             ).rowcount
             if deleted:
                 self._commit_history(con)
@@ -1796,6 +1852,9 @@ class ConversationPersistence:
             logger.info("Pruned %d old conversation sessions.", deleted)
         return deleted
 
+    async def _prune_inactive_transcripts(self) -> None:
+        await asyncio.to_thread(self.prune_old_sessions, self._retention_keep_days, preserve_owner=True)
+
     async def on_start_async(self) -> None:
         if self._maintenance_registered:
             return
@@ -1805,12 +1864,13 @@ class ConversationPersistence:
             await scheduler.register(
                 TaskSpec(
                     name="periodic_conversation_prune",
-                    coro=lambda: self.prune_old_sessions(self._retention_keep_days),
+                    coro=self._prune_inactive_transcripts,
                     tick_interval=self._prune_interval_s,
-                    metadata={"keep_days": self._retention_keep_days},
+                    metadata={"keep_days": self._retention_keep_days, "preserve_owner": True},
                 )
             )
             self._maintenance_registered = True
+            get_task_tracker().create_task(self._index_retained_speech(), name="ConversationTranscriptRecallBackfill")
         except _PERSISTENCE_ERRORS as exc:
             self._last_persist_error_at = time.time()
             _record_persistence_degradation(
@@ -1823,9 +1883,10 @@ class ConversationPersistence:
                 exc,
             )
 
-    def get_retention_status(self) -> dict[str, float]:
+    def get_retention_status(self) -> dict[str, float | bool]:
         return {
             "keep_days": float(self._retention_keep_days),
+            "preserve_owner": True,
             "prune_interval_s": float(self._prune_interval_s),
             "last_prune_at": float(self._last_prune_at or 0.0),
             "last_persist_error_at": float(self._last_persist_error_at or 0.0),

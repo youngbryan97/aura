@@ -7,6 +7,7 @@ request alone, though she had watched with him before.
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ def test_what_they_watched_and_said_is_evidence_and_her_own_words_are_not(monkey
     import core.config as config_module
     import core.conversation.our_shared_past as past
     from core.conversation import persistence
+    from core.conversation.transcript_recall import PriorStatement
 
     watched = tmp_path / "watched"
     watched.mkdir()
@@ -26,12 +28,10 @@ def test_what_they_watched_and_said_is_evidence_and_her_own_words_are_not(monkey
         json.dumps({"kind": "before", "title": "I built a glove that Explodes whatever it Punches"}) + "\n")
     monkeypatch.setattr(config_module, "config", SimpleNamespace(paths=SimpleNamespace(data_dir=tmp_path)))
     now = time.time()
-    history = [{"role": "user", "content": "Now let's do Allen Pan.", "created_at": now - 3600},
-               {"role": "assistant", "content": "We went hiking in the Alps last summer.", "created_at": now - 3500},
-               {"role": "user", "content": "too old to count", "created_at": now - 60 * 24 * 3600},
-               {"role": "user", "content": "from the future", "created_at": now + 100}]
+    history = [PriorStatement("recent", "session", now - 3600, "Now let's do Allen Pan."),
+               PriorStatement("old", "session", now - 60 * 24 * 3600, "too old to count")]
     monkeypatch.setattr(persistence, "get_persistence",
-                        lambda: SimpleNamespace(get_recent_history=lambda **kwargs: history))
+                        lambda: SimpleNamespace(prior_statements=lambda *args, **kwargs: history))
     scope = past.SharedPastScope("127.0.0.1:01234567:89abcdef", "owner", "owner", desktop_continuity=True)
     shared = past.our_shared_past(scope, now=now)
     text = " ".join(shared)
@@ -74,3 +74,66 @@ def test_dated_speech_uses_exact_transcript_and_principal_boundaries(monkeypatch
     assert "paired statement" in " ".join(past.our_shared_past(paired))
     denied = past.SharedPastScope("paired-session", "another-device", "paired_device")
     assert past.our_shared_past(denied) == []
+
+
+@pytest.mark.asyncio
+async def test_dated_recall_recovers_the_path_after_inactivity_and_reopen(monkeypatch, tmp_path):
+    from core.conversation import our_shared_past as past
+    from core.conversation import persistence, transcript_recall
+    from core.runtime import what_is_not_to_be_read as read_boundary
+
+    path = tmp_path / "continuity.db"
+    store = persistence.ConversationPersistence(path)
+    now = time.time()
+    first_epoch = "127.0.0.1:01234567:89abcdef"
+    second_epoch = "127.0.0.1:12345678:89abcdef"
+    third_epoch = "127.0.0.1:23456789:89abcdef"
+    rows = (
+        (first_epoch, "owner-a", "owner", "Nacre first sketch in the attic", 4 * 365),
+        (second_epoch, "owner-a", "owner", "Nacre went from sketch to prototype", 3 * 365),
+        (first_epoch, "owner-a", "owner", "Nacre off-limits journal", 2 * 365),
+        ("127.0.0.1:88888888:89abcdef", "owner-b", "owner", "Nacre private to another person", 365),
+        ("127.0.0.2:01234567:89abcdef", "owner-a", "owner", "Nacre private to another transcript", 365),
+        ("paired-session", "device", "paired_device", "Nacre aged-out paired conversation", 365),
+        (third_epoch, "owner-a", "owner", "Nacre during the question", -1),
+    )
+    for session, principal, surface, words, age in rows:
+        monkeypatch.setattr(persistence.time, "time", lambda age=age: now - age * 86400)
+        store.record_exchange(words, "Nacre was a fictional story of mine", session_id=session,
+                              principal_id=principal, principal_surface=surface)
+    monkeypatch.setattr(persistence.time, "time", lambda: now)
+    # Simulate a pre-index database and one-row migration pages. A fresh write
+    # during migration must remain visible and index exactly once.
+    with sqlite3.connect(path) as con:
+        con.executescript("DROP TRIGGER speech_added; DROP TRIGGER speech_removed; DROP TRIGGER speech_changed;"
+                          "DROP TABLE transcript_speech; DROP TABLE indexed_speech; DROP TABLE speech_index_progress;")
+    monkeypatch.setattr(transcript_recall, "BACKFILL_TURNS", 1)
+    blocked_at = now - 2 * 365 * 86400
+    monkeypatch.setattr(read_boundary, "times_not_to_be_read", lambda: ((blocked_at - 1, blocked_at + 1),))
+
+    reopened = persistence.ConversationPersistence(path)
+    await reopened._prune_inactive_transcripts()
+    assert reopened._backfill_speech_page() is True
+    monkeypatch.setattr(persistence.time, "time", lambda: now - 5)
+    reopened.record_exchange("Nacre now has a paper draft", "I saw it on Mars", session_id=third_epoch,
+                             principal_id="owner-a", principal_surface="owner")
+    await reopened._index_retained_speech()
+
+    persisted = persistence.ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: persisted)
+    monkeypatch.setattr(past, "_what_they_watched", lambda: [])
+    monkeypatch.setattr(persistence.time, "time", lambda: now)
+    scope = past.SharedPastScope(third_epoch, "owner-a", "owner", desktop_continuity=True, admitted_at=now)
+    result = " ".join(past.our_shared_past(scope, cue='How did Nacre come together?', now=now))
+    assert result.index("first sketch") < result.index("to prototype") < result.index("paper draft")
+    assert result.count("paper draft") == 1
+    for excluded in ("fictional", "Mars", "off-limits", "private", "paired", "during the question"):
+        assert excluded not in result
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT 1 FROM sessions WHERE id='paired-session'").fetchone() is None
+        assert con.execute("SELECT count(*) FROM transcript_speech WHERE transcript_speech MATCH 'off'").fetchone() == (0,)
+
+    # Explicit deletion still removes the source and its index entries.
+    assert persisted.prune_old_sessions() == 4
+    later = " ".join(past.our_shared_past(scope, cue="Nacre", now=now))
+    assert "first sketch" not in later and "paper draft" in later
