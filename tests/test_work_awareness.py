@@ -529,6 +529,47 @@ async def test_a_work_context_survives_an_interlude_and_is_read_once_for_the_tur
         assert tuple(item.request.id for item in named.named) == (other.id,)
 
 
+@pytest.mark.asyncio
+async def test_work_followup_reads_only_exchanges_and_notices_visible_at_admission(catalogue, monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+    _, _, own, other = catalogue
+    history = chat._chat_memory_state
+    monkeypatch.setattr(history, "_conversation_log", [
+        {
+            "id": "visible", "session_id": SESSION, "user": "Tell me about Little Virtual Computer.",
+            "aura": "It simulates a small computer.", "timestamp": "10", "completed_at": "11",
+            "metadata": {"work_subject_id": own.id},
+            "said_after": [
+                {"words": "Which saved state?", "at": 12, "origin": WORK_ORIGIN, "work_subject_id": own.id},
+                {"words": "Which new state?", "at": 17, "origin": WORK_ORIGIN, "work_subject_id": own.id},
+            ],
+        },
+        {
+            "id": "later", "session_id": SESSION, "user": "Tell me about Watchlist.", "aura": "It keeps a list.",
+            "timestamp": "13", "completed_at": "18", "metadata": {"work_subject_id": other.id},
+        },
+    ])
+
+    async def no_durable(**_):
+        return []
+
+    monkeypatch.setattr(history, "_load_durable_conversation_exchanges", no_durable)
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", admitted_at=15)),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="work-admission-cutoff"),
+    ):
+        said = "What is it used for?"
+        work = await chat_carrying_out.owner_work_awareness(said, session_id=SESSION)
+        assert work is not None and [item.request.id for item in work.named] == [own.id]
+        exchange = await chat_carrying_out._the_exchange_before(SESSION, said)
+        assert exchange["work_subject_id"] == own.id
+        assert exchange["work_notices"] == ["Which saved state?"]
+        turns = await chat_carrying_out._the_turns_before(SESSION, said)
+        assert len(turns) == 2
+
+
 def test_an_intervening_subject_can_end_work_focus(monkeypatch):
     from core.understanding.work_awareness import previous_work_subject
     from core.utils.injected_blocks import stamp_runtime_payload

@@ -27,11 +27,18 @@ def _opening_time(entry: Mapping[str, object]) -> float | None:
 
 def exchange_completed_before(entry: Mapping[str, object], cutoff: float) -> bool:
     """Require a recorded completion before the request that reads it."""
-    moment = _recorded_time(entry.get("completed_at") or entry.get("timestamp"))
+    return recorded_before(entry.get("completed_at") or entry.get("timestamp"), cutoff)
+
+
+def recorded_before(stamp: object, cutoff: float) -> bool:
+    """Compare a retained timestamp with the reader's admission boundary."""
+    moment = _recorded_time(stamp)
     return moment is not None and moment < cutoff
 
 
 def _recorded_time(stamp: object) -> float | None:
+    if type(stamp) in (float, int):
+        return stamp if abs(stamp) < float("inf") else None
     if not isinstance(stamp, str) or not stamp:
         return None
     try:

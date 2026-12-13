@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi.responses import JSONResponse
 
+from core.conversation.our_shared_past import current_shared_past_scope
 from core.runtime.errors import record_degradation
 from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
@@ -76,8 +77,13 @@ def _recorded(
 async def _the_exchange_before(session_id: str, said: str) -> dict[str, Any] | None:
     from interface.routes import chat_memory_state
 
+    scope = current_shared_past_scope()
+    if scope is not None and scope.session_id != session_id:
+        return None
     recent = await chat_memory_state._recent_completed_conversation_exchanges(
-        current_user_message=said, session_id=session_id, limit=1, allow_cross_session=False)
+        current_user_message=said, session_id=session_id, limit=1, allow_cross_session=False,
+        before=scope.admitted_at if scope is not None else None,
+    )
     return recent[-1] if recent else None
 
 
@@ -144,15 +150,19 @@ async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
     from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
     from interface.routes import chat_memory_state
 
+    scope = current_shared_past_scope()
+    if scope is not None and scope.session_id != session_id:
+        return []
     recent = await chat_memory_state._recent_completed_conversation_exchanges(
-        current_user_message=said, session_id=session_id, limit=VISIBLE_CONVERSATION_EXCHANGES, allow_cross_session=False)
+        current_user_message=said, session_id=session_id, limit=VISIBLE_CONVERSATION_EXCHANGES, allow_cross_session=False,
+        before=scope.admitted_at if scope is not None else None,
+    )
     return [Turn(role, words) for exchange in recent for role, key in (("user", "user"), ("assistant", "aura"))
             if (words := str(exchange.get(key) or "").strip())]
 
 
 async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness | None:
     """Read the local Work catalogue only for its admitted owner."""
-    from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import record_turn_work_subjects
     from core.runtime.begun_early import begin, begun
     from core.understanding.work_awareness import (
@@ -179,6 +189,7 @@ async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness |
             return current
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=session_id, limit=8, allow_cross_session=scope.desktop_host is not None,
+            desktop_host=scope.desktop_host, before=scope.admitted_at,
         )
         if recent:
             antecedent = recent[-1]
@@ -415,7 +426,6 @@ async def _take_up(
 
     begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them, wait_for_reply=True)
     if begun and his:
-        from core.conversation.our_shared_past import current_shared_past_scope
         from core.runtime.chat_delivery_progress import current_chat_delivery_record
 
         scope = current_shared_past_scope()

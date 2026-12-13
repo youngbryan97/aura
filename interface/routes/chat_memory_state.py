@@ -1657,7 +1657,9 @@ async def _recent_completed_conversation_exchanges(
     desktop_host: str | None = None,
     before: float | None = None,
 ) -> list[dict[str, Any]]:
-    from core.conversation.transcript_scope import desktop_transcript_host, exchange_completed_before, in_exchange_order
+    from core.conversation.transcript_scope import (
+        desktop_transcript_host, exchange_completed_before, in_exchange_order, recorded_before,
+    )
 
     safe_session_id = str(session_id or "")[:64]
     principal_id, principal_surface = _chat_memory_identity()
@@ -1683,6 +1685,11 @@ async def _recent_completed_conversation_exchanges(
                 continue
             if desktop_host is None and safe_session_id and origin[:64] != safe_session_id:
                 continue
+            if before is not None and entry.get("said_after"):
+                entry = {**entry, "said_after": [
+                    item for item in entry["said_after"]
+                    if isinstance(item, dict) and recorded_before(item.get("at"), before)
+                ]}
             completed.append(entry)
             if len(completed) >= limit:
                 break
@@ -1951,6 +1958,8 @@ def _load_durable_conversation_exchanges_sync(
                     at = float(metadata.get("remark_at", at))
             except (TypeError, ValueError):
                 at = 0.0
+            if before is not None and not 0.0 < at < before:
+                continue
             remark = {"id": nth if valid_remark_id else "", "words": content, "at": at,
                       "from_work": row.get("origin") == WORK_ORIGIN,
                       "work_subject_id": metadata.get("work_subject_id") if isinstance(metadata, dict) else None}
