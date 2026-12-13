@@ -102,7 +102,13 @@ original position's frame.
   request with `kind: symmetry` returns a sealed count through the ordinary
   proof path. Several admitted rotations can generate a larger group. Two
   quarter turns on different axes generated all 24 proper cube rotations
-  over a grid with more than `10**96` positions. An optional scalar payoff
+  over a grid with more than `10**96` positions. When admitted swaps make
+  axes freely exchangeable, an unconstrained product reduces to counting
+  multisets. A test represented `10**512` positions under `16!` permutations
+  with a single count. For correlated support, one fixed-point calculation
+  can serve all permutations with the same cycle sizes. An eight-axis test
+  used 22 such calculations for 40,320 transformations and matched exhaustive
+  enumeration. An optional scalar payoff
   adds a separate equality proof for each generator. A checked
   counterexample can refute that payoff even
   when the set of positions stays fixed. A typed transition can check a

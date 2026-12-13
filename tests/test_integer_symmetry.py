@@ -171,3 +171,57 @@ def test_an_additional_generator_cannot_bypass_any_symmetry_obligation(constrain
     if constraint == "payoff":
         point = receipt["counterexample"]
         assert point["y"] ** 2 != point["z"] ** 2
+
+
+def _exchange_requests(size, choices):
+    names = tuple(f"slot_{index:02d}" for index in range(size))
+    exchanges = [
+        {first: {"source": second, "scale": 1, "offset": 0}, second: {"source": first, "scale": 1, "offset": 0}}
+        for first, second in zip(names, names[1:])
+    ]
+    return {
+        "schema": "aura.floor_problem.v1", "space": 32,
+        "problem": {
+            "kind": "symmetry", "state_space": {name: choices for name in names},
+            "generator": exchanges[0], "additional_generators": exchanges[1:],
+        },
+    }
+
+
+def test_sixteen_exchangeable_axes_need_no_factorial_group_enumeration():
+    from math import comb, factorial
+
+    width = 10**32
+    raw = _exchange_requests(16, {"start": -width, "stop": width, "step": 2})
+    raw["space"] = 1
+    request = FloorProblemRequest.model_validate(raw)
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved", receipt
+    assert receipt["orbits"] == str(comb(width + 15, 16))
+    assert receipt["population"] == str(width**16)
+    assert receipt["group_order"] == factorial(16)
+    assert receipt["counting_method"] == "product_multisets" and receipt["fixed_counts"] is None
+    assert receipt["counting_terms"] == 1
+    assert receipt["work"] < 4_000 and floor_receipt_matches(receipt, request)
+
+
+def test_correlated_support_uses_weighted_cycle_types_and_keeps_unknowns_open():
+    from math import comb, factorial
+
+    raw = _exchange_requests(8, {"start": 0, "stop": 5})
+    names = raw["problem"]["state_space"]
+    raw["problem"]["refutations"] = [
+        {"where": {name: [value] for name in names}, "because": "all axes taking this value is inadmissible"}
+        for value in (0, 1)
+    ]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    brute = {tuple(sorted(point)) for point in product(range(5), repeat=8)
+             if point not in {(0,) * 8, (1,) * 8}}
+    assert receipt["status"] == "proved", receipt
+    assert receipt["orbits"] == str(len(brute)) == str(comb(5 + 7, 8) - 2)
+    assert receipt["population"] == str(5**8 - 2) and receipt["group_order"] == factorial(8)
+    assert receipt["counting_method"] == "weighted_cycle_types" and receipt["counting_terms"] == 22
+
+    raw["space"] = 21
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "unresolved" and receipt["orbits"] is None

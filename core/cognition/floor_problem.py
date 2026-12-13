@@ -141,7 +141,7 @@ _FloorGenerator = Annotated[dict[_Name, FloorAffineChange], Field(max_length=16)
 
 class FloorSymmetryGroup(_Request):
     generator: _FloorGenerator
-    additional_generators: list[_FloorGenerator] = Field(default_factory=list, max_length=8)
+    additional_generators: list[_FloorGenerator] = Field(default_factory=list, max_length=15)
 
 
 class FloorTransitionProblem(FloorTransitionStep, _FloorState):
@@ -445,14 +445,15 @@ def _symmetry(
 
     # Keep a bounded receipt even when each rotation fixes a large lattice.
     fixed = (tuple(encoded_count(count) for count in result.fixed_counts)
-             if sum(3 + (count.bit_length() + 2) // 3 for count in result.fixed_counts) < 32_000 else None)
+             if result.fixed_counts and sum(3 + (count.bit_length() + 2) // 3 for count in result.fixed_counts) < 32_000 else None)
     return {
         "status": status, "reason": reason, "work": work,
         "scope": "retained_state_and_payoff" if problem.payoff is not None else "retained_state_space",
         "population": encoded_count(result.population),
         "orbits": encoded_count(result.count) if status == "proved" else None,
-        "group_order": len(result.fixed_counts) if result.fixed_counts else None,
+        "group_order": result.group_order,
         "fixed_counts": fixed,
+        **({"counting_method": result.method, "counting_terms": result.counting_terms} if result.method is not None else {}),
         "counterexample": counterexample,
     }
 
