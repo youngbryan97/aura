@@ -30,7 +30,7 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
-from core.cognition.lattice_motion import lattice_ray
+from core.cognition.lattice_motion import lattice_ray, lattice_rays
 
 __all__ = ["FIRST", "SECOND", "Family", "Kind", "Move", "Position", "Step", "after", "all_ways", "in_check",
            "leaves_its_royal_safe", "moves", "outcome", "possible"]
@@ -164,18 +164,17 @@ def _reach(family: Family, position: Position, square: Square, side: int, kind: 
            only_takes: bool = False) -> Iterable[tuple[Square, Step, list[Square]]]:
     """The squares a piece of ``kind`` of ``side`` on ``square`` reaches by its steps, each with the step and the
     squares it passed over."""
-    ahead = _forward(side)
+    ahead, shape, cells = _forward(side), (family.rows, family.columns), position.cells
     for step in kind.steps:
         if step.only_unmoved and square not in position.unmoved:
             continue
         if step.may == "takes over" or (only_takes and step.may in ("moves", "swaps")):
             continue
-        for forward, right in step.offsets:
-            dr, dc = forward * ahead, right * ahead
+        for line in lattice_rays(square, step.offsets, ahead, shape, limit=step.rides):
             passed: list[Square] = []
-            for end in lattice_ray(square, (dr, dc), (family.rows, family.columns), limit=step.rides):
-                yield end, step, list(passed)
-                if end in position.cells:
+            for end in line:
+                yield end, step, passed.copy()
+                if end in cells:
                     break
                 passed.append(end)
 

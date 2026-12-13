@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
 
 Cell = tuple[int, int]
@@ -14,32 +14,57 @@ def _axis_reach(value: int, step: int, size: int) -> int:
     return value // -step
 
 
-@lru_cache(maxsize=1024)
-def _offsets(direction: Cell, count: int) -> tuple[Cell, ...]:
-    dr, dc = direction
-    return tuple((dr * k, dc * k) for k in range(1, count + 1))
+#: Squares of a line kept at the most; a longer one is gone along as it is asked for, since most of it may never be.
+KEPT_AT_MOST = 128
 
 
-def lattice_ray(origin: Cell, direction: Cell, shape: Cell, *, limit: int = 0) -> Iterator[Cell]:
-    """Translate a relative ray and clip it against the named grid boundaries.
-
-    Occupancy and movement rules belong to the caller. The same stencil
-    applies to any position with that direction and reachable length.
-    """
+def _reachable(origin: Cell, direction: Cell, shape: Cell, limit: int) -> int:
     row, column = origin
-    rows, columns = shape
-    dr, dc = direction
-    if not (dr or dc) or not (0 <= row < rows and 0 <= column < columns):
-        return
+    if not any(direction) or not (0 <= row < shape[0] and 0 <= column < shape[1]):
+        return 0
     # A zero component places no bound on the other dimension.
-    bounds = [_axis_reach(value, step, size) for value, step, size in zip(origin, direction, shape, strict=True) if step]
-    length = min(bounds)
-    if limit:
-        length = min(length, limit)
-    offsets = _offsets(direction, length) if length <= 128 else ((dr * k, dc * k) for k in range(1, length + 1))
-    for y, x in offsets:
-        yield row + y, column + x
+    length = min(_axis_reach(value, step, size)
+                 for value, step, size in zip(origin, direction, shape, strict=True) if step)
+    return min(length, limit) if limit else length
 
+
+@lru_cache(maxsize=16384)
+def _kept_ray(origin: Cell, direction: Cell, shape: Cell, limit: int) -> tuple[Cell, ...] | None:
+    length = _reachable(origin, direction, shape, limit)
+    if length > KEPT_AT_MOST:
+        return None
+    (row, column), (dr, dc) = origin, direction
+    return tuple((row + dr * k, column + dc * k) for k in range(1, length + 1))
+
+
+def lattice_ray(origin: Cell, direction: Cell, shape: Cell, *, limit: int = 0) -> Iterable[Cell]:
+    """The cells from ``origin`` along ``direction`` to the edge of a grid of ``shape``, no more than ``limit`` of them
+    where one is given.
+
+    Occupancy and movement rules belong to the caller: a line is the same whatever stands on it, so it is worked out
+    once and kept."""
+    ray = _kept_ray(origin, direction, shape, limit)
+    if ray is not None:
+        return ray
+    (row, column), (dr, dc) = origin, direction
+    return ((row + dr * k, column + dc * k) for k in range(1, _reachable(origin, direction, shape, limit) + 1))
+
+
+@lru_cache(maxsize=16384)
+def _kept_rays(origin: Cell, directions: tuple[Cell, ...], facing: int, shape: Cell,
+               limit: int) -> tuple[tuple[Cell, ...], ...] | None:
+    rays = tuple(_kept_ray(origin, (dr * facing, dc * facing), shape, limit) for dr, dc in directions)
+    return None if None in rays else rays  # type: ignore[return-value]
+
+
+def lattice_rays(origin: Cell, directions: tuple[Cell, ...], facing: int, shape: Cell, *,
+                 limit: int = 0) -> Iterable[Iterable[Cell]]:
+    """``lattice_ray`` along each of ``directions``, turned round where ``facing`` is -1: all that a piece could reach
+    of an empty grid by one way of moving, found at once."""
+    rays = _kept_rays(origin, directions, facing, shape, limit)
+    if rays is not None:
+        return rays
+    return (lattice_ray(origin, (dr * facing, dc * facing), shape, limit=limit) for dr, dc in directions)
 
 
 def lattice_line_starts(direction: Cell, shape: Cell) -> Iterator[Cell]:

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.agency.pieces_by_their_kind import FIRST, _forward
-from core.cognition.lattice_motion import lattice_ray
+from core.cognition.lattice_motion import lattice_rays
 from core.cognition.what_can_still_change import could_reach, staying
 
 __all__ = ["WhatCanChange", "what_can_change"]
@@ -42,10 +42,8 @@ class WhatCanChange:
 def _lines(family: Any, square: tuple, side: int, step: Any) -> Iterator[list[tuple]]:
     """Each line of squares a step goes along from ``square``, nearest first, as far as it may go on an empty
     board."""
-    ahead = _forward(side)
-    for forward, right in step.offsets:
-        direction = (forward * ahead, right * ahead)
-        yield list(lattice_ray(square, direction, (family.rows, family.columns), limit=step.rides))
+    for line in lattice_rays(square, step.offsets, _forward(side), (family.rows, family.columns), limit=step.rides):
+        yield list(line)
 
 
 def what_can_change(family: Any, position: Any) -> WhatCanChange:
