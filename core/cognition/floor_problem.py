@@ -19,7 +19,9 @@ from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
 )
-from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork, LinearIntegerFrame
+from core.cognition.integer_affine_frame import (
+    AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame, lift_integer_symmetry,
+)
 from core.cognition.integer_possibilities import (
     IntegerAffineCoordinate, IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
     affine_predecessors, choices_size, integer_choices,
@@ -134,18 +136,22 @@ class _FloorState(_Request):
     refutations: list[FloorSourceExclusion] = Field(default_factory=list, max_length=128)
 
 
-class FloorTransitionProblem(FloorTransitionStep, _FloorState):
-    kind: Literal["transition"]
-    following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
-
-
 _FloorGenerator = Annotated[dict[_Name, FloorAffineChange], Field(max_length=16)]
 
 
-class FloorSymmetryProblem(_FloorState):
-    kind: Literal["symmetry"]
+class FloorSymmetryGroup(_Request):
     generator: _FloorGenerator
     additional_generators: list[_FloorGenerator] = Field(default_factory=list, max_length=8)
+
+
+class FloorTransitionProblem(FloorTransitionStep, _FloorState):
+    kind: Literal["transition"]
+    following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
+    result_symmetry: FloorSymmetryGroup | None = None
+
+
+class FloorSymmetryProblem(FloorSymmetryGroup, _FloorState):
+    kind: Literal["symmetry"]
     payoff: FloorTerm | None = None
 
 
@@ -595,6 +601,42 @@ def _observations(
     }
 
 
+def _transition_symmetry(
+    worlds: IntegerPossibilities, group: FloorSymmetryGroup,
+    frame: IntegerAffineFrame | None, linear: LinearIntegerFrame | None,
+    *, fuel: int, space: int,
+) -> tuple[dict[str, Any], int]:
+    """Check the symmetry of the new support after applying current observations."""
+    from core.cognition.integer_symmetry import count_integer_orbits, validate_integer_symmetry
+
+    budget = AffineWork(fuel, _MAX_BITS)
+    transforms = tuple(_symmetry_coordinates(value) for value in (group.generator, *group.additional_generators))
+    if linear is not None:
+        visible = linear.coordinates
+    elif frame is not None:
+        visible = {name: AffineExpression(((axis.source, axis.scale),) if axis.source is not None else (), axis.offset)
+                   for name, axis in frame.coordinates.items()}
+    else:
+        visible = None
+    if visible is not None:
+        for transform in transforms:
+            validate_integer_symmetry(visible.keys(), transform)
+        try:
+            transforms = tuple(lift_integer_symmetry(worlds, visible, transform, budget) for transform in transforms)
+        except AffineSymmetryRefutation as exc:
+            return {"status": "refuted", "reason": str(exc), "orbits": None,
+                    "counterexample": exc.point}, budget.spent
+        except AffineProofLimit as exc:
+            return {"status": "unresolved", "reason": str(exc), "orbits": None}, budget.spent
+    result = count_integer_orbits(
+        worlds, transforms[0], additional_generators=transforms[1:], max_work=budget.remaining, max_powers=space,
+    )
+    return {
+        "status": result.status, "reason": result.reason,
+        "orbits": (_population(result.count) or hex(result.count)) if result.count is not None else None,
+    }, budget.spent + result.work
+
+
 def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> dict[str, Any]:
     known = problem.state_space.keys()
     steps = []
@@ -731,10 +773,14 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
         if size > 96_000:
             return unresolved("the resulting state exceeded the receipt budget")
     terms.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")))
-    return {
-        "status": "proved", "source_count": _population(initial), **trace[-1],
-        "completed_steps": trace, "support": support, "work": work,
-    }
+    result = {"status": "proved", "source_count": _population(initial), **trace[-1],
+              "completed_steps": trace, "support": support}
+    if problem.result_symmetry is not None:
+        result["symmetry"], spent = _transition_symmetry(
+            retained, problem.result_symmetry, frame, linear, fuel=request.fuel - work, space=request.space,
+        )
+        work += spent
+    return {**result, "work": work}
 
 
 def _transition_structure(model: FloorTransitionModel) -> tuple[str, tuple[int, ...]]:
@@ -992,6 +1038,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
     if isinstance(request.problem, FloorSymmetryProblem) and not request.problem.additional_generators:
         body["problem"].pop("additional_generators", None)
     if isinstance(request.problem, FloorTransitionProblem):
+        if request.problem.result_symmetry is None:
+            body["problem"].pop("result_symmetry", None)
         # Same-axis transitions retain the established v1 receipt identity.
         for step in (body["problem"], *body["problem"]["following"]):
             for name, change in step["changes"].items():

@@ -1,7 +1,7 @@
 """Count orbits of exact retained worlds under a finite group of signed coordinate transformations."""
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 
 from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities
@@ -51,8 +51,14 @@ def _fixed_coordinates(
 def integer_symmetry_generator(
     worlds: IntegerPossibilities, motion: Mapping[str, IntegerAffineCoordinate],
 ) -> dict[str, IntegerAffineCoordinate]:
+    """Complete and verify a signed permutation of the retained coordinates."""
+    return validate_integer_symmetry(worlds.unknowns.keys(), motion)
+
+
+def validate_integer_symmetry(
+    names: Set[str], motion: Mapping[str, IntegerAffineCoordinate],
+) -> dict[str, IntegerAffineCoordinate]:
     """Complete a signed permutation with identities and check its type and bijectivity."""
-    names = worlds.unknowns.keys()
     if (not set(motion) <= names or any(
         type(axis.scale) is not int or axis.scale not in {-1, 1}
         or type(axis.offset) is not int or axis.source not in names for axis in motion.values()

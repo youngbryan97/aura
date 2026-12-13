@@ -103,8 +103,12 @@ original position's frame.
   over a grid with more than `10**96` positions. An optional scalar payoff
   adds a separate equality proof for each generator. A checked
   counterexample can refute that payoff even
-  when the set of positions stays fixed. Transition invariance remains a
-  separate obligation.
+  when the set of positions stays fixed. A typed transition can check a
+  symmetry on its resulting state after reconciling all supplied readings.
+  The Floor transports the proposed motion through a checked affine frame
+  when it induces a signed permutation of the free coordinates. A checked
+  point can refute a motion that would leave the new frame. A symmetry of
+  the current support alone gives no proof about future moves.
 - [Polynomial bounds](../core/cognition/floor_polynomial.py) prove swaps by
   matching coefficients. In a group of equally bounded exchangeable
   coordinates, a corner is determined by the count of upper endpoints.

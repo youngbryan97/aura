@@ -101,6 +101,7 @@ def test_same_axis_requests_retain_their_earlier_receipt_identity():
     body = request.model_dump(mode="json", by_alias=True)
     for change in body["problem"]["changes"].values():
         change.pop("source")
+    body["problem"].pop("result_symmetry")
     previous = sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert solve_floor_problem(request)["request_sha256"] == previous
     raw["problem"]["changes"]["position"]["source"] = "position"
@@ -261,3 +262,78 @@ def test_partial_observations_retain_an_exact_lattice_and_later_exclude_its_hole
     problem["observations"]["z"] = total - 1
     rejected = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert rejected["status"] == "refuted" and rejected["conflict_step"] == 1
+
+
+async def test_after_a_transition_symmetry_uses_the_current_anchor_and_readings():
+    edge = 10**32
+    width = 2 * edge + 1
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "transition",
+            "state_space": {axis: {"start": -edge, "stop": edge + 1} for axis in "xy"},
+            "changes": {"x": {"scale": 1, "offset": 10}, "y": {"scale": 1, "offset": 20}},
+            "result_symmetry": {"generator": {
+                "x": {"source": "y", "scale": -1, "offset": 30},
+                "y": {"source": "x", "scale": 1, "offset": 10},
+            }},
+        },
+    }
+    reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["symmetry"]["status"] == "proved"
+    assert receipt["symmetry"]["orbits"] == str((width**2 + 3) // 4)
+    assert "equivalence classes" in reply.text
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+
+    raw["problem"]["following"] = [{"changes": {}, "observations": {"x": 10}}]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved" and receipt["retained_count"] == str(width)
+    assert receipt["symmetry"]["status"] == "refuted" and receipt["symmetry"]["orbits"] is None
+
+
+def test_symmetry_transports_through_coupled_coordinates_without_enumeration():
+    edge = 10**30
+    width = 2 * edge + 1
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "transition",
+            "state_space": {axis: {"start": -edge, "stop": edge + 1} for axis in "xy"},
+            "changes": {"x": {"coefficients": {"x": 1, "y": 1}}, "y": {"coefficients": {"x": 1, "y": -1}}},
+            "result_symmetry": {"generator": {
+                "x": {"source": "y", "scale": -1, "offset": 0},
+                "y": {"source": "x", "scale": 1, "offset": 0},
+            }},
+        },
+    }
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved" and receipt["retained_count"] == str(width**2)
+    assert receipt["symmetry"]["status"] == "proved", receipt
+    assert receipt["symmetry"]["orbits"] == str((width**2 + 3) // 4)
+    assert receipt["work"] < 1_000
+
+    raw["problem"]["observations"] = {"x": 0}
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved" and receipt["retained_count"] == str(width)
+    assert receipt["symmetry"]["status"] == "refuted" and receipt["symmetry"]["orbits"] is None
+    point = receipt["symmetry"]["counterexample"]
+    assert point["x"] == 0 and point["y"] != 0
+
+
+def test_visible_coordinates_that_share_a_free_axis_are_counted_once():
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "transition",
+            "state_space": {"x": [-1, 0, 1], "z": [-1, 0, 1]},
+            "changes": {"z": {"source": "x", "scale": 1, "offset": 0}},
+            "result_symmetry": {"generator": {
+                "x": {"scale": -1, "offset": 0}, "z": {"scale": -1, "offset": 0},
+            }},
+        },
+    }
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["retained_count"] == "3"
+    assert receipt["symmetry"] == {"status": "proved", "reason": "", "orbits": "2"}

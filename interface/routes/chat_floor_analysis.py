@@ -125,6 +125,17 @@ async def work_out_floor_problem(
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."
                    if count is not None else "The receipt contains the exact symbolic state after the transition.")
+        if (symmetry := receipt.get("symmetry")) is not None:
+            classes = symmetry["orbits"]
+            if symmetry["status"] == "proved":
+                if len(classes) <= 160:
+                    summary += f" Under the checked symmetry, they form {classes} equivalence classes."
+                else:
+                    summary += " The receipt holds the exact number of classes under the checked symmetry."
+            elif symmetry["status"] == "refuted":
+                summary += " The proposed symmetry changes the states retained after those observations."
+            else:
+                summary += " The symmetry of the retained states remains unresolved."
     elif receipt["kind"] == "transition" and status == "refuted":
         step = receipt["conflict_step"]
         summary = f"The observation at step {step} cannot follow from the preceding states and transition."

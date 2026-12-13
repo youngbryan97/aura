@@ -17,6 +17,14 @@ class AffineProofLimit(RuntimeError):
     """The image or its conditioning could not be established within the proof fragment."""
 
 
+class AffineSymmetryRefutation(RuntimeError):
+    """A retained point whose image lies outside the visible affine frame."""
+
+    def __init__(self, point: dict[str, int]) -> None:
+        super().__init__("the transformation sends a retained state outside the current affine frame")
+        self.point = point
+
+
 @dataclass(slots=True)
 class AffineWork:
     remaining: int
@@ -107,6 +115,65 @@ class _RationalCoordinate:
         work.charge(1)
         work.check(unit, factor, target)
         return affine_congruence(factor, target, unit)
+
+
+def lift_integer_symmetry(
+    worlds: IntegerPossibilities,
+    coordinates: Mapping[str, AffineExpression],
+    motion: Mapping[str, IntegerAffineCoordinate],
+    work: AffineWork,
+) -> dict[str, IntegerAffineCoordinate]:
+    """Solve the visible motion in the free coordinates of an injective frame."""
+    fixed = {name: next(iter(axis)) for name, axis in worlds.unknowns.items() if choices_size(axis) == 1}
+    axes = tuple(name for name in worlds.unknowns if name not in fixed)
+    visible = {}
+    for name, expression in coordinates.items():
+        work.charge(len(expression.terms) + len(axes) + 1)
+        coefficients = dict(expression.terms)
+        offset = expression.offset + sum(coefficients.get(axis, 0) * value for axis, value in fixed.items())
+        work.check(offset)
+        visible[name] = tuple(coefficients.get(axis, 0) for axis in axes), offset
+
+    # If the frame is y = A*x + b and the requested motion is P*y + c,
+    # solve A*G = P*A and A*d = P*b + c - b together over exact rationals.
+    rows = []
+    for name, (coefficients, offset) in visible.items():
+        change = motion.get(name, IntegerAffineCoordinate(name, 1, 0))
+        source, origin = visible[change.source]
+        translation = change.scale * origin + change.offset - offset
+        work.check(translation)
+        work.charge(2 * len(axes) + 1)
+        rows.append([*coefficients, *(change.scale * weight for weight in source), translation])
+    reduced, pivots = _reduced_rows(rows, len(axes), work)
+    if len(pivots) != len(axes):
+        raise AffineProofLimit("the retained affine frame has no checked inverse")
+    surviving_conditions = [row[len(axes):] for row in reduced[len(pivots):] if any(row[len(axes):])]
+    if surviving_conditions:
+        witness, spent = worlds.witness_product_within((), max_work=work.remaining)
+        work.charge(spent)
+        if witness is not None:
+            for condition in surviving_conditions:
+                work.charge(len(axes) + 1)
+                if sum(condition[index] * witness[axis] for index, axis in enumerate(axes)) + condition[-1]:
+                    point = {}
+                    for name, (weights, offset) in visible.items():
+                        work.charge(len(axes) + 1)
+                        point[name] = offset + sum(weight * witness[axis] for weight, axis in zip(weights, axes, strict=True))
+                        work.check(point[name])
+                    raise AffineSymmetryRefutation(point)
+        raise AffineProofLimit("the motion could not be transported through the retained affine frame")
+
+    lifted = {}
+    for name, row in zip(axes, reduced[:len(axes)], strict=True):
+        work.charge(len(axes) + 1)
+        nonzero = [(axis, weight) for axis, weight in zip(axes, row[len(axes):-1], strict=True) if weight]
+        if len(nonzero) != 1 or nonzero[0][1] not in (-1, 1) or row[-1].denominator != 1:
+            raise AffineProofLimit("the retained motion is not a signed affine permutation of the free coordinates")
+        source, scale = nonzero[0]
+        lifted[name] = IntegerAffineCoordinate(source, int(scale), int(row[-1]))
+    if {axis.source for axis in lifted.values()} != set(axes):
+        raise AffineProofLimit("the motion does not permute the retained free coordinates")
+    return lifted
 
 
 @dataclass(frozen=True, slots=True)
