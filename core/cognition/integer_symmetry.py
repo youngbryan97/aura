@@ -48,14 +48,10 @@ def _fixed_coordinates(
     return lattice
 
 
-def count_integer_orbits(
-    worlds: IntegerPossibilities,
-    motion: Mapping[str, IntegerAffineCoordinate],
-    *,
-    max_work: int,
-    max_powers: int,
-) -> OrbitCount:
-    """Use Burnside's identity after proving the generator preserves support."""
+def integer_symmetry_generator(
+    worlds: IntegerPossibilities, motion: Mapping[str, IntegerAffineCoordinate],
+) -> dict[str, IntegerAffineCoordinate]:
+    """Complete a signed permutation with identities and check its type and bijectivity."""
     names = worlds.unknowns.keys()
     if (not set(motion) <= names or any(
         type(axis.scale) is not int or axis.scale not in {-1, 1}
@@ -64,15 +60,31 @@ def count_integer_orbits(
         raise ValueError("a symmetry needs signed affine coordinates drawn from the state space")
     identity = {name: IntegerAffineCoordinate(name, 1, 0) for name in names}
     generator = {**identity, **motion}
-    sources = {name: axis.source for name, axis in generator.items() if axis.source is not None}
-    if set(sources.values()) != names:
+    if {axis.source for axis in generator.values()} != names:
         raise ValueError("a symmetry needs each source coordinate exactly once")
-    if max_work < 1 or max_powers < 1:
-        return OrbitCount("unresolved", 0, reason="the symmetry proof has no remaining budget")
+    return generator
+
+
+@dataclass(frozen=True, slots=True)
+class SupportSymmetry:
+    status: str
+    work: int
+    population: int | None = None
+    reason: str = ""
+
+
+def prove_integer_support_symmetry(
+    worlds: IntegerPossibilities, motion: Mapping[str, IntegerAffineCoordinate], *, max_work: int,
+) -> SupportSymmetry:
+    """Prove equality of the current support and its image under a bijection."""
+    generator = integer_symmetry_generator(worlds, motion)
+    sources = {name: axis.source for name, axis in generator.items() if axis.source is not None}
+    if max_work < 1:
+        return SupportSymmetry("unresolved", 0, reason="the symmetry proof has no remaining budget")
 
     population, work = worlds.count_within(max_work)
     if population is None:
-        return OrbitCount("unresolved", work, reason="the retained worlds exceed the counting budget")
+        return SupportSymmetry("unresolved", work, reason="the retained worlds exceed the counting budget")
 
     transforms = worlds.transition_affine(
         {name: (axis.scale, axis.offset) for name, axis in generator.items()},
@@ -81,16 +93,38 @@ def count_integer_orbits(
     work += transforms.work
     moved = transforms.worlds
     if moved is None:
-        return OrbitCount("unresolved", work, population, reason=transforms.reason)
+        return SupportSymmetry("unresolved", work, population, reason=transforms.reason)
     if worlds.retained_worlds_key() != moved.retained_worlds_key():
         matched, spent = worlds.intersection_count(moved, max_work=max_work - work)
         work += spent
         if matched is None:
-            return OrbitCount("unresolved", work, population, reason="the support comparison exceeded the budget")
+            return SupportSymmetry("unresolved", work, population, reason="the support comparison exceeded the budget")
         # The signed permutation is a bijection, so both supports have this population.
         if matched != population:
-            return OrbitCount("refuted", work, population, reason="the generator changes the retained worlds")
+            return SupportSymmetry("refuted", work, population, reason="the generator changes the retained worlds")
 
+    return SupportSymmetry("proved", work, population)
+
+
+def count_integer_orbits(
+    worlds: IntegerPossibilities,
+    motion: Mapping[str, IntegerAffineCoordinate],
+    *,
+    max_work: int,
+    max_powers: int,
+) -> OrbitCount:
+    """Use Burnside's identity after proving the generator preserves support."""
+    if max_powers < 1:
+        return OrbitCount("unresolved", 0, reason="the symmetry proof has no remaining budget")
+    support = prove_integer_support_symmetry(worlds, motion, max_work=max_work)
+    work, population = support.work, support.population
+    if support.status != "proved":
+        return OrbitCount(support.status, work, population, reason=support.reason)
+    assert population is not None
+    names = worlds.unknowns.keys()
+    identity = {name: IntegerAffineCoordinate(name, 1, 0) for name in names}
+    generator = {**identity, **motion}
+    sources = {name: axis.source for name, axis in generator.items() if axis.source is not None}
     fixed = [population]
     power = generator
     while power != identity:

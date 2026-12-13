@@ -114,16 +114,23 @@ original position's frame.
   observed board frame.
 - [Walking geometry](../core/worlds/walking_geometry.py) shares the same
   prepared box geometry across its translated and rotated instances.
-  Segments are evaluated in each obstacle's local frame. The surrounding
+  Each geometry snapshot can also share exactly equal swept queries in the
+  obstacles' local frames. The surrounding
   terrain and the body's gravity direction remain in the current world.
+- [Active observation](../core/cognition/floor_symmetry.py) checks a candidate
+  transformation against the exact world support after applying current
+  readings. If it also preserves the hypothesis, instruments related by the
+  transformation share a joint outcome table. Each instrument retains its
+  own cost and name. An isolated chat test ranked two instruments over
+  `64 * 10**64` possibilities with one joint computation. A directional
+  reading or hypothesis broke the equivalence and retained both tables.
 
 Remaining uses need witnesses at the owning system. A regime quotient needs
 entry, exit, legality, transitions, and objectives to commute with the
 transformation. A derived policy must transport the action and check it in the
 new state. A proof retained for reuse must bind those obligations and the
-current domain so a changed constraint can invalidate it. The same method can
-collapse equivalent perception probes when their outcomes and costs match,
-and equivalent program or binder candidates when argument custody, types,
+current domain so a changed constraint can invalidate it. Equivalent program
+or binder candidates can share work when argument custody, types,
 effects, and execution contracts are preserved. A geographic, physical, or
 desktop transform must also account for frame, gravity, visibility, and
 control authority before it can reuse a result. Existing learned-program

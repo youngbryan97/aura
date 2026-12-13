@@ -204,3 +204,73 @@ async def test_a_later_reading_that_only_the_unconditioned_worlds_allow_is_refut
     assert receipt["conflicting_reading"] == {"probe": "categorical", "value": 2}
     assert [reading["probe"] for reading in receipt["readings"]] == ["threshold"]
     assert "best_measurement" not in receipt
+
+
+def _rotated_instruments():
+    return {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "observation",
+            "state_space": {
+                "padding": {"start": 0, "stop": 10**64},
+                "x": {"start": 0, "stop": 8},
+                "y": {"start": 0, "stop": 8},
+            },
+            "hypothesis": _operation("plus", _given(0), _given(1)),
+            "probes": {
+                "first": {"measure": _given(1), "cost_in_bits": 1.0},
+                "second": {"measure": _given(0), "cost_in_bits": 0.0},
+            },
+            "generator": {
+                "x": {"source": "y", "scale": 1, "offset": 0},
+                "y": {"source": "x", "scale": 1, "offset": 0},
+            },
+        },
+    }
+
+
+async def test_chat_reuses_rotated_joint_counts_with_distinct_sensor_costs(monkeypatch):
+    from core.cognition import floor_problem
+
+    raw = _rotated_instruments()
+    unrotated = {"schema": raw["schema"], "problem": dict(raw["problem"])}
+    unrotated["problem"].pop("generator")
+    plain = solve_floor_problem(FloorProblemRequest.model_validate(unrotated))
+    assert plain["status"] == "proved", plain
+    joins = []
+    original = floor_problem.joint_floor_outcomes
+
+    def join(*args, **kwargs):
+        joins.append(args[:2])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(floor_problem, "joint_floor_outcomes", join)
+    checked = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert checked["status"] == "proved", checked
+    assert checked["population"] == str(64 * 10**64)
+    assert checked["rotated_measurements"] == {"second": "first"}
+    assert checked["joint_counts"] == plain["joint_counts"]
+    assert checked["best_measurement"] == plain["best_measurement"] == "second"
+    assert len(joins) == 1 and checked["work"] < plain["work"]
+
+    reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    assert "I would measure second" in reply.text
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt == checked
+
+
+@pytest.mark.parametrize("change", ["reading", "hypothesis"])
+def test_observation_symmetry_cannot_survive_directional_evidence(change):
+    raw = _rotated_instruments()
+    problem = raw["problem"]
+    if change == "reading":
+        problem["probes"]["anchor"] = {"measure": _given(1), "cost_in_bits": 0.0}
+        problem["readings"] = [{"probe": "anchor", "value": 0}]
+    else:
+        problem["hypothesis"] = _given(1)
+
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["rotated_measurements"] == {}
+    assert receipt["joint_counts"]["first"] != receipt["joint_counts"]["second"]

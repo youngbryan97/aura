@@ -790,7 +790,8 @@ def observe_floor_result(
 
 
 def compare_floor_programs(
-    left: OpenFloorProgram, right: OpenFloorProgram, inputs: Mapping[str, Iterable[int]], **budgets: int,
+    left: OpenFloorProgram, right: OpenFloorProgram,
+    inputs: Mapping[str, Iterable[int]] | IntegerPossibilities, **budgets: int,
 ) -> FloorPartition:
     """Check integer-output equivalence over every completed class."""
     if left.scope != right.scope:

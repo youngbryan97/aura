@@ -1,4 +1,4 @@
-"""Exact payoff reuse under permutations of finite integer coordinates."""
+"""Exact payoff and observation reuse under transformations of integer coordinates."""
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -8,9 +8,12 @@ from core.cognition.floor_classes import (
     IntegerChoices,
     OpenFloorProgram,
     bound_integer_floor_program,
+    compare_floor_programs,
 )
+from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork
 from core.cognition.floor_polynomial import polynomial_floor_form
-from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities, IntegerProgressions
+from core.cognition.integer_symmetry import integer_symmetry_generator, prove_integer_support_symmetry
 from core.cognition.the_floor_she_stands_on import (
     Code,
     FloorResourceLimit,
@@ -134,3 +137,67 @@ def payoff_counterexample(
     except (OutOfFuel, FloorResourceLimit, Stuck):
         pass
     return None, meter.used
+
+
+def rotated_observation_representatives(
+    worlds: IntegerPossibilities,
+    hypothesis: OpenFloorProgram,
+    probes: dict[str, OpenFloorProgram],
+    coordinates: dict[str, IntegerAffineCoordinate],
+    *, fuel: int, space: int, integer_bits: int,
+) -> tuple[dict[str, str], int]:
+    """Share joint tables only when the conditioned distribution is invariant."""
+    generator = integer_symmetry_generator(worlds, coordinates)
+    support = prove_integer_support_symmetry(worlds, generator, max_work=fuel)
+    if support.status != "proved":
+        return {}, support.work
+    meter = AffineWork(fuel - support.work, integer_bits)
+    scope = hypothesis.scope
+    arguments = tuple(reversed(scope))
+    indices = {name: index for index, name in enumerate(arguments)}
+
+    def rotate(term: Code, depth: int = 0) -> Code:
+        meter.charge(1)
+        if term.head == "as it is written":
+            return term
+        if term.head == "the one it was given" and term.value >= depth:
+            axis = generator[arguments[term.value - depth]]
+            variable = Code("the one it was given", value=indices[axis.source] + depth)
+            offset = Code("a number", value=axis.offset)
+            if axis.scale == -1:
+                return Code("minus", (offset, variable))
+            return Code("plus", (variable, offset)) if axis.offset else variable
+        inside = depth + (term.head == "given a thing")
+        return Code(term.head, tuple(rotate(part, inside) for part in term.parts), term.value)
+
+    try:
+        rotated_hypothesis = rotate(hypothesis.code)
+        if rotated_hypothesis != hypothesis.code:
+            checked = compare_floor_programs(
+                hypothesis, OpenFloorProgram(rotated_hypothesis, scope), worlds,
+                fuel=meter.remaining, max_cells=space,
+            )
+            meter.charge(checked.steps)
+            if not checked.complete or dict(checked.counts).get(0):
+                return {}, support.work + meter.spent
+        by_program = {program.code: name for name, program in reversed(tuple(probes.items()))}
+        links = {name: set() for name in probes}
+        for name, program in probes.items():
+            target = by_program.get(rotate(program.code))
+            if target is not None:
+                links[name].add(target)
+                links[target].add(name)
+    except AffineProofLimit:
+        return {}, support.work + meter.spent
+
+    representatives: dict[str, str] = {}
+    for name in probes:
+        if name in representatives:
+            continue
+        pending = [name]
+        while pending:
+            member = pending.pop()
+            if member not in representatives:
+                representatives[member] = name
+                pending.extend(links[member])
+    return representatives, support.work + meter.spent

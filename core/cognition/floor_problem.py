@@ -160,6 +160,7 @@ class FloorObservationProblem(_FloorState):
     hypothesis: FloorTerm
     probes: dict[_Name, FloorObservationProbe] = Field(min_length=1, max_length=32)
     readings: list[FloorObservationReading] = Field(default_factory=list, max_length=32)
+    generator: dict[_Name, FloorAffineChange] | None = Field(default=None, max_length=16)
 
 
 class FloorProblemRequest(_Request):
@@ -359,6 +360,16 @@ def _source_worlds(
     return worlds, work, ""
 
 
+def _symmetry_coordinates(generator: dict[str, FloorAffineChange]) -> dict[str, IntegerAffineCoordinate]:
+    coordinates = {
+        name: IntegerAffineCoordinate(change.source or name, change.scale, change.offset)
+        for name, change in generator.items()
+    }
+    if any(axis.offset.bit_length() > _MAX_BITS for axis in coordinates.values()):
+        raise ValueError("symmetry translation exceeds the Floor integer budget")
+    return coordinates
+
+
 def _symmetry(
     request: FloorProblemRequest, problem: FloorSymmetryProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
@@ -368,12 +379,7 @@ def _symmetry(
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work}
-    coordinates = {
-        name: IntegerAffineCoordinate(change.source or name, change.scale, change.offset)
-        for name, change in problem.generator.items()
-    }
-    if any(axis.offset.bit_length() > _MAX_BITS for axis in coordinates.values()):
-        raise ValueError("symmetry translation exceeds the Floor integer budget")
+    coordinates = _symmetry_coordinates(problem.generator)
     result = count_integer_orbits(worlds, coordinates, max_work=request.fuel - work, max_powers=request.space)
     status, reason = result.status, result.reason
     counterexample = None
@@ -434,6 +440,7 @@ def _observations(
     request: FloorProblemRequest, problem: FloorObservationProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
     """Rank declared measurements by information about the hypothesis partition."""
+    from core.cognition.floor_symmetry import rotated_observation_representatives
     from core.perception.expected_information_gain import CountedObservation, choose_counted
 
     scope = tuple(sorted(problem.state_space))
@@ -496,7 +503,15 @@ def _observations(
         return unresolved("the hypothesis counts exceeded the information calculation's work budget")
     work += len(hypothesis_counts)
 
-    observations, counts_by_probe = [], {}
+    representatives: dict[str, str] = {}
+    if problem.generator is not None:
+        representatives, spent = rotated_observation_representatives(
+            worlds, hypothesis, {name: probe for name, probe in probes.items() if name not in measured},
+            _symmetry_coordinates(problem.generator), fuel=(request.fuel - work) // 8, space=request.space,
+            integer_bits=_MAX_BITS,
+        )
+        work += spent
+    observations, counts_by_probe, reused = [], {}, {}
     joint_by_program: dict[OpenFloorProgram, Counter[tuple[int, int]]] = {}
     written_hypotheses = {key: _population(count) for key, count in hypothesis_counts.items()}
     if None in written_hypotheses.values():
@@ -509,6 +524,10 @@ def _observations(
             continue
         if work >= request.fuel:
             return unresolved("the observation set exceeded the computation budget")
+        representative = representatives.get(name, name)
+        if representative != name:
+            reused[name] = representative
+        probe = probes[representative]
         joint = joint_by_program.get(probe)
         if joint is None:
             if probe == hypothesis:
@@ -559,6 +578,7 @@ def _observations(
         "best_measurement": next((score.observation for score in scores if score.take), None),
         "measurements": [score.to_dict(preserve_precision=True) for score in scores],
         "joint_counts": counts_by_probe,
+        **({"rotated_measurements": reused} if problem.generator is not None else {}),
     }
 
 
@@ -951,8 +971,11 @@ def _digest(value: Any) -> str:
 
 def _request_digest(request: FloorProblemRequest) -> str:
     body = request.model_dump(mode="json", by_alias=True)
-    if isinstance(request.problem, FloorObservationProblem) and not request.problem.readings:
-        body["problem"].pop("readings", None)
+    if isinstance(request.problem, FloorObservationProblem):
+        if not request.problem.readings:
+            body["problem"].pop("readings", None)
+        if request.problem.generator is None:
+            body["problem"].pop("generator", None)
     if isinstance(request.problem, FloorTransitionProblem):
         # Same-axis transitions retain the established v1 receipt identity.
         for step in (body["problem"], *body["problem"]["following"]):
