@@ -2323,6 +2323,19 @@ after reordering named coordinates used 1,582 proof steps. Initial synthesis
 used 3,199 steps. The cube request took 17.33 seconds on this launch.
 [Signed-runtime receipt](evidence/F25_SIGNED_FLOOR_SYMMETRY_AND_POLICY_2026-12-12.json).
 
+On the same signed revision, typed and pasted copies of the question about
+how Aura reads a request both returned the same account of her code. Retries
+with the same delivery key returned the original answer. Each conversation
+contained one durable copy of that answer. The two deliveries took 1.27 s
+and 0.22 s. The previously unanswered question about how well Aura
+understands the user and her own speech returned as a measured architecture
+report in 0.25 s.
+
+An ordinary check-in and its follow-up about her usual condition both
+returned. The check-in took 33.27 s through the cognitive engine and added an
+unrelated work topic. The follow-up took 1.45 s and read four affect
+dimensions against 1,760 earlier observations.
+
 The current owner-ingress regression still matches the 42 stages in the now
 inspected v15 corpus. The independent first-run receipt remains tied to its
 original sealed revision. General desktop effect planning, ordinary autonomous
