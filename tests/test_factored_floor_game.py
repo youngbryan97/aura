@@ -548,6 +548,31 @@ def test_rotated_terminal_positions_share_checked_payoffs(directional_cost):
         assert solved.next_action((a, b)) == ("southwest", expected_c)
 
 
+@pytest.mark.parametrize("directional_cost", [0, 1])
+def test_independent_sign_flips_share_payoff_without_losing_original_policy(directional_cost):
+    names = ("x", "y", "z")
+    a, b, c = (TIMES(V(name), V(name)) for name in names)
+    interaction = PLUS(PLUS(TIMES(a, b), TIMES(b, c)), TIMES(a, c))
+    gap = MINUS(PLUS(interaction, TIMES(N(directional_cost), V("x"))), N(15))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(gap, gap)), names)
+    xs, ys, zs = map(lambda radius: range(-radius, radius + 1), (2, 3, 4))
+    decisions = tuple(FloorDecision(name, direction, axis) for name, direction, axis in
+                      zip(names, ("max", "min", "max"), (xs, ys, zs), strict=True))
+
+    def value(x, y, z):
+        return -(x**2 * y**2 + y**2 * z**2 + x**2 * z**2 + directional_cost * x - 15)**2
+
+    solved = solve_factored_floor_game(decisions, payoff, fuel=100_000)
+
+    expected = max(min(max(value(x, y, z) for z in zs) for y in ys) for x in xs)
+    assert solved.unresolved is None and solved.value == expected
+    assert solved.possible_sequences == 315
+    assert solved.payoff_evaluations == (5 if directional_cost else 3) * 4 * 5
+    assert solved.symmetry_reused_rows == 315 - solved.payoff_evaluations
+    for x, y in product(xs, ys):
+        assert solved.next_action((x, y)) == ("z", max(zs, key=lambda z: value(x, y, z)))
+
+
 def test_only_orbit_payoffs_are_held_when_a_dense_factor_cannot_fit():
     names = ("a", "b", "c")
     a, b, c = map(V, names)
@@ -706,6 +731,6 @@ def test_current_position_search_can_attain_a_bound_before_trying_symmetry(monke
     def unnecessary(*_args, **_kwargs):
         pytest.fail("the exact root bound should settle the first action before symmetry discovery")
 
-    monkeypatch.setattr(floor, "proved_payoff_rotations", unnecessary)
+    monkeypatch.setattr(floor, "proved_payoff_symmetries", unnecessary)
     settled = floor.prove_floor_turn(game, fuel=plain.work)
     assert settled == plain

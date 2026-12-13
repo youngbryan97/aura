@@ -28,7 +28,7 @@ from core.cognition.floor_symmetry import (
     PayoffRepresentatives,
     payoff_orbit,
     payoff_representatives,
-    proved_payoff_rotations,
+    proved_payoff_symmetries,
 )
 from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import (
@@ -385,12 +385,13 @@ def solve_factored_floor_game(
                 raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
         table: dict[_FactorKey, int] = {}
         input_names = tuple(names[index] for index in positions)
-        rotations = proved_payoff_rotations(
+        rotations, reflections = proved_payoff_symmetries(
             program,
             {name: domain_by_name[name] if name in needed else frozenset({fixed.get(name, 0)})
              for name in payoff.scope},
             input_names, meter=meter,
-        ) if len(input_names) > 1 else ()
+        )
+
         def evaluate(row: tuple[int, ...]) -> int:
             nonlocal payoff_evaluations
             assignment = fixed | dict(zip(input_names, row, strict=True))
@@ -400,8 +401,8 @@ def solve_factored_floor_game(
                 raise Stuck("the payoff factor does not have an integer value")
             return outcome
 
-        if compact:
-            representatives = payoff_representatives(rotations, len(positions), meter=meter)
+        if compact or reflections:
+            representatives = payoff_representatives(rotations, len(positions), reflections=reflections, meter=meter)
             if not representatives.has_reuse:
                 raise FloorResourceLimit("no proved symmetry compresses the payoff factor within its entry budget")
 
@@ -591,8 +592,8 @@ def prove_floor_turn(
         def discover_reuse() -> None:
             nonlocal representatives
             free = tuple(decision.name for decision in game.decisions[origin:])
-            generators = proved_payoff_rotations(game.payoff, domains, free, meter=meter)
-            representatives = payoff_representatives(generators, len(free), meter=meter)
+            generators, reflections = proved_payoff_symmetries(game.payoff, domains, free, meter=meter)
+            representatives = payoff_representatives(generators, len(free), reflections=reflections, meter=meter)
 
         first_action: int | None = None
         attempted = False

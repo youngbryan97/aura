@@ -182,6 +182,13 @@ class _AffineBoundary(_UnknownAbstraction):
         self.cuts = cuts
 
 
+class _ResidueBoundary(_UnknownAbstraction):
+    """An affine remainder is determined by finitely many residue classes."""
+
+    def __init__(self, periods: tuple[tuple[int, int], ...]) -> None:
+        self.periods = periods
+
+
 class _CoupledInputs(_UnknownAbstraction):
     """Inputs whose relationship blocked this abstract operation."""
 
@@ -340,7 +347,10 @@ class _AffineFloor:
             origin, stride = self.congruence(a)
             if stride % b.offset == 0:
                 return self.meter.check_value(origin % b.offset)
-            raise _UnknownAbstraction
+            modulus = abs(b.offset)
+            raise _ResidueBoundary(tuple(
+                (index, modulus // math.gcd(coefficient, modulus)) for index, coefficient in a.coefficients
+            ))
         if head == "times":
             if a.coefficients and b.coefficients:
                 raise _CoupledInputs(tuple(sorted({index for index, _ in (*a.coefficients, *b.coefficients)})))
@@ -626,6 +636,39 @@ def _split_at_boundaries(choices: IntegerChoices, cuts: tuple[int, ...], meter: 
                  if (overlap := _intersect_axis(choices, range(start, stop))))
 
 
+def _residue_classes(
+    values: IntegerChoices, period: int, *, limit: int, meter: _Meter,
+) -> tuple[IntegerChoices, ...]:
+    """Intersect one period with the domain, lifting each real residue to its full support."""
+    if period <= 1 or limit < 2:
+        return ()
+    if isinstance(values, frozenset):
+        if len(values) > meter.limit - meter.used:
+            return ()
+        groups: dict[int, set[int]] = {}
+        for value in values:
+            meter.step()
+            groups.setdefault(value % period, set()).add(value)
+            if len(groups) > limit:
+                return ()
+        return tuple(map(frozenset, groups.values()))
+    components = values.pieces if isinstance(values, IntegerProgressions) else (values,)
+    pieces: dict[int, list[range]] = {}
+    for source in components:
+        cycle = period // math.gcd(period, source.step)
+        representatives = min(cycle, _choices_size(source))
+        if representatives > limit or representatives + 1 > meter.limit - meter.used:
+            return ()
+        meter.step(representatives + 1)
+        stride = source.step * cycle
+        for index in range(representatives):
+            representative = source[index]
+            pieces.setdefault(representative % period, []).append(range(representative, source.stop, stride))
+        if len(pieces) > limit:
+            return ()
+    return tuple(group[0] if len(group) == 1 else IntegerProgressions(tuple(group)) for group in pieces.values())
+
+
 def classify_floor_program(
     program: OpenFloorProgram,
     inputs: Mapping[str, Iterable[int]] | IntegerPossibilities,
@@ -743,6 +786,26 @@ def classify_floor_program(
                         if len(branches) <= remaining_cells:
                             pending.extend(branches)
                             continue
+                    outcome = None
+                except _ResidueBoundary as boundary:
+                    # Split on one actual axis, with exact arithmetic
+                    # progressions for the full cycles and partial edges.
+                    candidates = [(slot, period) for index, period in boundary.periods
+                                  if period > 1 and (slot := cell_indices[index]) is not None]
+                    candidates.sort(key=lambda item: min(item[1], _choices_size(cell[item[0]][1])))
+                    residue_branches = []
+                    try:
+                        for split_at, period in candidates:
+                            pieces = _residue_classes(cell[split_at][1], period, limit=remaining_cells, meter=meter)
+                            if len(pieces) > 1:
+                                residue_branches = branches_for(cell, split_at, reversed(pieces), read, suspend=True)
+                                break
+                    except OutOfFuel:
+                        mark_unresolved(cell, population)
+                        break
+                    if residue_branches:
+                        pending.extend(residue_branches)
+                        continue
                     outcome = None
                 except _CoupledInputs as coupling:
                     # Condition the exact proof on a finite operand it actually

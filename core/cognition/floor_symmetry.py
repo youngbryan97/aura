@@ -15,7 +15,16 @@ from core.cognition.floor_classes import (
 )
 from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork
 from core.cognition.floor_polynomial import polynomial_floor_form
-from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities, IntegerProgressions
+from core.cognition.integer_possibilities import (
+    IntegerAffineCoordinate,
+    IntegerPossibilities,
+    IntegerProgressions,
+    _affine_preimage,
+    _axis_work,
+    _intersect_axis,
+    _intersection_size_work,
+    choices_size,
+)
 from core.cognition.integer_symmetry import integer_symmetry_generator, prove_integer_support_symmetry
 from core.cognition.the_floor_she_stands_on import (
     Code,
@@ -29,19 +38,20 @@ from core.cognition.the_floor_she_stands_on import (
 type CoordinatePermutation = tuple[int, ...]
 
 
-def proved_payoff_rotations(
+def proved_payoff_symmetries(
     program: OpenFloorProgram,
     domains: Mapping[str, IntegerChoices],
     coordinates: Sequence[str],
     *,
     meter: _Meter,
-) -> tuple[CoordinatePermutation, ...]:
-    """Find independent exchanges and cycles with identical coefficients and domains."""
-    if len(coordinates) < 2:
-        return ()
+) -> tuple[tuple[CoordinatePermutation, ...], tuple[int, ...]]:
+    """Prove exchange, cycle, and independent sign symmetries of the payoff."""
+    if not coordinates:
+        return (), ()
     # Optional proof work cannot exhaust the caller's evaluation budget.
     proof = _Meter((meter.limit - meter.used) // 16, integer_bits=meter.integer_bits)
-    generators = []
+    generators: list[CoordinatePermutation] = []
+    reflected: list[int] = []
     try:
         groups: dict[IntegerChoices, list[int]] = {}
         for index, name in enumerate(coordinates):
@@ -49,22 +59,37 @@ def proved_payoff_rotations(
             proof.step(len(choices) if isinstance(choices, frozenset) else 1)
             groups.setdefault(choices, []).append(index)
         groups_to_test = [group for group in groups.values() if len(group) > 1]
-        if not groups_to_test:
-            return ()
+        symmetric_axes = []
+        for index, name in enumerate(coordinates):
+            choices = domains[name]
+            if choices_size(choices) < 2:
+                continue
+            proof.step(_axis_work(choices))
+            mirror = _affine_preimage(choices, -1, 0)
+            proof.step(_intersection_size_work(choices, mirror))
+            if choices_size(_intersect_axis(choices, mirror)) == choices_size(choices):
+                symmetric_axes.append(index)
+        if not groups_to_test and not symmetric_axes:
+            return (), ()
         positions = {name: index for index, name in enumerate(reversed(program.scope))}
         fixed = tuple(None if name in coordinates else next(iter(domains[name]))
                       for name in reversed(program.scope))
         # The interval proof covers the original program's intermediate values.
         # Polynomial equality alone could hide a runtime overflow on a skipped row.
         if bound_integer_floor_program(program, domains, meter=proof) is None:
-            return ()
+            return (), ()
         form = polynomial_floor_form(program.code, fixed, meter=proof)
         if form is None:
-            return ()
+            return (), ()
         varying = sorted(positions[name] for name in coordinates)
         frame_index = {position: index for index, position in enumerate(varying)}
         axes = [frame_index[positions[name]] for name in coordinates]
         identity = tuple(range(len(coordinates)))
+        for index in symmetric_axes:
+            proof.step(1 + len(form))
+            if all(powers[axes[index]] % 2 == 0 for powers in form):
+                reflected.append(index)
+
         def preserved(transform: list[int]) -> bool:
             proof.step(2 * len(coordinates))
             powers_transform = list(identity)
@@ -102,7 +127,7 @@ def proved_payoff_rotations(
         pass
     finally:
         meter.step(proof.used)
-    return tuple(generators)
+    return tuple(generators), tuple(reflected)
 
 
 def payoff_orbit(
@@ -209,31 +234,35 @@ def cyclic_payoff_key(
 
 @dataclass(frozen=True, slots=True)
 class PayoffRepresentatives:
-    """A product of proved exchanges and disjoint cyclic subgroups."""
+    """Canonical coordinates from proved independent flips, exchanges and cycles."""
 
     exchanges: tuple[tuple[int, ...], ...]
     cycles: tuple[tuple[tuple[int, ...], tuple[tuple[int, ...], ...]], ...]
+    reflections: tuple[int, ...] = ()
 
     @property
     def has_reuse(self) -> bool:
-        return bool(self.exchanges or self.cycles)
+        return bool(self.exchanges or self.cycles or self.reflections)
 
     def key(self, prefix: tuple[int, ...], *, meter: _Meter) -> tuple[tuple[int, ...], tuple[int, ...]]:
         # A symmetry of the full payoff can identify histories only on axes
         # the future cannot touch. Restrict exchanges to the observed prefix.
         representatives = list(prefix)
         relative_phases = []
-        meter.step(len(self.exchanges) + len(self.cycles))
+        meter.step(len(self.exchanges) + len(self.cycles) + len(self.reflections))
+        for index in self.reflections:
+            if index < len(prefix):
+                representatives[index] = abs(representatives[index])
         for group in self.exchanges:
             past = tuple(index for index in group if index < len(prefix))
             if len(past) > 1:
                 meter.step(len(past) * len(past).bit_length())
-                values = sorted(prefix[index] for index in past)
+                values = sorted(representatives[index] for index in past)
                 for index, value in zip(past, values, strict=True):
                     representatives[index] = value
         for axes, decomposition in self.cycles:
             if axes[-1] < len(prefix):
-                values = tuple(prefix[index] for index in axes)
+                values = tuple(representatives[index] for index in axes)
                 canonical, phases = cyclic_payoff_key(values, decomposition, meter=meter)
                 for index, value in zip(axes, canonical, strict=True):
                     representatives[index] = value
@@ -243,6 +272,7 @@ class PayoffRepresentatives:
 
 def payoff_representatives(
     generators: Sequence[CoordinatePermutation], dimension: int, *, meter: _Meter,
+    reflections: tuple[int, ...] = (),
 ) -> PayoffRepresentatives:
     """Use transposition closures and keep cyclic generators on separate axes."""
     membership = {index: {index} for index in range(dimension)}
@@ -269,7 +299,7 @@ def payoff_representatives(
         cycle = tuple(positions[permutation[axis]] for axis in axes)
         cycles.append((axes, coordinate_cycles(cycle)))
         occupied.update(axes)
-    return PayoffRepresentatives(exchanges, tuple(cycles))
+    return PayoffRepresentatives(exchanges, tuple(cycles), reflections)
 
 
 def payoff_counterexample(

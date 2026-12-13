@@ -34,6 +34,53 @@ def test_a_branch_result_applies_to_every_unread_input_value():
     assert partition.counts == ((1, 2), (2, 2), (3, 2), (6, 6))
 
 
+@pytest.mark.parametrize("divisor", [6, -6])
+def test_exact_period_counts_whole_tiles_and_shifted_edges(divisor):
+    from core.cognition.the_floor_she_stands_on import LEFTOVER
+
+    period = abs(divisor)
+    repetitions = 10**28
+    first = -8
+    x = range(first, first + period * repetitions + 3)
+    y = range(10**10)
+    program = OpenFloorProgram.from_expression(LEFTOVER(V("x"), N(divisor)), ("x", "y"))
+
+    result = classify_floor_program(program, {"x": x, "y": y}, max_cells=period, fuel=800)
+
+    assert result.complete and len(result.classes) == period
+    extra = {(first + index) % divisor for index in range(3)}
+    assert dict(result.counts) == {
+        value: (repetitions + (value in extra)) * len(y) for value in dict(result.counts)
+    }
+    for outcome, count in result.counts:
+        assert count > 0 and -(period - 1) <= outcome <= period - 1
+    for cell in result.classes:
+        axis = dict(cell.domain)["x"]
+        assert axis.step == period
+        assert axis[0] % divisor == axis[-1] % divisor == cell.outcome
+
+
+def test_periodic_count_keeps_excluded_regions_and_coupled_residues():
+    from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+    from core.cognition.the_floor_she_stands_on import LEFTOVER
+
+    x = IntegerProgressions((range(-91, -28, 7), range(3, 70, 4)))
+    y = range(-12, 13, 2)
+    worlds = IntegerPossibilities({"x": x, "y": y})
+    removed = {"x": range(-128, 0), "y": range(0, 20)}
+    worlds.exclude_products(((removed, "impossible joint reading"),))
+    code = LEFTOVER(PLUS(TIMES(N(2), V("x")), V("y")), N(6))
+    program = OpenFloorProgram.from_expression(code, ("x", "y"))
+    expected = {0: 0, 2: 0, 4: 0}
+    for a, b in itertools.product(x, y):
+        if a not in removed["x"] or b not in removed["y"]:
+            expected[(2 * a + b) % 6] += 1
+
+    result = classify_floor_program(program, worlds, max_cells=9, fuel=3_000)
+
+    assert result.complete and dict(result.counts) == expected
+
+
 def test_a_computed_refutation_reaches_more_assignments_than_a_float_can_hold():
     inputs = {"capacity": [0, 1], **{f"item{i}": [0, 1] for i in range(1_040)}}
     code = OpenFloorProgram.from_expression(V("capacity"), tuple(inputs))
