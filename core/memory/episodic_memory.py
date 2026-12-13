@@ -1594,6 +1594,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
 
     def _register_recall(
         self, episodes: list[Episode], *, competition_weights: Mapping[str, float] | None = None,
+        admits: Callable[[Episode], bool] | None = None,
     ) -> list[Episode]:
         """Recall is not passive read-out.
 
@@ -1628,6 +1629,8 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                         if row is None:
                             continue
                         ep = self._row_to_episode(row)
+                        if admits is not None and not admits(ep):
+                            continue
                         outcome = self._reconsolidation.reconsolidate(
                             now=now,
                             timestamp=ep.timestamp,
@@ -1922,13 +1925,8 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         glances at memory rather than constituting a deliberate recall, so it
         must not trigger the labile-window dynamics.
         """
-        with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM episodes WHERE source_authoritative=1 "
-                "ORDER BY timestamp DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [self._row_to_episode(r) for r in rows]
+        policy = self._episode_read()
+        return [] if policy is None else self._recent_local_episodes(limit, policy)
 
     def episode_window_counts(self, start: float, stop: float) -> dict[str, int]:
         """Count currently authoritative records in a half-open time window."""

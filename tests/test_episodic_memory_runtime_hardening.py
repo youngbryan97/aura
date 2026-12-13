@@ -377,6 +377,59 @@ def test_recall_similar_keeps_keyword_fallback_for_exact_recall_queries(tmp_path
     assert called["keyword"] == 1
 
 
+def test_ordinary_recall_applies_scope_before_recency_and_rehearsal(tmp_path, monkeypatch):
+    import json
+    import time
+
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.runtime import state_ownership
+
+    path = str(tmp_path / "episodes.db")
+    now = time.time()
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    settings = tmp_path / "self" / "not_to_be_read.json"
+    settings.parent.mkdir()
+    memory = EpisodicMemory(db_path=path)
+    retained_session = "127.0.0.1:aaaaaaaa:aaaaaaaa"
+    foreign_session = "127.0.0.2:aaaaaaaa:aaaaaaaa"
+
+    def record(identity, session, principal, at):
+        episode_id = memory.record_episode(
+            "The kiln gauge used a spiral scale", "conversation_reply", f"The reading was {identity}",
+            success=False, tools_used=["read_scale"], source="chat_turn_logger", idempotency_key=identity,
+            metadata={"session_id": session, "principal_id": principal, "principal_surface": "owner",
+                      "conversation_exchange_id": identity, "conversation_turn": True},
+        )
+        assert episode_id
+        with memory._get_conn() as conn:
+            conn.execute("UPDATE episodes SET timestamp=? WHERE episode_id=?", (at, episode_id))
+        return episode_id
+
+    kept = record("kept", retained_session, "owner", now - 50)
+    withheld = record("withheld", retained_session, "owner", now - 10)
+    other = [
+        record(f"other-{index}", foreign_session if index % 2 else retained_session,
+               "owner" if index % 2 else "guest", now - 9 + index / 10)
+        for index in range(10)
+    ]
+    settings.write_text(json.dumps([{"from": now - 11, "until": now - 9}]))
+    reopened = EpisodicMemory(db_path=path)
+    scope = SharedPastScope("127.0.0.1:bbbbbbbb:bbbbbbbb", "owner", "owner", desktop_continuity=True)
+    with bind_shared_past_scope(scope):
+        for selection in (
+            reopened.recall_recent(1), reopened.recall_similar("kiln gauge", 1),
+            reopened.pattern_complete(["kiln", "gauge"], 1), reopened.recall_failures(1),
+            reopened.recall_by_tool("read_scale", 1),
+        ):
+            assert [episode.episode_id for episode in selection] == [kept]
+        assert reopened.recall_by_tool("read_%", 1) == []
+        assert all(episode.access_count == 0 for episode in reopened._fetch_by_ids([withheld, *other]))
+        settings.write_text("{")
+        assert reopened.recall_recent(1) == []
+        assert reopened.recall_similar("kiln gauge", 1) == []
+        assert reopened.pattern_complete(["kiln", "gauge"], 1) == []
+
+
 def test_episode_projection_preserves_scope_and_speakers_after_unlocking(tmp_path):
     import threading
 

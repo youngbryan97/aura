@@ -2616,6 +2616,15 @@ force. The isolation tests exercise hot and archived records and
 undated legacy vectors. Workspace retrieval reads this policy off the
 event loop.
 
+Direct episodic readers now apply the same transcript and time boundaries
+before recent ranking, associative completion, or rehearsal. Recent reads
+filter by custody before returning any episode content from SQLite. The
+rehearsal transaction checks the selected episode again before changing it.
+In the reopened-store test, a matching observation crossed an authorized
+desktop restart and kept its place ahead of eleven more recent excluded
+records across five recall paths. None of those excluded records gained a
+recall count.
+
 ### Agency reads checked results for its pending goals
 
 The supervised cognitive-loop pathway used to send the current monologue

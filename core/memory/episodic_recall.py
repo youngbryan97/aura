@@ -7,14 +7,48 @@ patches a name on it has to reach the code that reads it.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from core.conversation.our_shared_past import current_shared_past_scope
+from core.runtime.what_is_not_to_be_read import CannotTellError, times_not_to_be_read
 
 if TYPE_CHECKING:
     from .episodic_memory import (
         Episode,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _EpisodeRead:
+    times: tuple[tuple[float, float], ...]
+    visible: Callable[[Mapping[str, Any]], bool] | None
+
+    def admits_metadata(self, metadata: Mapping[str, Any]) -> bool:
+        from .memory_facade import _readable_memory
+
+        return (self.visible is None or self.visible(metadata)) and _readable_memory(metadata, self.times)
+
+    def admits(self, episode: Episode) -> bool:
+        from .memory_facade import MemoryFacade
+
+        return (episode.source_authoritative and not episode.superseded_at
+                and self.admits_metadata(MemoryFacade.episode_recall_metadata(episode)))
+
+    def admits_row(self, raw: str, timestamp: float, session: str, exchange: str, source: str, action: str) -> bool:
+        from .memory_facade import MemoryFacade
+
+        try:
+            metadata = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            return False
+        return isinstance(metadata, dict) and self.admits_metadata(MemoryFacade.episode_recall_metadata({
+            "source_metadata": metadata, "timestamp": timestamp, "source_session_id": session,
+            "source_exchange_id": exchange, "source": source, "action": action,
+        }))
 
 
 class _RecallsEpisodes:
@@ -34,6 +68,30 @@ class _RecallsEpisodes:
         """Retrieve and rehearse only episodes the caller may read."""
         return await asyncio.to_thread(self.recall_similar, query, limit, admits=admits)
 
+    def _episode_read(self) -> _EpisodeRead | None:
+        from .memory_facade import MemoryFacade
+
+        try:
+            times = times_not_to_be_read()
+        except CannotTellError:
+            return None
+        scope = current_shared_past_scope()
+        if scope is not None or self._use_gateway_records:
+            def visible(metadata: Mapping[str, Any]) -> bool:
+                return MemoryFacade.recall_visible_in_scope(metadata, scope)
+            return _EpisodeRead(times, visible)
+        return _EpisodeRead(times, None)
+
+    @staticmethod
+    def _recall_admission(
+        policy: _EpisodeRead, admits: Callable[[Episode], bool] | None,
+    ) -> Callable[[Episode], bool] | None:
+        if not policy.times and policy.visible is None:
+            return admits
+        if admits is None:
+            return policy.admits
+        return lambda episode: policy.admits(episode) and admits(episode)
+
     def pattern_complete(
         self, cue: str | list[str], limit: int = 5, *, admits: Callable[[Episode], bool] | None = None,
     ) -> list[Episode]:
@@ -43,13 +101,17 @@ class _RecallsEpisodes:
         cues = HippocampalIndex.extract_cues(cue) if isinstance(cue, str) else [str(c).lower() for c in (cue or [])]
         if limit <= 0 or not any(cues):
             return []
+        policy = self._episode_read()
+        if policy is None:
+            return []
+        admits = self._recall_admission(policy, admits)
         projected = []
         if self._use_gateway_records:
             from .memory_facade import MemoryFacade
 
             try:
                 projected = list(MemoryFacade._gateway_interaction_matches(
-                    limit, cues=frozenset(item for item in cues if item), admits_episode=admits,
+                    limit, cues=frozenset(item for item in cues if item), admits_episode=admits, times=policy.times,
                 ))
             except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("episodic_memory", exc, action="continued associative recall without the gateway index")
@@ -59,9 +121,10 @@ class _RecallsEpisodes:
             record_degradation("episodic_memory", exc)
             local = []
         if not projected:
-            return self._register_recall([episode for _, episode in local])
+            return self._register_recall([episode for _, episode in local], admits=admits)
         combined = sorted([*projected, *local], key=lambda item: (item[0], item[1].timestamp, item[1].episode_id), reverse=True)
-        return self._deliver_episode_recall([episode for _, episode in combined[:limit]], [episode for _, episode in projected])
+        return self._deliver_episode_recall([episode for _, episode in combined[:limit]],
+                                            [episode for _, episode in projected], admits=admits)
 
     def _associated_episodes(
         self, cues: list[str], limit: int, *, exclude_ids: set[str] | None = None,
@@ -96,6 +159,7 @@ class _RecallsEpisodes:
 
     def _project_gateway_episodes(
         self, limit: int, *, query: str | None = None, admits: Callable[[Episode], bool] | None = None,
+        times: tuple[tuple[float, float], ...],
     ) -> list[Episode]:
         if not self._use_gateway_records or limit <= 0:
             return []
@@ -103,7 +167,7 @@ class _RecallsEpisodes:
         from .memory_facade import MemoryFacade
 
         try:
-            return MemoryFacade._gateway_interactions(limit, query=query, admits_episode=admits)
+            return MemoryFacade._gateway_interactions(limit, query=query, admits_episode=admits, times=times)
         except (OSError, RuntimeError, AttributeError, ValueError, TypeError) as exc:
             record_degradation("episodic_memory", exc, action="continued episodic recall without the gateway index")
             return []
@@ -114,17 +178,16 @@ class _RecallsEpisodes:
         projected: list[Episode],
         *,
         competition_weights: Mapping[str, float] | None = None,
+        admits: Callable[[Episode], bool] | None = None,
     ) -> list[Episode]:
         if not projected:
-            if competition_weights is None:
-                return self._register_recall(selected)
-            return self._register_recall(selected, competition_weights=competition_weights)
+            return self._register_recall(selected, competition_weights=competition_weights, admits=admits)
         # The receipt owns projected episodes. Only SQLite-owned traces can be rewritten here.
         projected_ids = {episode.episode_id for episode in projected}
         rehearsed = {
             episode.episode_id: episode for episode in self._register_recall(
                 [episode for episode in selected if episode.episode_id not in projected_ids],
-                competition_weights=competition_weights,
+                competition_weights=competition_weights, admits=admits,
             )
         }
         return [
@@ -133,18 +196,31 @@ class _RecallsEpisodes:
             if episode.episode_id in projected_ids or episode.episode_id in rehearsed
         ]
 
-    def _rank_recent_episodes(self, limit: int) -> tuple[list[Episode], list[Episode]]:
-        """Read recent persisted and projected episodes through a single ranking path."""
+    def _recent_local_episodes(
+        self, limit: int, policy: _EpisodeRead, *, condition: str = "", args: tuple = (),
+    ) -> list[Episode]:
+        if limit <= 0:
+            return []
         with self._get_conn() as conn:
+            if policy.visible is not None or policy.times:
+                conn.create_function("episode_readable", 6, policy.admits_row, deterministic=True)
+                condition += (" AND episode_readable(source_metadata, timestamp, source_session_id,"
+                              " source_exchange_id, source, action)")
             rows = conn.execute(
-                "SELECT * FROM episodes WHERE source_authoritative=1 "
-                "ORDER BY timestamp DESC LIMIT ?",
-                (limit * 3,),
+                "SELECT * FROM episodes WHERE source_authoritative=1 AND COALESCE(superseded_at, 0)=0"
+                + condition + " ORDER BY timestamp DESC, episode_id LIMIT ?",
+                (*args, limit),
             ).fetchall()
+        return [self._row_to_episode(row) for row in rows]
 
-        projected = self._project_gateway_episodes(limit * 3)
+    def _rank_recent_episodes(
+        self, limit: int, policy: _EpisodeRead,
+    ) -> tuple[list[Episode], list[Episode]]:
+        """Read recent persisted and projected episodes through a single ranking path."""
+        local = self._recent_local_episodes(limit * 3, policy)
+        projected = self._project_gateway_episodes(limit * 3, times=policy.times, admits=policy.admits)
         projected_ids = {episode.episode_id for episode in projected}
-        episodes = projected + [self._row_to_episode(row) for row in rows if row["episode_id"] not in projected_ids]
+        episodes = projected + [episode for episode in local if episode.episode_id not in projected_ids]
         scored = [(episode.current_strength(), episode) for episode in episodes]
         alive = [episode for strength, episode in sorted(scored, key=lambda item: item[0], reverse=True)
                  if strength >= 0.05]
@@ -152,14 +228,20 @@ class _RecallsEpisodes:
 
     def inspect_recent(self, limit: int = 10) -> list[Episode]:
         """Browse the ranked memory view without rehearsing or modifying it."""
-        alive, _ = self._rank_recent_episodes(limit)
+        policy = self._episode_read()
+        if policy is None:
+            return []
+        alive, _ = self._rank_recent_episodes(limit, policy)
         return alive[:limit]
 
     def recall_recent(self, limit: int = 10) -> list[Episode]:
         """Retrieve recent memories and register deliberate recall of what is returned."""
-        alive, projected = self._rank_recent_episodes(limit)
+        policy = self._episode_read()
+        if policy is None:
+            return []
+        alive, projected = self._rank_recent_episodes(limit, policy)
         self._observe_ranked_recall(alive, returned_count=limit)
-        return self._deliver_episode_recall(alive[:limit], projected)
+        return self._deliver_episode_recall(alive[:limit], projected, admits=policy.admits)
 
     def recall_similar(
         self, query: str, limit: int = 5, *, admits: Callable[[Episode], bool] | None = None,
@@ -177,6 +259,10 @@ class _RecallsEpisodes:
             sqlite3,
         )
 
+        policy = self._episode_read()
+        if limit <= 0 or policy is None:
+            return []
+        admits = self._recall_admission(policy, admits)
         seen_ids: set = set()
         combined: list[Episode] = []
         # Each stage timed. Recall from here ran into the retrieval phase's
@@ -245,12 +331,12 @@ class _RecallsEpisodes:
         # (anti-confabulation). Falls back to the static importance+recency blend.
         took["association"] = time.monotonic() - stage
         stage = time.monotonic()
-        projected = self._project_gateway_episodes(limit, query=query, admits=admits)
+        projected = self._project_gateway_episodes(limit, query=query, admits=admits, times=policy.times)
         projected_ids = {episode.episode_id for episode in projected}
         candidates = projected + [episode for episode in combined if episode.episode_id not in projected_ids]
         ranked, weights = self._competitive_rank(candidates, query)
         self._observe_ranked_recall(ranked, returned_count=limit)
-        recalled = self._deliver_episode_recall(ranked[:limit], projected, competition_weights=weights)
+        recalled = self._deliver_episode_recall(ranked[:limit], projected, competition_weights=weights, admits=admits)
         took["ranking"] = time.monotonic() - stage
         whole = time.monotonic() - began
         if whole >= _SLOW_RECALL_S:
@@ -269,24 +355,19 @@ class _RecallsEpisodes:
 
     def recall_failures(self, limit: int = 10) -> list[Episode]:
         """Retrieve recent failures — the best learning opportunities."""
-
-        with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM episodes WHERE source_authoritative=1 AND success = 0 "
-                "ORDER BY timestamp DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [self._row_to_episode(r) for r in rows]
+        policy = self._episode_read()
+        return [] if policy is None else self._recent_local_episodes(limit, policy, condition=" AND success = 0")
 
     def recall_by_tool(self, tool_name: str, limit: int = 10) -> list[Episode]:
         """Retrieve episodes involving a specific tool."""
-
-        with self._get_conn() as conn:
-            # tools_used is a JSON array; use LIKE for simple matching
-            rows = conn.execute(
-                "SELECT * FROM episodes WHERE source_authoritative=1 "
-                "AND tools_used LIKE ? ORDER BY timestamp DESC LIMIT ?",
-                (f'%"{tool_name}"%', limit),
-            ).fetchall()
-        return self._register_recall([self._row_to_episode(r) for r in rows])
+        policy = self._episode_read()
+        if policy is None:
+            return []
+        rows = self._recent_local_episodes(
+            limit, policy, condition=" AND EXISTS (SELECT 1 FROM json_each("
+            "CASE WHEN json_valid(tools_used) THEN tools_used ELSE '[]' END)"
+            " WHERE typeof(key) = 'integer' AND type = 'text' AND value = ?)",
+            args=(tool_name,),
+        )
+        return self._register_recall(rows, admits=policy.admits)
 

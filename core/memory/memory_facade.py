@@ -1389,7 +1389,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
             raw = fields("source_metadata")
         metadata = dict(cls._safe_metadata(raw))
-        metadata.setdefault("source", "episodic_memory")
+        metadata.setdefault("source", fields("source", "episodic_memory"))
         metadata.setdefault("memory_type", "episode")
         metadata.update({
             "timestamp": fields("timestamp", metadata.get("timestamp")),
@@ -1397,7 +1397,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             "exchange_id": fields("source_exchange_id") or metadata.get("exchange_id", ""),
             "source_ref": fields("source_ref") or metadata.get("source_ref", ""),
         })
-        if fields("is_dialogue") or fields("action") == "conversation_reply":
+        if (fields("is_dialogue") or metadata["exchange_id"]
+                or str(fields("action") or "").strip().lower().startswith("conversation")):
             metadata["conversation_turn"] = True
         return metadata
 

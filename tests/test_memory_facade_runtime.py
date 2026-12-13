@@ -1506,7 +1506,7 @@ async def test_memory_panel_inspection_does_not_rehearse_episodes(monkeypatch, t
         episode_id="retained-interaction", timestamp=time.time(), context="A recorded observation",
         action="observed", outcome="Kept its receipt", success=True, importance=0.8,
     )
-    monkeypatch.setattr(memory, "_project_gateway_episodes", lambda limit: [gateway])
+    monkeypatch.setattr(memory, "_project_gateway_episodes", lambda limit, **options: [gateway])
     monkeypatch.setattr(
         "interface.routes.memory.ServiceContainer.get",
         staticmethod(lambda name, default=None: memory if name == "episodic_memory" else default),
