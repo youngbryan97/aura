@@ -75,14 +75,21 @@ def test_the_module_no_longer_touches_container_internals():
 # ── 69bca04d: parametric recall is not research ────────────────────────────
 
 
-def test_the_fallback_prompt_does_not_ask_the_model_to_research():
-    import inspect
+@pytest.mark.asyncio
+async def test_a_computable_research_question_needs_no_sources_or_model(tmp_path, monkeypatch):
+    cycle = _cycle(tmp_path)
 
-    source = inspect.getsource(ResearchCycle._direct_llm_research)
-    assert "Research the following topic" not in source, (
-        "the resident model was asked to research a topic it can only recall"
-    )
-    assert "parametric_only" in source
+    def forbidden(*args, **kwargs):
+        pytest.fail("exact research reached an external source or a model planner")
+
+    monkeypatch.setattr("core.capability_engine.live_capability_engine", forbidden)
+    monkeypatch.setattr("core.cognition.asking_her_sources.read_local_sources", forbidden)
+    monkeypatch.setattr("core.agency.autonomous_task_engine.AutonomousTaskEngine.execute_goal", forbidden)
+
+    result = await cycle._execute_research("2 + 3 = 5", "curiosity")
+    assert result["checked_answer"]["claim_value"] == "holds"
+    assert result["checked_answer"]["question"] == "2 + 3 = 5"
+    assert len(result["checked_answer"]["readings"]) == 1
 
 
 def test_findings_from_recall_carry_the_label():
@@ -118,38 +125,54 @@ async def test_extraction_labels_a_parametric_result(tmp_path):
 # ── 0b4dc777: research reads; it does not get the whole repertoire ─────────
 
 
-def test_the_tool_allowlist_excludes_the_destructive_half(tmp_path):
+@pytest.mark.asyncio
+async def test_research_reads_local_evidence_before_any_egress(tmp_path, monkeypatch):
+    from core.cognition.asking_her_sources import LIBRARY, MEMORY, SourceRead, Told
+
     cycle = _cycle(tmp_path)
-    cycle.orchestrator = SimpleNamespace(
-        capability_engine=SimpleNamespace(
-            skills={
-                "web_search": 1,
-                "read_file": 1,
-                "delete_file": 1,
-                "send_email": 1,
-                "purchase": 1,
-                "shutdown_host": 1,
-            }
-        )
-    )
-    admitted = cycle._research_tool_allowlist()
-    assert "web_search" in admitted
-    assert "read_file" in admitted
-    for dangerous in ("delete_file", "send_email", "purchase", "shutdown_host"):
-        assert dangerous not in admitted, (
-            f"{dangerous} was exposed to autonomous research with only an "
-            "origin string as scope"
-        )
+    evidence = Told("the tides", LIBRARY, "Ocean almanac", "The Moon drives ocean tides.", 10.0,
+                    material_digest="material", library_document_id=17)
+
+    async def read_local(question):
+        assert question == evidence.question
+        return SourceRead(LIBRARY, "complete", 10, (evidence,)), SourceRead(MEMORY, "unavailable", 10)
+
+    def forbidden():
+        pytest.fail("local evidence resolved the source search, but web authority was requested")
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.read_local_sources", read_local)
+    monkeypatch.setattr("core.capability_engine.live_capability_engine", forbidden)
+
+    result = await cycle._execute_research(evidence.question, "curiosity")
+    assert result["facts"] == [evidence.words]
+    record = ResearchRecord("r", "curiosity", evidence.question, result["facts"], "", {}, {},
+                            observations={"source_reads": result["source_reads"]})
+    assert cycle._save_record(record)
+    cycle._load_history()
+    restored, = cycle._history
+    assert restored.observations["source_reads"][0]["library_document_id"] == 17
+    assert restored.observations["source_reads"][0]["material_digest"] == "material"
 
 
-def test_the_allowlist_still_binds_with_no_registry(tmp_path):
+@pytest.mark.asyncio
+async def test_no_source_leaves_the_research_open(tmp_path, monkeypatch):
+    from core.cognition.asking_her_sources import LIBRARY, MEMORY, SourceRead
+
     cycle = _cycle(tmp_path)
-    cycle.orchestrator = SimpleNamespace()
-    admitted = cycle._research_tool_allowlist()
-    assert admitted == sorted(ResearchCycle.RESEARCH_TOOL_ALLOWLIST), (
-        "with no capability registry the code used to register a hardcoded "
-        "list and, in the other branch, everything"
-    )
+
+    async def read_local(_question):
+        return SourceRead(LIBRARY, "unavailable", 1), SourceRead(MEMORY, "empty", 1)
+
+    async def suppress(*args, **kwargs):
+        pytest.fail("unavailable sources cannot retire an open goal")
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.read_local_sources", read_local)
+    monkeypatch.setattr("core.capability_engine.live_capability_engine", lambda: None)
+    monkeypatch.setattr(cycle, "_suppress_matching_initiatives", suppress)
+    for _ in range(3):
+        assert await cycle._execute_research("the tides", "curiosity") is None
+        await cycle._handle_no_findings(SimpleNamespace(), "the tides", "curiosity")
+    assert cycle._last_cycle_error == "research_source_unavailable"
 
 
 # ── 58359965: the objective is leased, not consumed ────────────────────────
@@ -203,6 +226,35 @@ def test_integration_happens_before_the_initiative_is_retired():
         "affect and budgets, so a later failure retired a goal whose work was "
         "incomplete"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_evidence_write_leaves_goal_leased_for_retry(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    cycle = _cycle(tmp_path)
+    goal = {"goal": "the tides", "drive": "curiosity"}
+    intent = {"type": "autotelic_objective", "research_lease": {"by": "research_cycle"}}
+    pending = [intent]
+    cycle._leased_intent = (pending, intent)
+    state = SimpleNamespace(
+        affect=SimpleNamespace(valence=0, curiosity=0.5, arousal=0),
+        cognition=SimpleNamespace(pending_intents=pending),
+        motivation=SimpleNamespace(budgets={"curiosity": {"level": 20, "capacity": 100}}),
+        phi=0,
+    )
+    monkeypatch.setattr(cycle, "_get_state", lambda: state)
+    monkeypatch.setattr(cycle, "_select_initiative", lambda _state: goal)
+    monkeypatch.setattr(cycle, "_execute_research", AsyncMock(return_value={"facts": ["A read passage."]}))
+    monkeypatch.setattr(cycle, "_integrate_knowledge", AsyncMock())
+    monkeypatch.setattr(cycle, "_update_narrative", AsyncMock(return_value=""))
+    monkeypatch.setattr(cycle, "_save_record", lambda _record: False)
+
+    assert await cycle._run_one_cycle() is None
+    assert intent in pending
+    assert "research_lease" not in intent
+    assert state.motivation.budgets["curiosity"]["level"] == 20
+    assert cycle._cycle_count == 0
 
 
 # ── fca4ad22: one deadline over the whole cycle ────────────────────────────
@@ -319,7 +371,7 @@ def test_health_reports_blockers_not_just_a_heartbeat(tmp_path):
     health = cycle.research_health()
     assert health["can_research"] is False
     assert "no_state" in health["blockers"]
-    assert "no_tool_surface" in health["blockers"]
+    assert health["web_search_registered"] is False
     assert "cycles_completed" in health
 
 

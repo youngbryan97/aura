@@ -257,7 +257,13 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     """
     from core.epistemics.what_her_record_refutes import reading_of
     from core.epistemics.what_she_has_verified import (
-        INCONCLUSIVE, SUPPORTED, VERIFIED, Attestation, Fact, counts, dated,
+        INCONCLUSIVE,
+        SUPPORTED,
+        VERIFIED,
+        Attestation,
+        Fact,
+        counts,
+        dated,
     )
     from core.rebuilding.her_model import ask_her_model
     from core.security.prompt_fencing import fence
@@ -430,12 +436,36 @@ def the_part_that_answers(question: str, text: str, about: str = "") -> str:
 
 
 async def _the_web(question: str, about: str) -> list[Told]:
-    from core.epistemics.what_she_has_verified import source_text_digest
     from core.search.engines_in_her_browser import search_in_her_browser
-    from core.search.pages_read_whole import pages_from_browser_results
 
     found = await search_in_her_browser([question], at_most=OF_EACH, principal="research_pipeline")
-    pages = await pages_from_browser_results((found.get(question) or [])[:OF_EACH])
+    told = await _read_web_pages(question, about, (found.get(question) or [])[:OF_EACH])
+    if not told:
+        raise LookupError("no result page could be read from the browser search")
+    return told
+
+
+async def read_search_results(question: str, results: Any) -> list[Told]:
+    """Open links from a registered search result before reading any claim."""
+    if not isinstance(results, (list, tuple)):
+        return []
+    found = {}
+    for item in results:
+        if not isinstance(item, dict) or item.get("provenance") == "local_corpus":
+            continue
+        address = item.get("url")
+        if isinstance(address, str) and address.startswith(("https://", "http://")):
+            found.setdefault(address, str(item.get("title") or ""))
+            if len(found) == OF_EACH:
+                break
+    return await _read_web_pages(question, "", [(url, title, "") for url, title in found.items()])
+
+
+async def _read_web_pages(question: str, about: str, results: Sequence[tuple[str, str, str]]) -> list[Told]:
+    from core.epistemics.what_she_has_verified import source_text_digest
+    from core.search.pages_read_whole import pages_from_browser_results
+
+    pages = await pages_from_browser_results(results)
     told: list[Told] = []
     seen: dict[str, int] = {}
     for page in pages:
@@ -459,8 +489,6 @@ async def _the_web(question: str, about: str) -> list[Told]:
         told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(answers or page.text),
                          page.fetched_at, address=address, material_digest=digest, canonical_url=canonical,
                          related_urls=aliases))
-    if not told:
-        raise LookupError("no result page could be read from the browser search")
     return told
 
 

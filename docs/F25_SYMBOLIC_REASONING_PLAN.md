@@ -2623,3 +2623,13 @@ without supplying a request for recent material on its own. The test
 starts with the existing boot goals and checks that they yield no
 curiosity search. A separate case checks that a genuine subject still
 reaches retrieval.
+
+The scheduled research cycle now computes a supported question or reads
+a checked claim before asking sources. Local findings carry the source
+and material identity into the cycle history. The web capability only
+discovers candidate addresses, and its snippets and summaries supply
+no findings. The cycle reads the pages through the public network
+gateway. A source outage or an unavailable proof worker leaves the
+initiative open. The cycle records progress after the evidence write.
+The focused regressions cover available and unavailable sources, a
+failed evidence write, and recovery of a library witness from disk.

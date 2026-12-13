@@ -7,11 +7,11 @@ import math
 import os
 import time
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.autonomy.research_goal_filter import (
     is_unresearchable_goal,
@@ -30,6 +30,9 @@ from core.runtime.state_ownership import state_root
 from core.state.percepts import emit_percept
 from core.utils.task_tracker import get_task_tracker
 
+if TYPE_CHECKING:
+    from core.cognition.asking_her_sources import SourceRead
+
 logger = logging.getLogger("Aura.ResearchCycle")
 
 #: The most findings one research cycle keeps.
@@ -45,6 +48,11 @@ RESEARCH_RECOVERABLE_ERRORS = (
     TypeError,
     ValueError,
 )
+
+
+class _ResearchBlocker(StrEnum):
+    COMPUTATION_UNAVAILABLE = "exact_computation_unavailable"
+    SOURCE_UNAVAILABLE = "research_source_unavailable"
 
 
 def _record_research_degradation(
@@ -138,6 +146,7 @@ class ResearchRecord:
     started_at:      float = 0.0
     completed_at:    float = 0.0
     task_plan_id:    str | None = None
+    observations:    dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -153,6 +162,7 @@ class ResearchRecord:
             "started_at":      self.started_at,
             "completed_at":    self.completed_at,
             "task_plan_id":    self.task_plan_id,
+            **({"observations": self.observations} if self.observations else {}),
         }
 
     @classmethod
@@ -170,6 +180,7 @@ class ResearchRecord:
             started_at=data.get("started_at", 0.0),
             completed_at=data.get("completed_at", 0.0),
             task_plan_id=data.get("task_plan_id"),
+            observations=data.get("observations") if isinstance(data.get("observations"), dict) else {},
         )
 
 
@@ -433,10 +444,6 @@ class ResearchCycle:
         state = self._get_state()
         if state is None:
             blockers.append("no_state")
-        if not hasattr(self.orchestrator, "execute_tool"):
-            blockers.append("no_tool_surface")
-        elif not self._research_tool_allowlist():
-            blockers.append("no_research_tools_available")
         try:
             reason = background_policy.background_activity_reason(
                 self.orchestrator,
@@ -455,8 +462,12 @@ class ResearchCycle:
             and since_last is not None
             and since_last > (self.MIN_CYCLE_INTERVAL_S * 10)
         )
+        from core.capability_engine import live_capability_engine
+
+        engine = live_capability_engine()
         return {
             "loop_alive": self.is_alive(),
+            "web_search_registered": engine is not None and "web_search" in engine.skills,
             # The distinction the heartbeat could not make.
             "can_research": not blockers,
             "blockers": blockers,
@@ -535,6 +546,7 @@ class ResearchCycle:
     async def _run_one_cycle(self) -> ResearchRecord | None:
         """Execute a single research cycle end-to-end."""
         start_time = time.time()
+        self._last_cycle_error = None
         state = self._get_state()
         if state is None:
             return None
@@ -561,7 +573,7 @@ class ResearchCycle:
         }
         phi_before: float = float(state.phi or 0.0)
 
-        # 2. Execute research via AutonomousTaskEngine
+        # 2. Compute or read what can be established for the question
         research_result = await self._execute_research(goal, drive)
 
         # 4. Extract findings
@@ -601,6 +613,60 @@ class ResearchCycle:
         # 7. A chapter of her narrative for what was found
         identity_impact = await self._update_narrative(state, goal, findings)
 
+        # Snapshot the result of integration before committing the evidence.
+        state_after = self._get_state()
+        affect_after = {
+            "valence":   float(getattr(state_after, "affect", state.affect).valence),
+            "curiosity": float(getattr(state_after, "affect", state.affect).curiosity),
+            "arousal":   float(getattr(state_after, "affect", state.affect).arousal),
+        } if state_after else affect_before
+        phi_after_raw = getattr(state_after, "phi", None) if state_after else None
+
+        # Ensure phi_after is float for the record
+        final_phi: float = float(phi_after_raw if phi_after_raw is not None else phi_before)
+        phi_after = final_phi
+
+        # 11. Build record. Full uuid4 (not a truncated 8-hex/32-bit id) so an
+        # indefinite append-only history cannot collide.
+        observations = {
+            key: research_result[key]
+            for key in ("checked_answer", "source_reads")
+            if isinstance(research_result, dict) and key in research_result
+        }
+        record = ResearchRecord(
+            record_id      = uuid.uuid4().hex,
+            drive          = drive,
+            goal           = goal,
+            findings       = findings,
+            identity_impact = identity_impact,
+            affect_before  = affect_before,
+            affect_after   = affect_after,
+            phi_before     = phi_before,
+            phi_after      = phi_after,
+            started_at     = start_time,
+            completed_at   = time.time(),
+            observations   = observations,
+        )
+        self._history.append(record)
+        # The durable append is a chained write with an fsync in it, and this
+        # is the event loop.
+        #
+        # LOCKDEP, live: "fsync attempted while holding
+        # ['core.autonomy.research_history'] — a blocking operation under a
+        # lock is how the runtime freezes". CLAUDE.md names this exactly: an
+        # on-loop fsync once froze the live loop for twenty minutes.
+        #
+        # Off the loop rather than out of the lock. The lock has to span the
+        # write: it is what keeps the chain's order and the file's order the
+        # same, and an append that raced past it would produce a history whose
+        # lines do not follow their own previous_sha256. A thread keeps that
+        # property and gives the loop back.
+        saved = await asyncio.to_thread(self._save_record, record)
+        self._last_cycle_mono = monotonic()
+        if not saved:
+            self._settle_intent_lease(completed=False)
+            return None
+
         # 8. Emit positive affect percepts
         emit_percept(
             state.world,
@@ -618,7 +684,7 @@ class ResearchCycle:
                 budgets[drive]["level"] + 20.0,
             )
 
-        # 10. Retire the initiative. Everything it stood for is now written.
+        # Retire an initiative only after its evidence is durable.
         try:
             from core.consciousness.executive_authority import get_executive_authority
 
@@ -645,52 +711,7 @@ class ResearchCycle:
             self._settle_intent_lease(completed=False)
 
         # 11. Snapshot state after
-        state_after = self._get_state()
-        affect_after = {
-            "valence":   float(getattr(state_after, "affect", state.affect).valence),
-            "curiosity": float(getattr(state_after, "affect", state.affect).curiosity),
-            "arousal":   float(getattr(state_after, "affect", state.affect).arousal),
-        } if state_after else affect_before
-        phi_after_raw = getattr(state_after, "phi", None) if state_after else None
-        
-        # Ensure phi_after is float for the record
-        final_phi: float = float(phi_after_raw if phi_after_raw is not None else phi_before)
-        phi_after = final_phi
-
-        # 11. Build record. Full uuid4 (not a truncated 8-hex/32-bit id) so an
-        # indefinite append-only history cannot collide.
-        record = ResearchRecord(
-            record_id      = uuid.uuid4().hex,
-            drive          = drive,
-            goal           = goal,
-            findings       = findings,
-            identity_impact = identity_impact,
-            affect_before  = affect_before,
-            affect_after   = affect_after,
-            phi_before     = phi_before,
-            phi_after      = phi_after,
-            started_at     = start_time,
-            completed_at   = time.time(),
-            task_plan_id   = getattr(research_result, "plan_id", None),
-        )
-        self._history.append(record)
-        # The durable append is a chained write with an fsync in it, and this
-        # is the event loop.
-        #
-        # LOCKDEP, live: "fsync attempted while holding
-        # ['core.autonomy.research_history'] — a blocking operation under a
-        # lock is how the runtime freezes". CLAUDE.md names this exactly: an
-        # on-loop fsync once froze the live loop for twenty minutes.
-        #
-        # Off the loop rather than out of the lock. The lock has to span the
-        # write: it is what keeps the chain's order and the file's order the
-        # same, and an append that raced past it would produce a history whose
-        # lines do not follow their own previous_sha256. A thread keeps that
-        # property and gives the loop back.
-        await asyncio.to_thread(self._save_record, record)
-
         self._cycle_count += 1
-        self._last_cycle_mono = monotonic()
 
         logger.info(
             "ResearchCycle %d complete: '%s' → %d findings in %.1fs",
@@ -826,13 +847,14 @@ class ResearchCycle:
         """Execute the research goal, whole, under one deadline.
 
         ``MAX_GOAL_DURATION_S`` wrapped only ``engine.execute_goal``. The
-        grounded web search that runs first and the direct fallback that
-        runs instead both had no deadline at all, so a cycle could exceed
-        the documented maximum without limit (CP126 ``fca4ad22``).
+        current bound covers computation and every source read (CP126 ``fca4ad22``).
         """
+        from core.security.content_provenance import turn_scope
+
         try:
-            async with asyncio.timeout(self.MAX_GOAL_DURATION_S):
-                return await self._execute_research_inner(goal, drive)
+            with turn_scope():
+                async with asyncio.timeout(self.MAX_GOAL_DURATION_S):
+                    return await self._execute_research_inner(goal, drive)
         except TimeoutError as exc:
             self._last_cycle_error = f"{type(exc).__name__}: {exc}"
             _record_research_degradation(
@@ -843,146 +865,47 @@ class ResearchCycle:
             logger.warning("ResearchCycle: research timed out for '%s'", goal[:60])
             return None
 
-    async def _execute_research_inner(self, goal: str, drive: str) -> Any:
+    async def _execute_research_inner(self, goal: str, drive: str) -> dict[str, Any] | None:
+        from core.cognition.asking_her_sources import read_local_sources
+        from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+        from core.epistemics.checked_answer import answer_from_floor, checked_answer
+
         try:
-            grounded = await self._perform_grounded_search(goal, drive)
-            if grounded is not None:
-                return grounded
+            floor = await read_floor_input(goal)
+            if floor is not None:
+                worked = await work_out_floor_problem(goal, floor, task="research_cycle", origin="research-objective")
+                answer = answer_from_floor(goal, worked) if worked is not None else None
+                if answer is None:
+                    self._last_cycle_error = _ResearchBlocker.COMPUTATION_UNAVAILABLE
+                    return None
+            else:
+                answer = await asyncio.to_thread(checked_answer, goal)
+            if answer is not None:
+                return {"facts": [answer.answer], "checked_answer": asdict(answer)}
 
-            from core.agency.autonomous_task_engine import AutonomousTaskEngine
-            from core.container import ServiceContainer
-
-            kernel = ServiceContainer.get("aura_kernel", default=None)
-            if kernel is None:
-                # Fallback: direct LLM research
-                return await self._direct_llm_research(goal)
-
-            engine = AutonomousTaskEngine(kernel)
-
-            # Research reads. It does not need to be able to delete a file,
-            # send a message or spend money, and the whole capability
-            # repertoire — including the destructive half — used to be
-            # registered for it with nothing but an origin string as scope
-            # (CP126 ``0b4dc777``).
-            if hasattr(self.orchestrator, "execute_tool"):
-                for tool_name in self._research_tool_allowlist():
-                    engine.register_tool(tool_name, self._for_research(tool_name))
-
-            return await engine.execute_goal(
-                goal=goal,
-                context={"origin": "research_cycle", "drive": drive},
-            )
-
-        except RESEARCH_RECOVERABLE_ERRORS as e:
-            self._last_cycle_error = f"{type(e).__name__}: {e}"
+            query = research_query_for_goal(goal)
+            if not query:
+                return None
+            reads = await read_local_sources(query)
+            pieces = [piece for read in reads for piece in read.told]
+            if not pieces:
+                web = await self._perform_grounded_search(query)
+                reads = (*reads, web)
+                pieces = list(web.told)
+            if pieces:
+                return {"facts": [piece.words for piece in pieces], "source_reads": [asdict(piece) for piece in pieces]}
+            if any(not read.completed for read in reads):
+                self._last_cycle_error = _ResearchBlocker.SOURCE_UNAVAILABLE
+            return None
+        except RESEARCH_RECOVERABLE_ERRORS as exc:
+            self._last_cycle_error = f"{type(exc).__name__}: {exc}"
             _record_research_degradation(
-                e,
-                action="fell back to no-result research outcome after execution path failed",
+                exc, action="left research open after a computation or source read failed",
                 extra={"goal": goal[:160], "drive": drive},
             )
-            logger.error("ResearchCycle: research execution failed: %s", e)
             return None
 
-    #: Re-exported from research_text_policy so a reader of this class
-    #: can find the constants without knowing where they moved.
     PARAMETRIC_PREFIX = PARAMETRIC_PREFIX
-
-    #: Tools a research cycle may use. Read-shaped by construction: a
-    #: research goal is answered by looking things up, and anything that
-    #: writes, sends, spends or deletes is outside what "research" means.
-    RESEARCH_TOOL_ALLOWLIST = frozenset(
-        {
-            "web_search",
-            "grounded_search",
-            "web_fetch",
-            "read_file",
-            "memory_ops",
-            "memory_search",
-            "knowledge_query",
-            "run_python",
-        }
-    )
-
-    def _for_research(self, tool: str) -> Callable[..., Any]:
-        """``tool`` as a step of research uses it, and no other. Its name was a default of the function a step's details
-        were given to, so a detail called ``name`` used another tool, past what research may use. Her model writes the
-        details."""
-
-        def use(**details: Any) -> Any:
-            given = {name: value for name, value in details.items() if name not in {"origin", "payload_context"}}
-            return self.orchestrator.execute_tool(tool, given, origin="research_cycle")
-
-        use.forwards_result_contract_of = tool
-        return use
-
-    def _research_tool_allowlist(self) -> list[str]:
-        """The intersection of what research may do and what exists here."""
-        cap_engine = getattr(self.orchestrator, "capability_engine", None)
-        available = set(getattr(cap_engine, "skills", None) or ())
-        if not available:
-            # No registry to intersect with. The allowlist still binds —
-            # an unavailable tool simply fails when called, which is a far
-            # better outcome than registering everything.
-            return sorted(self.RESEARCH_TOOL_ALLOWLIST)
-        admitted = sorted(self.RESEARCH_TOOL_ALLOWLIST & available)
-        refused = sorted(available - self.RESEARCH_TOOL_ALLOWLIST)
-        if refused:
-            logger.debug(
-                "ResearchCycle: %d capability skill(s) withheld from autonomous "
-                "research (%s...)",
-                len(refused),
-                ", ".join(refused[:5]),
-            )
-        return admitted
-
-    async def _direct_llm_research(self, goal: str) -> dict[str, Any] | None:
-        """What the resident model already holds. NOT research.
-
-        This asked the model to "research the following topic as thoroughly
-        as you can" and the prose came back to be mined for concrete facts,
-        with no external evidence boundary anywhere in the path (CP126
-        ``69bca04d``). The result is typed and labelled
-        ``parametric_only``, and the findings it produces carry that label
-        with them.
-        """
-        try:
-            from core.container import ServiceContainer
-            kernel = ServiceContainer.get("aura_kernel", default=None)
-            if kernel:
-                llm = kernel.organs["llm"].get_instance()
-                # The prompt no longer says "research". Asking the resident
-                # model about a topic returns what its weights already hold,
-                # and calling that research — then extracting its prose as
-                # concrete facts — is how parametric recall became evidence
-                # with no external boundary (CP126 ``69bca04d``).
-                prompt = (
-                    "Say what you already know about the following topic, from "
-                    "your own training. Do NOT present anything as a looked-up "
-                    "fact, and mark anything you are unsure of.\n\n"
-                    f"{goal}"
-                )
-                # The outer deadline covers this; a second one here would
-                # only shorten the same budget.
-                recalled = await llm.think(prompt)
-                if not recalled:
-                    return None
-                # Returned as a typed result rather than a bare string, so
-                # `_extract_findings` and everything downstream can see that
-                # nothing external was consulted.
-                return {
-                    "answer": str(recalled),
-                    "evidence_boundary": "parametric_only",
-                    "external_sources": 0,
-                }
-        except RESEARCH_RECOVERABLE_ERRORS as e:
-            self._last_cycle_error = f"{type(e).__name__}: {e}"
-            _record_research_degradation(
-                e,
-                action="returned no direct LLM research result after fallback path failed",
-                extra={"goal": goal[:160]},
-            )
-            logger.debug("Direct LLM research failed: %s", e)
-        return None
 
     async def _extract_findings(self, result: Any, goal: str) -> list[str]:
         """Extract concrete facts from research results.
@@ -1073,11 +996,8 @@ class ResearchCycle:
             if kg:
                 for fact in findings:
                     content_str = str(fact)[:500]
-                    # These findings are extracted from model prose / sentence
-                    # splits WITHOUT citations or corroboration. They are
-                    # recorded at LOW confidence and as an explicitly-unverified
-                    # type so downstream reasoning cannot treat autonomous
-                    # research output as established fact (epistemic poisoning).
+                    # These text projections carry neither a proof nor a
+                    # corroboration check. The record owns that evidence.
                     kg.add_knowledge(
                         content    = content_str,
                         type       = "unverified_research_finding",
@@ -1219,32 +1139,27 @@ class ResearchCycle:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    async def _perform_grounded_search(self, goal: str, drive: str) -> dict[str, Any] | None:
-        if not hasattr(self.orchestrator, "execute_tool"):
-            return None
-        query = research_query_for_goal(goal)
-        if not query:
-            return None
-        try:
-            result = await self.orchestrator.execute_tool(
-                "web_search",
-                {"query": query, "deep": True, "num_results": 8, "retain": True},
-                origin="research_cycle",
-            )
-            if isinstance(result, dict) and result.get("ok"):
-                return result
-        except RESEARCH_RECOVERABLE_ERRORS as exc:
-            _record_research_degradation(
-                exc,
-                action="fell back to task-engine or direct research after grounded web search failed",
-                extra={"goal": goal[:160], "drive": drive},
-            )
-            logger.debug("ResearchCycle grounded search failed for %s: %s", goal[:80], exc)
-        return None
+    async def _perform_grounded_search(self, query: str) -> SourceRead:
+        from core.capability_engine import live_capability_engine
+        from core.cognition.asking_her_sources import WEB, SourceRead, read_search_results
+        from core.security.search_query_privacy import has_private_search_address
 
-
-
-
+        if has_private_search_address(query):
+            return SourceRead(WEB, "unavailable", time.time())
+        engine = live_capability_engine()
+        if engine is None or "web_search" not in engine.skills:
+            return SourceRead(WEB, "unavailable", time.time())
+        result = await engine.execute(
+            "web_search", {"query": query, "num_results": 8, "retain": False},
+            context={"origin": "curiosity", "source": "research_cycle", "objective": query, "autonomous": True,
+                     "source_candidates_only": True, "required_inquiry_source": "public_web"},
+        )
+        if not isinstance(result, dict) or result.get("mode") != "source_discovery" or result.get("query") != query:
+            return SourceRead(WEB, "unavailable", time.time())
+        if result.get("ok") is not True:
+            return SourceRead(WEB, "unavailable", time.time())
+        pieces = await read_search_results(query, result.get("sources"))
+        return SourceRead(WEB, "complete" if pieces else "unavailable", time.time(), tuple(pieces))
 
     async def _suppress_unresearchable_initiatives(self, state: Any) -> None:
         cognition = getattr(state, "cognition", None)
@@ -1267,7 +1182,7 @@ class ResearchCycle:
 
     async def _handle_no_findings(self, state: Any, goal: str, drive: str) -> None:
         key = goal.casefold()
-        if is_transient_failure(self._last_cycle_error):
+        if isinstance(self._last_cycle_error, _ResearchBlocker) or is_transient_failure(self._last_cycle_error):
             # The lane broke, not the goal. Counting this toward suppression
             # is how a network outage retires an initiative.
             self._transient_failure_counts[key] = self._transient_failure_counts.get(key, 0) + 1
@@ -1342,9 +1257,11 @@ class ResearchCycle:
             logger.debug("ResearchCycle state lookup failed: %s", _e)
         return None
 
-    def _save_record(self, record: ResearchRecord) -> None:
+    def _save_record(self, record: ResearchRecord) -> bool:
         """Append one record through the chained, gateway-written history."""
         try:
+            if self._record_path == Path(os.devnull):
+                raise OSError("durable research history is unavailable")
             self._history_store.append(record.to_dict())
         except RESEARCH_RECOVERABLE_ERRORS as e:
             self._last_cycle_error = f"{type(e).__name__}: {e}"
@@ -1354,6 +1271,8 @@ class ResearchCycle:
                 extra={"record_id": record.record_id, "path": str(self._record_path)},
             )
             logger.debug("Record save failed: %s", e)
+            return False
+        return True
 
     def _restore_cycle_state_from_history(self) -> None:
         """Rebuild the cooldown and per-goal failure counts from the record."""
