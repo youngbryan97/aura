@@ -192,6 +192,7 @@ async def recover_complete_runtime_answer(
     required_output_kind: str | None = None,
 ) -> JSONResponse | None:
     """Deliver a complete native answer through the ordinary transcript and receipt path."""
+    from core.conversation.answer_provenance import answer_provenance_from_turn
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.verify.turn_receipt import current_receipt, record_response_path
 
@@ -217,10 +218,19 @@ async def recover_complete_runtime_answer(
         or proof.get("final_requested_output_contract_kind") != required_output_kind
     ):
         return None
+    metadata = {
+        "answer_provenance": answer_provenance_from_turn(
+            answer.text, response_path=answer.status, model_native_inference=False,
+        ).to_dict(),
+    }
     if exchange_id:
-        await _chat_preflight._complete_logged_exchange(exchange_id, message, answer.text, record_experience=False)
+        await _chat_preflight._complete_logged_exchange(
+            exchange_id, message, answer.text, record_experience=False, exchange_metadata=metadata,
+        )
     else:
-        await _chat_preflight._log_exchange(message, answer.text, session_id=custody.session_id, record_experience=False)
+        await _chat_preflight._log_exchange(
+            message, answer.text, session_id=custody.session_id, record_experience=False, exchange_metadata=metadata,
+        )
     receipt = current_receipt()
     record_response_path(answer.status, model_generation=bool(custody.generations() or receipt and receipt.model_generation))
     await _emit_chat_output_receipt(

@@ -125,6 +125,7 @@ def test_a_notice_is_delivered_as_a_failed_turn():
 
 
 async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
+    from core.conversation.answer_provenance import select_prior_delivered_answer
     from core.conversation.computable_math import complete_integer_arithmetic
     from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
     from core.verify.turn_receipt import current_receipt, record_response_path
@@ -134,8 +135,8 @@ async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
     message = "71 * 33 = ?"
     completions = []
 
-    async def complete(exchange_id, request, reply, *, record_experience):
-        completions.append((exchange_id, request, reply, record_experience))
+    async def complete(exchange_id, request, reply, *, record_experience, exchange_metadata):
+        completions.append((exchange_id, request, reply, record_experience, exchange_metadata))
 
     async def receipt(*args, **kwargs):
         return None
@@ -160,7 +161,14 @@ async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
         assert payload["response_confidence"] == "computed" and not is_no_reply(payload)
         assert _chat_delivery_state_for_response(payload, response.status_code).value == "completed"
         assert current_receipt().model_generation
-        assert completions == [("exchange", message, "2343", False)]
+        [completion] = completions
+        assert completion[:4] == ("exchange", message, "2343", False)
+        prior = select_prior_delivered_answer(
+            [{"session_id": "test-session", "aura": payload["response"], **completion[4]}],
+            session_id="test-session",
+        )
+        assert prior is not None and prior.turn_id == "test-turn"
+        assert prior.model_native_inference is False
         assert custody.complete_answer("71 * 34") is None
         custody.record_complete_answer(CompleteRuntimeAnswer(message, "a different answer", "other_result", "observed"))
         assert custody.complete_answer(message) is None
@@ -645,7 +653,8 @@ async def test_late_whole_turn_failure_checks_native_answer_custody_and_shape(
 
     completions = []
 
-    async def complete(exchange_id, request, reply, *, record_experience):
+    async def complete(exchange_id, request, reply, *, record_experience, exchange_metadata):
+        assert exchange_metadata["answer_provenance"]["turn_id"] == "turn"
         completions.append((exchange_id, request, reply, record_experience))
 
     async def receipt(*args, **kwargs):
