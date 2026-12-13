@@ -5511,7 +5511,7 @@ async def _the_lane_formed_no_reply(
         return complete
     return await _chat_no_reply.no_reply_response(
         why=_conversation_lane_user_message(lane, timed_out=timed_out, status_override=status_override),
-        held=_chat_no_reply.what_the_runtime_held(
+        held=await _chat_no_reply.read_what_the_runtime_held(
             user_message if semantic_message is None else semantic_message, session_id=session_id,
         ),
         status=status, user_message=user_message,

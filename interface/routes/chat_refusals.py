@@ -340,7 +340,7 @@ async def _refuse_an_empty_canonical_reply(
             # Same reading as the other refusal sites. "The runtime logs
             # carry the detail" is the sharpest form of the defect: it tells the
             # person their answer exists somewhere she declined to look.
-            evidenced_reply = _chat_no_reply.what_the_runtime_held(
+            evidenced_reply = await _chat_no_reply.read_what_the_runtime_held(
                 _semantic_user_message, session_id=_chat_session_id,
             )
             exchange_id, pending_exchange_id = pending_exchange_id, None
@@ -487,7 +487,7 @@ async def _fail_closed_on_an_unproven_full_mind_contract(
             return _chat_no_reply.no_reply_payload(
                 why=("Her draft for this message was held back: it could not be shown to come from her whole turn."
                      if written else "The whole-turn path ended before a reply formed."),
-                held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
+                held=await _chat_no_reply.read_what_the_runtime_held(semantic_message, session_id=session_id),
                 status="desktop_full_mind_contract_not_proven",
                 reason="desktop_full_mind_contract_not_proven",
                 conversation_lane=lane_status,
@@ -644,7 +644,7 @@ async def _fail_closed_on_an_unproven_output_contract(
     )
     return _chat_no_reply.no_reply_payload(
         why=why,
-        held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
+        held=await _chat_no_reply.read_what_the_runtime_held(semantic_message, session_id=session_id),
         status=status,
         reason=status,
         conversation_lane=lane_status,

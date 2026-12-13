@@ -198,7 +198,7 @@ def test_every_refusal_site_uses_the_same_helper():
     assert chat_source.count("_chat_no_reply.what_a_turn_with_no_reply_returns(") == 2
     assert "_known_answer_for_this_turn()" in no_reply.split("def what_the_runtime_held", 1)[1]
     lane_exit = chat_source.split("async def _the_lane_formed_no_reply", 1)[1].split("\ndef ", 1)[0]
-    assert "_chat_no_reply.what_the_runtime_held(" in lane_exit
+    assert "await _chat_no_reply.read_what_the_runtime_held(" in lane_exit
     assert "requested_arithmetic_result(_semantic_user_message)" not in chat_source, (
         "a second inline copy of the rescue has appeared"
     )

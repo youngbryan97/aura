@@ -214,8 +214,9 @@ async def test_lane_failure_reads_the_request_and_keeps_the_original_turn(monkey
     semantic = "What is the status of the build?"
     session = "lane-failure-session"
 
-    def held(message, *, session_id):
+    def held(message, *, session_id, include_tool_observations, include_partial_self):
         assert (message, session_id) == (semantic, session)
+        assert include_tool_observations and include_partial_self
         return "No current build result."
 
     monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", held)
@@ -668,3 +669,40 @@ async def test_late_whole_turn_failure_checks_native_answer_custody_and_shape(
     else:
         assert is_no_reply(payload)
         assert not completions
+
+
+async def test_last_resort_reads_native_evidence_once_off_the_event_loop(monkeypatch):
+    from threading import get_ident
+
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, current_turn_evidence_custody
+    from interface.routes import chat, chat_no_reply
+
+    loop_thread = get_ident()
+    evidence_seen = []
+
+    def observe(message):
+        evidence_seen.append((message, get_ident(), current_turn_evidence_custody()))
+        return ""
+
+    async def empty(*args, **kwargs):
+        return ""
+
+    async def no_reply(**kwargs):
+        return kwargs
+
+    monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
+    monkeypatch.setattr(chat, "_is_simple_affect_check_request", lambda _message: False)
+    monkeypatch.setattr(chat._chat_conversation_repair, "_self_health_answer_or_empty", observe)
+    monkeypatch.setattr(chat, "_anything_better_than_giving_up", empty)
+    monkeypatch.setattr(chat, "_what_the_tools_found", lambda: "A measured local result.")
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with bind_turn_evidence_custody(session_id="bounded-recovery", turn_id="turn-1") as custody:
+        result = await chat_no_reply.what_a_turn_with_no_reply_returns(
+            semantic_message="A question", original_message="A question", session_id="bounded-recovery",
+            pending_exchange_id=None, status="timeout", reason="test_timeout", lane={}, reply_source="cortex",
+            is_benchmark=False, budget_s=0, live_turn_contract=lambda **kwargs: kwargs,
+        )
+
+    [(message, thread, observed_custody)] = evidence_seen
+    assert message == "A question" and thread != loop_thread and observed_custody is custody
+    assert result["held"] == "A measured local result."

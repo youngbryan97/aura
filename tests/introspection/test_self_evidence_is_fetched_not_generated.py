@@ -255,7 +255,7 @@ def test_the_refusal_path_asks_whether_the_runtime_holds_the_answer() -> None:
         "a refusal site stopped asking whether the runtime holds the answer"
     )
     giving_up = source.split("async def what_a_turn_with_no_reply_returns", 1)[1].split("\nasync def ", 1)[0]
-    assert "what_the_runtime_held(" in giving_up
+    assert "await read_what_the_runtime_held(" in giving_up
 
 
 def test_helper_returns_empty_rather_than_raising(monkeypatch) -> None:

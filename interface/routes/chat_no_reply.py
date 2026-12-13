@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from core.container import ServiceContainer
 from core.conversation.runtime_notice import NO_REPLY_FORMED, no_reply_fields
 from core.runtime.errors import record_degradation
+from core.runtime.executors import off_the_loop
 from interface.routes import chat_memory_state as _chat_memory_state
 from interface.routes import chat_preflight as _chat_preflight
 from interface.routes.chat_common import (
@@ -277,6 +278,17 @@ def what_the_runtime_held(
     return _held_source_results(message) or _chat._what_the_tools_found()
 
 
+async def read_what_the_runtime_held(
+    message: str, *, session_id: Any = None, include_tool_observations: bool = True,
+    include_partial_self: bool = True,
+) -> str:
+    """Read evidence in the turn's context without blocking other chat requests."""
+    return await off_the_loop(
+        what_the_runtime_held, message, session_id=session_id, include_tool_observations=include_tool_observations,
+        include_partial_self=include_partial_self,
+    )
+
+
 def observed_operational_description(message: str) -> str:
     """Read only the local architectural observations made for these words."""
     from hashlib import sha256
@@ -348,6 +360,12 @@ def observed_source_status(message: str) -> str:
     return f"The addresses read for this turn returned HTTP {statuses}.{body_limit}"
 
 
+def _remaining_evidence(message: str) -> str:
+    from . import chat as _chat
+
+    return observed_operational_description(message) or _held_source_results(message) or _chat._what_the_tools_found()
+
+
 async def what_a_turn_with_no_reply_returns(
     *,
     semantic_message: str,
@@ -389,7 +407,7 @@ async def what_a_turn_with_no_reply_returns(
     if interrupted:
         reason = "memory_pressure_during_generation"
         why = "Aura stopped generating this reply because available memory was too low. Send it again to retry."
-    held = what_the_runtime_held(
+    held = await read_what_the_runtime_held(
         semantic_message, session_id=session_id, include_tool_observations=False,
         include_partial_self=False,
     )
@@ -399,7 +417,7 @@ async def what_a_turn_with_no_reply_returns(
     status_code = 503 if is_benchmark else 200
     if not said:
         if not held:
-            held = what_the_runtime_held(semantic_message, session_id=session_id)
+            held = await off_the_loop(_remaining_evidence, semantic_message)
         return await no_reply_response(
             why=why, held=held, status=status, user_message=original_message,
             pending_exchange_id=pending_exchange_id,
@@ -410,7 +428,7 @@ async def what_a_turn_with_no_reply_returns(
         )
     if pending_exchange_id:
         await _chat_preflight._complete_logged_exchange(
-            pending_exchange_id, semantic_message, said, record_experience=False,
+            pending_exchange_id, original_message, said, record_experience=False,
         )
     else:
         await _chat_preflight._log_exchange(
