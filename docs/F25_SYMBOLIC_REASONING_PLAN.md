@@ -2652,3 +2652,11 @@ scope, and show that a stale posting cannot revive changed material.
 In similarity recall, a caller's episode admission runs before the
 ranked candidate cut. The test retrieves an older admitted receipt
 through 34 stronger or newer candidates outside the caller's selection.
+
+Interaction memory now keeps its recorded inner field in a separate
+metadata field from the dialogue it retains. A checked write and recall
+preserved both the original dialogue and the measured values under one
+receipt. Field-based lookup compares stamps compatible with the current
+field before ranking and keeps legacy stamps on records whose context
+field was reserved for that data. Legacy interaction text supplies only
+its recorded words.

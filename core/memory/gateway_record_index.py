@@ -432,7 +432,7 @@ class GatewayRecordIndex:
         return sorted((entry.detached() for entry in snapshot.values() if entry.cause == cause),
                       key=lambda entry: (entry.written_at, entry.memory_id), reverse=True)
 
-    def stamped(self, key: str, *, times: tuple[tuple[float, float], ...] = ()) -> list[GatewayRecordEntry]:
+    def stamped(self, key: str | tuple[str, ...], *, times: tuple[tuple[float, float], ...] = ()) -> list[GatewayRecordEntry]:
         """Every record whose metadata carries `key`, from the in-memory view.
 
         What recall by feeling and by her inner state ranks
@@ -441,8 +441,9 @@ class GatewayRecordIndex:
         """
         snapshot = self._entries
         self._kick_refresh()
+        keys = (key,) if isinstance(key, str) else key
         return [entry.detached() for entry in snapshot.values()
-                if may_be_read_during(entry.recorded_at, times) and entry.metadata.get(key)]
+                if may_be_read_during(entry.recorded_at, times) and any(entry.metadata.get(k) for k in keys)]
 
     def recent_matching(
         self, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str | None = None,

@@ -851,7 +851,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         
         return results[:limit]
 
-    def _stamped_memories(self, key: str) -> list[tuple[str, dict[str, Any], str]]:
+    def _stamped_memories(
+        self, key: str, *, legacy_key: str | None = None, read_stamp: Callable[[Mapping[str, Any]], Any] | None = None,
+    ) -> list[tuple[str, dict[str, Any], str]]:
         """Every memory carrying a stamp under `key`, from the vault and the gateway's records.
 
         In the strict runtime the facade writes through the memory write
@@ -866,6 +868,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             times = times_not_to_be_read()
         except CannotTellError:
             return []
+
+        def has_stamp(metadata: Mapping[str, Any]) -> bool:
+            return bool(read_stamp(metadata) if read_stamp is not None else metadata.get(key))
+
         found: dict[str, tuple[str, dict[str, Any], str]] = {}
         vector = self.vector if self.vector is not None else ServiceContainer.get("vector_memory", default=None)
         if vector is not None and hasattr(vector, "_collection"):
@@ -878,9 +884,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             metas = list((rows or {}).get("metadatas", []) or [])
             ids = list((rows or {}).get("ids", []) or [])
             for index, metadata in enumerate(metas):
-                if (isinstance(metadata, dict) and metadata.get(key) and index < len(docs)
-                        and self.recall_visible_in_scope(metadata)
-                        and _readable_memory(metadata, times)):
+                if (isinstance(metadata, dict) and index < len(docs) and self.recall_visible_in_scope(metadata)
+                        and _readable_memory(metadata, times) and has_stamp(metadata)):
                     found.setdefault(str(docs[index]), (str(docs[index]), metadata, str(ids[index]) if index < len(ids) else ""))
         try:
             from core.memory.gateway_record_index import get_gateway_record_index
@@ -888,9 +893,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
             root = Path(get_memory_write_gateway().root)
             if root.exists():
-                for entry in get_gateway_record_index(root).stamped(key, times=times):
+                keys = (key, legacy_key) if legacy_key is not None else key
+                for entry in get_gateway_record_index(root).stamped(keys, times=times):
                     metadata = self._safe_metadata(entry.metadata)
-                    if self.recall_visible_in_scope(metadata):
+                    if self.recall_visible_in_scope(metadata) and has_stamp(metadata):
                         found.setdefault(entry.content, (entry.content, metadata, entry.memory_id))
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as e:
             record_degradation('memory_facade', e)
@@ -904,12 +910,27 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         centre of all of them, so what she has always been near calls up
         nothing in particular. Synchronous; callers off the loop.
         """
-        from core.memory.context_at_encoding import CONTEXT_KEY, distinctive, near
+        from core.memory.context_at_encoding import (
+            CONTEXT_KEY,
+            LEGACY_CONTEXT_KEY,
+            decode,
+            distinctive,
+            near,
+            recorded_context,
+        )
 
         if now is None:
             return []
-        memories = self._stamped_memories(CONTEXT_KEY)
-        contexts, centre = distinctive({index: metadata[CONTEXT_KEY] for index, (_, metadata, _) in enumerate(memories)})
+        def compatible_stamp(metadata: Mapping[str, Any]) -> str | None:
+            value = recorded_context(metadata)
+            field = decode(value)
+            return value if field is not None and field.size == now.size else None
+
+        memories = self._stamped_memories(CONTEXT_KEY, legacy_key=LEGACY_CONTEXT_KEY, read_stamp=compatible_stamp)
+        contexts, centre = distinctive(
+            {index: recorded_context(metadata) for index, (_, metadata, _) in enumerate(memories)},
+            dimensions=now.size,
+        )
         scored = sorted(
             ((closeness, index) for index, then in contexts.items() if (closeness := near(now, then, centre)) > 0.0),
             reverse=True,
@@ -1087,7 +1108,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             metadata.setdefault("tool_result_evidence", True)
 
         metadata = self._stamp_welfare_context(metadata)
-        metadata = _stamp_felt(metadata)
+        metadata = await asyncio.to_thread(_stamp_felt, metadata)
         welfare_block = self._welfare_should_block_write(metadata)
         if welfare_block:
             logger.info("MemoryFacade: welfare blocked commit_interaction: %s", welfare_block)
@@ -1769,7 +1790,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             )
 
         payload = self._stamp_welfare_context(payload)
-        payload = _stamp_felt(payload)
+        payload = await asyncio.to_thread(_stamp_felt, payload)
         welfare_block = self._welfare_should_block_write(payload)
         if welfare_block:
             logger.info("MemoryFacade: welfare blocked add_memory: %s", welfare_block)

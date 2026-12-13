@@ -54,6 +54,15 @@ def test_nearness_is_measured_from_what_the_pool_shares() -> None:
     assert abs(context.near(now, contexts["a"] + centre, None) - context.near(now, contexts["b"] + centre, None)) < 0.1
 
 
+def test_only_stamps_of_the_active_field_shape_can_set_its_baseline() -> None:
+    active = context.encode(np.array([1.0, 0.0]))
+    stale = context.encode(np.ones(3))
+    readings, centre = context.distinctive({"active": active, "old": stale, "older": stale}, dimensions=2)
+    assert set(readings) == {"active"}
+    assert centre is None
+    assert context.recorded_context({"context": active, "action": "read", "outcome": "kept"}) is None
+
+
 def test_a_feeling_still_reaches_a_memory_whose_label_a_cue_rewrote() -> None:
     affect = SimpleNamespace(emotions={"joy": 0.6, "fear": 0.0}, mood_baselines={"joy": 0.1, "fear": 0.1})
     filed = {
@@ -114,7 +123,10 @@ def test_the_searches_read_what_she_wrote_through_the_gateway(tmp_path, monkeypa
     ]
     monkeypatch.setattr(gateway_module, "get_memory_write_gateway", lambda: SimpleNamespace(root=str(tmp_path)))
     monkeypatch.setattr(index_module, "get_gateway_record_index",
-                        lambda root: SimpleNamespace(stamped=lambda key: [e for e in entries if e.metadata.get(key)]))
+                        lambda root: SimpleNamespace(stamped=lambda keys, **_: [
+                            entry for entry in entries
+                            if any(entry.metadata.get(key) for key in ((keys,) if isinstance(keys, str) else keys))
+                        ]))
     facade = MemoryFacade.__new__(MemoryFacade)
     facade._vector = None
     monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: None)
@@ -206,7 +218,10 @@ def test_stamped_recall_filters_transcripts_before_scoring_and_content_deduplica
                SimpleNamespace(content="ordinary observation", metadata=public, memory_id="public")]
     monkeypatch.setattr(memory_write_gateway, "get_memory_write_gateway", lambda: SimpleNamespace(root=tmp_path))
     monkeypatch.setattr(gateway_record_index, "get_gateway_record_index",
-                        lambda root: SimpleNamespace(stamped=lambda key: [r for r in records if r.metadata.get(key)]))
+                        lambda root: SimpleNamespace(stamped=lambda keys, **_: [
+                            row for row in records
+                            if any(row.metadata.get(key) for key in ((keys,) if isinstance(keys, str) else keys))
+                        ]))
     vector_rows = {"documents": [], "metadatas": [], "ids": []}
     facade = MemoryFacade.__new__(MemoryFacade)
     facade._vector = SimpleNamespace(_collection=SimpleNamespace(get=lambda **kwargs: vector_rows))

@@ -547,7 +547,7 @@ def _cued_by_where_she_stands(
     now = context_now()
     if now is None:
         return memory_candidates
-    contexts, centre = distinctive(_by_content(context_by_text))
+    contexts, centre = distinctive(_by_content(context_by_text), dimensions=now.size)
     if not contexts:
         return memory_candidates
     from core.consciousness.substrate_gates import get_substrate_gates
@@ -660,7 +660,7 @@ class MemoryRetrievalPhase(BasePhase):
         return query
 
     @staticmethod
-    def _execute_metadata(affect_sources, content, effective_memory_salience, item, memory_candidates, partner_id, shared_texts, state, felt_by_text=None, context_by_text=None, worth_by_text=None):
+    def _execute_metadata(affect_sources, content, effective_memory_salience, item, memory_candidates, partner_id, shared_texts, state, felt_by_text=None, worth_by_text=None):
         metadata = _safe_metadata(item.get("metadata", {}))
         emotional_valence = _safe_float(metadata.get("emotional_valence"))
         importance = _safe_float(metadata.get("importance"))
@@ -686,9 +686,6 @@ class MemoryRetrievalPhase(BasePhase):
         # The feeling it was made in, for the percept. See core/memory/felt_at_encoding.py.
         if felt_by_text is not None and metadata.get("felt"):
             felt_by_text[f"[memory score={weighted_score:.3f}] {content}"] = metadata.get("felt")
-        # And where her field stood. See core/memory/context_at_encoding.py.
-        if context_by_text is not None and metadata.get("context"):
-            context_by_text[f"[memory score={weighted_score:.3f}] {content}"] = metadata.get("context")
         # And what her last turn was worth. See core/memory/worth_at_encoding.py.
         if worth_by_text is not None and metadata.get("worth"):
             worth_by_text[f"[memory score={weighted_score:.3f}] {content}"] = metadata.get("worth")
@@ -1294,7 +1291,6 @@ class MemoryRetrievalPhase(BasePhase):
         # And each candidate's whole feeling, where its store kept one.
         felt_by_text: dict[str, Any] = {}
         # And where her field stood when each was made.
-        context_by_text: dict[str, Any] = {}
         # And what her last turn was worth.
         worth_by_text: dict[str, Any] = {}
 
@@ -1330,8 +1326,6 @@ class MemoryRetrievalPhase(BasePhase):
                         )
                         if metadata.get("felt"):
                             felt_by_text[f"[{km.get('type', 'fact')}] {content}"] = metadata.get("felt")
-                        if metadata.get("context"):
-                            context_by_text[f"[{km.get('type', 'fact')}] {content}"] = metadata.get("context")
                         if metadata.get("worth"):
                             worth_by_text[f"[{km.get('type', 'fact')}] {content}"] = metadata.get("worth")
 
@@ -1342,7 +1336,7 @@ class MemoryRetrievalPhase(BasePhase):
                 if isinstance(item, dict):
                     content = _safe_text(item.get("content") or item.get("text"), max_chars=2_000)
                     if content:
-                        importance = self._execute_metadata(affect_sources, content, effective_memory_salience, item, memory_candidates, partner_id, shared_texts, state, felt_by_text, context_by_text=context_by_text, worth_by_text=worth_by_text)
+                        importance = self._execute_metadata(affect_sources, content, effective_memory_salience, item, memory_candidates, partner_id, shared_texts, state, felt_by_text, worth_by_text=worth_by_text)
                 elif item:
                     memory_candidates.append(
                         (0.35, f"[memory] {_safe_text(item, max_chars=2_000)}")
@@ -1353,7 +1347,7 @@ class MemoryRetrievalPhase(BasePhase):
             if isinstance(item, dict) and item.get("content"):
                 self._execute_metadata(affect_sources, _safe_text(item["content"], max_chars=2_000),
                                        effective_memory_salience, item, memory_candidates, partner_id, shared_texts,
-                                       state, felt_by_text, context_by_text=context_by_text, worth_by_text=worth_by_text)
+                                       state, felt_by_text, worth_by_text=worth_by_text)
 
         if felt_res:
             found = {text.split("] ", 1)[-1] for _, text in memory_candidates}
@@ -1363,7 +1357,7 @@ class MemoryRetrievalPhase(BasePhase):
                     if content and content not in found:
                         found.add(content)
                         self._execute_metadata(affect_sources, content, effective_memory_salience, item,
-                                               memory_candidates, partner_id, shared_texts, state, felt_by_text, context_by_text=context_by_text, worth_by_text=worth_by_text)
+                                               memory_candidates, partner_id, shared_texts, state, felt_by_text, worth_by_text=worth_by_text)
         if episodic_res:
             for ep in _iter_retrieval_items(episodic_res):
                 if not episode_visible(ep):

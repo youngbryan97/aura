@@ -1150,6 +1150,13 @@ async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_t
     monkeypatch.setattr(facade, "_extract_and_track_entity_mentions", lambda *_: None)
     monkeypatch.setattr(facade, "_detect_relational_significance", lambda *_: 1.0)
 
+    import numpy as np
+
+    from core.memory import context_at_encoding
+
+    field = [0.5, -0.25, 0.125, 0.75]
+    monkeypatch.setattr(context_at_encoding, "context_now", lambda: np.asarray(field))
+
     async def record(scope, context):
         with bind_shared_past_scope(scope):
             return await facade.commit_interaction(
@@ -1168,6 +1175,8 @@ async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_t
     await asyncio.to_thread(index_module.get_gateway_record_index(tmp_path).resync)
     with bind_shared_past_scope(new):
         [episode] = (await facade.get_hot_memory(limit=1))["recent_episodes"]
+        assert context_at_encoding.decode(episode.source_metadata[context_at_encoding.CONTEXT_KEY]).tolist() == field
+        assert episode.context == "A measured observation about a surviving project."
         assert episode.episode_id == kept
         assert episode.source_session_id == old.session_id
         assert "User: A measured observation" in episode.to_retrieval_text()

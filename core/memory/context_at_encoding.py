@@ -34,10 +34,11 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CONTEXT_KEY", "context_now", "decode", "distinctive", "encode", "near", "stamp"]
+__all__ = ["CONTEXT_KEY", "LEGACY_CONTEXT_KEY", "context_now", "decode", "distinctive", "encode", "near",
+           "recorded_context", "stamp"]
 
-#: The metadata key a memory's context travels under.
-CONTEXT_KEY: str = "context"
+CONTEXT_KEY: str = "field_at_encoding"
+LEGACY_CONTEXT_KEY: str = "context"
 
 
 def context_now() -> np.ndarray | None:
@@ -88,6 +89,19 @@ def _decoded(text: str) -> np.ndarray | None:
     return state
 
 
+
+def recorded_context(metadata: Mapping[str, Any]) -> str | None:
+    """Read the saved field, preserving the older stamp on non-interaction records."""
+    if CONTEXT_KEY in metadata:
+        saved = metadata[CONTEXT_KEY]
+    elif all(isinstance(metadata.get(field), str) for field in ("action", "outcome")):
+        # The legacy interaction writer assigned its spoken context to this key.
+        return None
+    else:
+        saved = metadata.get(LEGACY_CONTEXT_KEY)
+    return saved if isinstance(saved, str) and decode(saved) is not None else None
+
+
 def stamp(metadata: dict[str, Any], state: np.ndarray | None = None) -> dict[str, Any]:
     """Keep where her field stands now with the memory being written.
 
@@ -102,7 +116,9 @@ def stamp(metadata: dict[str, Any], state: np.ndarray | None = None) -> dict[str
     return metadata
 
 
-def distinctive(contexts: Mapping[str, Any]) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
+def distinctive(
+    contexts: Mapping[str, Any], *, dimensions: int | None = None,
+) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
     """Each candidate's context less what the pool it competes in shares, and that share.
 
     What every candidate was made in says nothing about which of them this
@@ -111,15 +127,12 @@ def distinctive(contexts: Mapping[str, Any]) -> tuple[dict[str, np.ndarray], np.
     one keeps its context whole and has no centre. Keyed as given; candidates
     with no readable stamp are left out.
     """
-    decoded = {key: state for key, value in contexts.items() if (state := decode(value)) is not None}
-    sizes = {state.size for state in decoded.values()}
-    if len(sizes) != 1:
-        # Stamps from fields of different sizes cannot be compared; keep the
-        # largest group, which is the field this process runs.
-        if not decoded:
-            return {}, None
-        size = max(sizes, key=lambda s: sum(1 for state in decoded.values() if state.size == s))
-        decoded = {key: state for key, state in decoded.items() if state.size == size}
+    decoded = {
+        key: state for key, value in contexts.items()
+        if (state := decode(value)) is not None and (dimensions is None or state.size == dimensions)
+    }
+    if len({state.size for state in decoded.values()}) > 1:
+        return {}, None
     if len(decoded) < 2:
         return decoded, None
     mean = np.mean(np.stack(list(decoded.values())), axis=0)
