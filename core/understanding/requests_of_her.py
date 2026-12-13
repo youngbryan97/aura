@@ -22,12 +22,15 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.chat_delivery_journal import DeliveryIdentity, DeliveryRecord, DeliveryState
 from core.runtime.matched_progress import CheckRun, MatchedProgress
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
+
+if TYPE_CHECKING:
+    from core.understanding.acts_held import HeldAct
 
 logger = logging.getLogger("Aura.Understanding")
 
@@ -177,6 +180,7 @@ class Request:
     told: str = ""
     chat_admission: WorkAdmission | None = None
     chat_anchor: WorkChatAnchor | None = None
+    held_act_continuation: str = ""
     #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
     purpose: str = ""
@@ -405,13 +409,15 @@ class RequestsOfHer:
                 self._load()
                 if self._held.get(request.id) is not request or request.removed_at:
                     raise ValueError("work control requires the current request")
-                revision = replace(request, user_held=held, stands=SET_ASIDE if stopped else request.stands)
+                revision = replace(request, user_held=held, stands=SET_ASIDE if stopped else request.stands,
+                                   held_act_continuation="" if stopped else request.held_act_continuation)
                 kept = self._snapshot(replacing=(revision,))
 
             def publish() -> None:
                 request.user_held = held
                 if stopped:
                     request.stands = SET_ASIDE
+                    request.held_act_continuation = ""
 
             await self._commit_snapshot(kept, publish=publish)
 
@@ -637,6 +643,28 @@ class RequestsOfHer:
     def latest(self, conversation: str, *effects: str) -> Request | None:
         return next((r for r in reversed(self.of(conversation)) if not effects or r.effect in effects), None)
 
+    async def keep_held_act_outcome(self, request: Request, act: HeldAct, *, legacy: bool = False) -> bool:
+        """Project one durable, exact approval outcome into its Work step."""
+        from core.understanding.doing_what_he_said_yes_to import work_after_held_act
+
+        async with self._writing:
+            with self._lock:
+                self._load()
+                if self._held.get(request.id) is not request:
+                    return False
+                revision = work_after_held_act(request, act, legacy=legacy)
+                if revision is None:
+                    return False
+                kept = self._snapshot(replacing=(revision,))
+
+            def publish() -> None:
+                request.steps, request.parts, request.tries = revision.steps, revision.parts, revision.tries
+                request.stands, request.now, request.changed_at = revision.stands, revision.now, revision.changed_at
+                request.made, request.held_act_continuation = revision.made, revision.held_act_continuation
+
+            await self._commit_snapshot(kept, publish=publish)
+        return True
+
     async def changed(self, request: Request, *, stands: str | None = None, now: str | None = None) -> None:
         async with self._writing:
             with self._lock:
@@ -644,11 +672,13 @@ class RequestsOfHer:
                 if self._held.get(request.id) is not request:
                     raise ValueError("a status change requires the current request")
                 revision = replace(request, stands=request.stands if stands is None else stands,
-                                   now=request.now if now is None else now, changed_at=time.time())
+                                   now=request.now if now is None else now, changed_at=time.time(),
+                                   held_act_continuation="" if stands in {WORKING, SET_ASIDE} else request.held_act_continuation)
                 kept = self._snapshot(replacing=(revision,))
 
             def publish() -> None:
                 request.stands, request.now, request.changed_at = revision.stands, revision.now, revision.changed_at
+                request.held_act_continuation = revision.held_act_continuation
 
             await self._commit_snapshot(kept, publish=publish)
 

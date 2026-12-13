@@ -583,6 +583,52 @@ def test_approval_continues_only_from_a_checked_effect(her, monkeypatch, verifie
     assert told == ([MET] if completed else [PARTLY])
 
 
+def test_restart_recovers_the_exact_approved_result_before_continuing_work(her, monkeypatch):
+    request = _waiting(her)
+    (act,) = her.acts.waiting()
+    assert request.steps[1].held_act_id == act.id
+    dispatches, told = [], []
+
+    async def execute(_skill, _params, **_scope):
+        dispatches.append(act.id)
+        return {"ok": True, "effect_verified": True, "summary": "the checked result"}
+
+    async def tell(current):
+        told.append(current.stands)
+
+    async def interrupt(_snapshot):
+        raise OSError("Work storage unavailable after the action settled")
+
+    async def approve():
+        taken = await her.acts.take(act.id, act.digest)
+        return await doing.he_said_yes(taken, tell)
+
+    monkeypatch.setattr(invoking, "do_as_held", execute)
+    with monkeypatch.context() as failure:
+        failure.setattr(her.ledger, "_write_snapshot", interrupt)
+        with pytest.raises(OSError, match="Work storage unavailable"):
+            asyncio.run(approve())
+    assert request.steps[1].stands == WAITS and told == []
+    her.ledger, her.acts = RequestsOfHer(her.path), ActsHeld(her.acts._path)
+    restored = her.ledger.get(request.id)
+    assert restored.steps[1].stands == WAITS
+
+    async def restart():
+        assert await doing.restore_held_act_outcomes(her.ledger, restored)
+        assert not await doing.restore_held_act_outcomes(her.ledger, restored)
+        assert restored.steps[1].stands == DONE
+        assert restored.steps[1].says == "the checked result"
+        assert restored.held_act_continuation == act.id
+        assert await carrying_out.take_up_what_was_left(tell=lambda _: None, told=tell, ledger=her.ledger) == [restored]
+        await carrying_out._UNDER_WAY[restored.id]
+
+    her.does["Note that it was sent"] = [("notes", OK)]
+    asyncio.run(restart())
+    assert restored.stands == MET and told == [MET]
+    assert dispatches == [act.id]
+    assert not RequestsOfHer(her.path).get(restored.id).held_act_continuation
+
+
 def test_on_her_own_time_she_leaves_one_with_no_step_she_could_take(her, monkeypatch):
     import time
 

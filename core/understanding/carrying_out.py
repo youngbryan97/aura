@@ -320,6 +320,7 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
     interrupted = {request.id for request in ledger.left_off()}
     for request in ledger.all():
         admission = request.chat_admission
+        continuation = request.held_act_continuation
         sealed_reply = ""
         sealed_payload: dict[str, Any] = {}
         if request.removed_at or request.conversation == HERSELF or is_held(request):
@@ -337,7 +338,7 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
                 continue
             sealed_payload = delivery.response or {}
             sealed_reply = str(sealed_payload["response"])
-        elif request.id not in interrupted:
+        elif request.id not in interrupted and not continuation:
             continue
         # Keep restored owner work serial. A private experiment uses its own
         # admission and cannot indefinitely occupy the owner's recovery queue.
@@ -349,7 +350,9 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
         if request.chat_admission != admission or request.removed_at or is_held(request):
             continue
         if admission is None:
-            if request.stands != CUT_SHORT:
+            if request.stands != CUT_SHORT and (
+                not continuation or request.held_act_continuation != continuation or request.stands != PARTLY
+            ):
                 continue
         else:
             if admission.basis != request.admission_basis():
@@ -361,8 +364,12 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
             taken.append(request)
             work = get_workbench().get(request.id)
             if work is not None:
-                work.says("I’m starting this from its saved acknowledgement." if admission is not None
-                          else "I was closed in the middle of this, so I'm going on with it.")
+                if admission is not None:
+                    work.says("I’m starting this from its saved acknowledgement.")
+                elif continuation:
+                    work.says("I’m continuing from the recorded result of the action you approved.")
+                else:
+                    work.says("I was closed in the middle of this, so I'm going on with it.")
     return taken
 
 

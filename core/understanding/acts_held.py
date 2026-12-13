@@ -70,6 +70,8 @@ class HeldAct:
     stands: str = WAITS
     #: Each place it goes into that she has not been let into (core/skills/where_it_goes.py Place).
     into: list[dict[str, str]] = field(default_factory=list)
+    settled_at: float = 0.0
+    result_text: str = ""
 
     @property
     def code(self) -> str:
@@ -213,17 +215,18 @@ class ActsHeld:
                     and one.request_id == act.request_id]
             return max(same, key=lambda one: one.at).stands if same else ""
 
-    def _revision(self, act_id: str, digest: str, was: str, now: str) -> HeldAct | None:
+    def _revision(self, act_id: str, digest: str, was: str, now: str, result_text: str) -> HeldAct | None:
         with self._lock:
             self._load()
             act = self._held.get(act_id)
             if act is None or act.stands != was or not secrets.compare_digest(act.digest, str(digest)) or act.digest != digest_of(act.skill, act.params, act.into):
                 return None
-            return replace(act, stands=now)
+            return replace(act, stands=now, settled_at=0.0 if now == DOING else time.time(),
+                           result_text=result_text)
 
-    async def _moved(self, act_id: str, digest: str, was: str, now: str) -> HeldAct | None:
+    async def _moved(self, act_id: str, digest: str, was: str, now: str, *, result_text: str = "") -> HeldAct | None:
         async with self._writing:
-            revision = await asyncio.to_thread(self._revision, act_id, digest, was, now)
+            revision = await asyncio.to_thread(self._revision, act_id, digest, was, now, result_text)
             if revision is None:
                 return None
             if cancellation := await self._commit(revision):
@@ -241,9 +244,10 @@ class ActsHeld:
         """The act, never to be done; None where it does not wait, or is not the act ``digest`` names."""
         return await self._moved(act_id, digest, WAITS, DENIED)
 
-    async def came(self, act: HeldAct, done: bool | None) -> None:
+    async def came(self, act: HeldAct, done: bool | None, *, result_text: str = "") -> HeldAct | None:
         """What came of an act that was taken. None where that is not known."""
-        await self._moved(act.id, act.digest, DOING, UNKNOWN if done is None else DONE if done else FAILED)
+        return await self._moved(act.id, act.digest, DOING, UNKNOWN if done is None else DONE if done else FAILED,
+                                 result_text=result_text if done else "")
 
 
 _HELD: ActsHeld | None = None

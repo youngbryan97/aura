@@ -49,6 +49,7 @@ async def restore_owner_work() -> None:
     from core.container import ServiceContainer
     from core.skills.screen_pursuit import _tell as tell_them
     from core.understanding.carrying_out import take_up_what_was_left
+    from core.understanding.doing_what_he_said_yes_to import restore_held_act_outcomes
     from core.understanding.requests_of_her import MET, PARTLY, UNMET
     from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
 
@@ -57,6 +58,8 @@ async def restore_owner_work() -> None:
     # A process can end between recording the outcome and writing the notice.
     # Reconciliation appends the same occurrence under its saved acknowledgement.
     for completed in ledger.all():
+        if not completed.removed_at:
+            await restore_held_act_outcomes(ledger, completed)
         if (completed.chat_anchor is not None and completed.tries and not completed.removed_at
                 and completed.stands in {MET, PARTLY, UNMET}):
             await tell_what_it_came_to(completed)
