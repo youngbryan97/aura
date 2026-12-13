@@ -569,6 +569,7 @@ def _measure_support(
     generators: tuple[dict[str, IntegerAffineCoordinate], ...] = (),
 ) -> dict[str, Any]:
     """Rank measurements over the exact support currently retained."""
+    from core.cognition.floor_affine_observation import count_affine_observations
     from core.cognition.floor_symmetry import rotated_observation_representatives
     from core.perception.expected_information_gain import CountedObservation, choose_counted
 
@@ -582,7 +583,19 @@ def _measure_support(
         return {"status": "refuted", "reason": "no retained world gives the supplied reading",
                 "conflicting_reading": reading.model_dump(), "readings": admitted, "work": work}
 
-    for reading in plan.readings:
+    affine, spent = count_affine_observations(
+        hypothesis, probes, worlds, tuple((reading.probe, reading.value) for reading in plan.readings),
+        fuel=(request.fuel - work) // 3, integer_bits=_MAX_BITS,
+    )
+    work += spent
+    if affine is not None:
+        for name, value, population in affine.readings:
+            admitted.append({"probe": name, "value": value, "remaining": _population(population)})
+            measured[name] = value
+        if affine.conflict is not None:
+            name, value = affine.conflict
+            return incompatible(FloorObservationReading(probe=name, value=value))
+    for reading in (() if affine is not None else plan.readings):
         name, value = reading.probe, reading.value
         if name in measured:
             if measured[name] != value:
@@ -611,11 +624,15 @@ def _measure_support(
 
     if work >= request.fuel:
         return unresolved("the hypothesis partition exceeded the computation budget")
-    known = classify_floor_program(hypothesis, worlds, fuel=request.fuel - work, max_cells=request.space)
-    work += known.steps
-    if not known.complete:
-        return unresolved("the hypothesis partition could not be proved for all worlds")
-    hypothesis_counts = {str(key): count for key, count in known.counts}
+    known = None
+    if affine is None:
+        known = classify_floor_program(hypothesis, worlds, fuel=request.fuel - work, max_cells=request.space)
+        work += known.steps
+        if not known.complete:
+            return unresolved("the hypothesis partition could not be proved for all worlds")
+        hypothesis_counts = {str(key): count for key, count in known.counts}
+    else:
+        hypothesis_counts = {str(key): count for key, count in affine.hypotheses.items()}
     if not hypothesis_counts:
         return unresolved("the supplied evidence leaves no possible worlds")
     population = sum(hypothesis_counts.values())
@@ -624,7 +641,7 @@ def _measure_support(
     work += len(hypothesis_counts)
 
     representatives: dict[str, str] = {}
-    if generators:
+    if generators and affine is None:
         representatives, spent = rotated_observation_representatives(
             worlds, hypothesis, {name: probe for name, probe in probes.items() if name not in measured},
             generators, fuel=(request.fuel - work) // 8, space=request.space,
@@ -650,7 +667,9 @@ def _measure_support(
         probe = probes[representative]
         joint = joint_by_program.get(probe)
         if joint is None:
-            if probe == hypothesis:
+            if affine is not None:
+                joint = affine.joints[name]
+            elif probe == hypothesis:
                 # The hypothesis and instrument are the same term on the
                 # same worlds, so their joint support is diagonal.
                 joint = Counter({(value, value): count for value, count in known.counts})
@@ -699,6 +718,7 @@ def _measure_support(
         "measurements": [score.to_dict(preserve_precision=True) for score in scores],
         "joint_counts": counts_by_probe,
         **({"rotated_measurements": reused} if generators else {}),
+        **({"counting_method": "affine_lattice"} if affine is not None else {}),
     }
 
 

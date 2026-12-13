@@ -327,3 +327,74 @@ def test_optional_observation_symmetry_never_requires_unbudgeted_proof():
         assert work <= fuel
         assert all(name == representative or name == "z" and representative == "y"
                    for name, representative in representatives.items())
+
+
+async def test_joint_affine_observations_count_overlapping_regions_without_enumeration():
+    n = 10**35
+    triangle = n * (n + 1) // 2
+    upper = n * (n - 1) // 2
+    overlap = (triangle - n // 2) // 2
+    x, y = _given(1), _given(0)
+    hypothesis = _operation("below", _operation("plus", x, y), _number(n))
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 15_000, "space": 4, "problem": {
+        "kind": "observation",
+        "state_space": {"x": {"start": 0, "stop": n}, "y": {"start": 0, "stop": n}},
+        "hypothesis": hypothesis,
+        "probes": {
+            "across": {"measure": _operation("below", x, y), "cost_in_bits": 0.0},
+            "sum": {"measure": hypothesis, "cost_in_bits": 0.0},
+        },
+    }}
+    with recording_turn("affine-probes", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["counting_method"] == "affine_lattice"
+    assert receipt["hypothesis_counts"] == {"0": str(n**2 - triangle), "1": str(triangle)}
+    assert receipt["joint_counts"]["across"] == {
+        "0": {"0": str(n**2 - triangle - upper + overlap), "1": str(triangle - overlap)},
+        "1": {"0": str(upper - overlap), "1": str(overlap)},
+    }
+    assert receipt["best_measurement"] == "sum"
+    assert receipt["work"] < 2_000
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert not turn.model_generation
+
+    raw["problem"]["readings"] = [{"probe": "across", "value": 1}]
+    conditioned = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert conditioned["status"] == "proved", conditioned
+    assert conditioned["readings"] == [{"probe": "across", "value": 1, "remaining": str(upper)}]
+    assert conditioned["hypothesis_counts"] == {"0": str(upper - overlap), "1": str(overlap)}
+
+    raw["problem"]["probes"]["opposite"] = {"measure": _operation("below", y, x), "cost_in_bits": 0.0}
+    raw["problem"]["readings"].append({"probe": "opposite", "value": 1})
+    impossible = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert impossible["status"] == "refuted"
+    assert impossible["conflicting_reading"] == {"probe": "opposite", "value": 1}
+
+
+def test_affine_observation_counts_survive_repeated_shifts_in_the_transition_frame():
+    side = 10**28
+    x, y = _given(1), _given(0)
+    total = _operation("below", _operation("plus", x, y), _number(side))
+    request = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1", "fuel": 25_000, "space": 4,
+        "problem": {"kind": "transition", "repeat": 10**40 + 1,
+                    "state_space": {"x": {"start": 0, "stop": side}, "y": {"start": 0, "stop": side}},
+                    "changes": {"x": {"source": "y", "scale": 1, "offset": 1},
+                                "y": {"source": "x", "scale": 1, "offset": -1}},
+                    "result_observation": {
+                        "hypothesis": total,
+                        "probes": {"ordering": {"measure": _operation("below", x, y), "cost_in_bits": 0.0},
+                                   "total": {"measure": total, "cost_in_bits": 0.0}},
+                    }},
+    })
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved", result
+    observation = result["observation"]
+    assert observation["counting_method"] == "affine_lattice"
+    assert observation["population"] == str(side**2)
+    assert observation["best_measurement"] == "total"
+    # The translated comparison is y + 1 < x - 1, so the two-coordinate
+    # triangle has a shortened edge even after the large odd repetition.
+    assert sum(map(int, observation["joint_counts"]["ordering"]["1"].values())) == (side - 2) * (side - 3) // 2

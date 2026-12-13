@@ -133,3 +133,22 @@ def test_affine_interval_counts_compose_with_exact_exclusions_and_strided_axes()
         expression = AffineExpression((("x", dx), ("y", dy)), 5)
         count = count_affine_interval(expression, worlds, low, high, work=AffineWork(500, 100))
         assert count == sum(low <= dx * x + dy * y + 5 <= high for x, y, _ in retained)
+
+
+def test_affine_region_counts_nonparallel_boundaries_and_their_crossings():
+    from itertools import product
+    from random import Random
+
+    from core.cognition.integer_affine_count import count_affine_region
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    rng = Random(72)
+    axes = {"a": range(-5, 7, 2), "b": range(-8, 7, 3)}
+    worlds = IntegerPossibilities(axes)
+    for _ in range(270):
+        halfspaces = [(rng.randint(-8, 8), rng.randint(-8, 8), rng.randint(-28, 28)) for _ in range(5)]
+        constraints = [(AffineExpression((("a", a), ("b", b)), 0), limit) for a, b, limit in halfspaces]
+        actual = count_affine_region(constraints, worlds, work=AffineWork(1000, 100))
+        expected = sum(all(a * x + b * y <= c for a, b, c in halfspaces) for x, y in product(*axes.values()))
+        assert actual == expected, halfspaces
