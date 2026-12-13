@@ -471,6 +471,8 @@ def test_one_cut_off_that_could_do_more_than_write_what_she_makes_is_never_done_
 @pytest.mark.parametrize(("does", "found", "stands"), [
     ("external_io", None, MAY_BE_DONE), ("state_mutation", None, MAY_BE_DONE), ("read_write_artifacts", None, OPEN),
     ("external_io", {"ok": True, "manual_reconciliation_required": True}, MAY_BE_DONE),
+    ("external_io", {"ok": True, "summary": "claimed success", "effect_verified": False, "input_dispatched": True}, MAY_BE_DONE),
+    ("external_io", {"ok": True, "summary": "claimed success", "effect_verified": False, "input_dispatched": False}, OPEN),
     ("external_io", {"ok": False, "error": "refused"}, OPEN), ("", None, OPEN),
 ])
 def test_one_that_ran_out_of_time_may_have_been_done_and_no_other_way_is_tried(her, does, found, stands):

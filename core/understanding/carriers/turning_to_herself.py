@@ -122,34 +122,40 @@ async def _take(request: Request, step: Step) -> None:
                       hold=hold, begins=begins, inquiry=request.whole, skill_arguments=step.skill_arguments,
                       observed_request=observed_request)
     turned = await invoked(concern, leaving_out=frozenset(step.tried))
-    if turned is None:
+    returned = turned.found if turned is not None else None
+    if turned is not None:
+        step.way = turned.way
+    started_effect = step.stands == BEGUN and step.reaches
+    rejected = isinstance(returned, Mapping) and returned.get("input_dispatched") is False
+    unverified = isinstance(returned, Mapping) and returned.get("effect_verified") is False and not rejected
+    measured = None
+
+    if tool_requires_reconciliation(returned) or (started_effect and (returned is None or unverified)):
+        # A begun effect without a settled observation must not be retried.
+        step.stands, step.says = MAY_BE_DONE, ""
+    elif turned is None:
         step.stands, step.says = OPEN, ("no executable capability was established for this step"
                                       if not step.tried else "no untried capability was established for this step")
     elif isinstance(turned.found, HeldAct):
         # Nothing has come of it, so nothing is told of it yet. It was the way she turned to, and it waits.
-        step.way = turned.way
         step.held_act_id = turned.found.id
         step.stands, step.says = WAITS, f"{turned.found.skill} waits for their word, on its card with the code {turned.found.code}"
         logger.info("Request %s: %s waits for their word.", request.id, turned.way)
+    elif turned.deferral is not None:
+        step.stands, step.says = OPEN, ""
     else:
-        step.way = turned.way
-        done, says = _came_back(turned.found)
-        if tool_requires_reconciliation(turned.found) or (
-            turned.found is None and step.stands == BEGUN and step.reaches
-        ):
-            # It ran out of time or broke off. What it was to do outside may have been done by then, and another way
-            # would do it again.
-            step.stands, step.says = MAY_BE_DONE, ""
+        done, says = (False, "") if rejected else _came_back(returned)
+        measured = done
+        if done:
+            step.stands, step.says = DONE, says[:SAYS]
         else:
-            came_of(turned, done)
-            if done:
-                step.stands, step.says = DONE, says[:SAYS]
-            else:
-                step.stands, step.says = OPEN, ""
-                step.tried.append(turned.way)
+            step.stands, step.says = OPEN, ""
+            step.tried.append(turned.way)
         logger.info("Request %s: she turned to %s, and it %s.", request.id, turned.way,
                     "came back done" if done else "did not come back done")
     await ledger.changed(request)
+    if measured is not None:
+        came_of(turned, measured)
 
 
 async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
