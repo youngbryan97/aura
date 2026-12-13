@@ -453,17 +453,16 @@ class EnvironmentKernel:
         frame.post_parsed_state = parsed_after
         
         # Semantic diff
-        semantic_events = self.semantic_diff.compute_diff(parsed, parsed_after)
-        observed_events = [e.name for e in semantic_events]
+        resource_delta = self.semantic_diff.resource_changes(parsed, parsed_after)
+        semantic_events = self.semantic_diff.compute_diff(parsed, parsed_after, resource_changes=resource_delta)
+        observed_events = list(dict.fromkeys(event.name for event in semantic_events))
         if not result.ok:
             observed_events.append("execution_failed")
-        self.semantic_diff.learn_from_transition(parsed, intent, parsed_after)
+        if result.ok:
+            self.semantic_diff.learn_from_transition(parsed, intent, parsed_after, events=semantic_events)
         
         expected = sim.hypotheses[0].predicted_events if sim.hypotheses else []
         pe = self.prediction_error.compute(action_id=intent.intent_id(), expected_events=expected, observed_events=observed_events)
-        before_resources = {name: float(res.value) for name, res in parsed.resources.items()}
-        after_resources = {name: float(res.value) for name, res in parsed_after.resources.items()}
-        resource_delta = self.outcomes.compute_resource_delta(before_resources, after_resources)
         messages = [event.label for event in parsed_after.semantic_events]
         raw_after = obs_after.text or (obs_after.raw if isinstance(obs_after.raw, str) else "")
         if raw_after:

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.environment.command import ActionIntent
+from core.environment.outcome_attribution import OutcomeAttributor
 from core.environment.parsed_state import ParsedState
 
 @dataclass
@@ -28,7 +29,18 @@ class SemanticDiffLearner:
         # Maps (action_name, context) -> list[CausalLink]
         self.learned_links: dict[str, list[CausalLink]] = {}
 
-    def compute_diff(self, state_before: ParsedState, state_after: ParsedState) -> list[SemanticEvent]:
+    @staticmethod
+    def resource_changes(state_before: ParsedState, state_after: ParsedState) -> dict[str, float]:
+        before, after = {}, {}
+        for name in state_before.resources.keys() & state_after.resources.keys():
+            old, new = state_before.resources[name], state_after.resources[name]
+            if (old.id, old.context_id, old.kind) == (new.id, new.context_id, new.kind):
+                before[name], after[name] = float(old.value), float(new.value)
+        return OutcomeAttributor.compute_resource_delta(before, after)
+
+    def compute_diff(
+        self, state_before: ParsedState, state_after: ParsedState, *, resource_changes: dict[str, float] | None = None,
+    ) -> list[SemanticEvent]:
         """Computes semantic differences between two states."""
         events = []
         
@@ -54,20 +66,16 @@ class SemanticDiffLearner:
 
         # Resource deltas are portable across games, browsers, tools, robots,
         # and service runtimes: health, quota, memory, battery, trust, etc.
-        for name in sorted(set(state_before.resources) | set(state_after.resources)):
-            before = state_before.resources.get(name)
-            after = state_after.resources.get(name)
-            if before is None or after is None:
-                continue
-            delta = float(after.value) - float(before.value)
-            if abs(delta) > 0.001:
-                direction = "increased" if delta > 0 else "decreased"
-                events.append(
-                    SemanticEvent(
-                        name=f"resource_{name}_{direction}",
-                        details={"resource": name, "before": before.value, "after": after.value, "delta": delta},
-                    )
+        changes = self.resource_changes(state_before, state_after) if resource_changes is None else resource_changes
+        for name, delta in sorted(changes.items()):
+            before, after = state_before.resources[name], state_after.resources[name]
+            direction = "increased" if delta > 0 else "decreased"
+            events.append(
+                SemanticEvent(
+                    name=f"resource_{name}_{direction}",
+                    details={"resource": name, "before": before.value, "after": after.value, "delta": delta},
                 )
+            )
 
         before_ids = set(state_before.observed_ids)
         after_ids = set(state_after.observed_ids)
@@ -96,18 +104,21 @@ class SemanticDiffLearner:
         self,
         state_before: ParsedState,
         action: ActionIntent,
-        state_after: ParsedState
+        state_after: ParsedState,
+        *, events: list[SemanticEvent] | None = None,
     ) -> list[CausalLink]:
         """Extract causal links from an action execution."""
-        events = self.compute_diff(state_before, state_after)
+        if events is None:
+            events = self.compute_diff(state_before, state_after)
         links = []
+        precondition = state_before.stable_hash()[:8]
         
         # Simple generic learning rule: Action -> Observed Diff
-        for event in events:
+        for name in dict.fromkeys(event.name for event in events):
             link = CausalLink(
                 action_name=action.name,
-                pre_condition_hash=state_before.stable_hash()[:8],
-                observed_effect=event.name,
+                pre_condition_hash=precondition,
+                observed_effect=name,
             )
             links.append(link)
             

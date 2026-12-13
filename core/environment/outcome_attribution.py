@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from math import isfinite
 
 from .prediction_error import PredictionError
 
@@ -81,12 +82,11 @@ class OutcomeAttributor:
     ) -> dict[str, float]:
         """Compute resource deltas between two state snapshots."""
         delta: dict[str, float] = {}
-        all_keys = set(before) | set(after)
-        for key in all_keys:
-            v_before = before.get(key, 0.0)
-            v_after = after.get(key, 0.0)
+        for key in before.keys() & after.keys():
+            v_before = before[key]
+            v_after = after[key]
             d = v_after - v_before
-            if abs(d) > 0.001:
+            if isfinite(d) and abs(d) > 0.001:
                 delta[key] = d
         return delta
 
