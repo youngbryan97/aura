@@ -114,7 +114,7 @@ async def test_a_coupled_target_boundary_keeps_exactly_the_legal_shift_family():
 def test_affine_interval_counts_compose_with_exact_exclusions_and_strided_axes():
     from itertools import product
 
-    from core.cognition.integer_affine_count import count_affine_interval
+    from core.cognition.integer_affine_count import count_affine_intervals
     from core.cognition.integer_affine_frame import AffineExpression, AffineWork
     from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
 
@@ -131,7 +131,7 @@ def test_affine_interval_counts_compose_with_exact_exclusions_and_strided_axes()
     for dx, dy, low in product(range(-3, 4), range(-4, 5), (-19, -9, -1, 0, 3, 7, 11)):
         high = low + 10
         expression = AffineExpression((("x", dx), ("y", dy)), 5)
-        count = count_affine_interval(expression, worlds, low, high, work=AffineWork(500, 100))
+        count = count_affine_intervals(((expression, low, high),), worlds, work=AffineWork(500, 100))
         assert count == sum(low <= dx * x + dy * y + 5 <= high for x, y, _ in retained)
 
 
@@ -152,3 +152,72 @@ def test_affine_region_counts_nonparallel_boundaries_and_their_crossings():
         actual = count_affine_region(constraints, worlds, work=AffineWork(1000, 100))
         expected = sum(all(a * x + b * y <= c for a, b, c in halfspaces) for x, y in product(*axes.values()))
         assert actual == expected, halfspaces
+
+
+def test_uniform_shift_intervals_count_large_bounded_compositions_in_owner_chat_domain():
+    from math import comb
+
+    size = 10**34
+    dimensions = 12
+    names = tuple(f"x{i:02}" for i in range(dimensions))
+    before = N(0)
+    for name in names:
+        before = PLUS(before, V(name))
+    raw = {
+        "schema": "aura.floor_problem.v1", "fuel": 20_000, "space": 8, "problem": {
+            "kind": "transport",
+            "state_space": {name: {"start": 0, "stop": size} for name in names},
+            "coordinates": {"total": {"coefficients": dict.fromkeys(names, 1), "offset": 5}},
+            "target_space": {"total": {"start": size + 5, "stop": 3 * size + 5}},
+            "source": written_down(build(before, names)),
+            "target": written_down(build(V("total"), ("total",))),
+            "admit_within_target": True,
+        },
+    }
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved", receipt
+    expected = sum((-1)**i * comb(dimensions, i) * comb((3 - i) * size - 1 + dimensions, dimensions)
+                   for i in range(3)) - comb(size - 1 + dimensions, dimensions)
+    assert receipt["population"] == str(expected) and receipt["source_population"] == str(size**dimensions)
+    assert receipt["correction"] == "5"
+    assert receipt["work"] < 5_000
+
+
+def test_a_uniform_integer_sum_can_align_different_strides_and_reflect_individual_axes():
+    from itertools import product
+
+    from core.cognition.integer_affine_count import count_affine_region
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    axes = {"a": range(-5, 7, 2), "b": range(-6, 4), "c": range(4, 12, 2), "d": range(0, 5)}
+    support = IntegerPossibilities(axes)
+    expression = AffineExpression((("a", -1), ("b", 2), ("c", 1), ("d", -2)), 3)
+    opposite = AffineExpression(tuple((name, -weight) for name, weight in expression.terms), -expression.offset)
+    points = [3 - a + 2*b + c - 2*d for a, b, c, d in product(*axes.values())]
+    for lo, hi in ((-15, 40), (9, 13), (14, 15), (15, 40), (16, 16), (30, 60), (-50, -2)):
+        counted = count_affine_region(((expression, hi), (opposite, -lo)), support, work=AffineWork(1000, 100))
+        assert counted == sum(lo <= value <= hi for value in points)
+
+
+def test_multiple_target_boundaries_count_independent_axes_before_combining_exclusions():
+    size = 10**29
+    a, b, c, d = map(V, "abcd")
+    total = PLUS(PLUS(a, b), PLUS(c, d))
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 15_000, "space": 8, "problem": {
+        "kind": "transport",
+        "state_space": {axis: {"start": 0, "stop": size} for axis in "abcd"},
+        "coordinates": {"left": {"coefficients": {"a": 1, "b": 1}},
+                        "right": {"coefficients": {"c": 1, "d": 1}}},
+        "target_space": {"left": {"start": 0, "stop": size}, "right": {"start": 0, "stop": size}},
+        "refutations": [{"where": {"a": [0], "c": [0]}, "because": "a shared observation excludes both origins"}],
+        "source": written_down(build(total, tuple("abcd"))),
+        "target": written_down(build(PLUS(V("left"), V("right")), ("left", "right"))),
+        "admit_within_target": True,
+    }}
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["source_population"] == str(size**4 - size**2)
+    assert receipt["population"] == str((size * (size + 1) // 2)**2 - size**2)
+    assert receipt["correction"] == "0"
+    assert receipt["work"] < 3_000

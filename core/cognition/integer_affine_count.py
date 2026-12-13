@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import product
-from math import prod
+from math import comb, prod
 
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
 from core.cognition.integer_possibilities import IntegerChoices, IntegerPossibilities, IntegerProgressions, _axis_work, choices_size
@@ -98,8 +99,9 @@ def count_affine_region(
     """Count a conjunction of closed affine half-spaces over retained worlds.
 
     Rectangles wholly inside or outside each constraint need only extrema.
-    At an intersecting boundary, count up to two varying inputs using exact
-    rational lines. Singleton and inactive axes contribute without expansion.
+    At an intersecting boundary, count two coordinates with rational lines,
+    or a uniformly weighted integer sum with grouped bounded compositions.
+    Singleton and inactive axes contribute without expansion.
     """
     rows = []
     for expression, limit in inequalities:
@@ -133,13 +135,67 @@ def count_affine_region(
     return total
 
 
+def _bounded_sum_upto(lengths: tuple[int, ...], high: int, work: AffineWork) -> int:
+    """Count bounded compositions up to a total, grouping equal capacities."""
+    dimensions = len(lengths)
+    work.charge(1 + dimensions)
+    population = prod(lengths)
+    maximum = sum(length - 1 for length in lengths)
+    if high < 0:
+        return 0
+    if high >= maximum:
+        return population
+    if high > (maximum - 1) // 2:
+        return population - _bounded_sum_upto(lengths, maximum - high - 1, work)
+    # Each finite progression contributes (1 - z^length)/(1 - z).
+    # Terms beyond the desired sum cannot contribute to its cumulative count.
+    shifts = {0: 1}
+    for length, multiplicity in Counter(lengths).items():
+        most = min(multiplicity, high // length)
+        work.charge(1 + most * (1 + multiplicity))
+        coefficients = tuple(comb(multiplicity, i) * (-1 if i % 2 else 1) for i in range(most + 1))
+        grouped: dict[int, int] = {}
+        for shift, weight in shifts.items():
+            limit = min(most, (high - shift) // length)
+            work.charge(limit + 1)
+            for i in range(limit + 1):
+                moved = shift + i * length
+                grouped[moved] = grouped.get(moved, 0) + weight * coefficients[i]
+        shifts = {shift: weight for shift, weight in grouped.items() if weight}
+    work.charge(len(shifts) * (1 + dimensions))
+    return sum(weight * comb(high - shift + dimensions, dimensions) for shift, weight in shifts.items())
+
+
+def _count_uniform_sum(
+    axes: Sequence[range], constraints: Sequence[tuple[tuple[int, ...], int]], work: AffineWork,
+) -> int:
+    weights = constraints[0][0]
+    directions = tuple(-1 if weight < 0 else 1 for weight in weights)
+    lengths = tuple(choices_size(axis) for axis in axes)
+    origins = tuple(axis[0] if sign > 0 else axis[-1] for axis, sign in zip(axes, directions, strict=True))
+    strides = tuple(sign * axis.step for axis, sign in zip(axes, directions, strict=True))
+    low, high = 0, sum(length - 1 for length in lengths)
+    for weights, limit in constraints:
+        work.charge(1 + 2 * len(axes))
+        coefficients = tuple(weight * stride for weight, stride in zip(weights, strides, strict=True))
+        scale = coefficients[0]
+        if not scale or any(coefficient != scale for coefficient in coefficients):
+            raise AffineProofLimit("the coupled axes have no shared uniform sum")
+        available = limit - sum(weight * origin for weight, origin in zip(weights, origins, strict=True))
+        if scale > 0:
+            high = min(high, available // scale)
+        else:
+            low = max(low, -(-available // scale))
+    if low > high:
+        return 0
+    return _bounded_sum_upto(lengths, high, work) - _bounded_sum_upto(lengths, low - 1, work)
+
+
 def _count_product_region(
     axes: dict[str, IntegerChoices], boundary: Sequence[tuple[dict[str, int], int]], work: AffineWork,
 ) -> int:
     active = {name for weights, _ in boundary for name, scale in weights.items() if scale}
     varying = [name for name in axes if name in active and choices_size(axes[name]) > 1]
-    if len(varying) > 2:
-        raise AffineProofLimit("the affine region exceeds two coupled coordinates")
     static = {name: next(iter(axes[name])) for name in active.difference(varying)}
     factor = prod(choices_size(axis) for name, axis in axes.items() if name not in active)
     if not boundary:
@@ -147,27 +203,78 @@ def _count_product_region(
     work.charge(sum(_axis_work(axes[name]) for name in varying) + len(boundary) * (1 + len(static)))
     constraints = []
     for weights, limit in boundary:
-        first = weights.get(varying[0], 0) if varying else 0
-        second = weights.get(varying[1], 0) if len(varying) == 2 else 0
+        work.charge(1 + len(varying))
+        coefficients = tuple(weights.get(name, 0) for name in varying)
         offset = sum(weights.get(name, 0) * value for name, value in static.items())
-        constraints.append((first, second, limit - offset))
-    parts = [tuple(_components(axes[name])) for name in varying]
+        constraints.append((coefficients, limit - offset))
+    if any(limit < 0 and not any(coefficients) for coefficients, limit in constraints):
+        return 0
+    if not varying:
+        return factor
+
+    # Each signed product has its own independent axes. Factor its constraints
+    # before summing the products so exclusions can still link those groups.
+    parents = list(range(len(varying)))
+
+    def representative(index: int) -> int:
+        while parents[index] != index:
+            work.charge(1)
+            index = parents[index]
+        return index
+
+    for coefficients, _ in constraints:
+        work.charge(len(coefficients))
+        linked = [index for index, value in enumerate(coefficients) if value]
+        if linked:
+            root = representative(linked[0])
+            for index in linked[1:]:
+                parents[representative(index)] = root
+    axes_by_group: dict[int, list[int]] = {}
+    for index in range(len(varying)):
+        axes_by_group.setdefault(representative(index), []).append(index)
+    rows_by_group: dict[int, list[tuple[tuple[int, ...], int]]] = {}
+    for coefficients, limit in constraints:
+        work.charge(len(coefficients))
+        active_index = next((index for index, value in enumerate(coefficients) if value), None)
+        if active_index is not None:
+            group = representative(active_index)
+            rows_by_group.setdefault(group, []).append((tuple(coefficients[i] for i in axes_by_group[group]), limit))
+
+    for group, indices in axes_by_group.items():
+        coordinates = tuple(axes[varying[i]] for i in indices)
+        factor *= _count_coupled_product(coordinates, rows_by_group[group], work)
+    return factor
+
+
+def _count_coupled_product(
+    axes: Sequence[IntegerChoices], constraints: Sequence[tuple[tuple[int, ...], int]], work: AffineWork,
+) -> int:
+    if len(axes) > 2:
+        ranges = tuple(axis for axis in axes if isinstance(axis, range))
+        if len(ranges) != len(axes):
+            raise AffineProofLimit("the coupled axes lack single integer progressions")
+        return _count_uniform_sum(ranges, constraints, work)
+    rectangle = [((*coefficients, 0, 0)[:2], limit) for coefficients, limit in constraints]
+    parts = [tuple(_components(axis)) for axis in axes]
     while len(parts) < 2:
         parts.append(((1, 0, 0),))
     total = 0
     for (nx, x0, sx), (ny, y0, sy) in product(*parts):
         work.charge(1 + len(constraints))
         total += _count_rectangle(nx, ny, [
-            (dx * sx, dy * sy, limit - dx * x0 - dy * y0) for dx, dy, limit in constraints
+            (dx * sx, dy * sy, limit - dx * x0 - dy * y0) for (dx, dy), limit in rectangle
         ], work)
-    return factor * total
+    return total
 
 
-def count_affine_interval(
-    expression: AffineExpression, worlds: IntegerPossibilities, low: int, high: int, *, work: AffineWork,
+def count_affine_intervals(
+    intervals: Sequence[tuple[AffineExpression, int, int]], worlds: IntegerPossibilities, *, work: AffineWork,
 ) -> int | None:
-    """Count the points whose integer affine image lies in this closed interval."""
-    if low > high:
-        return 0
-    negative = AffineExpression(tuple((name, -weight) for name, weight in expression.terms), -expression.offset)
-    return count_affine_region(((expression, high), (negative, -low)), worlds, work=work)
+    """Count the points whose integer affine images lie in the given closed intervals."""
+    bounds = []
+    for expression, low, high in intervals:
+        if low > high:
+            return 0
+        negative = AffineExpression(tuple((name, -weight) for name, weight in expression.terms), -expression.offset)
+        bounds.extend(((expression, high), (negative, -low)))
+    return count_affine_region(bounds, worlds, work=work)

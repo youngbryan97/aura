@@ -6,11 +6,11 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from core.cognition.floor_classes import OpenFloorProgram, bound_integer_floor_program, classify_floor_program
+from core.cognition.floor_classes import OpenFloorProgram, bound_integer_floor_program, classify_floor_program, unbounded_affine_form
 from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.floor_regime import _call, _if, _membership
 from core.cognition.floor_symmetry import payoff_counterexample
-from core.cognition.integer_affine_count import count_affine_interval
+from core.cognition.integer_affine_count import count_affine_intervals
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
 from core.cognition.integer_possibilities import IntegerChoices, IntegerPossibilities, IntegerProgressions
 from core.cognition.the_floor_she_stands_on import Code, OutOfFuel, V, _Meter, build
@@ -101,12 +101,11 @@ def prove_floor_transport(
     elif guard is not None:
         result["source_population"] = population
         kept = None
-        if len(target_space) == 1:
-            (name, choices), = target_space.items()
-            if isinstance(choices, range) and choices.step == 1:
-                count_work = AffineWork((fuel - spent) // 4, integer_bits)
-                kept = count_affine_interval(coordinates[name], worlds, choices[0], choices[-1], work=count_work)
-                spent += count_work.spent
+        if all(isinstance(choices, range) and choices.step == 1 for choices in target_space.values()):
+            count_work = AffineWork((fuel - spent) // 4, integer_bits)
+            intervals = tuple((coordinates[name], axis[0], axis[-1]) for name, axis in target_space.items())
+            kept = count_affine_intervals(intervals, worlds, work=count_work)
+            spent += count_work.spent
         if kept is None and spent < fuel:
             partition = classify_floor_program(OpenFloorProgram(guard, inputs), worlds, fuel=fuel - spent,
                                                max_cells=space, integer_bits=integer_bits)
@@ -148,8 +147,20 @@ def prove_floor_transport(
     symbolic = _Meter((fuel - spent) // 3, integer_bits=integer_bits)
     form = None
     if bound_integer_floor_program(program, worlds.unknowns, meter=symbolic) is not None:
+        affine_budget = _Meter((symbolic.limit - symbolic.used) // 3, integer_bits=integer_bits)
         try:
-            form = polynomial_floor_form(delta, (None,) * len(inputs), meter=symbolic)
+            affine = unbounded_affine_form(program, meter=affine_budget)
+        except OutOfFuel:
+            affine = None
+        symbolic.step(affine_budget.used)
+        try:
+            if affine is None:
+                form = polynomial_floor_form(delta, (None,) * len(inputs), meter=symbolic)
+            else:
+                offset, coefficients = affine
+                form = {tuple(int(axis == name) for axis in reversed(inputs)): value
+                        for name, value in coefficients.items()}
+                form[(0,) * len(inputs)] = offset
             if form is not None:
                 symbolic.step(len(form) * (1 + len(inputs) + len(form).bit_length()))
         except OutOfFuel:

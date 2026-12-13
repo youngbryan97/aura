@@ -2376,8 +2376,14 @@ excluded predecessors. The count uses arithmetic progression sums and the
 intersection of affine bounds. The same lattice count supplies joint
 outcomes for competing threshold observations. It retains earlier readings
 as constraints and refutes a later reading when their intersection is
-empty. Boundary cells with more than two coupled varying axes still require
-the general partition solver or return an open proof.
+empty. Equality readings keep the exact lattice slice. A negative reading
+keeps its two disjoint sides. Independent constraint groups are counted
+within each signed product, so correlations from earlier exceptions remain
+in the result. A common affine sum over multiple integer progressions uses
+grouped bounded compositions. The test with 12 ranges of size 10³⁴
+recovered the exact count and correction from fewer than 5,000 proof
+steps. Coupled constraints outside the counted forms require the general
+partition solver or return an open proof.
 
 Repeated affine transitions compose algebraically before the specified
 endpoint observation is applied. An isolated owner `/api/chat` run composed
