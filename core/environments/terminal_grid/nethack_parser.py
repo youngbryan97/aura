@@ -4,7 +4,9 @@ from __future__ import annotations
 from typing import Any
 
 from core.environment.observation import Observation
+from core.environment.ontology import SemanticEvent
 from core.environment.parsed_state import GridBounds, ParsedState
+from core.environment.run_manager import RunManager
 from core.environment.state_compiler import StateCompiler
 from core.perception.nethack_parser import NetHackParser
 from .state_compiler import TerminalGridStateCompiler
@@ -28,12 +30,20 @@ class NetHackStateCompiler(StateCompiler):
                 # The terminal protocol uses the 21 rows below the message
                 # line and 80 columns for this map. Frame coordinates are x/y.
                 parsed.grid_bounds = GridBounds(left=0, top=1, right=80, bottom=22)
-            return parsed
         except (RuntimeError, AttributeError, TypeError, ValueError):
             parsed = self._generic_grid.compile(observation)
             parsed.environment_id = "terminal_grid:nethack"
             parsed.uncertainty["parser_error"] = 1.0
-            return parsed
+
+        message_line = text.partition("\n")[0]
+        if RunManager.detect_death(message_line):
+            parsed.semantic_events.append(SemanticEvent(
+                event_id=f"terminal:{parsed.raw_observation_ref}", kind="death",
+                label=message_line, context_id=parsed.context_id or "", evidence_ref=parsed.raw_observation_ref,
+                last_seen_seq=observation.sequence_id,
+            ))
+        return parsed
+
 
     def parse_text(self, text: str) -> ParsedState:
         observation = Observation(

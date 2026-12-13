@@ -163,6 +163,33 @@ async def test_failed_transport_preserves_perception_without_assigning_credit(fa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("new_observations", [set(), {"new-object"}])
+async def test_information_credit_comes_from_new_observations_of_that_step(fake_adapter, new_observations):
+    from core.environment.ontology import SemanticEvent
+
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    kernel.advanced_cognition = None
+    context = kernel.environment_id
+    message = SemanticEvent("page-message", "message", "You die, victory, and success", context, "fresh",
+                            last_seen_seq=1)
+    kernel.state_compiler = StateCompilerRecorder([
+        ParsedState(context, sequence_id=0, observed_ids={"known-object"}),
+        ParsedState(context, sequence_id=1, raw_observation_ref="fresh", semantic_events=[message],
+                    observed_ids={"known-object"} | new_observations),
+    ])
+    await kernel.start(run_id="read-evidence")
+    frame = await kernel.step(ActionIntent(name="observe", expected_effect="discover"))
+
+    outcome = frame.outcome_assessment
+    assert outcome.information_gain == (0.5 if new_observations else 0.0)
+    assert outcome.success_score == (0.8 if new_observations else 0.0)
+    assert not outcome.is_death
+    assert kernel.run_manager.current_record is not None
+
+
+@pytest.mark.asyncio
 async def test_concurrent_steps_see_only_their_own_action_interval(fake_adapter, monkeypatch):
     entered = asyncio.Event()
     release = asyncio.Event()

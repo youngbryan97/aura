@@ -53,14 +53,6 @@ class SemanticDiffLearner:
             else:
                 events.append(SemanticEvent(name="position_unchanged", details={"pos": before_pos}))
                 
-        # Message checks
-        msg = state_after.self_state.get("raw_text", "").lower()
-        if "hit a wall" in msg or "blocked" in msg:
-            events.append(SemanticEvent(name="blocked_by_wall", details={"message": msg}))
-            
-        if "die" in msg:
-            events.append(SemanticEvent(name="fatal_event", details={"message": msg}))
-            
         if state_before.context_id != state_after.context_id:
             events.append(SemanticEvent(name=f"context_changed_to_{state_after.context_id}", details={}))
 
@@ -87,17 +79,17 @@ class SemanticDiffLearner:
         elif not state_before.modal_state and state_after.modal_state:
             events.append(SemanticEvent(name="modal_opened", details={"to": state_after.modal_state.text}))
             
-        # We also ingest explicitly parsed semantic events
+        # Domain adapters can contribute observations with their own typed
+        # event identity. Text visible in a page, document, or game is context.
+        prior = {event.id for event in state_before.semantic_events}
         for event in state_after.semantic_events:
-            label = event.label
-            lowered = label.lower()
-            if any(token in lowered for token in ("you die", "dywypi", "possessions identified", "you are dead")):
-                events.append(SemanticEvent(name="fatal_event", details={"label": label}))
-            elif "welcome to experience level" in lowered:
-                events.append(SemanticEvent(name="level_up", details={"label": label}))
-            else:
-                events.append(SemanticEvent(name=label, details={}))
-            
+            if event.kind in {"unknown", "message"} or not event.kind:
+                continue
+            if (event.id in prior or not event.evidence_ref or event.evidence_ref != state_after.raw_observation_ref
+                    or event.last_seen_seq != state_after.sequence_id):
+                continue
+            events.append(SemanticEvent(event.kind, {**event.properties, "observation": event.evidence_ref}))
+
         return events
 
     def learn_from_transition(

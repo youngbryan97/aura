@@ -39,6 +39,16 @@ class TestRunManager:
         assert rm.detect_death("You die... --More--")
         assert rm.detect_death("DYWYPI?")
 
+    def test_nethack_compiler_ties_its_terminal_event_to_the_exact_observation(self):
+        from core.environments.terminal_grid.nethack_parser import NetHackStateCompiler
+
+        compiler = NetHackStateCompiler()
+        state = compiler.parse_text(DEATH_SCREEN)
+        [terminal] = [event for event in state.semantic_events if event.kind == "death"]
+        assert terminal.evidence_ref == state.raw_observation_ref
+        assert terminal.last_seen_seq == state.sequence_id
+        assert not any(event.kind == "death" for event in compiler.parse_text(NORMAL_SCREEN).semantic_events)
+
     def test_mark_contaminated(self):
         rm = RunManager()
         rm.start_run(run_id="r1", environment_id="test")

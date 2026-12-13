@@ -9,7 +9,6 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock
 from core.runtime.task_ownership import drain_owned_awaitable
@@ -482,20 +481,17 @@ class EnvironmentKernel:
         
         expected = sim.hypotheses[0].predicted_events if sim.hypotheses else []
         pe = self.prediction_error.compute(action_id=intent.intent_id(), expected_events=expected, observed_events=observed_events)
-        messages = [event.label for event in parsed_after.semantic_events]
-        raw_after = obs_after.text or (obs_after.raw if isinstance(obs_after.raw, str) else "")
-        if raw_after:
-            first_line = raw_after.splitlines()[0] if raw_after.splitlines() else raw_after
-            if first_line:
-                messages.append(first_line)
+        new_ids = parsed_after.observed_ids - parsed.observed_ids
+        novelty = len(new_ids) / len(parsed_after.observed_ids) if new_ids else 0.0
+        observation_only = not command.is_effectful() and any(step.kind == "observe" for step in command.steps)
         outcome = self.outcomes.assess(
             action=intent.name,
             expected_effect=intent.expected_effect,
             observed_events=observed_events,
             prediction_error=pe,
             resource_delta=resource_delta,
-            information_gain=sim.hypotheses[0].information_gain if sim.hypotheses else 0.0,
-            messages=messages,
+            information_gain=novelty,
+            observation_action=observation_only,
         )
         frame.outcome_assessment = outcome
         receipt.finalize(status="executed", belief_hash_after=frame.belief_hash_after)
@@ -630,7 +626,7 @@ class EnvironmentKernel:
         self.run_manager.record_step(frame)
         self._publish_outcome(frame, semantic_events, resource_delta)
 
-        terminal_reason = self._terminal_reason(outcome, obs_after, parsed_after)
+        terminal_reason = self._terminal_reason(outcome)
         if terminal_reason:
             self._end_terminal_run(terminal_reason, final_score=outcome.success_score)
 
@@ -1096,17 +1092,10 @@ class EnvironmentKernel:
                 },
             )
 
-    def _terminal_reason(
-        self,
-        outcome: OutcomeAssessment,
-        observation: Observation,
-        parsed: ParsedState,
-    ) -> str:
-        text = observation.text or (observation.raw if isinstance(observation.raw, str) else "")
-        if outcome.is_death or self.run_manager.detect_death(text):
+    def _terminal_reason(self, outcome: OutcomeAssessment) -> str:
+        if outcome.is_death:
             return "death"
-        labels = " ".join(event.label.lower() for event in parsed.semantic_events)
-        if names_any(labels, ("victory", "task_completed", "ascended", "success")):
+        if any(event in {"victory", "task_completed", "ascended", "success"} for event in outcome.observed_events):
             return "success"
         return ""
 

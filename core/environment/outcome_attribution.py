@@ -86,7 +86,7 @@ class OutcomeAttributor:
             v_before = before[key]
             v_after = after[key]
             d = v_after - v_before
-            if isfinite(d) and abs(d) > 0.001:
+            if isfinite(d) and d != 0:
                 delta[key] = d
         return delta
 
@@ -100,6 +100,7 @@ class OutcomeAttributor:
         resource_delta: dict[str, float] | None = None,
         information_gain: float = 0.0,
         messages: list[str] | None = None,
+        observation_action: bool | None = None,
     ) -> OutcomeAssessment:
         resource_delta = resource_delta or {}
         messages = messages or []
@@ -107,7 +108,7 @@ class OutcomeAttributor:
         # Classify semantic events from messages
         semantic = self.classify_events(messages)
         is_death = "death" in semantic or any(
-            event in {"fatal_event", "death"} or "you die" in event.lower()
+            event in {"fatal_event", "death"}
             for event in observed_events
         )
 
@@ -118,17 +119,14 @@ class OutcomeAttributor:
         surprise = prediction_error.magnitude if prediction_error else 0.0
         combined_observed = list(dict.fromkeys([*observed_events, *semantic]))
         expected_hit = expected_effect in combined_observed if expected_effect else False
-        informational = action in {"observe", "inspect", "diagnose", "inventory", "look", "far_look", "search"}
-        produced_new_information = any(
-            event in {"new_object_or_entity_observed", "modal_opened", "modal_cleared"}
-            for event in combined_observed
-        )
-        info_success = (
-            information_gain > 0
-            and informational
-            and (produced_new_information or expected_hit or surprise < 0.5)
-        )
-        success = 0.8 if expected_hit or info_success else max(0.0, 0.4 - surprise - harm)
+        if observation_action is None:
+            # Legacy callers supply their own observation gain directly.
+            informational = action in {"observe", "inspect", "diagnose", "inventory", "look", "far_look", "search"}
+        else:
+            informational = observation_action
+        # Forecast gain is never passed here by the environment kernel.
+        observed_information = isfinite(information_gain) and information_gain > 0
+        success = 0.8 if expected_hit or (informational and observed_information) else 0.0
         if harm:
             success = min(success, 0.5)
         if is_death:
@@ -148,7 +146,7 @@ class OutcomeAttributor:
             observed_events=combined_observed,
             success_score=max(0.0, min(1.0, success)),
             harm_score=max(0.0, min(1.0, harm)),
-            information_gain=max(0.0, min(1.0, information_gain)),
+            information_gain=min(1.0, information_gain) if observed_information else 0.0,
             surprise=surprise,
             credit_assignment={action: max(0.0, min(1.0, success - harm))},
             lesson=lesson,

@@ -96,8 +96,9 @@ class RunManager:
         if self.current_record:
             self.current_record.total_steps += 1
 
-    def detect_death(self, observation_text: str) -> bool:
-        """Check if the observation indicates terminal death."""
+    @staticmethod
+    def detect_death(observation_text: str) -> bool:
+        """Recognize the legacy NetHack terminal protocol's death messages."""
         death_markers = (
             "You die", "You have died", "DYWYPI",
             "Do you want your possessions identified",
