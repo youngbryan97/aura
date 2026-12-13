@@ -9,6 +9,8 @@ from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import normalize
 
+from core.epistemics.what_she_has_verified import _ARITHMETIC_SOURCE
+
 if TYPE_CHECKING:
     from core.epistemics.what_she_has_verified import SourceReading
 
@@ -56,14 +58,30 @@ class AnswerEvidence:
     claim_value: Literal["holds", "refuted"] | None = None
 
     def matches(self, question: str) -> bool:
-        return (self.question == question and bool(self.answer.strip()) and bool(self.readings)
-                and all(r.supports(question) for r in self.readings)
-                and (not self.valid_on or self.valid_on == time.strftime("%Y-%m-%d")))
+        if (self.question != question or not self.answer.strip() or not self.readings
+                or self.valid_on and self.valid_on != time.strftime("%Y-%m-%d")):
+            return False
+        if any(reading.address == _ARITHMETIC_SOURCE for reading in self.readings):
+            from core.epistemics.what_she_has_verified import SUPPORTED, _arithmetic_attestation
+
+            computed = _arithmetic_attestation(question)
+            return computed is not None and self == _arithmetic_answer(
+                question, computed.quote, supported=computed.verdict == SUPPORTED,
+            )
+        return all(reading.supports(question) for reading in self.readings)
 
     @staticmethod
     def of(kept: dict[str, Any]) -> AnswerEvidence:
         return AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
                               kept.get("valid_on", ""), kept.get("candidate", ""), kept.get("claim_value"))
+
+
+def _arithmetic_answer(question: str, excerpt: str, *, supported: bool) -> AnswerEvidence:
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    result = "The equality holds." if supported else "The equality does not hold."
+    reading = Reading(_ARITHMETIC_SOURCE, source_text_digest(f"{question}\n{excerpt}"), excerpt)
+    return AnswerEvidence(question, f"{result} {excerpt}", (reading,), claim_value="holds" if supported else "refuted")
 
 
 def checked_answer(question: str) -> AnswerEvidence | None:
@@ -74,16 +92,11 @@ def checked_answer(question: str) -> AnswerEvidence | None:
         SUPPORTED,
         VERIFIED,
         her_verified_facts,
-        source_text_digest,
     )
 
     computation = check_arithmetic_claim(question)
     if computation is not None:
-        result = "The equality holds." if computation.verdict == SUPPORTED else "The equality does not hold."
-        digest = source_text_digest(f"{computation.claim}\n{computation.evidence_excerpt}")
-        reading = Reading(computation.source_url, digest, computation.evidence_excerpt)
-        claim_value = "holds" if computation.verdict == SUPPORTED else "refuted"
-        return AnswerEvidence(question, f"{result} {reading.excerpt}", (reading,), claim_value=claim_value)
+        return _arithmetic_answer(question, computation.evidence_excerpt, supported=computation.verdict == SUPPORTED)
 
     fact = her_verified_facts().get(question)
     if fact is None:

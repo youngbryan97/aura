@@ -401,12 +401,12 @@ def _current_inquiry_view(one: Any) -> dict[str, Any]:
     questions = []
     for question in tuple(one.questions):
         stands = question.stands
-        is_answered = stands == ANSWERED and question.verified
+        evidence = question.evidence if stands == ANSWERED and question.verified else None
         questions.append({
             "question": question.question,
-            "stands": OPEN if stands == ANSWERED and not is_answered else stands,
-            "answer": question.answer if is_answered else "",
-            "where": question.where if is_answered else "",
+            "stands": OPEN if stands == ANSWERED and evidence is None else stands,
+            "answer": evidence.answer if evidence is not None else "",
+            "where": evidence.readings[0].address if evidence is not None else "",
         })
     count = len(questions)
     answered = sum(row["stands"] == ANSWERED for row in questions)

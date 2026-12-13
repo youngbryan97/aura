@@ -289,6 +289,31 @@ def test_live_own_time_wires_exact_computation_without_source_search(monkeypatch
     assert one.question.evidence.readings[0].address == "program:arithmetic"
 
 
+def test_retained_arithmetic_must_support_the_visible_answer_and_verdict(monkeypatch, tmp_path):
+    from core.epistemics import what_she_has_verified as verified
+    from interface.routes import her_own_time as route
+
+    monkeypatch.setattr(verified, "_STORE", verified.VerifiedFacts(tmp_path / "verified.json"))
+    inquiry = Inquiry("17 * 23 + 4 = 365")
+    asyncio.run(route._looks(inquiry, lambda _pages: None))
+    kept = inquiry.kept()
+    assert Inquiry.of(kept).is_done
+
+    stored = kept["questions"][0]
+    stored.update(answer="A stale displayed answer", where="a stale source")
+    [visible] = route._current_inquiry_view(Inquiry.of(kept))["questions"]
+    assert "does not hold" in visible["answer"] and visible["where"] == "program:arithmetic"
+
+    evidence = stored["evidence"]
+    for key, changed in (("answer", "The equality holds."), ("claim_value", "holds")):
+        previous = evidence[key]
+        evidence[key] = changed
+        assert not Inquiry.of(kept).is_done
+        evidence[key] = previous
+    evidence["question"] = stored["question"] = "17 * 23 + 4 = 395"
+    assert not Inquiry.of(kept).is_done
+
+
 def test_live_own_time_retains_the_independent_sources_for_the_exact_claim(monkeypatch, tmp_path):
     from core.epistemics import what_she_has_verified as verified
     from interface.routes import her_own_time as route
