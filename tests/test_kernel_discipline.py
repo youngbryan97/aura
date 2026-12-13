@@ -500,6 +500,40 @@ def test_oom_never_selects_an_immune_organ():
     table = policy.scoring_table(1_000_000)
     assert table[0]["immune"] is True
     assert table[0]["badness"] == OOM_SCORE_ADJ_MIN
+    assert policy.report()["next_victim"] is None
+
+
+def test_oom_uses_the_same_sample_for_selection_reclaim_and_its_receipt(monkeypatch):
+    monkeypatch.setattr(oom_mod, "_total_memory_bytes", lambda: 1_000_000)
+    monkeypatch.setattr(oom_mod, "_append_shed_log", lambda _event: None)
+    policy = OomPolicy()
+    measurements = iter((600_000, 50_000))
+    invoked = []
+    policy.register("changing", footprint=lambda: next(measurements), shed=lambda: invoked.append("changing") or 0)
+    _organ(policy, "steady", adj=0, size=300_000)
+
+    [event] = policy.shed_until(target_free_bytes=1, free_bytes_now=lambda: 0, reason="test", max_victims=1)
+    assert invoked == ["changing"]
+    assert event.table[0]["organ"] == event.victim == "changing"
+    assert event.table[0]["badness"] == event.badness == 600
+    assert event.freed_bytes == 550_000
+
+
+def test_oom_drops_a_registration_that_changed_during_its_footprint_read(monkeypatch):
+    monkeypatch.setattr(oom_mod, "_append_shed_log", lambda _event: None)
+    policy = OomPolicy()
+    invoked = []
+
+    def replacement():
+        policy.register("gone", oom_score_adj=1000, footprint=lambda: 100, shed=lambda: 100)
+        return 1_000_000
+
+    policy.register("gone", footprint=replacement, shed=lambda: invoked.append("old") or 100)
+    _organ(policy, "still_here", adj=0, size=1)
+
+    [event] = policy.shed_until(target_free_bytes=1, free_bytes_now=lambda: 0, reason="test", max_victims=1)
+    assert invoked == []
+    assert [row["organ"] for row in event.table] == [event.victim] == ["still_here"]
 
 
 def test_oom_sheds_until_target_and_stops():

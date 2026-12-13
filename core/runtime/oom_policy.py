@@ -187,15 +187,19 @@ class OomPolicy:
         return int(round(share * BADNESS_SCALE)) + policy.oom_score_adj
 
     def scoring_table(self, total_bytes: int | None = None) -> list[dict[str, Any]]:
-        """The full table, highest badness first. Logged before every shed."""
+        """The current scoring table, highest badness first."""
         total = total_bytes if total_bytes is not None else _total_memory_bytes()
+        return [row for _, row in self._scored_organs(total)]
+
+    def _scored_organs(self, total: int) -> list[tuple[OrganPolicy, dict[str, Any]]]:
+        """Observe each footprint once and discard registrations changed during the read."""
         with self._lock:
             organs = list(self._organs.values())
         rows = []
         for p in organs:
             footprint = self._observe_footprint(p)
             ranked_bytes = p.nominal_bytes if footprint is None else footprint
-            rows.append({
+            rows.append((p, {
                 "organ": p.name,
                 "badness": self.badness(p, total, footprint_bytes=ranked_bytes),
                 "footprint_bytes": footprint,
@@ -205,30 +209,32 @@ class OomPolicy:
                 "immune": p.immune,
                 "recoverable": p.recoverable,
                 "rationale": p.rationale,
-            })
-        rows.sort(key=lambda r: (-r["badness"], r["organ"]))
-        return rows
+            }))
+        with self._lock:
+            current = [(organ, row) for organ, row in rows if self._organs.get(organ.name) is organ]
+        current.sort(key=lambda observation: (-observation[1]["badness"], observation[0].name))
+        return current
+
+    @staticmethod
+    def _scored_victim(
+        observations: Iterable[tuple[OrganPolicy, dict[str, Any]]], attempted: frozenset[str] | set[str],
+    ) -> tuple[OrganPolicy, dict[str, Any]] | None:
+        candidates = ((organ, row) for organ, row in observations
+                      if organ.shed is not None and not organ.immune and organ.name not in attempted)
+        return max(candidates, key=lambda observation: (observation[1]["badness"], observation[0].name), default=None)
 
     def select_victim(
         self, total_bytes: int | None = None, *, attempted: Iterable[str] = (),
     ) -> OrganPolicy | None:
         """Highest badness among organs that can actually be shed."""
         total = total_bytes if total_bytes is not None else _total_memory_bytes()
-        excluded = frozenset(attempted)
-        with self._lock:
-            candidates = [
-                p for p in self._organs.values()
-                if p.shed is not None and not p.immune and p.name not in excluded
-            ]
-        if not candidates:
-            return None
-        return max(candidates, key=lambda p: (self.badness(p, total), p.name))
+        choice = self._scored_victim(self._scored_organs(total), frozenset(attempted))
+        return choice[0] if choice is not None else None
 
     # ── shedding ──────────────────────────────────────────────────────
-    def _measure_shed(self, victim: OrganPolicy) -> int | None:
+    def _measure_shed(self, victim: OrganPolicy, before: int | None) -> int | None:
         if victim.shed is None:
             return None
-        before = self._observe_footprint(victim)
         try:
             released = victim.shed()
         except Exception as exc:  # noqa: BLE001 — organ callbacks are external boundaries
@@ -287,12 +293,13 @@ class OomPolicy:
                 break
             if free_bytes >= target_free_bytes:
                 break
-            victim = self.select_victim(total, attempted=attempted)
-            if victim is None:
+            observations = self._scored_organs(total)
+            choice = self._scored_victim(observations, attempted)
+            if choice is None:
                 break
-            table = self.scoring_table(total)
-            badness = self.badness(victim, total)
-            freed = self._measure_shed(victim)
+            victim, row = choice
+            badness = row["badness"]
+            freed = self._measure_shed(victim, row["footprint_bytes"])
 
             event = ShedEvent(
                 at=time.time(),
@@ -300,7 +307,7 @@ class OomPolicy:
                 badness=badness,
                 freed_bytes=freed,
                 reason=reason,
-                table=table,
+                table=[entry for _, entry in observations],
             )
             events.append(event)
             with self._lock:
@@ -325,14 +332,12 @@ class OomPolicy:
 
     def no_victim_available(self, *, attempts: Iterable[ShedEvent] = ()) -> bool:
         """Know whether this pressure check still has a candidate to try."""
+        attempted = {event.victim for event in attempts if not event.reclaimed}
         with self._lock:
-            if self._pass_active:
-                return False
-        victim = self.select_victim(
-            attempted=(event.victim for event in attempts if not event.reclaimed),
-        )
-        with self._lock:
-            return victim is None and not self._pass_active
+            return not self._pass_active and not any(
+                organ.shed is not None and not organ.immune and organ.name not in attempted
+                for organ in self._organs.values()
+            )
 
     def request_controlled_restart(self, reason: str) -> bool:
         """Terminal path: nothing left to shed and pressure is still critical.
@@ -385,7 +390,9 @@ class OomPolicy:
 
     def report(self) -> dict[str, Any]:
         total = _total_memory_bytes()
-        table = self.scoring_table(total)
+        observations = self._scored_organs(total)
+        table = [row for _, row in observations]
+        choice = self._scored_victim(observations, frozenset())
         with self._lock:
             events = [e.to_dict() for e in self._events[-16:]]
             registered = len(self._organs)
@@ -394,7 +401,7 @@ class OomPolicy:
             "registered_organs": registered,
             "sheddable_organs": sum(1 for r in table if r["sheddable"]),
             "immune_organs": [r["organ"] for r in table if r["immune"]],
-            "next_victim": next((r["organ"] for r in table if r["sheddable"]), None),
+            "next_victim": choice[0].name if choice is not None else None,
             "scoring_table": table,
             "recent_sheds": events,
             "restart_requested": self._restart_requested,
