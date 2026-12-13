@@ -182,6 +182,8 @@ async def work_out_floor_problem(
     elif receipt["kind"] == "transport" and status == "proved":
         correction = receipt["correction"]
         summary = "The shifted calculation follows from the original over every retained source position."
+        if receipt.get("excluded_by_target", "0") != "0":
+            summary = "The shifted calculation follows for the source positions that map inside the target space."
         if correction == "supplied":
             summary += " The supplied correction holds throughout."
         elif receipt.get("correction_terms"):
@@ -189,7 +191,10 @@ async def work_out_floor_problem(
         elif len(correction) <= 80:
             summary += f" Multiply the original result by {receipt['source_scale']} and add {correction}."
     elif receipt["kind"] == "transport" and status == "refuted":
-        summary = "The retained source positions include a case where " + receipt["reason"] + "."
+        if receipt["population"] == "0":
+            summary = "No retained source position maps inside the target space."
+        else:
+            summary = "The retained source positions include a case where " + receipt["reason"] + "."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

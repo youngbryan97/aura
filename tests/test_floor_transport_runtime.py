@@ -69,3 +69,67 @@ def test_swap_and_translation_of_a_sum_cancel_over_an_unenumerated_state_space()
     raw["fuel"] = 1
     open_proof = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert open_proof["status"] == "unresolved" and open_proof["work"] <= 1
+
+
+@pytest.mark.asyncio
+async def test_a_coupled_target_boundary_keeps_exactly_the_legal_shift_family():
+    import json
+
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    limit = 10**35
+    raw = _request(limit)
+    problem = raw["problem"]
+    problem["coordinates"] = {"x": {"coefficients": {"a": 1, "b": 1}, "offset": 1}}
+    problem["target_space"] = {"x": {"start": 0, "stop": limit + 1}}
+    problem["refutations"] = [{"where": {"a": [0], "b": [0, 2]}, "because": "two known obstacles"}]
+    a, b, x = V("a"), V("b"), V("x")
+    problem["source"] = written_down(build(PLUS(TIMES(a, a), TIMES(b, b)), ("a", "b")))
+    problem["target"] = written_down(build(TIMES(x, x), ("x",)))
+    strict = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert strict["status"] == "refuted", strict
+
+    problem["admit_within_target"] = True
+    raw["space"] = 8
+    with recording_turn("affine-strip", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["population"] == str(limit * (limit + 1) // 2 - 2)
+    assert receipt["source_population"] == str(limit**2 - 2)
+    assert receipt["excluded_by_target"] == str(limit * (limit - 1) // 2)
+    assert receipt["correction"] == "1"
+    assert {tuple(sorted(term["powers"].items())): term["coefficient"] for term in receipt["correction_terms"]} == {
+        (("a", 1),): "2", (("b", 1),): "2", (("a", 1), ("b", 1)): "2",
+    }
+    assert receipt["work"] < 2_000 and not turn.model_generation
+
+    problem["target_space"]["x"] = {"start": -8, "stop": 0}
+    empty = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert empty["status"] == "refuted" and empty["population"] == "0"
+
+
+def test_affine_interval_counts_compose_with_exact_exclusions_and_strided_axes():
+    from itertools import product
+
+    from core.cognition.integer_affine_count import count_affine_interval
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+
+    sources = {
+        "x": IntegerProgressions((range(-6, -2, 2), range(1, 8, 3))),
+        "y": range(-3, 7, 3),
+        "z": [1, 3, 7],
+    }
+    worlds = IntegerPossibilities(sources)
+    cut = worlds.exclude_product_within((("x", range(1, 8, 3)), ("z", frozenset((1, 7)))),
+                                        "excluded correspondence", max_work=1000)
+    assert not cut.reason
+    retained = [(x, y, z) for x, y, z in product(*sources.values()) if not (x > 0 and z != 3)]
+    for dx, dy, low in product(range(-3, 4), range(-4, 5), (-19, -9, -1, 0, 3, 7, 11)):
+        high = low + 10
+        expression = AffineExpression((("x", dx), ("y", dy)), 5)
+        count = count_affine_interval(expression, worlds, low, high, work=AffineWork(500, 100))
+        assert count == sum(low <= dx * x + dy * y + 5 <= high for x, y, _ in retained)

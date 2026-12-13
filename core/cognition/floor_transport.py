@@ -10,6 +10,7 @@ from core.cognition.floor_classes import OpenFloorProgram, bound_integer_floor_p
 from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.floor_regime import _call, _if, _membership
 from core.cognition.floor_symmetry import payoff_counterexample
+from core.cognition.integer_affine_count import count_affine_interval
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
 from core.cognition.integer_possibilities import IntegerChoices, IntegerPossibilities, IntegerProgressions
 from core.cognition.the_floor_she_stands_on import Code, OutOfFuel, V, _Meter, build
@@ -38,7 +39,8 @@ def affine_arguments(
 def prove_floor_transport(
     source: OpenFloorProgram, target: OpenFloorProgram, worlds: IntegerPossibilities,
     coordinates: Mapping[str, AffineExpression], target_space: Mapping[str, IntegerChoices],
-    *, source_scale: int, expected: OpenFloorProgram | None, fuel: int, space: int, integer_bits: int,
+    *, source_scale: int, expected: OpenFloorProgram | None, admit_within_target: bool = False,
+    fuel: int, space: int, integer_bits: int,
 ) -> dict[str, Any]:
     """Show how to recover the target result from the source and a correction."""
     inputs, outputs = source.scope, target.scope
@@ -89,16 +91,57 @@ def prove_floor_transport(
             return {"status": "proved", "work": work}
         return {"status": "unresolved", "work": work, "reason": "some retained source positions remain unchecked"}
 
-    if target_space:
-        guarded = verify(_call(OpenFloorProgram(admitted, outputs), arguments), fuel - spent,
-                         "the coordinate map leaves the declared target space")
+    guard = _call(OpenFloorProgram(admitted, outputs), arguments) if target_space else None
+    needs_joint_guard = False
+    if guard is not None and not admit_within_target:
+        guarded = verify(guard, fuel - spent, "the coordinate map leaves the declared target space")
         if guarded["status"] != "proved":
             return {**result, **guarded}
         spent = guarded["work"]
+    elif guard is not None:
+        result["source_population"] = population
+        kept = None
+        if len(target_space) == 1:
+            (name, choices), = target_space.items()
+            if isinstance(choices, range) and choices.step == 1:
+                count_work = AffineWork((fuel - spent) // 4, integer_bits)
+                kept = count_affine_interval(coordinates[name], worlds, choices[0], choices[-1], work=count_work)
+                spent += count_work.spent
+        if kept is None and spent < fuel:
+            partition = classify_floor_program(OpenFloorProgram(guard, inputs), worlds, fuel=fuel - spent,
+                                               max_cells=space, integer_bits=integer_bits)
+            spent += partition.steps
+            if partition.complete:
+                kept = dict(partition.counts).get(1, 0)
+                if 0 < kept < population:
+                    restricted = worlds._retain_disjoint_products(
+                        (cell.domain for cell in partition.classes if cell.outcome == 1), max_work=fuel - spent,
+                    )
+                    spent += restricted.work
+                    if restricted.worlds is not None:
+                        worlds = restricted.worlds
+                    else:
+                        needs_joint_guard = True
+        else:
+            needs_joint_guard = kept is not None and 0 < kept < population
+        if kept is None:
+            result.pop("population")
+            return {**result, "status": "unresolved", "work": spent,
+                    "reason": "the source support inside the target space could not be counted"}
+        result["population"] = kept
+        result["excluded_by_target"] = population - kept
+        if kept == 0:
+            return {**result, "status": "refuted", "work": spent,
+                    "reason": "no retained source position maps inside the target space"}
+
     scaled = source.code if source_scale == 1 else Code("times", (Code("a number", value=source_scale), source.code))
     delta = Code("minus", (_call(target, arguments), scaled))
     if expected is not None:
-        checked = verify(Code("same as", (delta, expected.code)), fuel - spent,
+        claim = Code("same as", (delta, expected.code))
+        if needs_joint_guard:
+            assert guard is not None
+            claim = _if(guard, claim, Code("a number", value=1))
+        checked = verify(claim, fuel - spent,
                          "the supplied correction differs on a retained source position")
         return {**result, **checked, "correction": "supplied" if checked["status"] == "proved" else None}
     program = OpenFloorProgram(delta, inputs)
@@ -123,9 +166,18 @@ def prove_floor_transport(
                     **({"correction_terms": terms} if terms else {})}
     if spent >= fuel:
         return {**result, "status": "unresolved", "work": spent, "reason": "the proof budget was exhausted"}
+    # Pair each value with its admission bit. Both remain exact even when
+    # the admitted support cannot be materialized as a union of products.
+    if needs_joint_guard:
+        assert guard is not None
+        delta = _if(guard, Code("plus", (Code("times", (Code("a number", value=2), delta)),
+                                         Code("a number", value=1))),
+                    Code("a number", value=0))
     partition = classify_floor_program(OpenFloorProgram(delta, inputs), worlds, fuel=fuel - spent,
                                        max_cells=space, integer_bits=integer_bits)
     counts = partition.counts
+    if needs_joint_guard:
+        counts = tuple(((value - 1) // 2, count) for value, count in counts if value % 2)
     if not partition.complete or len(counts) != 1:
         return {**result, "status": "unresolved", "work": spent + partition.steps,
                 "reason": "a single additive correction could not be established"}

@@ -194,6 +194,7 @@ class FloorTransportProblem(_FloorState):
     kind: Literal["transport"]
     coordinates: dict[_Name, FloorAffineCombination] = Field(min_length=1, max_length=16)
     target_space: dict[_Name, _Choices] = Field(default_factory=dict, max_length=16)
+    admit_within_target: bool = False
     source: FloorTerm
     target: FloorTerm
     source_scale: int = 1
@@ -762,11 +763,13 @@ def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, com
                    for name, change in problem.coordinates.items()}
     checked = prove_floor_transport(
         source, target, worlds, coordinates, {name: _choices(axis) for name, axis in problem.target_space.items()},
-        source_scale=problem.source_scale, expected=expected, fuel=request.fuel - spent,
+        source_scale=problem.source_scale, expected=expected, admit_within_target=problem.admit_within_target,
+        fuel=request.fuel - spent,
         space=request.space, integer_bits=_MAX_BITS,
     )
-    if (population := checked.get("population")) is not None:
-        checked["population"] = _population(population) or hex(population)
+    for name in ("population", "source_population", "excluded_by_target"):
+        if (population := checked.get(name)) is not None:
+            checked[name] = _population(population) or hex(population)
     return {**checked, "work": spent + checked["work"]}
 
 
@@ -1275,6 +1278,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
             # Positional Floor operands follow the supplied state axis order.
             # JSON key sorting must not identify requests with different operands.
             body["problem"]["payoff_scope"] = tuple(request.problem.state_space)
+    if isinstance(request.problem, FloorTransportProblem) and not request.problem.admit_within_target:
+        body["problem"].pop("admit_within_target")
     if isinstance(request.problem, FloorTransitionProblem):
         if request.problem.result_symmetry is None:
             body["problem"].pop("result_symmetry", None)
