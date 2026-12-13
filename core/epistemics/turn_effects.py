@@ -41,6 +41,7 @@ from core.runtime.turn_outcome import VerificationGrade, current_turn
 
 __all__ = [
     "record_verified_effects",
+    "step_effect_custody",
     "receipt_verifies_effect",
     "turn_effect_evidence",
     "turn_has_verified_effect",
@@ -68,6 +69,56 @@ def receipt_verifies_effect(receipt: Mapping[str, Any], *, adapter_output: bool 
     return True
 
 
+def step_effect_custody(receipt: Mapping[str, Any]) -> dict[str, Any]:
+    """Project the checked action, object and disposition out of a step receipt."""
+    action = str(receipt.get("action") or "").strip()
+    evidence = str(receipt.get("effect_evidence") or "").strip()
+    unsettled = tool_requires_reconciliation(receipt)
+    verified = receipt_verifies_effect(receipt)
+    result = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
+    try:
+        from core.epistemics.effect_registry import effect_spec
+
+        spec = effect_spec(action)
+        fields = tuple(spec.evidence_fields) if spec is not None else ()
+    except (ImportError, AttributeError, TypeError, ValueError):
+        fields = ()
+    # What the step names as its object, where it names one; then the registry's evidence fields.
+    object_ref = str(receipt.get("object") or "")
+    for field in () if object_ref else fields:
+        candidate = result.get(field, receipt.get(field))
+        if candidate not in (None, "", [], {}):
+            object_ref = str(candidate)
+            break
+    observed_content = ""
+    if action in {"read_screen_text", "inspect_screen"}:
+        observed_content = str(
+            result.get("text")
+            or result.get("summary")
+            or receipt.get("text")
+            or receipt.get("summary")
+            or ""
+        )
+    failure_detail = str(
+        receipt.get("error")
+        or result.get("error")
+        or receipt.get("effect_evidence")
+        or result.get("status")
+        or "step did not verify"
+    ).strip()
+    dispatched = receipt.get("input_dispatched", result.get("input_dispatched"))
+    return {
+        "action": action,
+        "object_ref": object_ref,
+        "ok": verified,
+        "effect_observed": verified,
+        "input_dispatched": dispatched,
+        "verification": "postcondition_verified" if verified else "unconfirmed" if unsettled else "failed",
+        "evidence": evidence if verified else failure_detail,
+        "observed_content": observed_content,
+    }
+
+
 def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int:
     """Put this lane's step receipts onto the current turn's effect ledger.
 
@@ -91,58 +142,17 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
         if not action:
             continue
         name = f"{lane}:{action}:{receipt.get('index', index)}"
-        evidence = str(receipt.get("effect_evidence") or "").strip()
-        unsettled = tool_requires_reconciliation(receipt)
-        verified = receipt_verifies_effect(receipt)
+        fields = step_effect_custody(receipt)
+        verified = fields["effect_observed"]
+        unsettled = fields["verification"] == "unconfirmed"
         result = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
-        try:
-            from core.epistemics.effect_registry import effect_spec
-
-            spec = effect_spec(action)
-            fields = tuple(spec.evidence_fields) if spec is not None else ()
-        except (ImportError, AttributeError, TypeError, ValueError):
-            fields = ()
-        # What the step names as its object, where it names one; then the registry's evidence fields.
-        object_ref = str(receipt.get("object") or "")
-        for field in () if object_ref else fields:
-            candidate = result.get(field, receipt.get(field))
-            if candidate not in (None, "", [], {}):
-                object_ref = str(candidate)
-                break
-        observed_content = ""
-        if action in {"read_screen_text", "inspect_screen"}:
-            observed_content = str(
-                result.get("text")
-                or result.get("summary")
-                or receipt.get("text")
-                or receipt.get("summary")
-                or ""
-            )
-        failure_detail = str(
-            receipt.get("error")
-            or result.get("error")
-            or receipt.get("effect_evidence")
-            or result.get("status")
-            or "step did not verify"
-        ).strip()
+        evidence = fields["evidence"]
         try:
             from core.conversation.surface_disposition import record_tool_receipt
 
-            record_tool_receipt(
-                lane,
-                action=action,
-                object_ref=object_ref,
-                ok=verified,
-                effect_observed=verified,
-                input_dispatched=receipt.get("input_dispatched", result.get("input_dispatched")),
-                verification="postcondition_verified" if verified else "unconfirmed" if unsettled else "failed",
-                evidence=evidence or failure_detail,
-                observed_content=observed_content,
-                # This function records the effect on the ledger itself, below,
-                # under its own lane-qualified name. Mirroring here as well
-                # would put the same effect on the turn twice.
-                mirror_to_turn=False,
-            )
+            # The ledger below owns this effect. Custody supplies the same
+            # account to chat even when the ledger is absent.
+            record_tool_receipt(lane, **fields, mirror_to_turn=False)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("turn surface receipt unavailable for %s: %s", action, exc)
         if outcome is None:
@@ -161,7 +171,7 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
                 outcome.declare_effect(name, action)
                 outcome.observe_effect(
                     name,
-                    failure_detail,
+                    evidence,
                     verification=VerificationGrade.ASSERTED,
                 )
                 # A failed postcondition is still an observation of what
@@ -171,7 +181,7 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
                 # attempt may succeed unless the child contract says it cannot.
                 if not unsettled:
                     outcome.record_error(
-                        failure_detail,
+                        evidence,
                         retryable=result.get("retryable") is not False,
                     )
         except RuntimeError:

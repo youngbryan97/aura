@@ -859,12 +859,13 @@ async def _what_her_steps_leave(objective: Any, response: Any, steps: Any) -> An
     """``response`` with each sentence the task's own steps refute taken out; what they say goes to her turn asked
     again (core/brain/her_turn_as_asked.py). The task is what she was handed the request with, so a task that ran no
     step is a record too: nothing asked for was done."""
+    from core.epistemics.turn_effects import step_effect_custody
     from core.epistemics.what_her_record_refutes import sentences_these_calls_refute
     from interface.routes.chat_turn_evidence import _correct_unevidenced_action_claims
 
-    calls = [{"tool": str(step.get("action") or ""), "ok": bool(step.get("ok")),
-              "observed_content": str(step.get("effect_evidence") or "")}
-             for step in (steps if isinstance(steps, list) else []) if isinstance(step, dict)]
+    calls = [{"tool": "desktop_task", **step_effect_custody(step)}
+             for step in (steps if isinstance(steps, list) else [])
+             if isinstance(step, dict) and isinstance(step.get("action"), str) and step["action"].strip()]
     if not str(response or "").strip():
         return response
     try:

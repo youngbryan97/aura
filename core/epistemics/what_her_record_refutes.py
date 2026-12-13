@@ -44,7 +44,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
@@ -88,7 +88,7 @@ class RecordLine:
     """One fact of the turn: a capability, and whether it was done, failed or not called, with what it came to."""
 
     tool: str
-    outcome: str  # "done", "failed" or "not called"
+    outcome: Literal["done", "failed", "not called", "unconfirmed"]
     came_to: str = ""
     #: What the capability does, in its own declared words: a name like "email_adapter" tells the reader nothing.
     does: str = ""
@@ -114,10 +114,14 @@ class RecordLine:
         if self.outcome == "not called":
             return f"I did not call {called}."
         detail = f": {self.came_to}" if self.came_to else ""
+        if self.outcome == "unconfirmed":
+            return f"I attempted {called}. Its effect remains unconfirmed{detail}."
         return f"I called {called} and it {'was done' if self.outcome == 'done' else 'failed'}{detail}."
 
     def turned(self) -> RecordLine:
         """The same call with its outcome turned over, and nothing said of what that outcome came to."""
+        if self.outcome == "unconfirmed":
+            return self
         return replace(self, outcome="failed" if self.outcome == "done" else "done", came_to="")
 
 
@@ -130,6 +134,18 @@ class Refuted:
 
     def said(self) -> str:
         return " ".join(line.said() for line in self.record)
+
+
+def _effect_status(receipt: Mapping[str, Any]) -> Literal["done", "failed", "unconfirmed"]:
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    if tool_requires_reconciliation(receipt) or receipt.get("verification") == "unconfirmed":
+        return "unconfirmed"
+    if receipt.get("input_dispatched") is False:
+        return "failed"
+    if receipt.get("ok") is True:
+        return "unconfirmed" if receipt.get("effect_observed") is False else "done"
+    return "failed"
 
 
 def lines_of_the_turn(receipts: Iterable[Mapping[str, Any]], *, not_called: Iterable[str] = (),
@@ -153,7 +169,7 @@ def lines_of_the_turn(receipts: Iterable[Mapping[str, Any]], *, not_called: Iter
                          if part)
         came_to = " ".join(str(receipt.get("observed_content") or receipt.get("evidence") or "").split())
         act = " ".join(str(act_of(action or tool) or "").split()) if act_of is not None else ""
-        line = RecordLine(named, "done" if receipt.get("ok") else "failed", came_to[:_CAME_TO_CHARS], does(tool),
+        line = RecordLine(named, _effect_status(receipt), came_to[:_CAME_TO_CHARS], does(tool),
                           act=act, acted_on=acted_on if act else "")
         if line not in lines:
             lines.append(line)
@@ -390,7 +406,7 @@ def _the_reading(read: Callable[[str, str], str], lines: list[RecordLine], sente
     """
     # A step with an act in words is read from the sentence to the act (_the_failed_act_it_claims): read this way,
     # "It is false that I read the screen" turned over was taken to entail "I will read the screen."
-    lines = [line for line in lines if not line.act and not line.fact]
+    lines = [line for line in lines if not line.act and not line.fact and line.outcome != "unconfirmed"]
     if not lines or read(" ".join(line.said() for line in lines), sentence) != "contradiction":
         return None
     for index, line in enumerate(lines):
@@ -406,9 +422,10 @@ def _the_failed_act_it_claims(read: Callable[[str, str], str], lines: list[Recor
     """A step that failed whose act ``sentence`` says happened, read in the direction inference reads best: from the
     sentence to the act. "I clicked the Send button for you." says "I clicked something"; "I will click the Send button."
     does not. A step that failed and was then done again on the same thing is not a failure of the turn."""
-    done = {(line.act, line.acted_on) for line in lines if line.act and line.outcome == "done"}
+    possibly_done = {(line.act, line.acted_on) for line in lines
+                     if line.act and line.outcome in {"done", "unconfirmed"}}
     for line in lines:
-        if not line.act or line.outcome != "failed" or (line.act, line.acted_on) in done:
+        if not line.act or line.outcome != "failed" or (line.act, line.acted_on) in possibly_done:
             continue
         # The past said outright: read as "I clicked something", "I will click the Send button." was entailed; read as
         # this, none of 40 sentences that claim nothing nor 4 intents were (measured 21 November 2026).
@@ -505,21 +522,22 @@ def what_her_record_refutes(
     seen = _looks_said(observations, time.time() if now is None else now)
     if not lines and not seen:
         return []
-    if lines and read is None:
+    settled = [line for line in lines if line.outcome != "unconfirmed"]
+    if settled and read is None:
         read = _reader()
     asked = " ".join(str(asked or "").split())
-    nothing_done = not any(line.outcome == "done" for line in lines)
+    nothing_done = all(line.outcome in {"failed", "not called"} for line in lines)
     refuted: list[Refuted] = []
     for sentence in sentences:
         said = " ".join(str(sentence or "").split())
         if not said:
             continue
-        if read is not None and lines and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
+        if read is not None and settled and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
             if not _says_how_it_failed(read, lines, said):
                 refuted.append(Refuted(str(sentence).strip(), tuple(lines)))
             continue
         line = (_the_failed_act_it_claims(read, lines, said) or _not_so_it_claims(read, lines, said)
-                or _the_reading(read, lines, said)) if lines and read is not None else None
+                or _the_reading(read, settled, said)) if settled and read is not None else None
         if line is not None and _says_how_it_failed(read, lines, said):
             line = None
         line = line or _the_look_it_denies(seen, said)

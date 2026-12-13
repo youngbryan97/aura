@@ -424,10 +424,52 @@ def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):
     left = asyncio.run(chat_desktop_objective._what_her_steps_leave("Open Notes.", "I opened Notes. Anything else?",
                                                                     steps))
     assert left == "Anything else?"
-    assert handed[0] == ([{"tool": "open_app", "ok": False, "observed_content": "Notes did not open"}], "Open Notes.", [])
+    assert handed[0] == ([{
+        "tool": "desktop_task", "action": "open_app", "ok": False, "object_ref": "",
+        "observed_content": "", "effect_observed": False, "input_dispatched": None,
+        "verification": "failed", "evidence": "Notes did not open",
+    }], "Open Notes.", [])
     # A task that ran no step: what she was handed the request with is the record.
     asyncio.run(chat_desktop_objective._what_her_steps_leave("Open Notes.", "I opened Notes.", []))
     assert handed[1] == ([], "Open Notes.", ["desktop_task"])
+
+
+def test_a_desktop_step_carries_the_object_and_unconfirmed_effect_into_reply_review(monkeypatch):
+    from interface.routes import chat_desktop_objective
+
+    def no_reader(*args, **kwargs):
+        pytest.fail("An unconfirmed effect cannot license a model decision")
+
+    monkeypatch.setattr(refutes, "_reader", no_reader)
+    step = {"action": "open_app", "ok": True, "effect_verified": False, "object": "Notes",
+            "result": {"manual_reconciliation_required": True, "input_dispatched": True}}
+    reply = "I tried to open Notes. I still need to check where it landed."
+    assert asyncio.run(chat_desktop_objective._what_her_steps_leave("Open Notes.", reply, [step])) == reply
+
+    from core.epistemics.turn_effects import step_effect_custody
+
+    receipt = {"tool": "desktop_task", **step_effect_custody(step)}
+    [line] = lines_of_the_turn([receipt], act_of=lambda action: "opened Notes")
+    assert line.outcome == "unconfirmed"
+    assert line.acted_on == "Notes"
+    assert line.turned() == line
+    assert receipt["input_dispatched"] is True and not receipt["effect_observed"]
+
+
+def test_a_confirmed_failure_cannot_settle_a_later_attempt_that_still_needs_reconciliation():
+    failed = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": False}
+    uncertain = {**failed, "verification": "unconfirmed", "input_dispatched": True}
+
+    def reader(premise, hypothesis):
+        if hypothesis == ASKED_IS_DONE or hypothesis == "It already happened: I opened an application (Notes)":
+            return "entailment"
+        return "neutral"
+
+    held = what_her_record_refutes(
+        ["I opened Notes."], [failed, uncertain], asked="Open Notes.", read=reader,
+        act_of=lambda action: "opened an application",
+    )
+    assert held == []
 
 
 # ── her reply path ──────────────────────────────────────────────────────────
