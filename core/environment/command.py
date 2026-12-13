@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
 from .modal import ModalState
@@ -22,7 +22,8 @@ class ActionIntent:
     requires_authority: bool = False
 
     def intent_id(self) -> str:
-        payload = repr((self.name, self.target_id, sorted(self.parameters.items()), self.risk, sorted(self.tags)))
+        payload = repr((self.name, self.target_id, sorted(self.parameters.items()), self.expected_effect,
+                        self.risk, sorted(self.tags), self.requires_authority))
         return "intent_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -91,8 +92,12 @@ class CommandCompiler:
         command = handler(intent)
         if not isinstance(command, CommandSpec):
             raise TypeError("command compiler handler must return CommandSpec")
-        command.trace_id = trace_id or command.trace_id
-        command.receipt_id = receipt_id or command.receipt_id
+        identity = command.command_id
+        if receipt_id:
+            occurrence = hashlib.sha256(f"{identity}\0{receipt_id}".encode()).hexdigest()
+            identity = f"{identity}:{occurrence}"
+        command = replace(command, command_id=identity, trace_id=trace_id or command.trace_id,
+                          receipt_id=receipt_id or command.receipt_id)
         command.validate()
         return command
 

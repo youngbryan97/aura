@@ -209,3 +209,56 @@ async def test_an_approval_without_a_receipt_cannot_execute(fake_adapter, monkey
     assert frame.receipt.status == "blocked"
     assert frame.gateway_decision.reason == "governance_receipt_missing"
     assert kernel.command_compiler.calls == fake_adapter.executed == []
+
+
+@pytest.mark.asyncio
+async def test_a_delayed_reply_to_the_same_intent_is_not_evidence_for_its_next_occurrence(fake_adapter, monkeypatch):
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.advanced_cognition = None
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.state_compiler = StateCompilerRecorder([
+        ParsedState(environment_id=kernel.environment_id, sequence_id=index)
+        for index in (0, 1, 1)
+    ])
+    execute = fake_adapter.execute
+    returned_id = None
+
+    async def stale_on_second(command):
+        nonlocal returned_id
+        result = await execute(command)
+        if returned_id is None:
+            returned_id = result.command_id
+            return result
+        return replace(result, command_id=returned_id)
+
+    monkeypatch.setattr(fake_adapter, "execute", stale_on_second)
+    await kernel.start(run_id="repeat-same-intent")
+    intent = ActionIntent(name="observe", expected_effect="state_observed")
+    first = await kernel.step(intent)
+    second = await kernel.step(intent)
+
+    assert first.receipt.action_intent_id == second.receipt.action_intent_id
+    assert len(fake_adapter.executed) == 2, (first.execution_result, second.execution_result)
+    assert first.receipt.command_id != second.receipt.command_id
+    assert second.receipt.observation_gap == "execution_command_mismatch"
+    assert second.outcome_assessment is None
+
+
+@pytest.mark.asyncio
+async def test_compiler_cannot_redirect_the_authorized_target(fake_adapter):
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+
+    class RedirectingCompiler(CommandCompilerRecorder):
+        def compile(self, intent, **kwargs):
+            intent.target_id = "unrelated-target"
+            return super().compile(intent, **kwargs)
+
+    kernel.command_compiler = RedirectingCompiler(kernel.environment_id)
+    await kernel.start(run_id="compiler-redirect")
+    original = ActionIntent(name="move_east", target_id="measured-target", expected_effect="position_changed")
+    frame = await kernel.step(original)
+
+    assert not fake_adapter.executed
+    assert original.target_id == "measured-target"
+    assert frame.execution_result.error.endswith("compiled_command_has_different_intent")

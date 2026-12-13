@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -204,10 +205,11 @@ class EnvironmentKernel:
         return frame
 
     async def step(self, intent: ActionIntent | None = None) -> EnvironmentFrame:
+        requested = deepcopy(intent)
         async with self._run_lock:
             if self.run_manager.current_record is None:
                 raise EnvironmentUnavailableError("environment action requires an active run")
-            return await self._step(intent)
+            return await self._step(requested)
 
     async def _step(self, intent: ActionIntent | None) -> EnvironmentFrame:
         started = time.time()
@@ -341,7 +343,11 @@ class EnvironmentKernel:
             self._trace(frame, latency_ms=(time.time() - started) * 1000)
             return frame
         try:
-            command = self.command_compiler.compile(intent, trace_id=receipt.receipt_id, receipt_id=receipt.receipt_id)
+            command = self.command_compiler.compile(
+                deepcopy(intent), trace_id=receipt.receipt_id, receipt_id=receipt.receipt_id,
+            )
+            if command.intent != intent:
+                raise ValueError("compiled_command_has_different_intent")
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             result = ExecutionResult(False, receipt.receipt_id, None, error=f"action_compilation_error:{type(exc).__name__}:{exc}")
             frame.execution_result = result
