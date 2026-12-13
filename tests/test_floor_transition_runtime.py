@@ -104,6 +104,7 @@ def test_same_axis_requests_retain_their_earlier_receipt_identity():
     for change in body["problem"]["changes"].values():
         change.pop("source")
     body["problem"].pop("result_symmetry")
+    body["problem"].pop("result_observation")
     previous = sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert solve_floor_problem(request)["request_sha256"] == previous
     raw["problem"]["changes"]["position"]["source"] = "position"
@@ -343,6 +344,61 @@ def test_visible_coordinates_that_share_a_free_axis_are_counted_once():
     receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert receipt["retained_count"] == "3"
     assert receipt["symmetry"] == {"status": "proved", "reason": "", "orbits": "2"}
+
+    raw["problem"]["result_observation"] = {
+        "hypothesis": {"head": "the one it was given", "value": 1},
+        "probes": {"z": {"measure": {"head": "the one it was given", "value": 0}, "cost_in_bits": 0}},
+    }
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["observation"]["population"] == "3"
+    assert receipt["observation"]["joint_counts"] == {"z": {str(value): {str(value): "1"} for value in (-1, 0, 1)}}
+
+
+async def test_measurement_plan_uses_the_exact_coupled_transition_image():
+    edge = 10**32
+    raw = {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "transition",
+            "state_space": {axis: {"start": -edge, "stop": edge + 1} for axis in "xy"},
+            "changes": {"x": {"coefficients": {"x": 1, "y": 1}}, "y": {"coefficients": {"x": 1, "y": -1}}},
+            "observations": {"x": 0},
+        },
+    }
+    transition = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    sign = {"head": "below", "parts": [{"head": "the one it was given", "value": 0}, {"head": "a number", "value": 0}]}
+    plan = {
+        "hypothesis": sign,
+        "probes": {
+            "negative": {"measure": sign, "cost_in_bits": 0.1},
+            "at_origin": {"measure": {"head": "same as", "parts": [sign["parts"][0], {"head": "a number", "value": 0}]},
+                          "cost_in_bits": 0.1},
+        },
+    }
+    raw["problem"]["result_observation"] = plan
+    with recording_turn("transition-measurement", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved" and "measure negative next" in reply.text
+    assert not turn.model_generation
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["observation"]["population"] == str(2 * edge + 1)
+    assert receipt["observation"]["hypothesis_counts"] == {"0": str(edge + 1), "1": str(edge)}
+    assert receipt["observation"]["joint_counts"]["at_origin"]["1"] == {"0": "1"}
+    assert receipt["work"] < 5000
+
+    # The visible coordinate is always even, even though its envelope includes one.
+    plan["probes"]["literal"] = {"measure": sign["parts"][0], "cost_in_bits": 1}
+    plan["readings"] = [{"probe": "literal", "value": 1}]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["observation"]["status"] == "refuted"
+    assert receipt["status"] == "proved"
+
+    raw["fuel"] = transition["work"]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved" and receipt["observation"]["status"] == "unresolved"
+    assert receipt["retained_count"] == str(2 * edge + 1)
+    assert receipt["work"] <= raw["fuel"]
 
 
 @pytest.mark.parametrize(("case", "state_status", "symmetry_status", "expected_status"), [

@@ -136,6 +136,21 @@ async def work_out_floor_problem(
                 summary += " The proposed symmetry changes the states retained after those observations."
             else:
                 summary += " The symmetry of the retained states remains unresolved."
+        observation_status = dict(outcome.subproofs).get("observation")
+        if observation_status == "proved":
+            observation = receipt["observation"]
+            if observation["readings"]:
+                summary += f" The additional readings leave {observation['population']} possible states."
+            best = observation["best_measurement"]
+            if best:
+                summary += f" I would measure {best} next."
+            else:
+                summary += " None of the proposed measurements repays its cost."
+        elif observation_status == "refuted":
+            reading = receipt["observation"]["conflicting_reading"]
+            summary += f" None of those states can give a reading of {reading['value']} for {reading['probe']}."
+        elif observation_status is not None:
+            summary += " The measurement plan remains unresolved."
     elif receipt["kind"] == "transition" and status == "refuted":
         step = receipt["conflict_step"]
         summary = f"The observation at step {step} cannot follow from the preceding states and transition."

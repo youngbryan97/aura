@@ -149,12 +149,6 @@ class FloorSymmetryGroup(_Request):
     additional_generators: _AdditionalGenerators = Field(default_factory=list)
 
 
-class FloorTransitionProblem(FloorTransitionStep, _FloorState):
-    kind: Literal["transition"]
-    following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
-    result_symmetry: FloorSymmetryGroup | None = None
-
-
 class FloorSymmetryProblem(FloorSymmetryGroup, _FloorState):
     kind: Literal["symmetry"]
     generator: _FloorGenerator = Field(default_factory=dict)
@@ -172,13 +166,23 @@ class FloorObservationReading(_Request):
     value: int
 
 
-class FloorObservationProblem(_FloorState):
-    kind: Literal["observation"]
+class FloorObservationPlan(_Request):
     hypothesis: FloorTerm
     probes: dict[_Name, FloorObservationProbe] = Field(min_length=1, max_length=32)
     readings: list[FloorObservationReading] = Field(default_factory=list, max_length=32)
+
+
+class FloorObservationProblem(FloorObservationPlan, _FloorState):
+    kind: Literal["observation"]
     generator: _FloorGenerator | None = None
     additional_generators: _AdditionalGenerators = Field(default_factory=list)
+
+
+class FloorTransitionProblem(FloorTransitionStep, _FloorState):
+    kind: Literal["transition"]
+    following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
+    result_symmetry: FloorSymmetryGroup | None = None
+    result_observation: FloorObservationPlan | None = None
 
 
 class FloorProblemRequest(_Request):
@@ -525,18 +529,31 @@ def _symmetry(
 def _observations(
     request: FloorProblemRequest, problem: FloorObservationProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
-    """Rank declared measurements by information about the hypothesis partition."""
-    from core.cognition.floor_symmetry import rotated_observation_representatives
-    from core.perception.expected_information_gain import CountedObservation, choose_counted
-
     scope = tuple(sorted(problem.state_space))
     hypothesis = compiler.program(problem.hypothesis, scope)
     probes = {name: compiler.program(probe.measure, scope) for name, probe in sorted(problem.probes.items())}
-    if any(reading.probe not in probes or reading.value.bit_length() > _MAX_BITS for reading in problem.readings):
-        raise ValueError("every reading must name a declared probe and fit the Floor integer budget")
+    _validate_observation_readings(problem)
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work}
+    generators = ([] if problem.generator is None else [problem.generator]) + problem.additional_generators
+    return _measure_support(request, problem, hypothesis, probes, worlds, work=work,
+                            generators=tuple(map(_symmetry_coordinates, generators)))
+
+
+def _validate_observation_readings(plan: FloorObservationPlan) -> None:
+    if any(reading.probe not in plan.probes or reading.value.bit_length() > _MAX_BITS for reading in plan.readings):
+        raise ValueError("every reading must name a declared probe and fit the Floor integer budget")
+
+
+def _measure_support(
+    request: FloorProblemRequest, plan: FloorObservationPlan, hypothesis: OpenFloorProgram,
+    probes: dict[str, OpenFloorProgram], worlds: IntegerPossibilities, *, work: int,
+    generators: tuple[dict[str, IntegerAffineCoordinate], ...] = (),
+) -> dict[str, Any]:
+    """Rank measurements over the exact support currently retained."""
+    from core.cognition.floor_symmetry import rotated_observation_representatives
+    from core.perception.expected_information_gain import CountedObservation, choose_counted
 
     admitted: list[dict[str, Any]] = []
     measured: dict[str, int] = {}
@@ -548,7 +565,7 @@ def _observations(
         return {"status": "refuted", "reason": "no retained world gives the supplied reading",
                 "conflicting_reading": reading.model_dump(), "readings": admitted, "work": work}
 
-    for reading in problem.readings:
+    for reading in plan.readings:
         name, value = reading.probe, reading.value
         if name in measured:
             if measured[name] != value:
@@ -590,11 +607,10 @@ def _observations(
     work += len(hypothesis_counts)
 
     representatives: dict[str, str] = {}
-    generators = ([] if problem.generator is None else [problem.generator]) + problem.additional_generators
     if generators:
         representatives, spent = rotated_observation_representatives(
             worlds, hypothesis, {name: probe for name, probe in probes.items() if name not in measured},
-            tuple(map(_symmetry_coordinates, generators)), fuel=(request.fuel - work) // 8, space=request.space,
+            generators, fuel=(request.fuel - work) // 8, space=request.space,
             integer_bits=_MAX_BITS,
         )
         work += spent
@@ -653,7 +669,7 @@ def _observations(
         receipt_space -= len(json.dumps(counts, separators=(",", ":")))
         if receipt_space < 0:
             return unresolved("joint outcomes exceeded the receipt budget")
-        observations.append(CountedObservation(name, positive, cost=problem.probes[name].cost_in_bits))
+        observations.append(CountedObservation(name, positive, cost=plan.probes[name].cost_in_bits))
         counts_by_probe[name] = counts
 
     scores = choose_counted(hypothesis_counts, observations)
@@ -669,9 +685,20 @@ def _observations(
     }
 
 
+def _visible_affine_coordinates(
+    frame: IntegerAffineFrame | None, linear: LinearIntegerFrame | None,
+) -> Mapping[str, AffineExpression] | None:
+    if linear is not None:
+        return linear.coordinates
+    if frame is not None:
+        return {name: AffineExpression(((axis.source, axis.scale),) if axis.source is not None else (), axis.offset)
+                for name, axis in frame.coordinates.items()}
+    return None
+
+
 def _transition_symmetry(
     worlds: IntegerPossibilities, group: FloorSymmetryGroup,
-    frame: IntegerAffineFrame | None, linear: LinearIntegerFrame | None,
+    visible: Mapping[str, AffineExpression] | None,
     *, fuel: int, space: int,
 ) -> tuple[dict[str, Any], int]:
     """Check the symmetry of the new support after applying current observations."""
@@ -679,13 +706,6 @@ def _transition_symmetry(
 
     budget = AffineWork(fuel, _MAX_BITS)
     transforms = tuple(_symmetry_coordinates(value) for value in (group.generator, *group.additional_generators))
-    if linear is not None:
-        visible = linear.coordinates
-    elif frame is not None:
-        visible = {name: AffineExpression(((axis.source, axis.scale),) if axis.source is not None else (), axis.offset)
-                   for name, axis in frame.coordinates.items()}
-    else:
-        visible = None
     if visible is not None:
         for transform in transforms:
             validate_integer_symmetry(visible.keys(), transform)
@@ -705,7 +725,43 @@ def _transition_symmetry(
     }, budget.spent + result.work
 
 
-def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> dict[str, Any]:
+def _transition_observation(
+    request: FloorProblemRequest, plan: FloorObservationPlan, worlds: IntegerPossibilities,
+    visible: Mapping[str, AffineExpression] | None, *, scope: tuple[str, ...], work: int, compiler: _Compiler,
+) -> dict[str, Any]:
+    from core.cognition.floor_regime import _call
+
+    _validate_observation_readings(plan)
+    hypothesis = compiler.program(plan.hypothesis, scope)
+    probes = {name: compiler.program(probe.measure, scope) for name, probe in sorted(plan.probes.items())}
+    if visible is None:
+        return _measure_support(request, plan, hypothesis, probes, worlds, work=work)
+
+    retained_scope = tuple(sorted(worlds.unknowns))
+    meter = AffineWork(request.fuel - work, _MAX_BITS)
+    arguments = []
+    try:
+        meter.charge(2 * len(scope) * (1 + len(probes)))
+        for name in scope:
+            expression = visible[name]
+            code = Code("a number", value=expression.offset)
+            for axis, weight in expression.terms:
+                meter.charge(4)
+                term = build(V(axis), retained_scope)
+                if weight != 1:
+                    term = Code("times", (Code("a number", value=weight), term))
+                code = Code("plus", (code, term))
+            arguments.append(code)
+    except AffineProofLimit as exc:
+        return {"status": "unresolved", "reason": str(exc), "work": work + meter.spent}
+
+    given = tuple(arguments)
+    hypothesis = OpenFloorProgram(_call(hypothesis, given), retained_scope)
+    probes = {name: OpenFloorProgram(_call(program, given), retained_scope) for name, program in probes.items()}
+    return _measure_support(request, plan, hypothesis, probes, worlds, work=work + meter.spent)
+
+
+def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, compiler: _Compiler) -> dict[str, Any]:
     known = problem.state_space.keys()
     steps = []
     coupled = False
@@ -843,11 +899,19 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
     terms.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")))
     result = {"status": "proved", "source_count": _population(initial), **trace[-1],
               "completed_steps": trace, "support": support}
-    if problem.result_symmetry is not None:
-        result["symmetry"], spent = _transition_symmetry(
-            retained, problem.result_symmetry, frame, linear, fuel=request.fuel - work, space=request.space,
-        )
-        work += spent
+    if problem.result_symmetry is not None or problem.result_observation is not None:
+        visible = _visible_affine_coordinates(frame, linear)
+        if problem.result_symmetry is not None:
+            result["symmetry"], spent = _transition_symmetry(
+                retained, problem.result_symmetry, visible, fuel=request.fuel - work, space=request.space,
+            )
+            work += spent
+        if problem.result_observation is not None:
+            measured = _transition_observation(request, problem.result_observation, retained, visible,
+                                               scope=tuple(sorted(known)), work=work, compiler=compiler)
+            total_work = measured.pop("work")
+            result["observation"] = {**measured, "work": total_work - work}
+            work = total_work
     return {**result, "work": work}
 
 
@@ -1177,6 +1241,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
     if isinstance(request.problem, FloorTransitionProblem):
         if request.problem.result_symmetry is None:
             body["problem"].pop("result_symmetry", None)
+        if request.problem.result_observation is None:
+            body["problem"].pop("result_observation", None)
         # Same-axis transitions retain the established v1 receipt identity.
         for step in (body["problem"], *body["problem"]["following"]):
             for name, change in step["changes"].items():
@@ -1217,11 +1283,15 @@ def floor_proof_outcome(request: FloorProblemRequest, receipt: Mapping[str, Any]
     """Read completion after checking that the receipt belongs to this request."""
     problem = request.problem
     status = receipt["status"]
-    if isinstance(problem, FloorTransitionProblem) and problem.result_symmetry is not None:
-        symmetry = receipt.get("symmetry")
-        result = symmetry.get("status") if isinstance(symmetry, Mapping) else None
-        subproof = result if result in ("proved", "refuted", "unresolved") else "unavailable"
-        return FloorProofOutcome(status, (("symmetry", subproof),))
+    if isinstance(problem, FloorTransitionProblem):
+        subproofs = []
+        for name, requested in (("symmetry", problem.result_symmetry), ("observation", problem.result_observation)):
+            if requested is None:
+                continue
+            checked = receipt.get(name)
+            verdict = checked.get("status") if isinstance(checked, Mapping) else None
+            subproofs.append((name, verdict if verdict in ("proved", "refuted", "unresolved") else "unavailable"))
+        return FloorProofOutcome(status, tuple(subproofs))
     if isinstance(problem, FloorSymmetryProblem) and problem.discover_exchanges:
         discovery = receipt.get("discovery")
         result = discovery.get("status") if isinstance(discovery, Mapping) else None
@@ -1242,7 +1312,7 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
     if isinstance(problem, FloorGameProblem):
         answer = _minimax(request, problem, compiler)
     elif isinstance(problem, FloorTransitionProblem):
-        answer = _advance(request, problem)
+        answer = _advance(request, problem, compiler)
     elif isinstance(problem, FloorSymmetryProblem):
         answer = _symmetry(request, problem, compiler)
     elif isinstance(problem, FloorObservationProblem):
