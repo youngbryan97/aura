@@ -130,7 +130,7 @@ def disagreements(
     for claim, names in claims:
         candidates: list[tuple[str, Mapping[str, str]]] = []
         for source in sources:
-            if source.get("evidence_kind") == "search_snippet":
+            if source.get("evidence_kind") in {"search_snippet", "retained_search_note"}:
                 continue
             for sentence in _sentences(source.get("text", "")):
                 if _years(sentence) and names & _names(sentence):

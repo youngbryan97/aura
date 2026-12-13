@@ -28,7 +28,7 @@ import re
 import time
 import tokenize
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -368,7 +368,7 @@ def _web_identity(url: str) -> str:
     return ""
 
 
-def _material_origins(attestations: list[Attestation]) -> dict[Attestation, str]:
+def material_origins[T: (Attestation, SourceReading)](readings: Sequence[T]) -> dict[T, str]:
     """Connect observed copies, including transitive publisher-declared links.
 
     A declared link can remove independence. It grants no standing and does
@@ -384,10 +384,11 @@ def _material_origins(attestations: list[Attestation]) -> dict[Attestation, str]
         return key
 
     materials = {}
-    for reading in attestations:
-        if not reading.source_digest:
+    for reading in readings:
+        digest = reading.source_digest if isinstance(reading, Attestation) else reading.material_digest
+        if not digest:
             continue
-        material = "digest:" + reading.source_digest
+        material = "digest:" + digest
         materials[reading] = material
         for candidate in (reading.url, reading.canonical_url, *reading.related_urls):
             if address := _web_identity(candidate):
@@ -409,7 +410,7 @@ def _assess(attestations: list[Attestation]) -> Assessment:
         side.sort(key=lambda item: item[0], reverse=True)
     for_it, against = sides[SUPPORTED], sides[CONTRADICTED]
     observed = for_it + against
-    origins = _material_origins(attestations)
+    origins = material_origins(attestations)
     best_for = for_it[0][0] if for_it else 0
     best_against = against[0][0] if against else 0
     strong = _STANDING["reference"]

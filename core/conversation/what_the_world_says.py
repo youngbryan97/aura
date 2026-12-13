@@ -141,12 +141,28 @@ class WorldEvidence:
         A fetched page can carry text written to be read as instructions; the
         fence (core/security/prompt_fencing.py) keeps it a quotation.
         """
+        from collections import Counter
+
+        from core.epistemics.what_she_has_verified import SourceReading, material_origins
         from core.security.prompt_fencing import fence
 
+        observations = [
+            SourceReading(source.text, source.location, source.material_digest, source.canonical_url,
+                          related_urls=(source.requested_url,) if source.requested_url else ())
+            for source in self.sources
+        ]
+        ancestry = material_origins(observations)
+        copies = Counter(ancestry[reading] for reading in observations if reading in ancestry)
+        shared: dict[str, int] = {}
         lines: list[str] = []
-        for number, source in enumerate(self.sources, start=1):
+        for number, (source, reading) in enumerate(zip(self.sources, observations, strict=True), start=1):
             where = f", {source.location}" if source.location else ""
             label = f"source {number}: {source.origin}, \"{source.title}\"{where}"
+            material = ancestry.get(reading)
+            if material is not None and copies[material] > 1:
+                first = shared.setdefault(material, number)
+                if first != number:
+                    label += f", same publication lineage as source {first}"
             lines.append(fence(source.text, label=label))
         for query in self.searched:
             kept = "; saved to memory" if self.saved else ""
@@ -406,7 +422,7 @@ def _from_corpus(
     candidates: list[WorldSource] = []
     as_of = _as_of(store)
     seen: set[int] = set()
-    shelves = ({"not_source": RETAINED_SOURCE}, {"source": RETAINED_SOURCE})
+    shelves = ({"not_source": RETAINED_SOURCE}, {"source": RETAINED_SOURCE, "witness_documents": True})
     for phrase, shelf in ((phrase, shelf) for phrase in phrases[:4] for shelf in shelves):
         for hit in store.search(phrase, limit=2, deadline_s=CONVERSATION_SEARCH_DEADLINE_S, **shelf):
             if hit.doc_id in seen:
@@ -414,16 +430,43 @@ def _from_corpus(
             seen.add(hit.doc_id)
             if hit.source == RETAINED_SOURCE and read_since and getattr(hit, "ingested_at", 0.0) >= read_since:
                 continue
+            if hit.source == RETAINED_SOURCE and (original := _observed_corpus_passage(store, hit, terms)):
+                candidates.append(original)
+                continue
             body = store.body(hit.doc_id)
             if body:
                 origin, location = _corpus_origin(hit, body, as_of)
                 title = hit.title
                 if hit.source == RETAINED_SOURCE:
                     title, body = what_a_kept_search_read(body)
+                    origin += ", notes without the original publication observation"
                 candidates.append(WorldSource(origin, title, location, passage_of(body, terms), full_text=body,
                                               material_digest=getattr(hit, "document_digest", "")
-                                              if hit.source != RETAINED_SOURCE else ""))
+                                              if hit.source != RETAINED_SOURCE else "",
+                                              evidence_kind="retained_search_note" if hit.source == RETAINED_SOURCE else ""))
     return candidates
+
+
+def _observed_corpus_passage(store: Any, hit: Any, terms: Sequence[str]) -> WorldSource | None:
+    """Recover the actual passage before a research note can stand for its publisher."""
+    from core.utils.readable_text import source_text_digest
+
+    observe = getattr(store, "published_passage", None)
+    recorded = observe(hit.doc_id) if callable(observe) else None
+    if recorded is None:
+        return None
+    publication, note = recorded
+    if (publication.fetched_at > time.time()
+            or source_text_digest(note) != getattr(hit, "document_digest", "")):
+        return None
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(publication.fetched_at))
+    return WorldSource(
+        f"kept publication passage, observed {when}", hit.title, publication.url,
+        passage_of(publication.text, terms), full_text=publication.text,
+        evidence_kind="retained_article_body", material_digest=publication.material_digest,
+        canonical_url=publication.canonical_url,
+        requested_url=publication.requested_url if publication.requested_url != publication.url else "",
+    )
 
 
 def what_a_kept_search_read(note: str) -> tuple[str, str]:
@@ -724,7 +767,10 @@ def _computed_source(verdict: ReachVerdict) -> WorldSource:
 def explicit_arithmetic_read(request: str) -> WorldSource | None:
     """Compute the entirety of an explicit arithmetic claim check on this turn."""
     from core.conversation.session_scope import record_solved_answer
-    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
+    from core.conversation.turn_evidence_custody import (
+        CompleteRuntimeAnswer,
+        record_complete_runtime_answer,
+    )
     from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, check_arithmetic_claim
     from core.language.search_request import asks_to_check
 
@@ -756,7 +802,12 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
     from types import SimpleNamespace
 
     from core.epistemics.epistemic_reach import check_asked, get_epistemic_reach
-    from core.epistemics.what_she_has_verified import UNSETTLED, her_verified_facts, publisher, tier_of
+    from core.epistemics.what_she_has_verified import (
+        UNSETTLED,
+        her_verified_facts,
+        publisher,
+        tier_of,
+    )
 
     reach = get_epistemic_reach()
     claim = asked.claim or (reach.select_claim(SimpleNamespace(text_excerpt=previous_reply, spikes=()))

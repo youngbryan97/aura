@@ -2506,3 +2506,11 @@ receipts, scope checks, and the requested time exclusions. An isolated
 derived index. The focused tests also cover foreign records scoring higher,
 quarantine during recall, and the same receipted episode after restart.
 [SQLite contentless-delete indexes](https://www.sqlite.org/fts5.html#contentless_delete_tables).
+
+Ordinary source lookup now reopens the original publication passage for
+a retained research note when the exact indexed document still matches.
+An older note without that witness remains available as a note and
+cannot independently correct a dated claim. Live and retained versions
+that share an observed digest, canonical address, or redirect ancestry
+are shown as one publication lineage even when the versions differ.
+The same ancestry calculation is used when checking a claim.

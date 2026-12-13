@@ -387,6 +387,40 @@ def test_a_kept_search_says_when_it_was_read_and_from_which_page(monkeypatch, tm
     kept = origins["kept from a web search"]
     assert kept.origin.startswith(f"kept from a web search, read {read_on}")
     assert kept.location == "https://en.wikipedia.org/wiki/Kaseya_Center"
+    assert kept.evidence_kind == "retained_search_note"
+
+
+def test_retained_note_reopens_exact_publication_before_comparison(monkeypatch, tmp_path):
+    import time
+
+    from core.conversation.what_the_world_says import WorldEvidence, WorldSource
+    from core.knowledge.local_corpus import LocalCorpusStore, PublishedPassage
+    from core.utils.readable_text import source_text_digest
+
+    _admit_everything(monkeypatch)
+    store = LocalCorpusStore(tmp_path / "corpus.db")
+    observed = "The maritime observatory began collecting temperature observations in 1976."
+    note = "[WebLearning] Query: maritime observatory\nAnswer: The observatory started in 2026."
+    canonical = "https://observatory.example/temperature"
+    url = "https://archive.example/temperature"
+    digest = source_text_digest(observed)
+    assert store.add_retained_document(
+        "Maritime Observatory", note, artifact_id="observed-copy",
+        publication=PublishedPassage(observed, url, digest, time.time() - 86400, canonical, url + "#summary"),
+    )
+    evidence = asyncio.run(gather_world_evidence("When did Maritime Observatory start?", store=store))
+    [kept] = evidence.sources
+    assert (kept.evidence_kind, kept.location, kept.material_digest) == ("retained_article_body", url, digest)
+    assert kept.full_text == observed
+    assert "2026." not in kept.full_text
+    changed = "A 2005 expansion added additional measuring instruments."
+    combined = WorldEvidence(sources=[
+        kept,
+        WorldSource("web", "Current edition", canonical, changed, material_digest=source_text_digest(changed)),
+        WorldSource("web", "Own report", "https://third.example/ocean", "An independent measurement.",
+                    material_digest=source_text_digest("An independent measurement.")),
+    ])
+    assert combined.render().count("same publication lineage as source 1") == 1
 
 
 def test_a_file_path_is_not_searched_for_as_words() -> None:
@@ -793,6 +827,7 @@ def test_search_keeps_observed_revisions_and_does_not_promote_snippets(judge):
     assert all("mirror.example" not in source.location for source in evidence.sources)
     assert hit.evidence_kind == "search_snippet" and not hit.full_text and hit.location not in evidence.read
     assert "web search snippet" in evidence.render()
+    assert "same publication lineage as source" in evidence.render()
 
     delivered = _delivered_with_sources(WorldEvidence(sources=[archived, hit]))
     prior = select_prior_delivered_answer([delivered], session_id="session-a")
