@@ -308,3 +308,21 @@ def test_coupled_ranges_can_refute_equality_by_congruence():
     overlapping = {**domains, "y": range(-10**20, 10**20, 4)}
     result = classify_floor_program(equal, overlapping, max_cells=1, fuel=200)
     assert not result.complete and not result.counts
+
+
+def test_exchangeable_corner_coordinates_cover_an_astronomical_integer_product():
+    from itertools import combinations
+
+    from core.cognition.floor_polynomial import multiaffine_box_bounds
+    from core.cognition.the_floor_she_stands_on import _Meter
+
+    width = 24
+    edge = 10**32
+    # Every pair contributes the same bilinear term. A corner's value
+    # depends only on how many coordinates take the upper endpoint.
+    form = {tuple(int(k in (i, j)) for k in range(width)): 1
+            for i, j in combinations(range(width), 2)}
+    meter = _Meter(3_000_000)
+    total_pairs = width * (width - 1) // 2
+    assert multiaffine_box_bounds(form, ((0, edge),) * width, meter=meter) == (0, total_pairs * edge**2)
+    assert meter.used < 300_000

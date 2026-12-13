@@ -24,6 +24,7 @@ from core.cognition.floor_monotonicity import (
     piecewise_integer_extremum,
     separable_polynomial_assignment,
 )
+from core.cognition.floor_symmetry import payoff_orbit, proved_payoff_rotations
 from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import (
     ENOUGH_STEPS,
@@ -76,6 +77,7 @@ class FloorGameResult:
     decisions: tuple[FloorDecision, ...]
     payoff: OpenFloorProgram
     observed_prefix: tuple[int, ...] = ()
+    symmetry_reused_rows: int = 0
 
     def next_action(self, observed_prefix: Sequence[int]) -> tuple[str, int] | None:
         """Apply the proved policy after a sequence of actual legal choices."""
@@ -226,7 +228,7 @@ def solve_factored_floor_game(
     buckets: list[list[_Factor]] = [[] for _ in decisions]
     rules: dict[int, FloorDecisionRule] = {}
     independent_choices: dict[int, int] = {}
-    payoff_evaluations = abstract_factors = reduction_rows = 0
+    payoff_evaluations = abstract_factors = reduction_rows = symmetry_reused_rows = 0
     table_entries = peak_table_entries = largest_separator = total = 0
 
     def reserve(entries: int) -> None:
@@ -260,7 +262,7 @@ def solve_factored_floor_game(
                        for name in names[origin:])
         return FloorGameResult(value, policy, leaves, payoff_evaluations + witnessed, abstract_factors + 1,
                                reduction_rows, meter.used, max(peak_table_entries, len(policy)),
-                               largest_separator, None, decisions, payoff, observed_prefix)
+                               largest_separator, None, decisions, payoff, observed_prefix, symmetry_reused_rows)
 
     def reduce_last_axis(program: OpenFloorProgram, positions: tuple[int, ...]) -> bool:
         """Keep the conditional policy while eliminating its large final choice exactly."""
@@ -300,7 +302,7 @@ def solve_factored_floor_game(
     def materialize(
         term: Code, needed: frozenset[str], positions: tuple[int, ...],
     ) -> FloorGameResult | None:
-        nonlocal total, abstract_factors, payoff_evaluations, affine_checked
+        nonlocal total, abstract_factors, payoff_evaluations, affine_checked, symmetry_reused_rows
         if term.head == "a number" and not term.parts and type(term.value) is int:
             meter.step()
             total = meter.check_value(total + meter.check_value(term.value))
@@ -365,14 +367,24 @@ def solve_factored_floor_game(
         reserve(count)
         table = {}
         input_names = tuple(names[index] for index in positions)
+        rotations = proved_payoff_rotations(
+            OpenFloorProgram(term, payoff.scope),
+            {name: domain_by_name[name] if name in needed else frozenset({fixed.get(name, 0)})
+             for name in payoff.scope},
+            input_names, meter=meter,
+        ) if len(input_names) > 1 else ()
         for row in rows(positions):
             meter.step()
+            if row in table:
+                symmetry_reused_rows += 1
+                continue
             assignment = fixed | dict(zip(input_names, row, strict=True))
             outcome = run(term, tuple(assignment.get(name, 0) for name in reversed(payoff.scope)), meter=meter)
             payoff_evaluations += 1
             if type(outcome) is not int:
                 raise Stuck("the payoff factor does not have an integer value")
-            table[row] = outcome
+            for image in payoff_orbit(row, rotations, meter=meter):
+                table[image] = outcome
         store(_Factor(positions, table))
         return None
 
@@ -463,10 +475,11 @@ def solve_factored_floor_game(
 
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return FloorGameResult(None, (), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
-                               peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff, observed_prefix)
+                               peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff, observed_prefix,
+                               symmetry_reused_rows)
     policy = tuple(rules[index] for index in range(origin, len(decisions)))
     return FloorGameResult(total, policy, leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
-                           peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix)
+                           peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix, symmetry_reused_rows)
 
 
 

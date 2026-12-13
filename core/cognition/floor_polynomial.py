@@ -11,6 +11,7 @@ from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
     Code,
     FloorResourceLimit,
+    OutOfFuel,
     Stuck,
     _Meter,
     run,
@@ -116,6 +117,44 @@ def polynomial_floor_form(
         meter.algebra = None
 
 
+def _symmetric_corner_points(
+    axes: list[int], bounds: Sequence[tuple[int, int]],
+    terms: Mapping[tuple[int, ...], int], *, meter: _Meter,
+) -> tuple[list[list[int]], list[tuple[int, ...]]]:
+    """Prove exchangeable axes by transposition of every coefficient."""
+    intervals = [tuple(dict.fromkeys(bounds[axis])) for axis in axes]
+    # A failed optional proof leaves singleton axes and ordinary corner search.
+    proof = _Meter((meter.limit - meter.used) // 16, integer_bits=meter.integer_bits)
+    groups: list[list[int]] = []
+    try:
+        for axis in range(len(axes)):
+            for group in groups:
+                proof.step()
+                representative = group[0]
+                if intervals[axis] != intervals[representative]:
+                    continue
+                for powers, coefficient in terms.items():
+                    proof.step(len(powers) + 1)
+                    if (axis in powers) == (representative in powers):
+                        continue
+                    swapped = tuple(sorted(
+                        axis if index == representative else representative if index == axis else index
+                        for index in powers
+                    ))
+                    if terms.get(swapped) != coefficient:
+                        break
+                else:
+                    group.append(axis)
+                    break
+            else:
+                groups.append([axis])
+    except OutOfFuel:
+        groups.extend([remaining] for remaining in range(axis, len(axes)))
+    finally:
+        meter.step(proof.used)
+    return groups, intervals
+
+
 def multiaffine_box_bounds(
     form: Mapping[Monomial, int], bounds: Sequence[tuple[int, int]], *, meter: _Meter,
 ) -> tuple[int, int] | None:
@@ -159,18 +198,28 @@ def multiaffine_box_bounds(
     lower = upper = constant
     for group in groups.values():
         axes = sorted({axis for indices, _ in group for axis in indices})
-        endpoints = [tuple(dict.fromkeys(bounds[axis])) for axis in axes]
-        work = (1 + len(axes) + sum(len(indices) + 1 for indices, _ in group))
-        for ends in endpoints:
-            work *= len(ends)
+        indices = {axis: index for index, axis in enumerate(axes)}
+        terms_by_index = {tuple(indices[axis] for axis in support): value for support, value in group}
+        exchanges, intervals = _symmetric_corner_points(axes, bounds, terms_by_index, meter=meter)
+        # For a group of interchangeable coordinates, only the count of upper
+        # endpoints matters. The group of swaps covers all placements of them.
+        rows = [range(len(exchange) + 1) if len(intervals[exchange[0]]) > 1 else range(1)
+                for exchange in exchanges]
+        work = (1 + len(axes) + sum(len(support) + 1 for support, _ in group))
+        for row in rows:
+            work *= len(row)
         meter.step(work)
         low = high = None
-        for vertex in product(*endpoints):
-            point = dict(zip(axes, vertex, strict=True))
+        point = [0] * len(axes)
+        for vertex in product(*rows):
+            for upper_count, exchange in zip(vertex, exchanges, strict=True):
+                low_end, *high_end = intervals[exchange[0]]
+                for index, axis in enumerate(exchange):
+                    point[axis] = high_end[0] if index < upper_count else low_end
             result = 0
-            for indices, coefficient in group:
+            for support, coefficient in terms_by_index.items():
                 value = coefficient
-                for axis in indices:
+                for axis in support:
                     value = meter.check_value(value * point[axis])
                 result = meter.check_value(result + value)
             low = result if low is None else min(low, result)

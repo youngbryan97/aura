@@ -1,4 +1,5 @@
 from functools import reduce
+from itertools import product
 
 import pytest
 
@@ -520,3 +521,40 @@ def test_offset_polynomial_proves_a_small_payoff_inside_its_bit_budget():
     assert solved.unresolved is None and solved.value == expected == 0
     assert solved.next_action(()) == ("x", 19)
     assert all(solved.next_action((x,)) == ("y", 19) for x in choices)
+
+
+@pytest.mark.parametrize("directional_cost", [0, 1])
+def test_rotated_terminal_positions_share_checked_payoffs(directional_cost):
+    names = ("north", "southeast", "southwest")
+    a, b, c = tuple(map(V, names))
+    directed_cycle = PLUS(PLUS(TIMES(TIMES(a, a), b), TIMES(TIMES(b, b), c)), TIMES(TIMES(c, c), a))
+    expression = TIMES(PLUS(PLUS(a, b), c), PLUS(directed_cycle, TIMES(N(directional_cost), a)))
+    payoff = OpenFloorProgram.from_expression(expression, names)
+    choices = range(7)
+    decisions = tuple(FloorDecision(name, objective, choices)
+                      for name, objective in zip(names, ("max", "min", "max"), strict=True))
+
+    def value(a, b, c):
+        return (a + b + c) * (a * a * b + b * b * c + c * c * a + directional_cost * a)
+
+    expected = max(min(max(value(a, b, c) for c in choices) for b in choices) for a in choices)
+    solved = solve_factored_floor_game(decisions, payoff)
+    assert solved.unresolved is None and solved.value == expected
+    assert solved.possible_sequences == 343
+    assert solved.payoff_evaluations == (343 if directional_cost else (343 - 7) // 3 + 7)
+    assert solved.symmetry_reused_rows == 343 - solved.payoff_evaluations
+    for a, b in product(choices, repeat=2):
+        expected_c = max(choices, key=lambda c: value(a, b, c))
+        assert solved.next_action((a, b)) == ("southwest", expected_c)
+
+
+def test_rotational_payoff_reuse_preserves_limits_on_original_intermediates():
+    names = ("a", "b")
+    a, b = tuple(map(V, names))
+    # The mathematical payoff is zero everywhere. The admitted expression can
+    # still fail to form its square at one image of a candidate orbit.
+    square = TIMES(a, a)
+    payoff = OpenFloorProgram.from_expression(MINUS(square, square), names)
+    decisions = tuple(FloorDecision(name, "max", (0, 16)) for name in names)
+    solved = solve_factored_floor_game(decisions, payoff, integer_bits=8)
+    assert solved.unresolved and "integer" in solved.unresolved
