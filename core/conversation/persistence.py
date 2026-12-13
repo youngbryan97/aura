@@ -1475,6 +1475,7 @@ class ConversationPersistence:
         before: float | None = None,
         role: str | None = None,
         earliest: bool = False,
+        since: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
@@ -1508,7 +1509,7 @@ class ConversationPersistence:
                 where.append("t.role = ?")
                 parameters.append(role)
             return self._read_turn_history(
-                con, " AND ".join(where), tuple(parameters), limit, earliest=earliest, before=before,
+                con, " AND ".join(where), tuple(parameters), limit, earliest=earliest, before=before, since=since,
                 include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
             )
@@ -1596,6 +1597,7 @@ class ConversationPersistence:
         from core.runtime.what_is_not_to_be_read import (
             CannotTellError,
             may_be_read_during,
+            readable_suffix_start,
             times_not_to_be_read,
         )
 
@@ -1637,7 +1639,9 @@ class ConversationPersistence:
                 return (DeliveredExchange(exchange_id, revision, user, reply),)
             # A deliberately withheld period is a boundary for a contiguous
             # context window. Do not join episodes across it as one interaction.
-            boundary = max((end for _, end in policy if end <= current["asked_at"]), default=-math.inf)
+            boundary = readable_suffix_start(current["asked_at"], policy)
+            if boundary is None:
+                boundary = -math.inf
             rows = con.execute(
                 "WITH recent AS ("
                 "SELECT a.rowid AS answer_position, substr(a.cid, 1, length(a.cid) - 5) AS exchange_id, "
@@ -1681,6 +1685,7 @@ class ConversationPersistence:
         principal_surface: str = "",
         desktop_host: str | None = None,
         before: float | None = None,
+        since: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
@@ -1694,7 +1699,7 @@ class ConversationPersistence:
                 where += " AND t.created_at < ?"
                 parameters = (before,)
             return self._read_turn_history(
-                con, where, parameters, limit, before=before,
+                con, where, parameters, limit, before=before, since=since,
                 include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
             )
@@ -1757,6 +1762,7 @@ class ConversationPersistence:
         *,
         earliest: bool = False,
         before: float | None = None,
+        since: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
@@ -1765,6 +1771,11 @@ class ConversationPersistence:
 
             where += " AND t.origin IS NOT ?"
             parameters = (*parameters, WORK_ORIGIN)
+        if since is not None:
+            # A contiguous context window must own both the original turn and
+            # the version being returned. Filter them before applying LIMIT.
+            where += " AND t.created_at > 0 AND t.created_at >= ? AND COALESCE(r.updated_at, t.created_at) >= ?"
+            parameters = (*parameters, since, since)
         direction = "ASC" if earliest else "DESC"
         notice_column = ", n.notice AS terminal_notice, n.binding_reply_to " if include_terminal_notices else " "
         notice_join = ("LEFT JOIN conversation_terminal_notices n ON n.user_turn_id = t.id "

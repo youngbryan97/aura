@@ -2551,3 +2551,11 @@ divisor, the polynomial, and the proof budget. The response carries a
 witness on refutation. If the budget runs out, the receipt counts only
 completed checks. The chat replay covers direct admission, an exact
 counterexample, and delivery with generation disabled.
+
+The rolling chat context reads the same withheld-period record as delayed
+learning. Its recent window starts after the last withheld interval at
+admission. Both the in-memory record and the SQLite read require the
+exchange and its selected version to belong to that window. A damaged
+policy stops the read. Independently dated recall can still find earlier
+readable statements, and the authenticated transcript remains visible to
+its owner.

@@ -36,6 +36,12 @@ def recorded_before(stamp: object, cutoff: float) -> bool:
     return moment is not None and moment < cutoff
 
 
+def recorded_at_or_after(stamp: object, cutoff: float) -> bool:
+    """Check a known positive timestamp against the start of a readable window."""
+    moment = _recorded_time(stamp)
+    return moment is not None and moment > 0 and moment >= cutoff
+
+
 def _recorded_time(stamp: object) -> float | None:
     if type(stamp) in (float, int):
         return stamp if abs(stamp) < float("inf") else None

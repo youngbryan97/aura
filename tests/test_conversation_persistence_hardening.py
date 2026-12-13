@@ -133,6 +133,48 @@ def test_delayed_learning_cannot_reopen_a_withheld_period(tmp_path, monkeypatch)
     assert not read("anchor")
 
 
+@pytest.mark.parametrize("source", ("hot", "durable"))
+async def test_rolling_chat_context_obeys_the_readable_time_boundary(tmp_path, monkeypatch, source):
+    from core.runtime import state_ownership
+    from interface.routes import chat_memory_state
+
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    settings = tmp_path / "self" / "not_to_be_read.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps([{"from": 150, "until": 250}]))
+    store = ConversationPersistence(tmp_path / "exchanges.db")
+    owner = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    monkeypatch.setattr(chat_memory_state.ServiceContainer, "get",
+                        lambda name, default=None: store if name == "persistence" else default)
+    monkeypatch.setattr(chat_memory_state, "_chat_memory_identity", lambda: ("owner", "owner"))
+    entries = []
+    for identity, asked, answered in (
+        ("older", 100, 101), ("crossed", 140, 251), ("during", 200, 201), ("visible", 260, 261),
+    ):
+        store.record_exchange(identity, f"Reply {identity}", cid=identity, **owner)
+        with connecting(store._connect()) as con, con:
+            con.execute("UPDATE turns SET created_at=? WHERE cid=?", (asked, f"{identity}:user"))
+            con.execute("UPDATE turns SET created_at=? WHERE cid=?", (answered, f"{identity}:aura"))
+        entries.append({"id": identity, "user": identity, "aura": f"Reply {identity}",
+                        "timestamp": asked, "completed_at": answered, **owner})
+    monkeypatch.setattr(chat_memory_state, "_conversation_log", entries if source == "hot" else [])
+
+    async def read(before=300):
+        return await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="What were we talking about?", session_id="desk",
+            allow_cross_session=False, before=before, limit=4,
+        )
+
+    assert [row["exchange_id"] for row in await read()] == ["visible"]
+    assert [row["exchange_id"] for row in await read(before=130)] == ["older"]
+    assert not await read(before=220)
+    # Withheld material stays out of cognitive context even though the owner
+    # can still view an authorized transcript on the UI.
+    assert any(row["content"] == "during" for row in store.get_session_history(**owner))
+    settings.write_text("{")
+    assert not await read()
+
+
 def test_terminal_notices_are_scoped_to_the_exact_user_turn(tmp_path):
     store = ConversationPersistence(tmp_path / "delivered.db")
     scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}

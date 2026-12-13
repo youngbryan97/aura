@@ -14,7 +14,10 @@ from __future__ import annotations
 import json
 import math
 
-__all__ = ["CannotTellError", "in_a_time_not_to_be_read", "may_be_read", "may_be_read_during", "times_not_to_be_read"]
+__all__ = [
+    "CannotTellError", "in_a_time_not_to_be_read", "may_be_read", "may_be_read_during",
+    "readable_suffix_start", "times_not_to_be_read",
+]
 
 
 class CannotTellError(RuntimeError):
@@ -64,6 +67,11 @@ def may_be_read_during(at: float | None, times: tuple[tuple[float, float], ...])
     if at is None or not math.isfinite(at) or at <= 0.0:
         return False
     return not any(start <= at < until for start, until in times)
+
+
+def readable_suffix_start(before: float, times: tuple[tuple[float, float], ...]) -> float | None:
+    """Return where a contiguous read can begin, or a future start when no suffix is readable yet."""
+    return max((end for start, end in times if start < before), default=None)
 
 
 def in_a_time_not_to_be_read(
