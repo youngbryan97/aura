@@ -402,6 +402,32 @@ class ConversationPersistence:
             con.execute("BEGIN IMMEDIATE")
             return transcript_recall.backfill(con)
 
+    def reply_to_statement(
+        self, turn_id: str, *, session_id: str, principal_id: str, principal_surface: str, before: float,
+    ) -> str | None:
+        """Read the reply to one utterance by its exchange identity and admitted revision."""
+        from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
+
+        principal, surface = _principal_binding(principal_id, principal_surface)
+        if not turn_id or not session_id or not principal or not math.isfinite(before):
+            return None
+        denied_reply, reply_times = in_a_time_not_to_be_read("t.created_at")
+        denied_user, user_times = in_a_time_not_to_be_read("u.created_at")
+        with connecting(self._connect()) as con:
+            owner = self._transcript_filter(con, principal, surface, None)
+            where = (
+                f"{owner} AND t.session_id = ? AND t.role = 'aura' AND t.created_at < ? AND NOT ({denied_reply}) "
+                "AND EXISTS (SELECT 1 FROM turns u WHERE u.id = ? AND u.session_id = t.session_id "
+                f"AND u.role = 'user' AND u.created_at < ? AND NOT ({denied_user}) AND u.rowid < t.rowid "
+                "AND substr(u.cid, -5) = ':user' AND length(u.cid) > 5 "
+                "AND t.cid = substr(u.cid, 1, length(u.cid) - 5) || ':aura')"
+            )
+            rows = self._read_turn_history(con, where, (session_id, before, *reply_times, turn_id, before, *user_times),
+                                           limit=2, before=before)
+        if len(rows) != 1:
+            return None
+        return str(rows[0]["content"]).strip() or None
+
     async def _index_retained_speech(self) -> None:
         try:
             while await asyncio.to_thread(self._backfill_speech_page):

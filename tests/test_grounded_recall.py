@@ -113,6 +113,34 @@ async def test_chat_can_find_the_beginning_beyond_the_working_window(monkeypatch
     assert reading == 'The earliest retained statement in this conversation: "Statement 000"'
 
 
+def test_positional_recall_joins_the_exact_reply_and_its_admitted_revision(monkeypatch, tmp_path):
+    import hashlib
+
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    path = tmp_path / "repeated-request.db"
+    store = persistence.ConversationPersistence(path)
+    binding = {"session_id": "repeated", "principal_id": "owner", "principal_surface": "owner"}
+    words = "What did the orchard recorder find?"
+    store.record_exchange(words, "The first answer was about owls", cid="early", **binding)
+    for index in range(510):
+        store.record_exchange(f"Later question {index}", "A later answer", cid=f"later-{index}", **binding)
+    old_reply = "The last answer was about foxes"
+    store.record_exchange(words, old_reply, cid="last", **binding)
+    scope = SharedPastScope("repeated", "owner", "owner")
+    store.replace_aura_turn(exchange_id="last", replacement_content="Replacement after admission",
+                            expected_revision=1, expected_content_sha256=hashlib.sha256(old_reply.encode()).hexdigest(),
+                            **binding)
+    reopened = persistence.ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: reopened)
+    with bind_shared_past_scope(scope):
+        first = gr.build_grounded_recall_context("What was my first question, and what did you say?")
+        last = gr.build_grounded_recall_context("What was my last question, and what did you say?")
+    assert "first answer was about owls" in first and "foxes" not in first
+    assert "last answer was about foxes" in last and "Replacement after admission" not in last
+
+
 def test_build_context_block_contains_quote(monkeypatch):
     class _Entry:
         def __init__(self, role, content):

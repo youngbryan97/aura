@@ -23,9 +23,13 @@ import logging
 import os
 import re
 import sqlite3
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from core.runtime.resource_observation import get_resource_observer
+
+if TYPE_CHECKING:
+    from core.conversation.our_shared_past import SharedPastScope
+    from core.conversation.transcript_recall import PriorStatement
 
 logger = logging.getLogger("Aura.Conversation.GroundedRecall")
 
@@ -659,6 +663,27 @@ def _user_turns(exclude: str, history: Any = None) -> list[str]:
     return turns
 
 
+def _statement_at_position(scope: SharedPastScope, position: RecallPosition) -> PriorStatement | None:
+    if not scope.session_id or not scope.principal_id or not scope.principal_surface:
+        return None
+    try:
+        from core.conversation.persistence import get_persistence
+
+        rows = get_persistence().prior_statements(
+            scope.session_id, principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+            before=scope.admitted_at, limit=1, earliest=position == "first",
+        )
+        return rows[0] if rows else None
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+        logger.debug("Grounded recall: the admitted transcript could not be read: %s", exc)
+        return None
+
+
+def _clip_recalled_turn(text: str) -> str:
+    text = text.strip()
+    return text[: _MAX_GROUNDED_CHARS - 1].rstrip() + "…" if len(text) > _MAX_GROUNDED_CHARS else text
+
+
 def resolve_positional_turn(
     user_message: str, position: RecallPosition, history: Any = None
 ) -> str | None:
@@ -672,23 +697,23 @@ def resolve_positional_turn(
             return None
         chosen = turns[0] if position == "first" else turns[-1]
     else:
-        if not scope.session_id or not scope.principal_id or not scope.principal_surface:
-            return None
-        try:
-            from core.conversation.persistence import get_persistence
+        statement = _statement_at_position(scope, position)
+        chosen = statement.passage if statement is not None else ""
+    return _clip_recalled_turn(chosen) or None
 
-            rows = get_persistence().prior_statements(
-                scope.session_id, principal_id=scope.principal_id, principal_surface=scope.principal_surface,
-                before=scope.admitted_at, limit=1, earliest=position == "first",
-            )
-        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
-            logger.debug("Grounded recall: the admitted transcript could not be read: %s", exc)
-            return None
-        chosen = rows[0].passage if rows else ""
-    chosen = chosen.strip()
-    if len(chosen) > _MAX_GROUNDED_CHARS:
-        chosen = chosen[: _MAX_GROUNDED_CHARS - 1].rstrip() + "…"
-    return chosen or None
+
+def _reply_to_statement(scope: SharedPastScope, statement: PriorStatement) -> str | None:
+    try:
+        from core.conversation.persistence import get_persistence
+
+        reply = get_persistence().reply_to_statement(
+            statement.turn_id, session_id=scope.session_id, principal_id=scope.principal_id,
+            principal_surface=scope.principal_surface, before=scope.admitted_at,
+        )
+        return _clip_recalled_turn(reply) if reply else None
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+        logger.debug("Grounded recall: the earlier reply could not be read: %s", exc)
+        return None
 
 
 def resolve_what_she_answered(
@@ -710,10 +735,7 @@ def resolve_what_she_answered(
         exchanges = _history_own_exchanges(history, "") or _transcript_own_exchanges("")
     for asked, answered in exchanges:
         if " ".join(str(asked or "").split()).lower() == wanted:
-            said = str(answered or "").strip()
-            if len(said) > _MAX_GROUNDED_CHARS:
-                said = said[: _MAX_GROUNDED_CHARS - 1].rstrip() + "…"
-            return said or None
+            return _clip_recalled_turn(str(answered or "")) or None
     return None
 
 
@@ -727,10 +749,17 @@ def build_grounded_recall_context(user_message: str, history: Any = None) -> str
     of a confident confabulation.  Returns ``None`` when there is no positional
     intent or no prior turn to ground on (e.g. brand-new conversation).
     """
+    from core.conversation.our_shared_past import current_shared_past_scope
+
     position = detect_positional_recall(user_message)
     if position is None:
         return None
-    turn = resolve_positional_turn(user_message, position, history=history)
+    scope = current_shared_past_scope()
+    statement = _statement_at_position(scope, position) if scope is not None else None
+    if scope is None:
+        turn = resolve_positional_turn(user_message, position, history=history)
+    else:
+        turn = _clip_recalled_turn(statement.passage) if statement is not None else None
     if not turn:
         logger.info(
             "[GroundedRecall] positional=%s detected but no prior turn found "
@@ -753,7 +782,10 @@ def build_grounded_recall_context(user_message: str, history: Any = None) -> str
     # you say?" got a real quote followed by a made-up account of her own
     # silence.
     if detect_own_statement_recall(user_message):
-        answered = resolve_what_she_answered(turn, history=history)
+        if scope is None:
+            answered = resolve_what_she_answered(turn, history=history)
+        else:
+            answered = _reply_to_statement(scope, statement) if statement is not None else None
         if answered:
             block += (
                 "What YOU said in reply to that, verbatim:\n"
@@ -761,6 +793,8 @@ def build_grounded_recall_context(user_message: str, history: Any = None) -> str
                 "That one is yours. Answer from it rather than describing what "
                 "you might have said.\n"
             )
+        elif scope is not None:
+            block += "A reply linked to this exact turn could not be read.\n"
         else:
             block += (
                 "There is no reply of yours on record for that turn. Say so "
