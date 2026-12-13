@@ -992,6 +992,55 @@ async def test_an_owner_that_holds_its_lane_again_is_restored_and_the_lanes_rese
 
 
 @pytest.mark.asyncio
+async def test_an_owner_that_restores_itself_when_next_used_is_not_waited_for(tmp_path: Path) -> None:
+    """An owner that registered no restore loads itself again when it is next asked for. Waiting for a drain to restore
+    it refuses every reservation on the host until then: LIVE 12 December 2026, fifteen minutes of her brainstem and
+    reflex lanes."""
+    alive = AliveTable(459, 460)
+    held_inside = LaneOwnerObservation(
+        owner_id="in-process-sync:460:what-her-record-refutes", model_path="/m/nli-reader", declared_gb=25.0,
+        process=ProcessIdentity(460, 460.0),
+        metadata={"in_process_model_owner": True, "restores_itself_when_next_used": True},
+    )
+    controller, decision = await _cancelled_with_owner_pending(tmp_path, alive, held_inside, "left-to-its-use")
+    asked: list[str] = []
+
+    def compensate(owner: LaneOwnerObservation, _reason: str) -> bool:
+        asked.append(owner.owner_id)
+        return False
+
+    brainstem = controller.reserve_sync(
+        LaneClaim(owner_id="mlx:brainstem", model_path="/m/brainstem", request_gb=4.0, request_id="brainstem-next"),
+        observations=[_owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459)],
+    )
+    assert brainstem.request_id == "brainstem-next"
+    await controller.reconcile_expired_compensations(compensate=compensate)
+    reservation = _reservation(controller, decision.request_id)
+    assert reservation["compensation_pending_owner_ids"] == []
+    assert reservation["compensation"][held_inside.owner_id] is False
+    assert asked == [], "no drain can restore it: nothing is asked to"
+
+
+def test_only_an_owner_given_no_restore_is_left_to_load_itself_again(tmp_path: Path) -> None:
+    controller = _controller(tmp_path, AliveTable())
+    left = acquire_synchronous_in_process_model_lane(
+        owner_id="reader", model_path="/m/reader", purpose="serve", request_gb=0.1, controller=controller,
+        evict=lambda *_args: True,
+    )
+    restored = acquire_synchronous_in_process_model_lane(
+        owner_id="voice", model_path="/m/voice", purpose="serve", request_gb=0.1, controller=controller,
+        evict=lambda *_args: True, compensate=lambda *_args: True,
+    )
+    flags = {owner["owner_id"].rsplit(":", 1)[-1]: owner["metadata"]["restores_itself_when_next_used"]
+             for owner in controller.snapshot()["owners"]}
+    assert flags == {"reader": True, "voice": False}
+    for lease in (left, restored):
+        lease.release(reason="test_done")
+    for owner_id in ("reader", "voice"):
+        unregister_model_lane_owner_adapter(f"in-process-sync:{os.getpid()}:{owner_id}")
+
+
+@pytest.mark.asyncio
 async def test_a_restore_that_failed_is_not_asked_again_in_the_same_drain(tmp_path: Path) -> None:
     alive = AliveTable(459, 460)
     trainer = _owner("trainer:retry-restore", "/m/trainer", 25.0, 460, purpose="train")

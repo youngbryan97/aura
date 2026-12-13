@@ -1741,6 +1741,35 @@ class ModelLaneController(LockedLaneSteps):
                 changed = True
         return changed
 
+    def _owners_that_restore_themselves_locked(self, state: dict[str, Any], now: float) -> bool:
+        """Owners pending restore that registered no way to restore them, left to load again when next used. Such an
+        owner (a model inside her process that loads itself when it is next asked for) cannot be brought back by any
+        drain, and waiting for it refuses every other reservation on the host until it happens to be used. LIVE 12
+        December 2026 the reader of her record, evicted by a reservation that was then cancelled, held her brainstem and
+        reflex lanes refused for fifteen minutes. Whether anything was let go."""
+        changed = False
+        for request_id, record in state["reservations"].items():
+            pending = [str(owner_id) for owner_id in record.get("compensation_pending_owner_ids") or ()]
+            if not pending:
+                continue
+            owners = {**dict(record.get("evicted_owners") or {}), **dict(record.get("compensation_owners") or {})}
+            claims = record.get("compensation_claims") or {}
+            for owner_id in pending:
+                payload = owners.get(owner_id)
+                if owner_id in claims or not isinstance(payload, Mapping):
+                    continue
+                if not dict(payload.get("metadata") or {}).get("restores_itself_when_next_used", False):
+                    continue
+                record.setdefault("compensation", {})[owner_id] = False
+                record["compensation_pending_owner_ids"] = [
+                    candidate for candidate in record.get("compensation_pending_owner_ids") or ()
+                    if str(candidate) != owner_id
+                ]
+                self._append_event(state, "expired_compensation_unrecoverable", at=now, request_id=str(request_id),
+                                   owner_id=owner_id, reason="restores_itself_when_next_used")
+                changed = True
+        return changed
+
     def _held_in_a_process_that_is_gone(self, record: Mapping[str, Any]) -> bool:
         """Whether ``record`` is an owner held inside one process, that process seen ended. A process whose start time
         was never read is not taken for ended: unknown is not dead."""
@@ -2352,6 +2381,7 @@ class ModelLaneController(LockedLaneSteps):
             changed = self._prune_locked(state, now)
             changed = self._let_go_of_owners_gone_locked(state, now) or changed
             changed = self._owners_holding_again_locked(state, now) or changed
+            changed = self._owners_that_restore_themselves_locked(state, now) or changed
             for request_id, record in state["reservations"].items():
                 if request_id_filter and str(request_id) != str(request_id_filter):
                     continue
@@ -2593,6 +2623,7 @@ class ModelLaneController(LockedLaneSteps):
             self._prune_locked(state, now)
             self._let_go_of_owners_gone_locked(state, now)
             self._owners_holding_again_locked(state, now)
+            self._owners_that_restore_themselves_locked(state, now)
             pending_compensation = {
                 str(request_id)
                 for request_id, record in state["reservations"].items()
@@ -4427,6 +4458,7 @@ def acquire_synchronous_in_process_model_lane(
             "lease_mode": "heartbeat",
             "in_process_model_owner": True,
             "synchronous_loader": True,
+            "restores_itself_when_next_used": compensate is None,
         },
     )
     decision = lane_controller.reserve_sync(claim)
@@ -4527,6 +4559,7 @@ async def acquire_in_process_model_lane(
             **_json_metadata(metadata or {}),
             "lease_mode": "heartbeat",
             "in_process_model_owner": True,
+            "restores_itself_when_next_used": compensate is None,
         },
     )
     decision = await lane_controller.reserve(
