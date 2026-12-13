@@ -27,8 +27,9 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
 
-__all__ = ["FOR_HER_PRACTICE", "her_practice_begins_from_the_opening", "numbers_beside_labels", "set_what_the_goal_sets",
-           "settings_shown", "settings_the_goal_sets", "with_what_she_puts_back", "without_its_settings"]
+__all__ = ["FOR_HER_PRACTICE", "her_practice_begins_from_the_opening", "numbers_beside_labels",
+           "only_filled_in_since", "set_what_the_goal_sets", "settings_shown", "settings_the_goal_sets",
+           "with_what_she_puts_back", "without_its_settings"]
 
 #: Set while a game of her own practice is pursued: what it changes is to be put back for the person's next game.
 FOR_HER_PRACTICE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_her_practice", default=False)
@@ -487,6 +488,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         await asyncio.sleep(SHOWS_IN_S)
         reading = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
     tried[name] = tried.get(name, 0) + 1
+    keep["filled_in_after"] = _ways_on_answered(keep)
     before = numbers[0]["text"] if len(numbers) == 1 else None
     held_there = False
     if len(numbers) > 1:
@@ -553,6 +555,16 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     if tried[name] >= SETTING_ATTEMPTS:
         _came_of_it(label, False)
     return tried[name] < 2
+
+
+def _ways_on_answered(keep: dict[str, Any]) -> int:
+    return len(keep.get("ways_on_answered") or ())
+
+
+def only_filled_in_since(keep: dict[str, Any]) -> bool:
+    """Whether what changed the screen last was a setting of hers: no way on has answered since she filled one in, and
+    one was still to be found when she last looked."""
+    return keep.get("filled_in_after") == _ways_on_answered(keep) and not keep.get("way_on_found_nothing")
 
 
 def _came_of_it(label: str, good: bool) -> None:

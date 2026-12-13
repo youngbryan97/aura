@@ -524,6 +524,35 @@ def test_a_step_she_cannot_do_is_asked_about_and_its_own_steps_stand_where_it_st
     assert held["cannot"] == [2]
 
 
+def test_a_step_looked_up_in_place_of_one_she_was_told_leaves_what_she_was_told_to_be_done(at_a_finished_game,
+                                                                                         monkeypatch):
+    """LIVE 13 December 2026, asked to start a new game and play it to the end, she looked up how a game is started and
+    a chess site's "Use online analysis" became what she was doing: "Start game", in view, was read for that and
+    passed over."""
+    current, _pressed, _asked = at_a_finished_game
+    read_for: list[str] = []
+    monkeypatch.setattr(way_on, "what_each_says_it_does",
+                        lambda act, controls: read_for.append(act) or [0.0] * len(controls))
+
+    async def web(question, passed_over=(), **_how):
+        return ["Use online analysis", "Compare both approaches"], "https://example.org"
+
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    goal = "Start a new game, and play it to the end"
+    keep = _holding(["Start a new game", "play it to the end"])
+    read = keep["finding_out_how"]["read"]
+    read[goal] = read.pop("play a game")
+    read[goal]["where"] = how.TOLD
+    keep["finding_out_how"]["doing"] = goal
+    assert asyncio.run(how.find_out_how_a_step_is_done(keep, goal, "en-croissant", 0))
+    held = how.found_out_how(keep, goal)
+    assert held["steps"] == ["Use online analysis", "Compare both approaches", "play it to the end"]
+    assert [how.what_it_is_part_of(keep, goal, at) for at in range(3)] == [
+        "Start a new game", "Start a new game", "play it to the end"]
+    asyncio.run(way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False))
+    assert read_for[0] == "Start a new game"
+
+
 def test_steps_that_hold_the_step_again_do_not_stand_in_its_place_and_nothing_is_opened_twice(monkeypatch):
     """LIVE 7 December 2026 asked how a step was done, she was given the page she had read it on: its steps stood where
     it stood, she was at it again, and her steps grew at every look, so the run never ended."""

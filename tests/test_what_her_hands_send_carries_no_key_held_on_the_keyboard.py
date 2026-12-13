@@ -101,9 +101,9 @@ def test_a_click_is_a_click_though_a_key_is_held(keyboard) -> None:
 
 
 def test_hands_that_hold_a_key_carry_that_one_alone(keyboard) -> None:
-    from core.capabilities.hands import DesktopSink
+    from core.capabilities.hands import QuartzHands
 
-    hands = DesktopSink()
+    hands = QuartzHands()
     assert hands.key("shift", True) and hands.key("w", True) and hands.click("left", 1.0, 2.0) and hands.scroll(0, 1)
     assert {event["flags"] for event in keyboard.posted} == {SHIFT}
     del keyboard.posted[:]

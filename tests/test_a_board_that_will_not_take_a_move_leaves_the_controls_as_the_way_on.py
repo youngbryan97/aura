@@ -68,6 +68,29 @@ def test_a_board_that_would_not_take_a_move_is_not_sat_at_again_on_the_same_scre
     assert looked_for == ["En Croissant"], "a screen that changed is looked at again"
 
 
+@pytest.mark.parametrize("since, sat_at", [
+    ({"ways_on_answered": ["Play"], "filled_in_after": 1}, False),
+    ({"ways_on_answered": ["Play", "Start game"], "filled_in_after": 1}, True),  # a way on has answered since
+    ({"ways_on_answered": ["Play"], "filled_in_after": 1, "way_on_found_nothing": True}, True),  # nothing else is left
+    ({"ways_on_answered": ["Play"]}, True),
+])
+def test_a_setting_filled_in_beside_a_board_does_not_make_it_another_board(monkeypatch, since, sat_at) -> None:
+    """LIVE 13 December 2026 she set "Depth" on the form that sets up a game, which scrolled for it, and sat down at the
+    form's own picture of a board for 17 s before looking for the way on."""
+    import asyncio
+
+    import core.skills.screen_pursuit_board_of_pieces as board_of_pieces
+    import core.skills.screen_pursuit_on_a_page as on_a_page
+
+    monkeypatch.setattr(on_a_page, "on_her_page", lambda: None)
+    looked_for: list[str] = []
+    monkeypatch.setattr("core.capabilities.window_server.window_of", lambda app, **_kwargs: looked_for.append(app))
+    keep = {"board_would_not_take": True, "board_refused_with_words": ("White", "Human", "Start game"), **since}
+    scrolled = {"window_number": 7, "layout": [{"text": "Depth"}, {"text": "24"}, {"text": "Start game"}]}
+    asyncio.run(board_of_pieces.played_a_board_of_pieces("En Croissant", time.monotonic() + 60, keep, scrolled))
+    assert bool(looked_for) is sat_at
+
+
 def _window(*labels: str) -> dict:
     return {
         "ok": True,

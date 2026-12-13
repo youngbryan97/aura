@@ -220,6 +220,27 @@ def _stands_out(scores: list[float]) -> int | None:
     return order[0] if lead > behind else None
 
 
+#: How far a control's words are to say what was asked, of the +1 that says it outright, to be taken as saying it:
+#: nearer to that than to the 0 of words that bear on it neither way.
+SAYS_IT = 0.5
+
+
+def _the_one_that_says_it(scores: list[float], read: bool) -> int | None:
+    """The control to take by its words. Where they were ``read`` for what they do, it is one whose words say what was
+    asked: the one that stands out, or the one that says it furthest where several do and none stands out, which
+    _which_leads_on then weighs with where each has led. Where only nearness is known, the one that stands out.
+
+    LIVE 13 December 2026, at a form that sets up a game, "Start game" said it (0.97) and so did one of two tabs left
+    open, "New Game" (0.94), the other misread (0.53). None stood out, so she was stuck on it, looked up how a game is
+    begun, and pressed "+" for a page's "Use online analysis" (0.03)."""
+    chosen = _stands_out(scores)
+    if not read:
+        return chosen
+    if chosen is None and scores:
+        chosen = max(range(len(scores)), key=scores.__getitem__)
+    return chosen if chosen is not None and scores[chosen] > SAYS_IT else None
+
+
 def _names(text: str, app: str) -> bool:
     """Whether words name the application she is in: where she is already is no way further into it."""
     import re
@@ -867,7 +888,9 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         # it whatever it had to do with the request. LIVE 7 December 2026, asked to play Stockfish, she pressed
         # "Database" for a guide's "Add Reference Database", then ">" for its "play a game against the computer", with
         # a "Player vs. Stockfish" tab on the screen.
-        acts = [step[1], *acts]
+        # A step she looked up in place of one she was told is how that one is done: it adds the control it names, and
+        # what she does now is still what she was told.
+        acts = [how.what_it_is_part_of(keep, doing, step[0]), *acts]
     transitions = transitions or {}
     spent = {text for done in [*taken, *keep.get("ways_on_answered", [])] for text in str(done).split(" / ")}
     eligible = {label: after for label, after in transitions.items() if label not in spent}
@@ -894,7 +917,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     # What each control says it does, read against what was asked; how near its words are where that cannot be read.
     said = await asyncio.to_thread(what_each_says_it_does, acts[act], controls)
     scores = said if said is not None else near
-    chosen = _stands_out(scores)
+    chosen = _the_one_that_says_it(scores, said is not None)
     # The controls the choice is made among, and so those the words speak for when her whole mind is asked.
     among_these = list(range(len(texts)))
     # What is drawn to be pressed first. A person looking for the way on looks at the buttons and the cards, and reads
@@ -905,7 +928,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     native = [i for i, control in enumerate(controls) if any(region.get("native_button") for region in control)]
     boxed = native or [i for i, control in enumerate(controls) if _a_box_of_its_own(control, controls)]
     if native or len(boxed) >= 2:
-        among = _stands_out([scores[i] for i in boxed])
+        among = _the_one_that_says_it([scores[i] for i in boxed], said is not None)
         if among is not None and scores[boxed[among]] > float(np.median(scores)):
             if boxed[among] != chosen and chosen is not None:
                 logger.info("of the controls drawn to be pressed in %r, %r stands out (%.2f) over the words %r (%.2f)",

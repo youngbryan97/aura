@@ -119,6 +119,13 @@ def test_the_field_beside_the_label_that_means_the_setting_is_typed_over_and_rea
     assert not again
 
 
+def test_a_setting_filled_in_is_known_as_what_changed_the_screen_until_a_way_on_answers(monkeypatch) -> None:
+    _done, keep, _hand, _clicks = _set(monkeypatch, "Depth")
+    assert setting.only_filled_in_since(keep)
+    keep["ways_on_answered"] = ["Start game"]
+    assert not setting.only_filled_in_since(keep) and not setting.only_filled_in_since({})
+
+
 def test_a_setting_not_on_the_form_is_looked_down_for_once_and_scrolled_back(monkeypatch) -> None:
     done, keep, hand, _clicks = _set(monkeypatch, "nothing here")
     assert not done

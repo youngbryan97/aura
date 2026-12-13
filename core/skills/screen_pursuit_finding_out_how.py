@@ -48,7 +48,7 @@ logger = logging.getLogger("Aura.ScreenPursuit.FindingOutHow")
 
 __all__ = ["BEFORE", "FOUND_OUT", "STEPS_READ", "TOLD", "ask_beside", "find_out_how", "find_out_how_a_step_is_done",
            "found_out_how", "kept_as_not_working", "kept_as_worked", "named_in", "the_question", "the_step_now",
-           "the_step_took", "told_how", "what_she_is_doing", "what_she_needs_to_be_told", "read_another",
+           "the_step_took", "told_how", "what_it_is_part_of", "what_she_is_doing", "what_she_needs_to_be_told", "read_another",
            "how_much_she_has_found_out"]
 
 #: Where what she found out of how things are done is kept: per application, per thing done, the steps that worked
@@ -131,6 +131,13 @@ def told_how(keep: dict[str, Any], doing: str) -> bool:
     """Whether the steps she holds for ``doing`` are the ones the person who asked told her, not ones she read."""
     held = found_out_how(keep, doing)
     return bool(held) and held.get("where") == TOLD
+
+
+def what_it_is_part_of(keep: dict[str, Any], doing: str, index: int) -> str:
+    """What the step at ``index`` is done for: the step she was first given that it was looked up in place of, or the
+    step itself."""
+    held = found_out_how(keep, doing) or {}
+    return str((held.get("part_of") or held["steps"])[index])
 
 
 def the_step_now(keep: dict[str, Any], doing: str, controls: Sequence[Sequence[str]]) -> tuple[int, str, int | None] | None:
@@ -362,6 +369,8 @@ async def find_out_how_a_step_is_done(keep: dict[str, Any], doing: str, app: str
     # The step's own steps stand where it stood, and it is done when they are.
     more = len(inner["steps"]) - 1
     opened.append(step)
+    part_of = held.get("part_of") or list(held["steps"])
+    held["part_of"] = [*part_of[:index], *[part_of[index]] * len(inner["steps"]), *part_of[index + 1:]]
     held["steps"] = [*held["steps"][:index], *inner["steps"], *held["steps"][index + 1:]]
     held["cannot"] = [i + more if i > index else i for i in held["cannot"]]
     return True

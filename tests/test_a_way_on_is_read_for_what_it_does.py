@@ -93,6 +93,46 @@ def test_where_the_words_cannot_be_read_for_what_they_do_nothing_stands_out_by_n
     assert screen == []
 
 
+@pytest.mark.parametrize("scores, taken", [
+    ([0.97, 0.94, 0.53, 0.02], 0),    # two say it and neither stands out: LIVE 13 December 2026, a form with tabs open
+    ([0.94, 0.97, 0.53], 1),
+    ([0.03, 0.0, 0.0], None),         # the furthest ahead says nothing: the same day "+" was pressed on this
+    ([0.45, 0.28, 0.0], None),
+    ([0.6, 0.0, 0.0], 0),
+    ([0.4], None),
+    ([], None),
+])
+def test_of_controls_that_say_it_one_is_taken_and_of_those_that_do_not_none(scores, taken) -> None:
+    assert way_on._the_one_that_says_it(scores, True) == taken
+
+
+def test_by_nearness_alone_only_the_one_that_stands_out_is_taken() -> None:
+    # Nearness has no point that means "says it", so what it tells is how the controls stand to each other.
+    assert way_on._the_one_that_says_it([0.97, 0.94, 0.53], False) is None
+    assert way_on._the_one_that_says_it([0.3, 0.1, 0.05], False) == 0
+
+
+def test_where_two_controls_say_it_her_whole_mind_is_given_the_choice(screen, monkeypatch) -> None:
+    """She was stuck at such a form, looked up how, and never pressed "Start game"."""
+    from types import SimpleNamespace
+
+    says = {"play against an engine or a friend": 0.94, "analyze a game or position": 0.97,
+            "train your chess skills": 0.53}
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", lambda _asked, phrased: [
+        next((how_far for words, how_far in says.items() if f"to {words}." in one), 0.0) for one in phrased])
+    put: list[tuple[str, dict]] = []
+
+    async def mind(_app, _act, texts, meant, meaning=None, **_kw):
+        put.append((meant, meaning["of"]))
+        return SimpleNamespace(chosen=next(text for text in texts if text.startswith("Play Chess")), answers=[])
+
+    monkeypatch.setattr(way_on, "_which_leads_on", mind)
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    (meant, of), = put
+    assert meant.startswith("Analysis Board") and sorted(of.values()) == [0.53, 0.94, 0.97]
+    assert len(screen) == 1 and screen[0] in CARDS[0][1:], "what each has led to before decided between them"
+
+
 def test_each_control_is_read_by_the_run_of_its_words_that_says_it_most_nearly(monkeypatch) -> None:
     monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", _a_reader({"train your chess skills"}))
     controls = [[{"text": "Puzzles"}, {"text": "Train your chess skills"}, {"text": "Train"}],

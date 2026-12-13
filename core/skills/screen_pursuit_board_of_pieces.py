@@ -332,6 +332,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
 
     from . import retained_board_session as checkpoints
     from .screen_pursuit import _tell
+    from .screen_pursuit_a_setting import only_filled_in_since
     from .screen_pursuit_bearings import a_finished_board_is_showing
     from .screen_pursuit_on_a_page import on_her_page
     from .screen_pursuit_surface import click_normalized
@@ -351,10 +352,13 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     if now - float(keep.get("board_looked_for_at", -1e9)) < LOOKED_FOR_EVERY_S:
         return None
     words = _the_words_shown(seen)
-    if keep.get("board_would_not_take") and words and words == keep.get("board_refused_with_words"):
+    if keep.get("board_would_not_take") and words and (
+            words == keep.get("board_refused_with_words") or only_filled_in_since(keep)):
         # The board would not take a move, and nothing has been pressed or has changed on the screen since: it will
         # not now. Sitting down at it again cost twenty seconds a time: LIVE 26 November 2026 she tried a finished
-        # game's board four times in two minutes before pressing "New Game".
+        # game's board four times in two minutes before pressing "New Game". A number filled in beside it, or the form
+        # scrolled to find where, changes the words and not whose board it is: LIVE 13 December 2026 she set "Depth"
+        # on the form that sets up a game, sat down at the form's own picture of a board, and spent 17 s on it.
         return None
     if words:
         refused, took = await asyncio.to_thread(_what_boards_did_among, target_app, words)
