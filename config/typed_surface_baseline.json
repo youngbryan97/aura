@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1075,
+ "count": 1074,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -583,7 +583,6 @@
   "core/memory/sovereign_pruner.py",
   "core/memory/spatial_atlas.py",
   "core/memory/sqlite_storage.py",
-  "core/memory/temporal_rag.py",
   "core/memory/vector_memory.py",
   "core/memory/vector_memory_engine.py",
   "core/meta/cognitive_trace.py",
