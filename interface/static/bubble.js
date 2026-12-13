@@ -33,6 +33,8 @@
 
   let backoffMs = 0;
   let lastRendered = "";
+  let shownReceipt = "";
+  let acknowledgedReceipt = "";
   let timer = null;
 
   function hostBridge() {
@@ -58,6 +60,7 @@
     const age = Number((state && state.utterance_age_s) || 0);
     const withdrawn = holding && age >= WITHDRAW_AFTER_S;
     const speaking = holding && !withdrawn;
+    shownReceipt = holding ? String(state.utterance_id || "") : "";
 
     // What the companion window is doing behind her. It keeps running while
     // ordered out, so a message sent there and then collapsed is answered
@@ -160,6 +163,11 @@
         throw new Error("ambient state unavailable");
       }
       speaking = render(state);
+      if (say.textContent && shownReceipt && shownReceipt !== acknowledgedReceipt && !document.hidden) {
+        const receipt = shownReceipt;
+        await api("/api/ambient/rendered", { method: "POST", body: JSON.stringify({ receipt_id: receipt }) });
+        acknowledgedReceipt = receipt;
+      }
       forwardHighlight(state && state.highlight);
       forwardMove(state && state.bubble_move);
       backoffMs = 0;
@@ -206,9 +214,10 @@
     event.stopPropagation();
     // Optimistic: clearing must feel instant, and the server is the
     // authority on what comes NEXT, not on what was already dismissed.
+    const receipt = shownReceipt;
     render({ has_utterance: false, utterance: "" });
     try {
-      await api("/api/ambient/clear", { method: "POST", body: "{}" });
+      await api("/api/ambient/clear", { method: "POST", body: JSON.stringify({ receipt_id: receipt }) });
     } catch (error) {
       /* the next poll reconciles */
     }

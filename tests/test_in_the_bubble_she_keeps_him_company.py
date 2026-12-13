@@ -33,12 +33,14 @@ def presence(monkeypatch):
         routed["with"] = held
         routed["kwargs"] = kwargs
         words = "That second question wants the five layers of one thing you built, not five things."
-        return words if kwargs["offer"](words) else ""
+        def displayed(at):
+            routed.setdefault("displayed", []).append(at)
+        return words if kwargs["offer"](words, displayed) else ""
 
     monkeypatch.setattr("core.together.remarks.remark_in_a_with", in_a_with)
 
-    async def kept(words, *, origin):
-        routed.setdefault("kept", []).append((words, origin))
+    async def kept(words, *, origin, remark_id):
+        routed.setdefault("kept", []).append((words, origin, remark_id))
         return True
 
     monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", kept)
@@ -71,8 +73,13 @@ def test_what_she_says_in_the_bubble_is_kept_in_her_conversation(presence):
 
     asyncio.run(held._consider_speaking(None))
 
+    receipt = held.state()["utterance_id"]
+    assert "kept" not in routed and "displayed" not in routed
+    assert asyncio.run(held.acknowledge_utterance(receipt))
+    assert asyncio.run(held.acknowledge_utterance(receipt))
     assert routed["kept"] == [(
-        "That second question wants the five layers of one thing you built, not five things.", "ambient_remark")]
+        "That second question wants the five layers of one thing you built, not five things.", "ambient_remark", receipt)]
+    assert len(routed["displayed"]) == 1
 
 
 def test_hiding_her_ends_the_company_kept_at_the_desk_and_her_window_does_not(presence):
@@ -129,7 +136,7 @@ def test_a_remark_cannot_follow_its_screen_into_another_observation(presence, mo
     async def remark_after_screen_moves(_with, observation, *, offer, **_kwargs):
         assert observation is routed["seen"]
         routed["seen"] = Observation(ObservationKind.SCREEN_TEXT, "Another document", source="Editor")
-        assert not offer("I saw five layers.")
+        assert not offer("I saw five layers.", lambda at: pytest.fail("stale offer was displayed"))
         return ""
 
     monkeypatch.setattr("core.together.remarks.remark_in_a_with", remark_after_screen_moves)

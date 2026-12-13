@@ -34,6 +34,8 @@ logger = logging.getLogger("Aura.Together")
 
 __all__ = ["interest_in", "remark_in_a_with", "said_since"]
 
+RemarkDisplayed = Callable[[float], None]
+
 #: How much of the screen her model is shown: the bound her own screen
 #: reading uses (core/brain/observable_registry.py, `_read_screen`).
 SCREEN_CHARS = 2000
@@ -166,7 +168,7 @@ async def remark_in_a_with(
     now: float | None = None,
     compose: Any = None,
     against_usual: bool = False,
-    offer: Callable[[str], bool] | None = None,
+    offer: Callable[[str, RemarkDisplayed], bool] | None = None,
 ) -> str:
     """What she says about what the screen shows now, or nothing.
 
@@ -175,7 +177,7 @@ async def remark_in_a_with(
     field nobody chose to share, a person's own screen, where most of what crosses it is ordinary. LIVE 15 November
     2026 at the desk, a still screen held no attention, so the cost of a remark was nothing and one worth 0.058 was
     made.
-    ``offer`` admits the words to a surface. A declined offer leaves the with's speech record untouched.
+    ``offer`` admits the words to a surface and receives the callback that records when they were shown.
     """
     capture = str(getattr(observation, "capture", "") or "")
     if not capture.strip() or not held.open:
@@ -205,10 +207,16 @@ async def remark_in_a_with(
     if await asyncio.to_thread(_said_already, text):
         logger.info("Watching with %s: what formed repeats what she said, so it is not said again.", held.who)
         return ""
-    said_at = time.time()
-    if not held.open or held.speaking(said_at) or held.she_has_said_her_piece(thing or shown):
+    ready_at = time.time()
+    subject = thing or shown
+    if not held.open or held.speaking(ready_at) or held.she_has_said_her_piece(subject):
         return ""
-    if offer is not None and not offer(text):
-        return ""
-    held.said(HER, said_at, about=[thing or shown], until=said_at, unprompted=True)
+
+    def displayed(at: float) -> None:
+        if held.open:
+            held.said(HER, at, about=[subject], until=at, unprompted=True)
+
+    if offer is not None:
+        return text if offer(text, displayed) else ""
+    displayed(ready_at)
     return text

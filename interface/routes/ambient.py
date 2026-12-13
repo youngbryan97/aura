@@ -41,6 +41,10 @@ class RecallRequest(BaseModel):
     question: str = Field(default="", max_length=2000)
 
 
+class UtteranceReceipt(BaseModel):
+    receipt_id: str = Field(default="", max_length=32)
+
+
 def _presence() -> Any:
     from core.perception.ambient_presence import get_ambient_presence
 
@@ -80,14 +84,23 @@ async def ambient_state(surface: str = "") -> JSONResponse:
 
 
 @router.post("/api/ambient/clear", dependencies=[Depends(_require_internal)])
-async def ambient_clear() -> JSONResponse:
+async def ambient_clear(payload: UtteranceReceipt | None = None) -> JSONResponse:
     """The person dismissed the message. It does not come back."""
     try:
-        _presence().clear_utterance()
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": _presence().clear_utterance(payload.receipt_id if payload else "")})
     except _AMBIENT_ERRORS as exc:
         record_degradation("ambient_routes", exc, severity="warning",
                            action="dismissal not applied")
+        return JSONResponse({"ok": False, "error": type(exc).__name__}, status_code=503)
+
+
+@router.post("/api/ambient/rendered", dependencies=[Depends(_require_internal)])
+async def ambient_rendered(payload: UtteranceReceipt) -> JSONResponse:
+    """The surface presented this occurrence of an utterance."""
+    try:
+        return JSONResponse({"ok": await _presence().acknowledge_utterance(payload.receipt_id)})
+    except _AMBIENT_ERRORS as exc:
+        record_degradation("ambient_routes", exc, severity="warning", action="display receipt could not be kept")
         return JSONResponse({"ok": False, "error": type(exc).__name__}, status_code=503)
 
 

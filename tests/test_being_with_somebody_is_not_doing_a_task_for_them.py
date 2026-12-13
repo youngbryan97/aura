@@ -853,7 +853,7 @@ def test_a_finished_remark_cannot_take_the_floor_after_someone_started_talking(m
     assert held.turns[-1].by == THEM and held.remarks == 6
 
 
-def test_declined_surface_offer_has_no_effect_on_shared_remark_history(monkeypatch):
+def test_surface_offer_has_no_effect_on_shared_remark_history_until_displayed(monkeypatch):
     import asyncio
 
     from core.together.remarks import remark_in_a_with
@@ -863,11 +863,18 @@ def test_declined_surface_offer_has_no_effect_on_shared_remark_history(monkeypat
     before = (list(held.turns), held.remarks, set(held.remarked_on))
     attempts = []
 
+    def accept(words, displayed):
+        attempts.append((words, displayed))
+        return True
+
     assert asyncio.run(remark_in_a_with(
-        held, _Screen("A heron stands in the shallows"), now=later, offer=attempts.append,
-    )) == ""
+        held, _Screen("A heron stands in the shallows"), now=later, offer=accept,
+    )) == "Look at how still it stands before the strike."
     assert attempts and asked
     assert (list(held.turns), held.remarks, held.remarked_on) == before
+    attempts[0][1](later)
+    assert held.remarks == before[1] + 1
+    assert held.turns[-1].at == later
 
 
 def test_she_does_not_talk_over_him_and_the_field_still_moves(monkeypatch):

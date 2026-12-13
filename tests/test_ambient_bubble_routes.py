@@ -53,6 +53,26 @@ def test_clearing_removes_the_message(client):
     assert presence.state()["has_utterance"] is False
 
 
+def test_render_and_dismiss_are_bound_to_the_same_utterance(client):
+    api, presence = client
+    displayed = []
+
+    async def kept(text, receipt_id, at):
+        displayed.append((text, receipt_id))
+
+    presence.offer_utterance("first remark", on_display=kept)
+    first = api.get("/api/ambient/state").json()["utterance_id"]
+    assert displayed == []
+    assert api.post("/api/ambient/clear", json={"receipt_id": first}).json()["ok"]
+    presence.offer_utterance("second remark", on_display=kept)
+    second = api.get("/api/ambient/state").json()["utterance_id"]
+    assert not api.post("/api/ambient/rendered", json={"receipt_id": first}).json()["ok"]
+    assert not api.post("/api/ambient/clear", json={"receipt_id": first}).json()["ok"]
+    for _ in range(2):
+        assert api.post("/api/ambient/rendered", json={"receipt_id": second}).json()["ok"]
+    assert displayed == [("second remark", second)]
+
+
 def test_hiding_stops_observation_not_just_display(client):
     api, presence = client
     assert api.post("/api/ambient/visibility", json={"mode": "hidden"}).json()["ok"]

@@ -50,11 +50,13 @@ import asyncio
 import math
 import time
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from weakref import ReferenceType, ref
 
+from core.conversation.said_unasked import new_remark_id
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 from core.runtime.resource_psutil import NoSuchProcess
@@ -190,7 +192,7 @@ def _stop_keeping_company() -> None:
         record_degradation("ambient_presence", exc, severity="warning", action="company kept at the desk was left open")
 
 
-async def _keep_it_in_her_conversation(thought: str) -> None:
+async def _keep_it_in_her_conversation(thought: str, *, receipt_id: str) -> None:
     """What she said in the bubble is said in her conversation (core/conversation/said_unasked.py).
 
     It was shown and kept nowhere, so her next turn did not know she had said it, and a person's "yes, go on"
@@ -200,7 +202,7 @@ async def _keep_it_in_her_conversation(thought: str) -> None:
     try:
         from core.conversation.said_unasked import she_said_unasked
 
-        await she_said_unasked(thought, origin=_REMARK_ORIGIN)
+        await she_said_unasked(thought, origin=_REMARK_ORIGIN, remark_id=receipt_id)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("ambient_presence", exc, severity="warning",
                            action="her remark was shown in the bubble and not kept in her conversation")
@@ -401,6 +403,8 @@ class AmbientPresence(_CarriesTheBubble):
         self._last_observation: ReferenceType[Observation] | None = None
         self._last_observed_at = 0.0
         self._pending_utterance: str = ""
+        self._utterance_id = ""
+        self._on_utterance_display: Callable[[str, str, float], Awaitable[None]] | None = None
         #: Lines the person asked for, waiting their turn. Bounded, because a
         #: loop that narrates faster than anyone reads must not grow forever;
         #: what falls off is the oldest, which is the part already overtaken.
@@ -453,6 +457,8 @@ class AmbientPresence(_CarriesTheBubble):
                 # Hidden means hidden: the queued thought goes too, rather
                 # than waiting to appear the moment she is unhidden.
                 self._pending_utterance = ""
+                self._utterance_id = ""
+                self._on_utterance_display = None
                 self._pending_highlight = None
                 self._pending_bubble_move = None
         if resolved is PresenceMode.HIDDEN:
@@ -472,7 +478,10 @@ class AmbientPresence(_CarriesTheBubble):
 
     # ── the bubble ───────────────────────────────────────────────────────
 
-    def offer_utterance(self, text: str, *, requested: bool = False) -> bool:
+    def offer_utterance(
+        self, text: str, *, requested: bool = False,
+        on_display: Callable[[str, str, float], Awaitable[None]] | None = None,
+    ) -> bool:
         """Queue something for the bubble, if she is allowed to speak.
 
         Returns whether it was accepted. The gate is the same one that
@@ -511,6 +520,8 @@ class AmbientPresence(_CarriesTheBubble):
                 self._narration.append(fitted)
                 return True
             self._pending_utterance = fitted
+            self._utterance_id = new_remark_id()
+            self._on_utterance_display = on_display
             self._utterance_at = time.time()
         return True
 
@@ -535,6 +546,8 @@ class AmbientPresence(_CarriesTheBubble):
             if showing_for < _NARRATION_DWELL_S:
                 return
         self._pending_utterance = self._narration.popleft()
+        self._utterance_id = new_remark_id()
+        self._on_utterance_display = None
         self._utterance_at = time.time()
 
     def narration_backlog(self) -> dict[str, int]:
@@ -561,15 +574,34 @@ class AmbientPresence(_CarriesTheBubble):
                 "capacity": self._narration.maxlen or 0,
             }
 
-    def clear_utterance(self) -> None:
+    async def acknowledge_utterance(self, receipt_id: str) -> bool:
+        """Record an occurrence once when a surface actually presents its text."""
+        with self._lock:
+            if not receipt_id or receipt_id != self._utterance_id:
+                return False
+            callback = self._on_utterance_display
+            if callback is None:
+                return True
+            self._on_utterance_display = None
+            text = self._pending_utterance
+            at = self._last_spoke_at = time.time()
+        await callback(text, receipt_id, at)
+        return True
+
+    def clear_utterance(self, receipt_id: str = "") -> bool:
         """The person dismissed it. It does not come back.
 
         Whatever they asked to hear next still does: dismissing one line of a
         commentary they requested is not a request for silence.
         """
         with self._lock:
+            if receipt_id and receipt_id != self._utterance_id:
+                return False
             self._pending_utterance = ""
+            self._utterance_id = ""
+            self._on_utterance_display = None
             self._promote_next_narration()
+        return True
 
     def note_companion_turn(self, *, working: bool) -> None:
         """A companion turn started or finished.
@@ -1150,32 +1182,31 @@ class AmbientPresence(_CarriesTheBubble):
             if seen is None or (seen.detail or {}).get("drawn_by_her"):
                 return
 
-            def offer(thought: str) -> bool:
+            def offer(thought: str, displayed: Callable[[float], None]) -> bool:
+                async def on_display(text: str, receipt_id: str, at: float) -> None:
+                    displayed(at)
+                    with bind_desk_conversation(conversation):
+                        await _keep_it_in_her_conversation(text, receipt_id=receipt_id)
+
                 return (
                     conversation == current_desk_conversation()
                     and self._current_screen_observation() is seen
-                    and self.offer_utterance(thought)
+                    and self.offer_utterance(thought, on_display=on_display)
                 )
 
             with bind_desk_conversation(conversation):
                 if held.what == KEEPING_COMPANY:
-                    thought = await remark_in_a_with(
+                    await remark_in_a_with(
                         held, seen, against_usual=True, compose=compose_at_the_desk, offer=offer,
                     )
                 else:
-                    thought = await remark_in_a_with(held, seen, offer=offer)
+                    await remark_in_a_with(held, seen, offer=offer)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "ambient_presence", exc, severity="debug",
                 action="ambient tick observed but did not consider speaking",
             )
             return
-        if thought:
-            with self._lock:
-                self._last_spoke_at = time.time()
-            with bind_desk_conversation(conversation):
-                await _keep_it_in_her_conversation(thought)
-
     # ── what the UI reads ────────────────────────────────────────────────
 
     def state(self, *, surface: str = "") -> dict[str, Any]:
@@ -1199,6 +1230,7 @@ class AmbientPresence(_CarriesTheBubble):
                 "mode": self._mode.value,
                 "has_utterance": bool(self._pending_utterance),
                 "utterance": self._pending_utterance,
+                "utterance_id": self._utterance_id,
                 # Bounded, because a turn whose completion never arrives — a
                 # crashed window, a dropped fetch — must not leave the bubble
                 # claiming she is still working forever.

@@ -419,11 +419,14 @@
       if (state && state.has_utterance && state.utterance) {
         // Already in the conversation it was kept in: shown once, not twice.
         if (!shown.has(String(state.utterance).trim())) bubble(String(state.utterance), "her");
-        await jsonFetch("/api/ambient/clear", {
+        const receipt = String(state.utterance_id || "");
+        const action = {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: "{}",
-        }, 2400);
+          body: JSON.stringify({ receipt_id: receipt }),
+        };
+        if (receipt) await jsonFetch("/api/ambient/rendered", action, 2400);
+        await jsonFetch("/api/ambient/clear", action, 2400);
       }
     } catch (error) {
       /* an empty transcript is a fine starting state */
