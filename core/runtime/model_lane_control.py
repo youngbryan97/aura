@@ -1681,32 +1681,49 @@ class ModelLaneController(LockedLaneSteps):
                 return ProcessLiveness.UNKNOWN
         return root_liveness
 
-    def _let_go_of_owners_gone_locked(self, state: dict[str, Any], now: float) -> bool:
-        """Owners pending restore that were held inside a process since ended, let go as unrecoverable: the model went
-        with that process, and so did the adapter that could have restored it, so no process can. Left pending, such
-        an owner refuses every other reservation for good. LIVE 25 November 2026 an image model held in a runtime
-        stopped mid-load kept the next runtime's cortex from warming, 256 restores failing each call, and refused its
-        voice before any drain had run. Whether anything was let go."""
+    def _settle_without_restoration_locked(
+        self, state: dict[str, Any], now: float, *, request_id_filter: str = "",
+    ) -> bool:
+        """Settle a pending owner whose restore is impossible or explicitly on demand."""
         changed = False
         for request_id, record in state["reservations"].items():
+            if request_id_filter and request_id != request_id_filter:
+                continue
             pending = [str(owner_id) for owner_id in record.get("compensation_pending_owner_ids") or ()]
             if not pending:
                 continue
             owners = {**dict(record.get("evicted_owners") or {}), **dict(record.get("compensation_owners") or {})}
             claims = record.get("compensation_claims") or {}
+            intents = record.get("eviction_intents") or {}
+            eviction_receipts = record.get("eviction_receipt_ids") or {}
             for owner_id in pending:
                 payload = owners.get(owner_id)
                 if owner_id in claims or not isinstance(payload, Mapping):
                     continue
-                if not self._held_in_a_process_that_is_gone(payload):
+                intent = intents.get(owner_id)
+                receipt = eviction_receipts.get(owner_id)
+                metadata = payload.get("metadata") or {}
+                confirmed_unload = (
+                    receipt and isinstance(intent, Mapping)
+                    and intent.get("state") == "verified" and intent.get("receipt_id") == receipt
+                )
+                if (metadata.get("in_process_model_owner") is True
+                        and metadata.get("restores_itself_when_next_used") is True and confirmed_unload):
+                    disposition = "reload_on_demand"
+                    event = "expired_compensation_deferred_to_next_use"
+                elif self._held_in_a_process_that_is_gone(payload):
+                    disposition = "owner_process_gone"
+                    event = "expired_compensation_unrecoverable"
+                else:
                     continue
                 record.setdefault("compensation", {})[owner_id] = False
+                record.setdefault("compensation_dispositions", {})[owner_id] = disposition
                 record["compensation_pending_owner_ids"] = [
                     candidate for candidate in record.get("compensation_pending_owner_ids") or ()
                     if str(candidate) != owner_id
                 ]
-                self._append_event(state, "expired_compensation_unrecoverable", at=now, request_id=str(request_id),
-                                   owner_id=owner_id, reason="owner_process_gone")
+                self._append_event(state, event, at=now, request_id=str(request_id),
+                                   owner_id=owner_id, reason=disposition)
                 changed = True
         return changed
 
@@ -1738,35 +1755,6 @@ class ModelLaneController(LockedLaneSteps):
                 ]
                 self._append_event(state, "expired_compensation_finished", at=now, request_id=str(request_id),
                                    owner_id=owner_id, restored=True, reason="owner_holds_its_lane_again")
-                changed = True
-        return changed
-
-    def _owners_that_restore_themselves_locked(self, state: dict[str, Any], now: float) -> bool:
-        """Owners pending restore that registered no way to restore them, left to load again when next used. Such an
-        owner (a model inside her process that loads itself when it is next asked for) cannot be brought back by any
-        drain, and waiting for it refuses every other reservation on the host until it happens to be used. LIVE 12
-        December 2026 the reader of her record, evicted by a reservation that was then cancelled, held her brainstem and
-        reflex lanes refused for fifteen minutes. Whether anything was let go."""
-        changed = False
-        for request_id, record in state["reservations"].items():
-            pending = [str(owner_id) for owner_id in record.get("compensation_pending_owner_ids") or ()]
-            if not pending:
-                continue
-            owners = {**dict(record.get("evicted_owners") or {}), **dict(record.get("compensation_owners") or {})}
-            claims = record.get("compensation_claims") or {}
-            for owner_id in pending:
-                payload = owners.get(owner_id)
-                if owner_id in claims or not isinstance(payload, Mapping):
-                    continue
-                if not dict(payload.get("metadata") or {}).get("restores_itself_when_next_used", False):
-                    continue
-                record.setdefault("compensation", {})[owner_id] = False
-                record["compensation_pending_owner_ids"] = [
-                    candidate for candidate in record.get("compensation_pending_owner_ids") or ()
-                    if str(candidate) != owner_id
-                ]
-                self._append_event(state, "expired_compensation_unrecoverable", at=now, request_id=str(request_id),
-                                   owner_id=owner_id, reason="restores_itself_when_next_used")
                 changed = True
         return changed
 
@@ -2247,6 +2235,7 @@ class ModelLaneController(LockedLaneSteps):
                 "evict_owner_ids": list(record.get("evict_owner_ids") or ()),
                 "evicted_owner_ids": list(record.get("evicted_owner_ids") or ()),
                 "compensation": dict(record.get("compensation") or {}),
+                "compensation_dispositions": dict(record.get("compensation_dispositions") or {}),
             },
         )
         emitted = self._receipt_store_instance().emit(receipt)
@@ -2379,9 +2368,8 @@ class ModelLaneController(LockedLaneSteps):
         with self._thread_lock, interprocess_file_lock(self.lock_path):
             state = self._load_locked()
             changed = self._prune_locked(state, now)
-            changed = self._let_go_of_owners_gone_locked(state, now) or changed
             changed = self._owners_holding_again_locked(state, now) or changed
-            changed = self._owners_that_restore_themselves_locked(state, now) or changed
+            changed = self._settle_without_restoration_locked(state, now) or changed
             for request_id, record in state["reservations"].items():
                 if request_id_filter and str(request_id) != str(request_id_filter):
                     continue
@@ -2536,7 +2524,7 @@ class ModelLaneController(LockedLaneSteps):
             )
             if claimed is None:
                 break
-            request_id, transaction_id, transaction_state, claim_token, owner = claimed
+            claimed_request_id, transaction_id, transaction_state, claim_token, owner = claimed
             compensation_reason = (
                 "compensate_expired_candidate"
                 if transaction_state == LaneTransactionState.EXPIRED.value
@@ -2555,7 +2543,7 @@ class ModelLaneController(LockedLaneSteps):
                 await asyncio.shield(
                     asyncio.to_thread(
                         self._release_expired_compensation_claim_sync,
-                        request_id=request_id,
+                        request_id=claimed_request_id,
                         owner_id=owner.owner_id,
                         claim_token=claim_token,
                     )
@@ -2574,14 +2562,14 @@ class ModelLaneController(LockedLaneSteps):
             await asyncio.shield(
                 asyncio.to_thread(
                     self._finish_expired_compensation_sync,
-                    request_id=request_id,
+                    request_id=claimed_request_id,
                     owner_id=owner.owner_id,
                     claim_token=claim_token,
                     restored=restored,
                 )
             )
             if not restored:
-                failed.add((str(request_id), str(owner.owner_id)))
+                failed.add((claimed_request_id, str(owner.owner_id)))
             completed += 1
         else:
             logger.warning(
@@ -2621,9 +2609,8 @@ class ModelLaneController(LockedLaneSteps):
         with self._thread_lock, interprocess_file_lock(self.lock_path):
             state = self._load_locked()
             self._prune_locked(state, now)
-            self._let_go_of_owners_gone_locked(state, now)
             self._owners_holding_again_locked(state, now)
-            self._owners_that_restore_themselves_locked(state, now)
+            self._settle_without_restoration_locked(state, now)
             pending_compensation = {
                 str(request_id)
                 for request_id, record in state["reservations"].items()
@@ -3448,6 +3435,7 @@ class ModelLaneController(LockedLaneSteps):
                     transaction_id=decision.transaction_id,
                     reason=record["reason"],
                 )
+                self._settle_without_restoration_locked(state, now, request_id_filter=decision.request_id)
                 self._save_locked(state)
             evicted = [
                 self._record_to_observation(payload)
@@ -4424,10 +4412,14 @@ def acquire_synchronous_in_process_model_lane(
     owner_lease_ttl_s: float = 180.0,
     evict: EvictCallback | None = None,
     compensate: CompensateCallback | None = None,
+    reload_on_demand: bool = False,
     metadata: Mapping[str, Any] | None = None,
     runtime_assignment: ModelRuntimeAssignment | Mapping[str, Any] | None = None,
     controller: ModelLaneController | None = None,
 ) -> SynchronousInProcessModelLaneLease:
+    """Acquire a lane. A reloadable cache may explicitly defer reload to its next use."""
+    if reload_on_demand and (evict is None or compensate is not None):
+        raise ValueError("on-demand reload requires eviction and no eager compensation callback")
     if is_shutdown_requested():
         raise ModelLaneControlError("sync_in_process_model_admission_refused:runtime_shutdown")
     lane_controller = controller or get_model_lane_controller()
@@ -4458,7 +4450,7 @@ def acquire_synchronous_in_process_model_lane(
             "lease_mode": "heartbeat",
             "in_process_model_owner": True,
             "synchronous_loader": True,
-            "restores_itself_when_next_used": compensate is None,
+            "restores_itself_when_next_used": reload_on_demand,
         },
     )
     decision = lane_controller.reserve_sync(claim)
@@ -4559,7 +4551,7 @@ async def acquire_in_process_model_lane(
             **_json_metadata(metadata or {}),
             "lease_mode": "heartbeat",
             "in_process_model_owner": True,
-            "restores_itself_when_next_used": compensate is None,
+            "restores_itself_when_next_used": False,
         },
     )
     decision = await lane_controller.reserve(

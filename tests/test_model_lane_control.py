@@ -893,6 +893,58 @@ def _reservation(controller: ModelLaneController, request_id: str) -> dict:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_a_reloadable_model_only_defers_restoration_after_verified_eviction(
+    tmp_path: Path, confirmed: bool,
+) -> None:
+    alive = AliveTable(459, 460)
+    cache = LaneOwnerObservation(
+        owner_id="epistemic-reader", model_path="/models/cache", declared_gb=25.0,
+        process=ProcessIdentity(460, 460.0), purpose="train",
+        metadata={"in_process_model_owner": True, "restores_itself_when_next_used": True},
+    )
+    controller = _controller(tmp_path, alive)
+    resident = _owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459)
+    observed = [resident, cache]
+    decision = await controller.reserve(
+        LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0,
+                  request_id="candidate-after-cache"),
+        observations=observed,
+    )
+    assert decision.evict_owner_ids == (cache.owner_id,)
+
+    async def evict(owner: LaneOwnerObservation, _reason: str) -> bool:
+        assert owner.owner_id == cache.owner_id
+        if not confirmed:
+            await asyncio.sleep(60.0)
+        observed.remove(cache)
+        return True
+
+    terminal = await controller.prepare(
+        decision, evict=evict, observe=lambda: list(observed), reclaim=lambda *_args: False,
+        timeout_s=0.3,
+    )
+    next_claim = LaneClaim(
+        owner_id="other-model", model_path="/m/qwen-1.5b-reflex", request_gb=1.0,
+        request_id="independent-reservation",
+    )
+    record = _reservation(controller, decision.request_id)
+    assert terminal.state is LaneTransactionState.CANCELLED
+    if confirmed:
+        assert terminal.reason == "resource_reclamation_unobserved"
+        assert record["compensation_pending_owner_ids"] == []
+        assert record["compensation_dispositions"] == {cache.owner_id: "reload_on_demand"}
+        receipt = controller._receipt_store.get(terminal.receipt_id)
+        assert receipt.metadata["compensation_dispositions"] == {cache.owner_id: "reload_on_demand"}
+        assert controller.reserve_sync(next_claim).ready_to_spawn
+    else:
+        assert record["compensation_pending_owner_ids"] == [cache.owner_id]
+        assert not terminal.receipt_id
+        with pytest.raises(ModelLaneControlError, match="model_lane_expired_compensation_pending"):
+            controller.reserve_sync(next_claim)
+
+
+@pytest.mark.asyncio
 async def test_an_owner_held_in_a_process_that_has_ended_is_let_go_and_the_lane_reserves_again(
     tmp_path: Path,
 ) -> None:
@@ -991,41 +1043,11 @@ async def test_an_owner_that_holds_its_lane_again_is_restored_and_the_lanes_rese
     assert brainstem.request_id == "brainstem-after"
 
 
-@pytest.mark.asyncio
-async def test_an_owner_that_restores_itself_when_next_used_is_not_waited_for(tmp_path: Path) -> None:
-    """An owner that registered no restore loads itself again when it is next asked for. Waiting for a drain to restore
-    it refuses every reservation on the host until then: LIVE 12 December 2026, fifteen minutes of her brainstem and
-    reflex lanes."""
-    alive = AliveTable(459, 460)
-    held_inside = LaneOwnerObservation(
-        owner_id="in-process-sync:460:what-her-record-refutes", model_path="/m/nli-reader", declared_gb=25.0,
-        process=ProcessIdentity(460, 460.0),
-        metadata={"in_process_model_owner": True, "restores_itself_when_next_used": True},
-    )
-    controller, decision = await _cancelled_with_owner_pending(tmp_path, alive, held_inside, "left-to-its-use")
-    asked: list[str] = []
-
-    def compensate(owner: LaneOwnerObservation, _reason: str) -> bool:
-        asked.append(owner.owner_id)
-        return False
-
-    brainstem = controller.reserve_sync(
-        LaneClaim(owner_id="mlx:brainstem", model_path="/m/brainstem", request_gb=4.0, request_id="brainstem-next"),
-        observations=[_owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459)],
-    )
-    assert brainstem.request_id == "brainstem-next"
-    await controller.reconcile_expired_compensations(compensate=compensate)
-    reservation = _reservation(controller, decision.request_id)
-    assert reservation["compensation_pending_owner_ids"] == []
-    assert reservation["compensation"][held_inside.owner_id] is False
-    assert asked == [], "no drain can restore it: nothing is asked to"
-
-
-def test_only_an_owner_given_no_restore_is_left_to_load_itself_again(tmp_path: Path) -> None:
+def test_only_an_owner_declaring_reload_on_demand_is_left_to_reload(tmp_path: Path) -> None:
     controller = _controller(tmp_path, AliveTable())
     left = acquire_synchronous_in_process_model_lane(
         owner_id="reader", model_path="/m/reader", purpose="serve", request_gb=0.1, controller=controller,
-        evict=lambda *_args: True,
+        evict=lambda *_args: True, reload_on_demand=True,
     )
     restored = acquire_synchronous_in_process_model_lane(
         owner_id="voice", model_path="/m/voice", purpose="serve", request_gb=0.1, controller=controller,

@@ -57,6 +57,7 @@ def _reader() -> Any | None:
                     priority=20,
                     preemptible=True,
                     evict=_evict,
+                    reload_on_demand=True,
                     metadata={"engine": "who_is_in_it", "model_role": "named_people", "device": "cpu"},
                 )
             except lanes.ModelLaneControlError as exc:

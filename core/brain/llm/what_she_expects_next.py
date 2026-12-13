@@ -420,6 +420,7 @@ class ExpectsNext:
                 priority=30,
                 preemptible=True,
                 evict=self._evict,
+                reload_on_demand=True,
                 metadata={"engine": "expects_next", "model_role": "reflex_scoring"},
             )
             self._model, self._tokenizer = load(str(path))

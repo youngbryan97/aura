@@ -347,7 +347,7 @@ def _admitted() -> bool:
     try:
         lease = lanes.acquire_synchronous_in_process_model_lane(
             owner_id="what-her-record-refutes", model_path=READER, purpose="serve", request_gb=LANE_GB, priority=20, preemptible=True,
-            evict=_evict, metadata={"engine": "what_her_record_refutes", "model_role": "natural_language_inference"},
+            evict=_evict, reload_on_demand=True, metadata={"engine": "what_her_record_refutes", "model_role": "natural_language_inference"},
         )
     except lanes.ModelLaneControlError as exc:
         logger.info("the record is not read this time: the reader waits for room in the model lane (%s)", exc)
