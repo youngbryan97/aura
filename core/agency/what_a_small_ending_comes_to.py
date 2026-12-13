@@ -30,7 +30,7 @@ import numpy as np
 logger = logging.getLogger("Aura.WhatASmallEndingComesTo")
 
 __all__ = ["Ending", "an_ending_worked_out", "endings_as_bytes", "endings_from_bytes", "endings_worth_working_out",
-           "rules_of_the_ending", "the_ending_of", "what_it_leads_into", "worked_to_the_end"]
+           "rules_of_the_ending", "seen_from_the_other_side", "the_ending_of", "what_it_leads_into", "worked_to_the_end"]
 
 Piece = tuple[int, str]
 
@@ -128,17 +128,39 @@ class Ending:
 
 def what_it_leads_into(family: Any, pieces: tuple[Piece, ...]) -> list[tuple[Piece, ...]]:
     """The endings a move from ``pieces`` can lead into: one piece fewer where a piece is taken (a royal piece is never
-    taken where a family has one, since no move may leave it attacked), or a piece that becomes another."""
+    taken where a family has one, since no move may leave it attacked), a piece that becomes another, or both in the one
+    move; and for a kind that takes again in the same move, as many fewer as it could take."""
     royal = {letter for letter, kind in family.kinds.items() if kind.royal}
     out: set[tuple[Piece, ...]] = set()
     for at, (side, letter) in enumerate(pieces):
-        rest = pieces[:at] + pieces[at + 1:]
-        if letter not in royal and rest:
-            out.add(tuple(sorted(rest)))
-        for becomes in family.kinds[letter].becomes:
-            out.add(tuple(sorted((*rest, (side, becomes)))))
+        kind = family.kinds[letter]
+        others = pieces[:at] + pieces[at + 1:]
+        takeable = [i for i, (owner, other) in enumerate(others) if owner != side and other not in royal]
+        for taken in range(min(len(takeable), len(takeable) if kind.takes_again else 1) + 1):
+            for gone in itertools.combinations(takeable, taken):
+                left = tuple(piece for i, piece in enumerate(others) if i not in gone)
+                out.update(tuple(sorted((*left, (side, now)))) for now in (letter, *kind.becomes))
     out.discard(tuple(sorted(pieces)))
     return sorted(out, key=lambda e: (len(e), e))
+
+
+def seen_from_the_other_side(ending: Ending) -> Ending:
+    """The same ending with the two sides' pieces changed over, read from ``ending`` and not worked out again.
+
+    Every way a piece goes is written as its own side faces, so turning the board round and changing the sides over
+    changes no rule: a placement then comes to what its image comes to, with the sign turned. The values are the ones
+    held, read from the far corner back, each piece from its image's place, with the other side to move."""
+    pieces = tuple(sorted((1 - side, kind) for side, kind in ending.pieces))
+    squares = ending.rows * ending.columns
+    from_place: list[int] = []
+    for (side, kind), alike in itertools.groupby(pieces):
+        # Pieces alike are named in rising order, and turned round the last of them is the first.
+        places = [i for i, piece in enumerate(ending.pieces) if piece == (1 - side, kind)]
+        from_place.extend(reversed(places[:len(list(alike))]))
+    laid_out = ending.values.reshape((squares,) * len(pieces) + (2,))
+    turned = np.flip(laid_out.transpose((*from_place, len(pieces))))
+    return Ending(pieces=pieces, rows=ending.rows, columns=ending.columns, rules=ending.rules,
+                  values=np.negative(turned).reshape(-1), complete=ending.complete)
 
 
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
@@ -150,13 +172,12 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     rows, columns = family.rows, family.columns
     if (rows * columns) ** len(pieces) * 2 > 1 << 31:
         return None
-    for into in what_it_leads_into(family, pieces):
-        if into not in held:
-            sub = an_ending_worked_out(family, into, seconds=seconds, _held=held)
-            if not sub.complete:
-                return None
+    leads_into = what_it_leads_into(family, pieces)
+    for into in leads_into:
+        if not an_ending_worked_out(family, into, seconds=seconds, held=held).complete:
+            return None
     description = described(family)
-    into = [held[e] for e in what_it_leads_into(family, pieces)]
+    into = [held[e] for e in leads_into]
     key = ""
     if into:
         key = hashlib.sha1(json.dumps([[list(map(list, e.pieces)), e.rules] for e in into]).encode()).hexdigest()
@@ -174,8 +195,15 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     return solved
 
 
+def _stands(ending: Ending | None, family: Any) -> Ending | None:
+    """``ending`` where it was worked out whole, on this board, under the rules ``family`` holds for its kinds."""
+    if ending is None or not ending.complete or (ending.rows, ending.columns) != (family.rows, family.columns):
+        return None
+    return ending if ending.rules == rules_of_the_ending(family, ending.pieces) else None
+
+
 def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
-                         _held: dict[tuple, Ending] | None = None) -> Ending:
+                         held: dict[tuple, Ending] | None = None) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends.
 
@@ -184,12 +212,17 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     situations one ply further from an end than the passes before it settled. Measured 3 December 2026 on the royal and
     the strongest piece against a lone royal: 4.1 s and 46 MB for the whole process, against 54 s and 446 MB by listing
     every situation by name with every move between them, and the same value in all 524,288 situations. Each ending it
-    leads into is worked out first and held, the smallest first."""
+    leads into is worked out first and added to ``held``, the smallest first; one already there, worked out whole under
+    the rules ``family`` holds for it now, is read and not worked out again, and so is the same ending with the sides
+    changed over."""
     from core.agency.searching_by_kind import _compiled
 
     pieces = tuple(sorted(pieces))
-    held = {} if _held is None else _held
-    if pieces in held:
+    held = {} if held is None else held
+    if (here := _stands(held.get(pieces), family)) is not None:
+        return here
+    if (theirs := _stands(held.get(tuple(sorted((1 - s, k) for s, k in pieces))), family)) is not None:
+        held[pieces] = seen_from_the_other_side(theirs)
         return held[pieces]
     engine = _compiled()
     if engine is not None and hasattr(engine, "work_out_ending"):
@@ -233,6 +266,9 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
             if not ordered:
                 continue
             cells = {every[at]: piece for at, piece in zip(placed, pieces, strict=True)}
+            if len({side for (row, _), (side, kind) in cells.items()
+                    if family.kinds[kind].wins_arriving and row == (rows - 1 if side == FIRST else 0)}) == 2:
+                continue  # both sides have won by arriving: the game was over at the first, and no game reaches it
             for turn in (0, 1):
                 position = Position(cells=cells, turn=turn)
                 # A side whose royal piece stands attacked on the other side's turn: no game reaches it.

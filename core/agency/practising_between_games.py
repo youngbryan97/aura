@@ -607,7 +607,7 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
         if held is not None and held.rules == rules_of_the_ending(family, pieces):
             continue
         began = time.monotonic()
-        endings[pieces] = an_ending_worked_out(family, pieces)
+        endings[pieces] = an_ending_worked_out(family, pieces, held=endings)
         if not _PLAYING:
             remember_beside(name, _ENDINGS, endings_as_bytes(endings))
         logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)

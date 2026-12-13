@@ -5496,6 +5496,93 @@ struct WorkedBack {
     missing: usize,
 }
 
+/// A way of looking at the board in which an ending's rules are the same: where each of the board's squares goes, and
+/// the place each piece takes among them where the two sides change places too (none where they do not).
+struct Image {
+    to: Vec<usize>,
+    sides: Option<Vec<usize>>,
+}
+
+/// Every way of looking at the board, but as it stands, in which the rules of an ending of ``kinds`` are the same. What
+/// a situation comes to is then what each of its images comes to, so one of them is worked out for all.
+///
+/// The board is turned over and round, with the sides as they are and changed over, and each such look is kept where
+/// every kind in the ending, and every kind it may become, goes there exactly the ways it goes here, and where the row
+/// on which a piece becomes another or wins is that row still. Nothing is taken on trust of what a kind is called: a
+/// piece that only goes forward leaves a board its left and right, and one with a way of its own to one side, nothing.
+fn images_of(g: &Game, kinds: &[(usize, usize)]) -> Vec<Image> {
+    type Way = (i32, u8, bool, bool, bool, bool, i32, i32);
+    let mut pairs: std::collections::BTreeSet<(usize, usize)> = kinds.iter().copied().collect();
+    loop {
+        let more: Vec<(usize, usize)> = pairs.iter()
+            .flat_map(|&(side, k)| g.kinds[k].becomes.iter().map(move |&b| (side, b as usize)))
+            .filter(|p| !pairs.contains(p)).collect();
+        if more.is_empty() {
+            break;
+        }
+        pairs.extend(more);
+    }
+    let ways = |side: usize, k: usize, look: &dyn Fn(i32, i32) -> (i32, i32)| -> std::collections::BTreeSet<Way> {
+        g.kinds[k].steps.iter().flat_map(|s| s.deltas[side].iter().map(move |&d| {
+            let down = (d + g.stride / 2).div_euclid(g.stride);
+            (s, down, d - down * g.stride)
+        })).map(|(s, down, across)| {
+            let (down, across) = look(down, across);
+            (s.rides, s.may, s.only_unmoved, s.leaves_passable, s.takes_in_passing, s.sure, down, across)
+        }).collect()
+    };
+    let changed_over = |pieces: &[(usize, usize)]| -> Vec<(usize, usize)> {
+        let mut other: Vec<(usize, usize)> = pieces.iter().map(|&(side, k)| (1 - side, k)).collect();
+        other.sort_unstable();
+        other
+    };
+    let in_order = |pieces: &[(usize, usize)]| -> Vec<(usize, usize)> {
+        let mut own = pieces.to_vec();
+        own.sort_unstable();
+        own
+    };
+    // With the sides changed over, a take leads into an ending of the other side's pieces: both have to be held.
+    let sides_alike = in_order(kinds) == changed_over(kinds) && g.endings.as_ref().map_or(true, |held| {
+        held.iter().all(|e| held.iter().any(|o| in_order(&o.pieces) == changed_over(&e.pieces)))
+    });
+    let mut images = Vec::new();
+    for look in 1..16usize {
+        let (over, round, turned, swaps) = (look & 1 != 0, look & 2 != 0, look & 4 != 0, look & 8 != 0);
+        if (turned && g.rows != g.cols) || (swaps && !sides_alike) {
+            continue;
+        }
+        let go = |down: i32, across: i32| {
+            let (down, across) = if turned { (across, down) } else { (down, across) };
+            (if over { -down } else { down }, if round { -across } else { across })
+        };
+        let lands = |r: i32, c: i32| {
+            let (r, c) = if turned { (c, r) } else { (r, c) };
+            (if over { g.rows - 1 - r } else { r }, if round { g.cols - 1 - c } else { c })
+        };
+        let same = pairs.iter().all(|&(side, k)| {
+            let there = if swaps { 1 - side } else { side };
+            let kind = &g.kinds[k];
+            let by_row = !kind.becomes.is_empty() || kind.wins_arriving;
+            ways(side, k, &go) == ways(there, k, &|down, across| (down, across))
+                && (!by_row || (0..g.cols).all(|c| lands(g.far_row(side), c).0 == g.far_row(there)))
+        });
+        if !same {
+            continue;
+        }
+        let to = (0..g.rows * g.cols).map(|sq| {
+            let (r, c) = lands(sq / g.cols, sq % g.cols);
+            (r * g.cols + c) as usize
+        }).collect();
+        let sides = swaps.then(|| (0..kinds.len()).map(|i| {
+            let before = kinds[..i].iter().filter(|p| **p == kinds[i]).count();
+            let other = (1 - kinds[i].0, kinds[i].1);
+            (0..kinds.len()).filter(|&j| kinds[j] == other).nth(before).expect("as many of the other side's")
+        }).collect());
+        images.push(Image { to, sides });
+    }
+    images
+}
+
 fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     let started = Instant::now();
     let n = kinds.len();
@@ -5519,6 +5606,21 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     let encode = |at: &[usize; PIECES_AT_MOST]| -> usize { at[..n].iter().fold(0, |p, &s| p * squares + s) };
     let canonical = |at: &[usize; PIECES_AT_MOST]| -> bool {
         (0..n).all(|i| (0..i).all(|j| at[i] != at[j]) && (run_start[i] == i || at[i - 1] < at[i]))
+    };
+    // One situation is worked out for all its images, and what it comes to is written to each: from the side to move's
+    // view it is the same in every one.
+    let images = images_of(g, kinds);
+    let image = |at: &[usize; PIECES_AT_MOST], turn: usize, look: &Image| -> usize {
+        let mut there = [0usize; PIECES_AT_MOST];
+        for i in 0..n {
+            there[look.sides.as_ref().map_or(i, |sides| sides[i])] = look.to[at[i]];
+        }
+        for i in 0..n {
+            if run_start[i] == i {
+                there[i..run_end[i]].sort_unstable();
+            }
+        }
+        encode(&there) * 2 + if look.sides.is_some() { 1 - turn } else { turn }
     };
     let mut when = vec![NEVER_LISTED; room];
     // From the side to move's view while working: above nought it wins in that many plies less one.
@@ -5550,6 +5652,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     };
     let mut at = [0usize; PIECES_AT_MOST];
     let mut listed = 0usize;
+    let mut open: Vec<usize> = Vec::new();
     // Listing: each placement that a game can reach, and the ends among them.
     for idx in 0..room {
         decode(idx / 2, &mut at);
@@ -5557,23 +5660,33 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
             continue;
         }
         let turn = idx % 2;
+        if images.iter().any(|look| image(&at, turn, look) < idx) {
+            continue;
+        }
         place(&mut b, &at, turn);
         // A side whose royal piece stands attacked on the other side's turn: no game reaches it.
         if b.in_check(g, 1 - turn) {
             continue;
         }
-        listed += 1;
-        if g.arrival_wins && b.arrived(g, 1 - turn) {
-            when[idx] = 0;
-            value[idx] = -1;
+        // Whichever side has arrived has won, whoever is to move, as her rules say; that both have, no game reaches.
+        let arrived = if g.arrival_wins { (0..2).find(|&side| b.arrived(g, side)) } else { None };
+        if arrived == Some(0) && b.arrived(g, 1) {
             continue;
         }
-        if b.legal(g).is_empty() {
-            when[idx] = 0;
-            value[idx] = if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 };
-            continue;
+        let (settled, worth) = if let Some(side) = arrived {
+            (0, if side == turn { 1 } else { -1 })
+        } else if b.legal(g).is_empty() {
+            (0, if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 })
+        } else {
+            open.push(idx);
+            (OPEN, 0)
+        };
+        // Counted one by one: a situation that is its own image in some looks has fewer of them.
+        for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
+            listed += (when[there] == NEVER_LISTED) as usize;
+            when[there] = settled;
+            value[there] = worth;
         }
-        when[idx] = OPEN;
     }
     let mut pass: u16 = 0;
     let mut complete = true;
@@ -5587,10 +5700,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         let mut changed = false;
         // A held ending's situation settled further from its end than this pass has come: worth waiting for.
         let mut waiting = false;
-        for idx in 0..room {
-            if when[idx] != OPEN {
-                continue;
-            }
+        for &idx in &open {
             decode(idx / 2, &mut at);
             let turn = idx % 2;
             place(&mut b, &at, turn);
@@ -5637,19 +5747,23 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
                     _ => all_lost = false,
                 }
             }
-            if best_win != i32::MAX {
-                value[idx] = (best_win + 1) as i16;
-                when[idx] = pass;
-                changed = true;
+            let worth = if best_win != i32::MAX {
+                (best_win + 1) as i16
             } else if all_lost {
-                value[idx] = -((worst + 1) as i16);
-                when[idx] = pass;
-                changed = true;
+                -((worst + 1) as i16)
+            } else {
+                continue;
+            };
+            for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
+                value[there] = worth;
+                when[there] = pass;
             }
+            changed = true;
         }
         if !changed && !waiting {
             break;
         }
+        open.retain(|&idx| when[idx] == OPEN);
     }
     // From the first side's view, as an ending is kept; what no pass settled comes to neither.
     for idx in 0..room {

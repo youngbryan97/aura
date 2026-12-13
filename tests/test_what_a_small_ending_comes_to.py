@@ -86,7 +86,9 @@ def test_practice_works_one_ending_out_a_round_and_keeps_them_beside_her_record(
     assert practice._work_out_an_ending("A Board", (0, 0)) == 1
     assert practice._work_out_an_ending("A Board", (0, 0)) == 0, "both endings worth working out are worked out"
     kept_beside = endings_from_bytes(stored["worked-to-the-end"])
-    assert set(kept_beside) == {((FIRST, "K"), (FIRST, "Q"), (SECOND, "K")), ((FIRST, "K"), (SECOND, "K"), (SECOND, "Q"))}
+    # With the ending both lead into, which is then not worked out again for the next that leads there.
+    assert set(kept_beside) == {((FIRST, "K"), (FIRST, "Q"), (SECOND, "K")), ((FIRST, "K"), (SECOND, "K"), (SECOND, "Q")),
+                                ((FIRST, "K"), (SECOND, "K"))}
 
 
 def test_an_ending_is_played_from_only_where_it_was_wholly_worked_out_and_as_it_was_worked_out() -> None:
