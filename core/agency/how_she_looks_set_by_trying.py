@@ -291,7 +291,9 @@ def pairs_played(family: Any, weights: Any, nodes: int, *, processes: int, anoth
         asked = json.dumps({
             "rules": rules_written(family), "weights": json.loads(weights.as_json()), "nodes": int(nodes),
             "run": {**run.as_dict(), "scores": [], "tested": []}, "first": int(first),
-            "until": int(run.pairs_given if run.found is None else first + run.pairs_given),
+            # As many as it still has to play, whatever their numbers: one begun and not finished is passed over. LIVE 13
+            # December 2026 a run had passed over all but 775 of its 8,000, and had no pair left to play.
+            "until": int(first + run.pairs_given - (run.played if run.found is None else len(run.tested))),
             "processes": int(processes), "seconds": float(seconds),
             "another": None if another is None else {**another.found.written(), "name": another.name,
                                                      "setting": float(another.setting)}}).encode()
@@ -349,13 +351,14 @@ def a_round_of_trying(rehearsal: Any, family: Any, seconds: float, *, processes:
     if run is None:
         felt = felt_habits(family, _positions_of(family, int(rehearsal.rounds)), weights, LONGER_LOOK_NODES)
         if not felt:
-            return {"tried": "how she looks", "felt": 0, "kept": False}
+            return {"tried": "how she looks", "felt": 0, "pairs": 0, "kept": False}
         run = Trying.begun(felt, standing, PAIRS_GIVEN, seed=int(rehearsal.rounds), by=by)
     play = play or pairs_played(family, weights, LONGER_LOOK_NODES, processes=processes, another=another,
                                 called_away=called_away)
+    before = run.played + len(run.tested)
     said = run.a_round(standing, play, seconds, called_away)
     last: dict[str, Any] = {"tried": "how she looks", "felt": len(run.names), "moving": run.played,
-                            "tested": len(run.tested)}
+                            "tested": len(run.tested), "pairs": run.played + len(run.tested) - before}
     if another is not None:
         last["against"], last["setting"] = another.name, round(float(another.setting), 1)
     if run.tested:
@@ -375,6 +378,7 @@ def a_round_of_trying(rehearsal: Any, family: Any, seconds: float, *, processes:
 def a_share(asked: Mapping[str, Any], number: int, out: IO[bytes], *, wanted: Callable[[], bool] = lambda: True) -> int:
     """Process ``number``'s share of a round's pairs, each one's number and score written to ``out`` as it is played,
     until its time is up, its pairs run out or it is ``wanted`` no longer. How many it played."""
+    from core.agency.games_against_another_player import still_plays
     from core.agency.lessons_in_processes_of_their_own import judges_and_players_found, rules_from
     from core.agency.searching_by_kind import Weights, described, placed
 
@@ -398,6 +402,10 @@ def a_share(asked: Mapping[str, Any], number: int, out: IO[bytes], *, wanted: Ca
                      paired_against(family, weights, these, those, nodes, player, float(another["setting"]),
                                     seed=opening))
             if score is None:
+                # A pair broken off is passed over. A player that answers nothing has every pair broken off, and the
+                # numbers it would run through are another process's to play.
+                if player is not None and not still_plays(family, player, float(another["setting"])):
+                    break
                 continue
             out.write(json.dumps([pair, score]).encode() + b"\n")
             out.flush()

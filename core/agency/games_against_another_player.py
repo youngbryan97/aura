@@ -38,7 +38,8 @@ from core.agency.pieces_by_their_kind import (
 from core.agency.searching_by_kind import allowed
 from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST, RANDOM_PLIES
 
-__all__ = ["a_game", "an_opening", "answering_as", "moves_between", "paired_games", "place_of", "position_of"]
+__all__ = ["a_game", "an_opening", "answering_as", "moves_between", "paired_games", "place_of", "position_of",
+           "still_plays"]
 
 #: A way of hers to play: the move she makes in a position, given the positions of the game before it.
 HerWay = Callable[[Position, list[Position]], Move | None]
@@ -141,6 +142,14 @@ def paired_games(family: Family, openings: Sequence[int], ways: Mapping[str, Her
         if all(value is not None for value in each.values()):
             paired.append((seed, each))
     return paired
+
+
+def still_plays(family: Family, player: Callable[[], Any], setting: float) -> bool:
+    """Whether ``player`` answers at all: asked for a move where every game begins."""
+    begins = family.the_start()
+    with player() as choose:
+        return choose(place_of(begins), [(m.start, m.end, m.becomes) for m in allowed(family, begins)],
+                      setting) is not None
 
 
 def moves_between(family: Family, positions: Sequence[Position]) -> list[Move] | None:

@@ -510,6 +510,12 @@ def _try_how_she_looks(name: str, written: tuple[int, int]) -> dict[str, Any] | 
     began = time.monotonic()
     did = a_round_of_trying(rehearsal, family, seconds=float(_HELD.get("round_s") or 120.0),
                             processes=_cores_to_practise_with(), another=another, called_away=_called_away)
+    if not did["pairs"] and not _called_away():
+        # No habit a look can feel, or no pair that could be played: there was nothing here to do, and the time is for
+        # another kind of practice.
+        logger.info("tried how she looks at %s between games: no pair was played in %.0f s (%s)", name,
+                    time.monotonic() - began, did)
+        return None
     if _PLAYING:
         logger.info("tried how she looks at %s between games, a round not kept: a game began while it ran", name)
         return did
@@ -999,6 +1005,21 @@ def another_round_at_once() -> bool:
     return _ANOTHER_AT_ONCE
 
 
+def _then_another(orch: Any, track: Any) -> Callable[[asyncio.Task], None]:
+    """What a round of practice does as it ends: the next is looked to there and then, where this one found something to
+    do. MEASURED 13 December 2026: the pulse that asks (``another_round_at_once``) comes once a minute, so the gap it was
+    to close was still 49 seconds in the middle case, and 13 minutes of each hour she was left to practise in."""
+    def ended(round_of_practice: asyncio.Task) -> None:
+        from core.runtime.shutdown_coordinator import is_shutdown_requested
+
+        if round_of_practice.cancelled() or round_of_practice.exception() is not None or is_shutdown_requested():
+            return
+        if another_round_at_once():
+            practise_when_idle(orch, track)
+
+    return ended
+
+
 def practise_when_idle(orch: Any, track: Any = None) -> bool:
     """A round of practice, where she is idle, no game of hers is being played, and none is under way. Whether one
     was begun."""
@@ -1032,4 +1053,6 @@ def practise_when_idle(orch: Any, track: Any = None) -> bool:
     _RUNNING = track("metabolic.practice_between_games", work) if track is not None else loop.create_task(work)
     if not isinstance(_RUNNING, asyncio.Task):
         _RUNNING = None
+    else:
+        _RUNNING.add_done_callback(_then_another(orch, track))
     return True

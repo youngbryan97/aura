@@ -158,6 +158,27 @@ def test_a_program_whose_time_runs_out_is_stopped_and_its_search_so_far_is_its_c
         judge.close()
 
 
+def test_a_program_that_ended_is_started_again_when_it_is_next_asked(program: Path):
+    judge = AJudge.started(program)
+    try:
+        assert judge.asked("rbnk/4/4/RBNK w - - 0 1", 10).score == 0.0
+        judge._process.kill()
+        judge._process.wait()
+        assert judge.begun_again() and judge._process.poll() is None
+        assert judge.chose("rbnk/4/4/RBNK w - - 0 1", ["a1a2"], 10) == "a1a2"
+        judge._process.kill()
+        judge._process.wait()
+        assert judge.asked("rbn1/4/4/RBNK w - - 0 1", 10).score == 100.0
+        # One that will not start again is asked no more.
+        judge._process.kill()
+        judge._process.wait()
+        program.unlink()
+        assert not judge.begun_again() and judge.chose("rbnk/4/4/RBNK w - - 0 1", ["a1a2"], 10) is None
+        assert judge.asked("rbnk/4/4/RBNK w - - 0 1", 10).score is None
+    finally:
+        judge.close()
+
+
 def test_a_program_that_does_not_answer_the_greeting_is_not_kept(tmp_path: Path):
     silent = tmp_path / "silent"
     silent.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    pass\n")

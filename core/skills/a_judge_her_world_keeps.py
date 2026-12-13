@@ -388,6 +388,8 @@ class AJudge:
         self._words = _ItsWords(process.stdout.fileno())
         #: The settings it was last given as the world runs it.
         self._told: tuple[tuple[str, str], ...] = ()
+        #: Whether it ended and would not start again.
+        self._gone = False
 
     @classmethod
     def started(cls, program: Path) -> AJudge | None:
@@ -417,6 +419,25 @@ class AJudge:
             return None
         return judge
 
+    def _there(self) -> bool:
+        """Whether the program is there to be asked: where it has ended, it is started again, once for each time it ends.
+        LIVE 13 December 2026 one of the programs she practises against ended, each game after it was broken off at its
+        first question, and her run of 8,000 pairs was used up by them in minutes."""
+        if self._process.poll() is None:
+            return True
+        if self._gone:
+            return False
+        again = type(self).started(self.program)
+        if again is None:
+            self._gone = True
+            return False
+        logger.info("%s had ended with %s and was started again", self.program.name, self._process.returncode)
+        for pipe in (self._process.stdin, self._process.stdout):
+            with contextlib.suppress(OSError):
+                pipe.close()
+        self._process, self._words, self._told = again._process, again._words, ()
+        return True
+
     def _say(self, text: str) -> None:
         try:
             self._process.stdin.write(text + "\n")
@@ -441,6 +462,8 @@ class AJudge:
 
     def asked(self, written: str, nodes: int) -> Said:
         """What the program makes of a position written in its notation, looking at about ``nodes`` positions."""
+        if not self._there():
+            return Said()
         self._say(f"position fen {written}\ngo nodes {int(nodes)}")
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
@@ -464,6 +487,8 @@ class AJudge:
         stopped, and the move its search held then is its choice: a look cut short still chose. LIVE 4 December 2026
         her preparation sized a look to its time at the program's last pace, a slower position ran over, and the
         answer thrown away ended the round. None where it plays none of them or does not answer even when stopped."""
+        if not self._there():
+            return None
         self._say(f"position fen {written}\ngo nodes {max(1, int(nodes))} searchmoves " + " ".join(offered))
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
@@ -479,6 +504,8 @@ class AJudge:
         (written as it writes moves), run as the world runs it (``told``): its settings as sent, having forgotten
         every position asked before, as at the start of the world's run, and asked to think as the world asks. None
         where it does not answer in time."""
+        if not self._there():
+            return None
         if self._told != told.settings:
             for option, value in told.settings:
                 self._say(f"setoption name {option} value {value}")
@@ -500,6 +527,8 @@ class AJudge:
     def begun_again(self) -> bool:
         """Whether the program has forgotten every position it was asked about before, as it does at a new game, so that
         what it chooses in a game does not hang on what it was asked before."""
+        if not self._there():
+            return False
         self._say("ucinewgame")
         self._say("isready")
         return self._until("readyok", ANSWERED_WITHIN_S) is not None

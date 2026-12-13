@@ -265,6 +265,58 @@ def test_a_process_plays_its_pairs_against_the_player_it_was_told_of(monkeypatch
     assert trying.a_share(asked, 0, out) == 0 and not out.getvalue()
 
 
+def test_a_process_whose_player_answers_nothing_leaves_the_pairs_to_the_others(monkeypatch) -> None:
+    """LIVE 13 December 2026 a player's program ended, every game after it was broken off at its first question, and one
+    process ran through 7,000 pairs' numbers with them."""
+    import contextlib
+    import io
+    import json
+
+    import core.agency.lessons_in_processes_of_their_own as apart
+
+    asked_of_it: list[int] = []
+
+    @contextlib.contextmanager
+    def answers_nothing():
+        def choose(_place, _offered, _setting):
+            asked_of_it.append(1)
+
+        yield choose
+
+    monkeypatch.setattr(apart, "judges_and_players_found",
+                        lambda asked: ({}, {asked["name"]: answers_nothing}, lambda: None))
+    run = trying.Trying.begun(["window"], {"window": 50.0}, pairs_given=3000, seed=1, by="a better one")
+    asked = {"rules": apart.rules_written(NOBODYS_GAME), "weights": json.loads(first_weights(NOBODYS_GAME).as_json()),
+             "nodes": 200, "run": {**run.as_dict(), "scores": [], "tested": []}, "first": 0, "until": 3000,
+             "processes": 1, "seconds": 60.0, "another": {"name": "a better one", "setting": 12.0}}
+    out = io.BytesIO()
+    assert trying.a_share(asked, 0, out) == 0 and not out.getvalue()
+    assert len(asked_of_it) < 40, "it looked to see that the player answers, and stopped"
+
+
+def test_a_run_has_the_pairs_it_has_still_to_play_however_many_it_passed_over(monkeypatch) -> None:
+    import io
+    import json
+
+    import core.agency.lessons_in_processes_of_their_own as apart
+
+    asked = []
+
+    def ran(_module, written, **_kept):
+        asked.append(json.loads(written))
+        yield io.BytesIO(b"")
+
+    monkeypatch.setattr(apart, "apart_until_done", ran)
+    run = trying.Trying.begun(["window"], {"window": 50.0}, pairs_given=8000, seed=1)
+    run.played, run.next_pair = 775, 8000
+    play = trying.pairs_played(NOBODYS_GAME, first_weights(NOBODYS_GAME), 200, processes=2)
+    assert play(run, run.next_pair, 1.0) == {}
+    assert (asked[-1]["first"], asked[-1]["until"]) == (8000, 8000 + 8000 - 775)
+    run.found, run.hers, run.tested = {"window": 60.0}, {"window": 50.0}, [0.5] * 10
+    play(run, 7999, 1.0)
+    assert asked[-1]["until"] == 7999 + 7990
+
+
 def test_a_run_is_judged_by_the_player_it_was_begun_against(monkeypatch) -> None:
     from types import SimpleNamespace
 

@@ -86,6 +86,8 @@ def test_a_round_that_found_something_to_do_is_followed_by_the_next_at_once(monk
 
     monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
     monkeypatch.setattr(practice, "_ANOTHER_AT_ONCE", False)
+    # What a round says as it ends, with nothing begun on it.
+    monkeypatch.setattr(practice, "_then_another", lambda *_a: lambda _round: None)
     _rounds_run(monkeypatch)
     _a_board_she_played("A Practice Board")
     assert _practise() and practice.another_round_at_once()
@@ -104,6 +106,45 @@ def test_a_round_that_found_something_to_do_is_followed_by_the_next_at_once(monk
         await practice._RUNNING
 
     asyncio.run(under_way())
+
+
+def test_the_next_round_begins_as_the_last_ends_with_nobody_asking_again(monkeypatch) -> None:
+    """MEASURED 13 December 2026: whether another could follow at once was asked only by a pulse that came once a
+    minute, so the gap between rounds was still 49 seconds in the middle case."""
+    import core.runtime.background_policy as policy
+
+    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
+    monkeypatch.setattr(practice, "_ANOTHER_AT_ONCE", False)
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    came, ran = [{"kept": True}, {"kept": False}, None, {"kept": True}], []
+
+    def a_round(*_board):
+        ran.append(len(ran))
+        return came[len(ran) - 1]
+
+    monkeypatch.setattr(practice, "_one_round", a_round)
+
+    async def asked_once() -> None:
+        assert practice.practise_when_idle(None)
+        while practice._RUNNING is not None and not practice._RUNNING.done():
+            await asyncio.wait([practice._RUNNING])
+            await asyncio.sleep(0)  # what the round does as it ends
+
+    asyncio.run(asyncio.wait_for(asked_once(), 10.0))
+    assert ran == [0, 1, 2], "three rounds for one asking, and none after the one that found nothing to do"
+
+
+def test_a_round_that_could_play_no_pair_gives_its_turn_to_another_kind(monkeypatch) -> None:
+    import core.agency.how_she_looks_set_by_trying as trying
+
+    kept = {"rules": type("R", (), {"family": lambda self: CHESS})(), "looks": None}
+    monkeypatch.setattr(practice, "_held", lambda *a: {"held": True})
+    monkeypatch.setattr(practice, "_HELD", {"kept": kept, "rehearsal": None, "round_s": 5.0})
+    monkeypatch.setattr(trying, "wants_a_round", lambda _rehearsal: True)
+    monkeypatch.setattr(practice, "_another_to_try_against", lambda *a: (False, None))
+    monkeypatch.setattr(trying, "a_round_of_trying", lambda *a, **k: {"tried": "how she looks", "pairs": 0})
+    assert practice._tries_how_she_looks("A Practice Board", (1, 1)) is None
 
 
 def test_a_game_played_since_is_what_practice_carries_on_from(monkeypatch) -> None:
