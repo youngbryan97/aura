@@ -4313,7 +4313,10 @@ async def test_retained_memory_evidence_context_collects_auditable_sources(monke
 
 
 @pytest.mark.asyncio
-async def test_desktop_cognitive_engine_receives_retained_memory_evidence_context(monkeypatch):
+async def test_desktop_cognitive_engine_receives_retained_memory_evidence_context(monkeypatch, tmp_path):
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_grounding_evidence
     from core.providers import engine_connection_pool as pool_module
     from interface.routes import chat as chat_routes
 
@@ -4368,22 +4371,42 @@ async def test_desktop_cognitive_engine_receives_retained_memory_evidence_contex
     visible_message = (
         "Can you remember a conversation we had last week about the nature of your consciousness?"
     )
+    session = "retained-memory-evidence"
+    path = tmp_path / "transcript.db"
+    store = persistence.ConversationPersistence(path)
+    original_timestamp = time.time() - 2 * 365 * 86400
+    with monkeypatch.context() as clock:
+        clock.setattr(persistence.time, "time", lambda: original_timestamp)
+        user_turn, _reply_turn = store.record_exchange(
+            "We first discussed consciousness while building the blue pager.", "Fabricated early model reply.",
+            session_id=session, principal_id="owner", principal_surface="owner", cid="historic",
+        )
+    reopened = persistence.ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: reopened)
 
-    reply = await chat_routes._run_cognitive_engine_chat_turn(
-        visible_message,
-        visible_user_message=visible_message,
-        origin="user",
-        timeout_s=60.0,
-        lane={"conversation_ready": True, "state": "ready"},
-        source="desktop_ui",
-        require_engine=True,
-    )
+    with (bind_shared_past_scope(SharedPastScope(session, "owner", "owner")),
+          bind_turn_evidence_custody(session_id=session, turn_id="recall")):
+        reply = await chat_routes._run_cognitive_engine_chat_turn(
+            visible_message,
+            visible_user_message=visible_message,
+            session_id=session,
+            origin="user",
+            timeout_s=60.0,
+            lane={"conversation_ready": True, "state": "ready"},
+            source="desktop_ui",
+            require_engine=True,
+        )
+        evidence = turn_grounding_evidence()
 
     assert reply
     assert "behavioral reuse with receipts" in reply
     assert "subjective recollection" in reply
     assert calls
     context = calls[0]["context"]
+    assert context["dated_transcript_passages"] in evidence
+    assert user_turn in context["dated_transcript_passages"]
+    assert "blue pager" in context["dated_transcript_passages"]
+    assert "Fabricated early model reply" not in context["dated_transcript_passages"]
     assert context["retained_memory_evidence_contract"] is True
     assert "retained_memory_evidence_context" in context
     assert "behavioral reuse with receipts" in context["retained_memory_evidence_context"]

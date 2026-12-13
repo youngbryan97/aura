@@ -12,7 +12,9 @@ from contextlib import contextmanager
 
 def literal_fts_query(cue: str, *, max_chars: int = 1024, max_terms: int = 32) -> str:
     """Compile Unicode words as literals, including words that resemble FTS operators."""
-    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", cue[:max_chars]).casefold())
+    # Let the same tokenizer handle case in the query and in stored text.
+    # Python's casefold changes the token boundaries for some Unicode names.
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", cue[:max_chars]))
     return " OR ".join(f'"{word}"' for word in list(dict.fromkeys(words))[:max_terms])
 
 

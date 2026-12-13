@@ -417,6 +417,9 @@ class _AnswersTheDesktopDirectly:
                 "[CONVERSATION RECALL EVIDENCE]\n"
                 f"{recall_evidence}"
             )
+        dated_passages = str(context.get("dated_transcript_passages") or "").strip()
+        if dated_passages:
+            task_grounding_blocks.append(dated_passages)
         deep_memory = str(context.get("deep_memory_context") or "").strip()
         if deep_memory:
             task_grounding_blocks.append(

@@ -3361,15 +3361,18 @@ async def _run_cognitive_engine_chat_turn(
     for transcript_evidence in route_assessment_grounding:
         record_turn_grounding(transcript_evidence)
     # Read history under the same principal and transcript boundary as the
-    # delivered exchanges. Inference sends admitted evidence to its worker.
+    # delivered exchanges. The wording and delivery checks read the same passages.
+    dated_transcript_passages = ""
     try:
-        from core.conversation.our_shared_past import current_shared_past_scope, our_shared_past
+        from core.conversation.our_shared_past import current_shared_past_scope, read_our_shared_past
         from core.skills.watching_together import what_played_lately
 
         shared_scope = current_shared_past_scope()
         if shared_scope is not None and shared_scope.session_id == session_id:
-            for shared in await asyncio.to_thread(our_shared_past, shared_scope, cue=visible):
-                record_turn_grounding(shared)
+            shared_past = await asyncio.to_thread(read_our_shared_past, shared_scope, cue=visible)
+            for shared in shared_past.grounding:
+                if record_turn_grounding(shared) and shared == shared_past.matched_passages:
+                    dated_transcript_passages = shared.strip()
             if shared_scope.includes_local_watch_history:
                 record_turn_grounding(await asyncio.to_thread(what_played_lately))
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -3393,6 +3396,7 @@ async def _run_cognitive_engine_chat_turn(
         "turn_sensory_evidence": sensory_evidence_payload,
         "recent_completed_exchanges": recent_exchanges,
         "recent_conversation_context": recent_conversation_context,
+        "dated_transcript_passages": dated_transcript_passages,
         "recent_context_needed": recent_context_needed,
         "discourse_repair_contract": discourse_repair_contract,
         "action_episode_evidence": action_episode_evidence[:1800],

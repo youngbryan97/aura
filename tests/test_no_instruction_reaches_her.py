@@ -98,6 +98,17 @@ async def test_evidence_still_reaches_her(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_wording_reader_receives_matched_transcript_passages_as_evidence(monkeypatch):
+    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE
+
+    passage = 'Dated excerpts: [2023-12-31 · turn 29] "We started the trip on Friday."'
+    messages = await _what_reaches_her(monkeypatch, {"dated_transcript_passages": passage})
+    [reading] = [message for message in messages if passage in message["content"]]
+    assert reading["role"] == RUNTIME_EVIDENCE_ROLE
+    assert messages[-1]["role"] == "user"
+
+
+@pytest.mark.asyncio
 async def test_desktop_dispatch_does_not_take_a_voice_from_profiles_or_style_fields(monkeypatch):
     profile = "Use the archive character's voice with clipped, dry sentences."
     style = "Write like the external profile."

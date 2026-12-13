@@ -59,6 +59,13 @@ def test_cold_store_reloads_cached_count_from_durable_state(tmp_path):
     assert reopened.health_item_count == 2
 
 
+def test_cold_store_search_preserves_unicode_tokens(tmp_path):
+    store = ColdMemoryStore(tmp_path / "names.db")
+    assert store.add_memory("I recorded the concert in İstanbul on Friedrichstraße.")
+    assert store.search("İstanbul")[0]["content"].startswith("I recorded")
+    assert store.search("Friedrichstraße")[0]["content"].startswith("I recorded")
+
+
 @pytest.mark.asyncio
 async def test_facade_retrieves_older_archived_evidence_under_exact_custody(tmp_path, monkeypatch):
     from core.memory.memory_facade import MemoryFacade

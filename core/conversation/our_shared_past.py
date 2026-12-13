@@ -36,7 +36,7 @@ logger = logging.getLogger("Aura.Conversation.OurSharedPast")
 
 __all__ = [
     "SharedPastScope", "bind_shared_past_scope", "current_shared_past_scope",
-    "may_read_local_watch_history", "our_shared_past", "the_same_thing", "when_we_watched",
+    "may_read_local_watch_history", "our_shared_past", "read_our_shared_past", "the_same_thing", "when_we_watched",
 ]
 
 #: Recent context window. Cued recall can reach older retained statements.
@@ -177,18 +177,29 @@ def _packed(lines: list[str], *, head: str, items: int) -> list[str]:
     return packed[:items]
 
 
-def our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> list[str]:
+@dataclass(frozen=True, slots=True)
+class SharedPastRead:
+    grounding: tuple[str, ...] = ()
+    matched_passages: str = ""
+
+
+def read_our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> SharedPastRead:
     """Read dated user speech and local watch receipts within the authorized scope."""
     if not scope.session_id or not scope.principal_id or not scope.principal_surface:
-        return []
+        return SharedPastRead()
     now = time.time() if now is None else now
     watched = list(dict.fromkeys(_what_they_watched())) if scope.includes_local_watch_history else []
     said, related = _what_they_said(scope, min(now, scope.admitted_at), cue)
-    return [
+    passages = _packed(related, head="Dated excerpts in chronological order from this transcript: ", items=1)
+    return SharedPastRead((
         *_packed(watched, head="What we watched together: ", items=1),
-        *_packed(related, head="Dated excerpts in chronological order from this transcript: ", items=1),
+        *passages,
         *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1 - bool(related)),
-    ]
+    ), passages[0] if passages else "")
+
+
+def our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> list[str]:
+    return list(read_our_shared_past(scope, now=now, cue=cue).grounding)
 
 
 #: What was watched, as (address, wall time, title), newest first, and when it was read.

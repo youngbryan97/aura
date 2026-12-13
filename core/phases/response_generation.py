@@ -744,6 +744,18 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                 "metadata": {"type": "prior_answer_provenance"},
             }))
 
+        dated_passages = runtime_context.get("dated_transcript_passages")
+        if isinstance(dated_passages, str) and dated_passages:
+            evidence_index = next(
+                (index for index in range(len(messages) - 1, -1, -1) if messages[index].get("role") == "user"),
+                len(messages),
+            )
+            messages.insert(evidence_index, stamp_grounding({
+                "role": RUNTIME_EVIDENCE_ROLE,
+                "content": dated_passages[:3_200],
+                "metadata": {"type": "dated_transcript_passages"},
+            }))
+
         evidence_blocks = (
             (
                 "CONTEXT CHALLENGE EVIDENCE",
