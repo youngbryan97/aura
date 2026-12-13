@@ -75,7 +75,7 @@ def said_since(began: float) -> list[tuple[float, str, str]]:
         conversation = scope.conversation
         stored = get_persistence().get_session_history(
             conversation.session_id, limit=256, principal_id=conversation.principal, principal_surface="owner",
-            include_work_notices=False,
+            include_work_notices=False, for_recall=True,
         )
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("together", exc, severity="warning", action="a remark was composed without the with's talk")

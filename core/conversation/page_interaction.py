@@ -127,7 +127,7 @@ def _their_earlier_requests(_text: str) -> list[str]:
     try:
         turns = get_persistence().get_session_history(
             session, limit=VISIBLE_CONVERSATION_EXCHANGES, principal_id=principal,
-            principal_surface=surface, before=before, role="user", include_work_notices=False,
+            principal_surface=surface, before=before, role="user", include_work_notices=False, for_recall=True,
         )
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         from core.runtime.errors import record_degradation

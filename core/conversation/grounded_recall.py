@@ -278,8 +278,9 @@ def _scoped_turn_rows(
             role=role,
             earliest=earliest,
             include_work_notices=False,
+            for_recall=True,
         )
-    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
         logger.debug("Grounded recall: the admitted transcript was unavailable: %s", exc)
         return []
 

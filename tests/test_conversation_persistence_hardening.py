@@ -175,6 +175,62 @@ async def test_rolling_chat_context_obeys_the_readable_time_boundary(tmp_path, m
     assert not await read()
 
 
+def test_cognitive_turn_reads_filter_the_exchange_and_its_admitted_revision(tmp_path, monkeypatch):
+    import hashlib
+
+    from core.conversation import grounded_recall, persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.runtime import state_ownership
+    from core.runtime.what_is_not_to_be_read import CannotTellError
+
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    settings = tmp_path / "self" / "not_to_be_read.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps([{"from": 150, "until": 250}]))
+    path = tmp_path / "recall.db"
+    store = ConversationPersistence(path)
+    scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    prompts = {}
+    for identity, asked, answered in (
+        ("early", 100, 101), ("revised_during", 110, 111), ("spanning", 140, 251),
+        ("withheld", 200, 201), ("latest", 260, 261), ("revised_later", 265, 266),
+    ):
+        prompts[identity], _ = store.record_exchange(identity, f"Reply {identity}", cid=identity, **scope)
+        with connecting(store._connect()) as con, con:
+            con.execute("UPDATE turns SET created_at=? WHERE cid=?", (asked, f"{identity}:user"))
+            con.execute("UPDATE turns SET created_at=? WHERE cid=?", (answered, f"{identity}:aura"))
+    for identity, revised in (("revised_during", 220), ("revised_later", 320)):
+        with monkeypatch.context() as clock:
+            clock.setattr(persistence.time, "time", lambda revised=revised: revised)
+            store.replace_aura_turn(
+                exchange_id=identity, replacement_content=f"Revised {identity}",
+                expected_revision=1, expected_content_sha256=hashlib.sha256(f"Reply {identity}".encode()).hexdigest(),
+                **scope,
+            )
+
+    reopened = ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: reopened)
+    assert [row["content"] for row in reopened.get_session_history(**scope, before=300, role="aura",
+                                                                   for_recall=True, limit=3)] == [
+        "Reply early", "Reply latest", "Reply revised_later",
+    ]
+    assert any(row["content"] == "withheld" for row in reopened.get_session_history(**scope))
+    learned = reopened.get_recent_history(before=300, for_recall=True)
+    assert "withheld" not in {row["content"] for row in learned}
+    assert "Reply spanning" not in {row["content"] for row in learned}
+    assert reopened.reply_to_statement(prompts["spanning"], **scope, before=300) is None
+    with bind_shared_past_scope(SharedPastScope(**scope, admitted_at=300)):
+        assert grounded_recall.resolve_what_she_answered("early") == "Reply early"
+        assert grounded_recall.resolve_what_she_answered("spanning") is None
+        assert grounded_recall.resolve_what_she_answered("revised_later") == "Reply revised_later"
+
+    settings.write_text("{")
+    with pytest.raises(CannotTellError):
+        reopened.get_session_history(**scope, for_recall=True)
+    with bind_shared_past_scope(SharedPastScope(**scope, admitted_at=300)):
+        assert grounded_recall.resolve_what_she_answered("early") is None
+
+
 def test_terminal_notices_are_scoped_to_the_exact_user_turn(tmp_path):
     store = ConversationPersistence(tmp_path / "delivered.db")
     scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}

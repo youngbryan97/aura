@@ -2589,6 +2589,13 @@ policy stops the read. Independently dated recall can still find earlier
 readable statements, and the authenticated transcript remains visible to
 its owner.
 
+Direct recall, earlier page requests, ambient remarks and the learning
+phase's transcript backfill now ask the same policy at the storage read.
+SQLite applies it before selection and truncation, including the selected
+reply revision and any withheld period between a request and its reply.
+A reopened-store test recovers an older exchange within a three-reply
+limit and refuses the material and revisions that were withheld.
+
 ### Scientific belief and measured outcomes
 
 Each scientific experiment opens its own ledger receipt, even where

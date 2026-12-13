@@ -16,7 +16,7 @@ import math
 
 __all__ = [
     "CannotTellError", "in_a_time_not_to_be_read", "may_be_read", "may_be_read_during",
-    "readable_suffix_start", "times_not_to_be_read",
+    "may_read_exchange", "readable_suffix_start", "times_not_to_be_read",
 ]
 
 
@@ -72,6 +72,17 @@ def may_be_read_during(at: float | None, times: tuple[tuple[float, float], ...])
 def readable_suffix_start(before: float, times: tuple[tuple[float, float], ...]) -> float | None:
     """Return where a contiguous read can begin, or a future start when no suffix is readable yet."""
     return max((end for start, end in times if start < before), default=None)
+
+
+def may_read_exchange(asked: float | None, answered: float | None, times: tuple[tuple[float, float], ...]) -> bool:
+    """A linked reply cannot carry an exchange across a withheld period."""
+    if not times:
+        return True
+    return (
+        isinstance(asked, (int, float)) and isinstance(answered, (int, float))
+        and may_be_read_during(asked, times) and may_be_read_during(answered, times)
+        and not any(start <= answered and asked < end for start, end in times)
+    )
 
 
 def in_a_time_not_to_be_read(

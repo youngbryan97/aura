@@ -406,31 +406,20 @@ class ConversationPersistence:
         self, turn_id: str, *, session_id: str, principal_id: str, principal_surface: str, before: float,
     ) -> str | None:
         """Read the reply to one utterance by its exchange identity and admitted revision."""
-        from core.runtime.what_is_not_to_be_read import (
-            in_a_time_not_to_be_read,
-            times_not_to_be_read,
-        )
-
         principal, surface = _principal_binding(principal_id, principal_surface)
         if not turn_id or not session_id or not principal or not math.isfinite(before):
             return None
-        policy = times_not_to_be_read()
-        denied_reply, reply_times = in_a_time_not_to_be_read("t.created_at", times=policy)
-        denied_user, user_times = in_a_time_not_to_be_read("u.created_at", times=policy)
-        denied_revision, revision_times = in_a_time_not_to_be_read("COALESCE(r.updated_at, t.created_at)", times=policy)
         with connecting(self._connect()) as con:
             owner = self._transcript_filter(con, principal, surface, None)
             where = (
-                f"{owner} AND t.session_id = ? AND t.role = 'aura' AND t.created_at < ? AND NOT ({denied_reply}) "
-                f"AND NOT ({denied_revision}) "
+                f"{owner} AND t.session_id = ? AND t.role = 'aura' AND t.created_at < ? "
                 "AND EXISTS (SELECT 1 FROM turns u WHERE u.id = ? AND u.session_id = t.session_id "
-                f"AND u.role = 'user' AND u.created_at < ? AND NOT ({denied_user}) AND u.rowid < t.rowid "
+                "AND u.role = 'user' AND u.created_at < ? AND u.rowid < t.rowid "
                 "AND substr(u.cid, -5) = ':user' AND length(u.cid) > 5 "
                 "AND t.cid = substr(u.cid, 1, length(u.cid) - 5) || ':aura')"
             )
             rows = self._read_turn_history(
-                con, where, (session_id, before, *reply_times, *revision_times, turn_id, before, *user_times),
-                limit=2, before=before,
+                con, where, (session_id, before, turn_id, before), limit=2, before=before, for_recall=True,
             )
         if len(rows) != 1:
             return None
@@ -1478,7 +1467,9 @@ class ConversationPersistence:
         since: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
+        for_recall: bool = False,
     ) -> list[dict[str, Any]]:
+        """Read one transcript, with the withholding policy for cognitive recall."""
         sid = _safe_text(session_id or self._current_session_id, max_chars=64)
         if not sid:
             return []
@@ -1512,6 +1503,7 @@ class ConversationPersistence:
                 con, " AND ".join(where), tuple(parameters), limit, earliest=earliest, before=before, since=since,
                 include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
+                for_recall=for_recall,
             )
 
     def record_work_notice(
@@ -1597,6 +1589,7 @@ class ConversationPersistence:
         from core.runtime.what_is_not_to_be_read import (
             CannotTellError,
             may_be_read_during,
+            may_read_exchange,
             readable_suffix_start,
             times_not_to_be_read,
         )
@@ -1631,9 +1624,8 @@ class ConversationPersistence:
             position = current["answer_position"]
             if not current["matches"] or current["revision"] != revision or current["question_position"] >= position:
                 return ()
-            if not all(may_be_read_during(current[column], policy) for column in ("asked_at", "answered_at", "revised_at")):
-                return ()
-            if any(start <= current["answered_at"] and current["asked_at"] < end for start, end in policy):
+            if not (may_read_exchange(current["asked_at"], current["answered_at"], policy)
+                    and may_be_read_during(current["revised_at"], policy)):
                 return ()
             if limit == 1 or (max_context_chars is not None and len(user) + len(reply) >= max_context_chars):
                 return (DeliveredExchange(exchange_id, revision, user, reply),)
@@ -1688,6 +1680,7 @@ class ConversationPersistence:
         since: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
+        for_recall: bool = False,
     ) -> list[dict[str, Any]]:
         """Read recent authorized turns, independent of session boundaries."""
         limit = _safe_limit(limit, 100)
@@ -1702,6 +1695,7 @@ class ConversationPersistence:
                 con, where, parameters, limit, before=before, since=since,
                 include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
+                for_recall=for_recall,
             )
 
     @staticmethod
@@ -1765,7 +1759,33 @@ class ConversationPersistence:
         since: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
+        for_recall: bool = False,
     ) -> list[dict[str, Any]]:
+        if for_recall:
+            from core.runtime.what_is_not_to_be_read import (
+                in_a_time_not_to_be_read,
+                may_read_exchange,
+                times_not_to_be_read,
+            )
+
+            policy = times_not_to_be_read()
+            if policy:
+                denied_turn, turn_times = in_a_time_not_to_be_read("t.created_at", times=policy)
+                denied_revision, revision_times = in_a_time_not_to_be_read(
+                    "COALESCE(r.updated_at, t.created_at)", times=policy,
+                )
+                con.create_function(
+                    "history_exchange_readable", 2,
+                    lambda asked, answered: may_read_exchange(asked, answered, policy), deterministic=True,
+                )
+                where += (
+                    f" AND NOT ({denied_turn}) AND NOT ({denied_revision})"
+                    " AND NOT (t.role = 'aura' AND substr(t.cid, -5) = ':aura' AND EXISTS ("
+                    "SELECT 1 FROM turns u WHERE u.session_id = t.session_id AND u.role = 'user'"
+                    " AND u.cid = substr(t.cid, 1, length(t.cid) - 5) || ':user'"
+                    " AND NOT history_exchange_readable(u.created_at, t.created_at)))"
+                )
+                parameters = (*parameters, *turn_times, *revision_times)
         if not include_work_notices:
             from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 

@@ -167,8 +167,8 @@ def test_her_stored_conversations_are_what_a_new_subject_stands_out_against(tmp_
         )
     ]
     class Stored:
-        def get_recent_history(self, limit=100, *, include_work_notices=True):
-            assert not include_work_notices
+        def get_recent_history(self, limit=100, *, include_work_notices=True, for_recall=False):
+            assert for_recall and not include_work_notices
             return ordinary[:limit]
 
     monkeypatch.setattr(persistence, "get_persistence", lambda: Stored())

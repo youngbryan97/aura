@@ -112,7 +112,7 @@ def _recall_her_talk() -> int:
     if talk.talked_before():
         return 0
     try:
-        stored = get_persistence().get_recent_history(limit=4096, include_work_notices=False)
+        stored = get_persistence().get_recent_history(limit=4096, include_work_notices=False, for_recall=True)
     except (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
         _record_learning_degradation(
             exc,
