@@ -139,9 +139,12 @@ class _FloorState(_Request):
 _FloorGenerator = Annotated[dict[_Name, FloorAffineChange], Field(max_length=16)]
 
 
+_AdditionalGenerators = Annotated[list[_FloorGenerator], Field(max_length=15)]
+
+
 class FloorSymmetryGroup(_Request):
     generator: _FloorGenerator
-    additional_generators: list[_FloorGenerator] = Field(default_factory=list, max_length=15)
+    additional_generators: _AdditionalGenerators = Field(default_factory=list)
 
 
 class FloorTransitionProblem(FloorTransitionStep, _FloorState):
@@ -171,6 +174,7 @@ class FloorObservationProblem(_FloorState):
     probes: dict[_Name, FloorObservationProbe] = Field(min_length=1, max_length=32)
     readings: list[FloorObservationReading] = Field(default_factory=list, max_length=32)
     generator: _FloorGenerator | None = None
+    additional_generators: _AdditionalGenerators = Field(default_factory=list)
 
 
 class FloorProblemRequest(_Request):
@@ -526,10 +530,11 @@ def _observations(
     work += len(hypothesis_counts)
 
     representatives: dict[str, str] = {}
-    if problem.generator is not None:
+    generators = ([] if problem.generator is None else [problem.generator]) + problem.additional_generators
+    if generators:
         representatives, spent = rotated_observation_representatives(
             worlds, hypothesis, {name: probe for name, probe in probes.items() if name not in measured},
-            _symmetry_coordinates(problem.generator), fuel=(request.fuel - work) // 8, space=request.space,
+            tuple(map(_symmetry_coordinates, generators)), fuel=(request.fuel - work) // 8, space=request.space,
             integer_bits=_MAX_BITS,
         )
         work += spent
@@ -600,7 +605,7 @@ def _observations(
         "best_measurement": next((score.observation for score in scores if score.take), None),
         "measurements": [score.to_dict(preserve_precision=True) for score in scores],
         "joint_counts": counts_by_probe,
-        **({"rotated_measurements": reused} if problem.generator is not None else {}),
+        **({"rotated_measurements": reused} if generators else {}),
     }
 
 
@@ -1038,6 +1043,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
             body["problem"].pop("readings", None)
         if request.problem.generator is None:
             body["problem"].pop("generator", None)
+        if not request.problem.additional_generators:
+            body["problem"].pop("additional_generators", None)
     if isinstance(request.problem, FloorSymmetryProblem) and not request.problem.additional_generators:
         body["problem"].pop("additional_generators", None)
     if isinstance(request.problem, FloorTransitionProblem):

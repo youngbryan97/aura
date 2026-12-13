@@ -162,20 +162,15 @@ def rotated_observation_representatives(
     worlds: IntegerPossibilities,
     hypothesis: OpenFloorProgram,
     probes: dict[str, OpenFloorProgram],
-    coordinates: dict[str, IntegerAffineCoordinate],
+    candidates: Sequence[Mapping[str, IntegerAffineCoordinate]],
     *, fuel: int, space: int, integer_bits: int,
 ) -> tuple[dict[str, str], int]:
     """Share joint tables only when the conditioned distribution is invariant."""
-    generator = integer_symmetry_generator(worlds, coordinates)
-    support = prove_integer_support_symmetry(worlds, generator, max_work=fuel)
-    if support.status != "proved":
-        return {}, support.work
-    meter = AffineWork(fuel - support.work, integer_bits)
     scope = hypothesis.scope
     arguments = tuple(reversed(scope))
     indices = {name: index for index, name in enumerate(arguments)}
 
-    def rotate(term: Code, depth: int = 0) -> Code:
+    def rotate(term: Code, generator: Mapping[str, IntegerAffineCoordinate], meter: AffineWork, depth: int = 0) -> Code:
         meter.charge(1)
         if term.head == "as it is written":
             return term
@@ -187,38 +182,52 @@ def rotated_observation_representatives(
                 return Code("minus", (offset, variable))
             return Code("plus", (variable, offset)) if axis.offset else variable
         inside = depth + (term.head == "given a thing")
-        return Code(term.head, tuple(rotate(part, inside) for part in term.parts), term.value)
+        return Code(term.head, tuple(rotate(part, generator, meter, inside) for part in term.parts), term.value)
 
-    def equivalent_key(code: Code) -> Code | tuple:
+    def equivalent_key(code: Code, meter: AffineWork) -> Code | tuple:
         normalization = _Meter(meter.remaining // 4, integer_bits=integer_bits)
         key = commutative_floor_key(code, meter=normalization)
         meter.charge(normalization.used)
         return key if key is not None else code
 
-    try:
-        rotated_hypothesis = rotate(hypothesis.code)
-        if (rotated_hypothesis != hypothesis.code
-                and equivalent_key(rotated_hypothesis) != equivalent_key(hypothesis.code)):
-            checked = compare_floor_programs(
-                hypothesis, OpenFloorProgram(rotated_hypothesis, scope), worlds,
-                fuel=meter.remaining, max_cells=space,
-            )
-            meter.charge(checked.steps)
-            if not checked.complete or dict(checked.counts).get(0):
-                return {}, support.work + meter.spent
-        by_program = {program.code: name for name, program in reversed(tuple(probes.items()))}
-        by_computation = {equivalent_key(code): name for code, name in by_program.items()}
-        links = {name: set() for name in probes}
-        for name, program in probes.items():
-            image = rotate(program.code)
-            target = by_program.get(image)
-            if target is None:
-                target = by_computation.get(equivalent_key(image))
-            if target is not None:
-                links[name].add(target)
-                links[target].add(name)
-    except AffineProofLimit:
-        return {}, support.work + meter.spent
+    links = {name: set() for name in probes}
+    by_program = {program.code: name for name, program in reversed(tuple(probes.items()))}
+    generators = tuple(integer_symmetry_generator(worlds, coordinates) for coordinates in candidates)
+    used = 0
+    for index, generator in enumerate(generators):
+        # Divide the remaining proof allowance among the remaining generators.
+        share = (fuel - used) // (len(generators) - index)
+        support = prove_integer_support_symmetry(worlds, generator, max_work=share)
+        used += support.work
+        if support.status != "proved":
+            continue
+        meter = AffineWork(share - support.work, integer_bits)
+        try:
+            rotated = rotate(hypothesis.code, generator, meter)
+            if rotated != hypothesis.code and equivalent_key(rotated, meter) != equivalent_key(hypothesis.code, meter):
+                if meter.remaining <= 0:
+                    continue
+                checked = compare_floor_programs(
+                    hypothesis, OpenFloorProgram(rotated, scope), worlds, fuel=meter.remaining, max_cells=space,
+                    integer_bits=integer_bits,
+                )
+                meter.charge(checked.steps)
+                if not checked.complete or dict(checked.counts).get(0):
+                    continue
+            by_computation = {equivalent_key(code, meter): name for code, name in by_program.items()}
+            for name, program in probes.items():
+                image = rotate(program.code, generator, meter)
+                target = by_program.get(image)
+                if target is None:
+                    target = by_computation.get(equivalent_key(image, meter))
+                if target is not None:
+                    links[name].add(target)
+                    links[target].add(name)
+        except AffineProofLimit:
+            # Keep prior edges whose equivalence already completed.
+            pass
+        finally:
+            used += meter.spent
 
     representatives: dict[str, str] = {}
     for name in probes:
@@ -230,4 +239,4 @@ def rotated_observation_representatives(
             if member not in representatives:
                 representatives[member] = name
                 pending.extend(links[member])
-    return representatives, support.work + meter.spent
+    return representatives, used

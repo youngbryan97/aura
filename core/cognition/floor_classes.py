@@ -756,6 +756,25 @@ def classify_floor_program(
     return FloorPartition(tuple(classes), meter.used, restriction_terms)
 
 
+def _joint_singleton_axes(partition: FloorPartition, meter: _Meter) -> tuple[set[str], list[dict[str, int]]]:
+    """Collect fixed coordinates of each cell and the axes fixed in every cell."""
+    fixed = []
+    shared: set[str] | None = None
+    for cell in partition.classes:
+        meter.step(1 + len(cell.domain))
+        if cell.outcome is None:
+            return set(), []
+        bindings = {name: next(iter(values)) for name, values in cell.domain if _choices_size(values) == 1}
+        fixed.append(bindings)
+        if shared is None:
+            shared = set(bindings)
+        else:
+            shared.intersection_update(bindings)
+        if not shared:
+            break
+    return shared or set(), fixed
+
+
 def joint_floor_outcomes(
     left: FloorPartition, right: FloorPartition, worlds: IntegerPossibilities, *, fuel: int,
 ) -> tuple[Counter[tuple[int, int]] | None, int]:
@@ -764,13 +783,37 @@ def joint_floor_outcomes(
         return None, 0
     meter = _Meter(fuel)
     counts: Counter[tuple[int, int]] = Counter()
+    right_by_value: dict[tuple[int, ...], list[FloorClass]] = {}
+    shared_axes: tuple[str, ...] = ()
+    left_fixed: list[dict[str, int]] = []
+    if len(left.classes) > 1 and len(right.classes) > 1:
+        index_work = _Meter(fuel // 8)
+        try:
+            left_axes, left_fixed = _joint_singleton_axes(left, index_work)
+            if left_axes:
+                right_axes, right_fixed = _joint_singleton_axes(right, index_work)
+                common = tuple(sorted(left_axes & right_axes))
+                if common:
+                    for cell, bindings in zip(right.classes, right_fixed, strict=True):
+                        index_work.step(len(common) + 1)
+                        right_by_value.setdefault(tuple(bindings[axis] for axis in common), []).append(cell)
+                    shared_axes = common
+        except OutOfFuel:
+            pass
+        meter.step(index_work.used)
     try:
-        for first in left.classes:
+        for row, first in enumerate(left.classes):
             if first.outcome is None:
                 return None, meter.used
             first_names = {name for name, _ in first.domain}
             first_work = sum(_axis_work(values) for _, values in first.domain)
-            for second in right.classes:
+            if shared_axes:
+                meter.step(len(shared_axes) + 1)
+                key = tuple(left_fixed[row][axis] for axis in shared_axes)
+                matching = right_by_value.get(key, ())
+            else:
+                matching = right.classes
+            for second in matching:
                 if second.outcome is None:
                     return None, meter.used
                 second_work = sum(_axis_work(values) for _, values in second.domain)

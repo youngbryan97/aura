@@ -276,3 +276,54 @@ def test_observation_symmetry_cannot_survive_directional_evidence(change):
     assert receipt["status"] == "proved", receipt
     assert receipt["rotated_measurements"] == {}
     assert receipt["joint_counts"]["first"] != receipt["joint_counts"]["second"]
+
+
+@pytest.mark.parametrize("anchor", [False, True])
+def test_observation_group_can_keep_one_generator_after_a_reading_breaks_another(anchor):
+    raw = _rotated_instruments()
+    problem = raw["problem"]
+    problem["state_space"]["z"] = {"start": 0, "stop": 8}
+    x, y, z = _given(2), _given(1), _given(0)
+    problem["hypothesis"] = _operation("plus", _operation("plus", x, y), z)
+    problem["probes"] = {name: {"measure": value, "cost_in_bits": cost} for name, value, cost in (
+        ("first", x, 0.0), ("second", y, 0.5), ("third", z, 0.0),
+    )}
+    problem["additional_generators"] = [{
+        "y": {"source": "z", "scale": 1, "offset": 0},
+        "z": {"source": "y", "scale": 1, "offset": 0},
+    }]
+    if anchor:
+        problem["probes"]["anchor"] = {"measure": z, "cost_in_bits": 0.0}
+        problem["readings"] = [{"probe": "anchor", "value": 0}]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["rotated_measurements"] == ({"second": "first"} if anchor else {"second": "first", "third": "first"})
+    joints = receipt["joint_counts"]
+    assert joints["first"] == joints["second"]
+    assert (joints["first"] != joints["third"]) is anchor
+    if not anchor:
+        unshared = {key: value for key, value in problem.items() if key not in {"generator", "additional_generators"}}
+        baseline = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": unshared, "fuel": 100_000}))
+        assert baseline["status"] == "proved" and baseline["joint_counts"] == joints
+        assert receipt["work"] < baseline["work"]
+
+
+def test_optional_observation_symmetry_never_requires_unbudgeted_proof():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.floor_symmetry import rotated_observation_representatives
+    from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import PLUS, V
+
+    x, y, z = map(V, "xyz")
+    scope = tuple("xyz")
+    hypothesis = OpenFloorProgram.from_expression(PLUS(PLUS(x, y), z), scope)
+    readings = {name: OpenFloorProgram.from_expression(term, scope) for name, term in zip(scope, (x, y, z), strict=True)}
+    worlds = IntegerPossibilities({name: range(4) for name in scope})
+    motion = {"y": IntegerAffineCoordinate("z", 1, 0), "z": IntegerAffineCoordinate("y", 1, 0)}
+    for fuel in range(1, 120):
+        representatives, work = rotated_observation_representatives(
+            worlds, hypothesis, readings, (motion,), fuel=fuel, space=256, integer_bits=4096,
+        )
+        assert work <= fuel
+        assert all(name == representative or name == "z" and representative == "y"
+                   for name, representative in representatives.items())

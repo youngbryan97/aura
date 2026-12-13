@@ -140,6 +140,10 @@ original position's frame.
   own cost and name. An isolated chat test ranked two instruments over
   `64 * 10**64` possibilities with one joint computation. A directional
   reading or hypothesis broke the equivalence and retained both tables.
+  With several candidate rotations, a fresh reading may invalidate one
+  while the others continue to save work. Joint counts also index proved
+  singleton coordinates, so instruments can skip disjoint class pairs
+  before intersecting the remaining correlated support.
 - [Binding effect proofs](../core/cognition/semantic_argument_options.py)
   reuse a completed computation for exchanged operands of addition,
   multiplication, and integer equality. The proof stays attached to
