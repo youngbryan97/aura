@@ -7,6 +7,7 @@ from collections.abc import Mapping
 import json
 import sqlite3
 from dataclasses import dataclass, replace
+from itertools import combinations
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -156,7 +157,9 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
 
 class FloorSymmetryProblem(FloorSymmetryGroup, _FloorState):
     kind: Literal["symmetry"]
+    generator: _FloorGenerator = Field(default_factory=dict)
     payoff: FloorTerm | None = None
+    discover_exchanges: bool = False
 
 
 class FloorObservationProbe(_Request):
@@ -387,10 +390,83 @@ def _symmetry_coordinates(generator: dict[str, FloorAffineChange]) -> dict[str, 
     return coordinates
 
 
+def _payoff_symmetry(
+    program: OpenFloorProgram, worlds: IntegerPossibilities, transformation: dict[str, IntegerAffineCoordinate],
+    *, fuel: int, space: int,
+) -> tuple[str, int, dict[str, int] | None]:
+    from core.cognition.floor_regime import _call
+    from core.cognition.floor_symmetry import payoff_counterexample
+
+    if fuel <= 0:
+        return "unresolved", 0, None
+    moved = []
+    scope = program.scope
+    for name in scope:
+        axis = transformation.get(name, IntegerAffineCoordinate(name, 1, 0))
+        assert axis.source is not None
+        coordinate = build(V(axis.source), scope)
+        if axis.scale == -1:
+            coordinate = Code("minus", (Code("a number", value=axis.offset), coordinate))
+        elif axis.offset:
+            coordinate = Code("plus", (coordinate, Code("a number", value=axis.offset)))
+        moved.append(coordinate)
+    equal = Code("same as", (program.code, _call(program, tuple(moved))))
+    witness, work = payoff_counterexample(equal, scope, worlds, fuel=fuel // 16, integer_bits=_MAX_BITS)
+    if witness is not None:
+        return "refuted", work, witness
+    checked = classify_floor_program(OpenFloorProgram(equal, scope), worlds, fuel=fuel - work, max_cells=space)
+    work += checked.steps
+    failing = next((cell for cell in checked.classes if cell.outcome == 0 and cell.size), None)
+    if failing is not None:
+        witness, spent = worlds.witness_product_within(failing.domain, max_work=fuel - work)
+        return "refuted", work + spent, witness
+    return ("proved" if checked.complete else "unresolved"), work, None
+
+
+def _discover_symmetry_exchanges(
+    worlds: IntegerPossibilities, payoff: OpenFloorProgram | None, *, fuel: int, space: int,
+) -> tuple[tuple[dict[str, IntegerAffineCoordinate], ...], dict[str, Any], int]:
+    from core.cognition.integer_symmetry import prove_integer_support_symmetry
+
+    groups = {axis: {axis} for axis in sorted(worlds.unknowns)}
+    pairs = tuple(combinations(groups, 2))
+    refuted = 0
+    open_pairs = []
+    accepted = []
+    generators = []
+    work = 0
+    for index, (left, right) in enumerate(pairs):
+        if right in groups[left]:
+            continue
+        transform = {left: IntegerAffineCoordinate(right, 1, 0), right: IntegerAffineCoordinate(left, 1, 0)}
+        share = (fuel - work) // (len(pairs) - index)
+        support = prove_integer_support_symmetry(worlds, transform, max_work=share)
+        status = support.status
+        work += support.work
+        if status == "proved" and payoff is not None:
+            status, spent, _ = _payoff_symmetry(payoff, worlds, transform, fuel=share - support.work, space=space)
+            work += spent
+        if status == "refuted":
+            refuted += 1
+        elif status == "unresolved":
+            open_pairs.append((left, right))
+        else:
+            generators.append(transform)
+            accepted.append((left, right))
+            together = groups[left] | groups[right]
+            for axis in together:
+                groups[axis] = together
+    unresolved = sum(right not in groups[left] for left, right in open_pairs)
+    return tuple(generators), {
+        "status": "unresolved" if unresolved else "proved",
+        "scope": "coordinate_transpositions", "generators": accepted,
+        "refuted_exchanges": refuted, "unresolved_exchanges": unresolved,
+    }, work
+
+
 def _symmetry(
     request: FloorProblemRequest, problem: FloorSymmetryProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
-    from core.cognition.floor_symmetry import payoff_counterexample
     from core.cognition.integer_symmetry import count_integer_orbits
 
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
@@ -398,51 +474,33 @@ def _symmetry(
         return {"status": "unresolved", "reason": reason, "work": work}
     coordinates = _symmetry_coordinates(problem.generator)
     others = tuple(_symmetry_coordinates(other) for other in problem.additional_generators)
+    payoff = compiler.program(problem.payoff, tuple(worlds.unknowns)) if problem.payoff is not None else None
+    discovery = None
+    generated = ()
+    if problem.discover_exchanges:
+        generated, discovery, spent = _discover_symmetry_exchanges(
+            worlds, payoff, fuel=(request.fuel - work) // 2, space=request.space,
+        )
+        work += spent
     result = count_integer_orbits(
-        worlds, coordinates, max_work=request.fuel - work, max_powers=request.space, additional_generators=others,
+        worlds, coordinates, max_work=request.fuel - work, max_powers=request.space,
+        additional_generators=(*others, *generated),
     )
     status, reason = result.status, result.reason
     counterexample = None
     work += result.work
-    if status == "proved" and problem.payoff is not None:
-        from core.cognition.floor_regime import _call
-
-        scope = tuple(worlds.unknowns)
-        payoff = compiler.program(problem.payoff, scope)
-        for transformation in (coordinates, *others):
-            if work >= request.fuel:
-                status, reason = "unresolved", "no fuel remains to check payoff invariance"
-                break
-            moved = []
-            for name in scope:
-                axis = transformation.get(name, IntegerAffineCoordinate(name, 1, 0))
-                assert axis.source is not None
-                coordinate = build(V(axis.source), scope)
-                if axis.scale == -1:
-                    coordinate = Code("minus", (Code("a number", value=axis.offset), coordinate))
-                elif axis.offset:
-                    coordinate = Code("plus", (coordinate, Code("a number", value=axis.offset)))
-                moved.append(coordinate)
-            equal = Code("same as", (payoff.code, _call(payoff, tuple(moved))))
-            counterexample, spent = payoff_counterexample(
-                equal, scope, worlds, fuel=(request.fuel - work) // 16, integer_bits=_MAX_BITS,
-            )
+    if status == "proved" and payoff is not None:
+        declared = tuple(transform for transform in (coordinates, *others) if transform)
+        # The discovered swaps have already passed the same equality check.
+        # An identity-only payoff request still has to establish definedness.
+        if not declared and not generated:
+            declared = ({},)
+        for transform in declared:
+            status, spent, counterexample = _payoff_symmetry(payoff, worlds, transform, fuel=request.fuel - work, space=request.space)
             work += spent
-            if counterexample is not None:
-                status, reason = "refuted", "the transformation changes the payoff on a retained position"
-            else:
-                checked = classify_floor_program(
-                    OpenFloorProgram(equal, scope), worlds, fuel=request.fuel - work, max_cells=request.space,
-                )
-                work += checked.steps
-                failing = next((cell for cell in checked.classes if cell.outcome == 0 and cell.size), None)
-                if failing is not None:
-                    status, reason = "refuted", "the transformation changes the payoff on a retained position"
-                    counterexample, spent = worlds.witness_product_within(failing.domain, max_work=request.fuel - work)
-                    work += spent
-                elif not checked.complete:
-                    status, reason = "unresolved", "payoff invariance could not be proved over every retained position"
             if status != "proved":
+                reason = ("the transformation changes the payoff on a retained position" if status == "refuted"
+                          else "payoff invariance could not be proved over every retained position")
                 break
 
     def encoded_count(value: int | None) -> str | None:
@@ -460,6 +518,7 @@ def _symmetry(
         "fixed_counts": fixed,
         **({"counting_method": result.method, "counting_terms": result.counting_terms} if result.method is not None else {}),
         "counterexample": counterexample,
+        **({"discovery": discovery} if discovery is not None else {}),
     }
 
 
@@ -1106,8 +1165,15 @@ def _request_digest(request: FloorProblemRequest) -> str:
             body["problem"].pop("generator", None)
         if not request.problem.additional_generators:
             body["problem"].pop("additional_generators", None)
-    if isinstance(request.problem, FloorSymmetryProblem) and not request.problem.additional_generators:
-        body["problem"].pop("additional_generators", None)
+    if isinstance(request.problem, FloorSymmetryProblem):
+        if not request.problem.additional_generators:
+            body["problem"].pop("additional_generators", None)
+        if not request.problem.discover_exchanges:
+            body["problem"].pop("discover_exchanges", None)
+        if request.problem.payoff is not None:
+            # Positional Floor operands follow the supplied state axis order.
+            # JSON key sorting must not identify requests with different operands.
+            body["problem"]["payoff_scope"] = tuple(request.problem.state_space)
     if isinstance(request.problem, FloorTransitionProblem):
         if request.problem.result_symmetry is None:
             body["problem"].pop("result_symmetry", None)
@@ -1156,6 +1222,10 @@ def floor_proof_outcome(request: FloorProblemRequest, receipt: Mapping[str, Any]
         result = symmetry.get("status") if isinstance(symmetry, Mapping) else None
         subproof = result if result in ("proved", "refuted", "unresolved") else "unavailable"
         return FloorProofOutcome(status, (("symmetry", subproof),))
+    if isinstance(problem, FloorSymmetryProblem) and problem.discover_exchanges:
+        discovery = receipt.get("discovery")
+        result = discovery.get("status") if isinstance(discovery, Mapping) else None
+        return FloorProofOutcome(status, (("discover_exchanges", "proved" if result == "proved" else "unresolved"),))
     return FloorProofOutcome(status)
 
 

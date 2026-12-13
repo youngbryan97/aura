@@ -157,6 +157,8 @@ async def work_out_floor_problem(
         summary += f" The group has {receipt['group_order']} distinct transformations."
         if receipt["scope"] == "retained_state_and_payoff":
             summary += " Each position in a class has the same payoff."
+        if dict(outcome.subproofs).get("discover_exchanges") == "unresolved":
+            summary += " This count covers the proved group. Some other coordinate exchanges remain unresolved."
     elif receipt["kind"] == "symmetry" and status == "refuted":
         summary = "The proposed symmetry does not hold. " + receipt["reason"].capitalize() + "."
     elif status == "proved":

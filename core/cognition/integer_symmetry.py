@@ -97,6 +97,8 @@ def prove_integer_support_symmetry(
     population, work = worlds.count_within(max_work)
     if population is None:
         return SupportSymmetry("unresolved", work, reason="the retained worlds exceed the counting budget")
+    if all(axis.source == name and axis.scale == 1 and not axis.offset for name, axis in generator.items()):
+        return SupportSymmetry("proved", work, population)
 
     transforms = worlds.transition_affine(
         {name: (axis.scale, axis.offset) for name, axis in generator.items()},

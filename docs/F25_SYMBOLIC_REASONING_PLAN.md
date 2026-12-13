@@ -108,7 +108,10 @@ original position's frame.
   with a single count. For correlated support, one fixed-point calculation
   can serve all permutations with the same cycle sizes. An eight-axis test
   used 22 such calculations for 40,320 transformations and matched exhaustive
-  enumeration. An optional scalar payoff
+  enumeration. A Floor request can also ask the solver to discover valid
+  coordinate exchanges from retained support and any specified payoff.
+  It counts the proved group and reports any remaining exchanges separately.
+  An optional scalar payoff
   adds a separate equality proof for each generator. A checked
   counterexample can refute that payoff even
   when the set of positions stays fixed. A typed transition can check a
@@ -117,6 +120,10 @@ original position's frame.
   when it induces a signed permutation of the free coordinates. A checked
   point can refute a motion that would leave the new frame. A symmetry of
   the current support alone gives no proof about future moves.
+  Stored regime policies now survive changes in the order of named state
+  fields. A fresh worker rebound the policy and rechecked every obligation
+  in the new order. A narrower action domain made the earlier policy
+  ineligible until the current verifier could establish a replacement.
 - [Polynomial bounds](../core/cognition/floor_polynomial.py) prove swaps by
   matching coefficients. In a group of equally bounded exchangeable
   coordinates, a corner is determined by the count of upper endpoints.

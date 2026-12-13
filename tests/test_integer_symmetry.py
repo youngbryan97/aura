@@ -231,3 +231,63 @@ def test_correlated_support_uses_weighted_cycle_types_and_keeps_unknowns_open():
     raw["space"] = 21
     receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert receipt["status"] == "unresolved" and receipt["orbits"] is None
+
+
+async def test_chat_discovers_only_exchanges_that_preserve_current_support_and_payoff():
+    from core.cognition.the_floor_she_stands_on import PLUS, V, build, written_down
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    width = 10**24
+    raw = {
+        "schema": "aura.floor_problem.v1", "problem": {
+            "kind": "symmetry", "discover_exchanges": True,
+            "state_space": {axis: {"start": 0, "stop": width} for axis in "xyz"},
+            "payoff": written_down(build(PLUS(V("x"), V("y")), tuple("xyz"))),
+        },
+    }
+    request = FloorProblemRequest.model_validate(raw)
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved", receipt
+    assert receipt["discovery"] == {"status": "proved", "scope": "coordinate_transpositions",
+                                    "generators": [("x", "y")], "refuted_exchanges": 2, "unresolved_exchanges": 0}
+    assert receipt["orbits"] == str((width**3 + width**2) // 2)
+    answer, status = await read_explicit_floor_problem(request.model_dump_json(by_alias=True))
+    assert status == "floor_proved" and "2 distinct transformations" in answer
+
+    raw["problem"]["refutations"] = [{"where": {"x": [0]}, "because": "this side was measured"}]
+    asymmetric = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert asymmetric["status"] == "proved" and asymmetric["group_order"] == 1
+    assert asymmetric["discovery"]["refuted_exchanges"] == 3
+
+
+def test_scoped_discovery_keeps_unaffordable_exchanges_open():
+    from core.cognition.floor_problem import floor_proof_outcome
+
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 40, "problem": {
+        "kind": "symmetry", "discover_exchanges": True,
+        "state_space": {axis: [0, 1] for axis in "xyz"},
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved" and receipt["orbits"] == "8", receipt
+    assert receipt["discovery"]["unresolved_exchanges"] == 3
+    assert not floor_proof_outcome(request, receipt).complete
+
+
+def test_payoff_symmetry_receipt_binds_the_order_of_positional_operands():
+    from core.cognition.the_floor_she_stands_on import PLUS, V, build, written_down
+
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "symmetry", "state_space": {axis: [0, 1] for axis in "xyz"},
+        "generator": {"x": {"source": "y", "scale": 1, "offset": 0},
+                      "y": {"source": "x", "scale": 1, "offset": 0}},
+        "payoff": written_down(build(PLUS(V("x"), V("y")), tuple("xyz"))),
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    first = solve_floor_problem(request)
+    assert first["status"] == "proved" and floor_receipt_matches(first, request)
+    spaces = raw["problem"]["state_space"]
+    raw["problem"]["state_space"] = {axis: spaces[axis] for axis in "xzy"}
+    request = FloorProblemRequest.model_validate(raw)
+    assert not floor_receipt_matches(first, request)
+    assert solve_floor_problem(request)["status"] == "refuted"
