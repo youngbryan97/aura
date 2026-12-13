@@ -356,7 +356,7 @@ def _engine(monkeypatch, at="192.0.2.40"):
 
         async def execute(self, name, params, context):
             used.append((name, params, context["origin"], goes.may_go_into(name, params), goes.may_go_into(name, {"at": "203.0.113.9"})))
-            return {"ok": True, "summary": "it came back done"}
+            return {"ok": True, "effect_verified": True, "summary": "it came back done"}
 
     engine = Engine()
     monkeypatch.setattr(invoking, "_engine", lambda: engine)

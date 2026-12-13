@@ -340,7 +340,7 @@ def _real(monkeypatch, her, *, scope="external_io"):
         async def execute(self, name, params, context):
             kept = RequestsOfHer(her.path).get("r1")
             used.append((name, params, context["origin"], [(step.stands, step.reaches) for step in kept.steps]))
-            return {"ok": True, "summary": "sent"}
+            return {"ok": True, "effect_verified": True, "summary": "sent"}
 
     async def ask_her_mind(_asked):
         return SimpleNamespace(chosen="sends")
@@ -473,7 +473,10 @@ def test_one_cut_off_that_could_do_more_than_write_what_she_makes_is_never_done_
     ("external_io", {"ok": True, "manual_reconciliation_required": True}, MAY_BE_DONE),
     ("external_io", {"ok": True, "summary": "claimed success", "effect_verified": False, "input_dispatched": True}, MAY_BE_DONE),
     ("external_io", {"ok": True, "summary": "claimed success", "effect_verified": False, "input_dispatched": False}, OPEN),
-    ("external_io", {"ok": False, "error": "refused"}, OPEN), ("", None, OPEN),
+    ("external_io", {"ok": True, "summary": "adapter accepted the input"}, MAY_BE_DONE),
+    ("external_io", {"ok": False, "error": "refused"}, MAY_BE_DONE),
+    ("external_io", {"ok": False, "retry_safe": True}, OPEN),
+    ("external_io", {"ok": False, "input_dispatched": False}, OPEN), ("", None, OPEN),
 ])
 def test_one_that_ran_out_of_time_may_have_been_done_and_no_other_way_is_tried(her, does, found, stands):
     async def runs_out(concern):
@@ -519,7 +522,8 @@ def test_his_yes_to_it_is_that_step_done_or_not_and_the_rest_is_still_to_do(her,
     request, told = _waiting(her), []
 
     async def does(_skill, _params, **_how):
-        return {"ok": done, "summary": "it was sent" if done else ""}
+        return {"ok": done, "effect_verified": done, "input_dispatched": done,
+                "summary": "it was sent" if done else ""}
 
     async def tell(one):
         told.append(one.stands)
@@ -542,8 +546,8 @@ def test_she_is_closed_as_it_is_done_and_it_is_not_done_again(her):
     assert [step.stands for step in request.steps] == [DONE, MAY_BE_DONE, OPEN] and her.asked == [] and her.acts.waiting() == []
 
 
-@pytest.mark.parametrize("requires_reconciliation", [False, True])
-def test_approval_continues_only_from_a_checked_effect(her, monkeypatch, requires_reconciliation):
+@pytest.mark.parametrize(("verified", "requires_reconciliation"), [(True, False), (False, False), (True, True)])
+def test_approval_continues_only_from_a_checked_effect(her, monkeypatch, verified, requires_reconciliation):
     request = _waiting(her)
     (act,) = her.acts.waiting()
     assert request.steps[1].held_act_id == act.id
@@ -551,7 +555,7 @@ def test_approval_continues_only_from_a_checked_effect(her, monkeypatch, require
     told = []
 
     async def execute(_skill, _params, **_scope):
-        return {"ok": True, "result": {
+        return {"ok": True, "effect_verified": verified, "result": {
             "summary": "it was sent", "manual_reconciliation_required": requires_reconciliation,
         }}
 
@@ -572,10 +576,11 @@ def test_approval_continues_only_from_a_checked_effect(her, monkeypatch, require
             await task
         return done
 
-    assert asyncio.run(approve()) is not requires_reconciliation
-    expected = [DONE, MAY_BE_DONE, OPEN] if requires_reconciliation else [DONE, DONE, DONE]
+    completed = verified and not requires_reconciliation
+    assert asyncio.run(approve()) is completed
+    expected = [DONE, DONE, DONE] if completed else [DONE, MAY_BE_DONE, OPEN]
     assert [step.stands for step in request.steps] == expected
-    assert told == ([PARTLY] if requires_reconciliation else [MET])
+    assert told == ([MET] if completed else [PARTLY])
 
 
 def test_on_her_own_time_she_leaves_one_with_no_step_she_could_take(her, monkeypatch):

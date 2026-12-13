@@ -821,7 +821,7 @@ async def _used(name: str, meta: Any, params: Mapping[str, Any], *, origin: str,
     engine = _engine()
     if engine is None or engine.skills.get(name) is not meta:
         logger.info("%s was not used because its registration changed", name)
-        return None
+        return {"ok": False, "input_dispatched": False, "error": "the capability registration changed"}
     context = {"origin": origin, "source": "invoking_herself", "objective": toward}
     if no_more_than:
         context["authorised_effect_scope"] = no_more_than
@@ -845,7 +845,7 @@ async def execute_work_inquiry(name: str, meta: Any, source: str, args: Mapping[
 
 
 async def do_as_held(skill: str, params: Mapping[str, Any], *, no_more_than: str, into: tuple[Any, ...] = ()) -> Any:
-    """A use of a skill he confirmed, with every input as he was shown it. None where the skill is not hers to use now,
+    """A use of a skill he confirmed, with every input as he was shown it. Refuse if the skill is unavailable,
     where this use of it would do more than he was shown, as it can where its code has changed since, or where it would
     go into somewhere he was not shown, as the same address can be on another network."""
     from core.skills.where_it_goes import by_his_word, new_to_her, places_of
@@ -856,10 +856,10 @@ async def do_as_held(skill: str, params: Mapping[str, Any], *, no_more_than: str
     if meta is None or not getattr(meta, "enabled", True) or not no_more_than or (
             no_more_than != "unknown" and not _stays_within(meta, params, no_more_than)):
         logger.info("%s is not used as it was held: it is not hers to use now, or would do more than was shown", skill)
-        return None
+        return {"ok": False, "input_dispatched": False, "error": "the approved capability scope changed"}
     if set(await new_to_her(await places_of(_its_class(meta), params))) - set(into):
         logger.info("%s is not used as it was held: it would go into somewhere that was not shown", skill)
-        return None
+        return {"ok": False, "input_dispatched": False, "error": "the approved destination changed"}
     with by_his_word(skill):
         return await _used(skill, meta, params, origin=BY_HIS_WORD, no_more_than=no_more_than, toward="an act he confirmed")
 

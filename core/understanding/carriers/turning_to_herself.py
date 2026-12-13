@@ -73,6 +73,36 @@ def _came_back(found: Any) -> tuple[bool, str]:
     return came_back_done(found) and bool(says), says
 
 
+def _settled_return(found: Any, *, effect_started: bool) -> tuple[bool | None, str]:
+    """Interpret a receipt at the boundary where Work could otherwise repeat an effect."""
+    from core.runtime.skill_contract import SkillExecutionResult
+
+    if tool_requires_reconciliation(found):
+        return None, ""
+    if isinstance(found, Mapping) and found.get("input_dispatched") is False:
+        return (None, "") if found.get("effect_verified") is True else (False, "")
+    if not effect_started:
+        return _came_back(found)
+    from core.brain.inference_gate import _what_a_tool_returned
+    from core.runtime.tool_result_contracts import tool_execution_outcome
+
+    done = tool_execution_outcome(found) == "ok"
+    if isinstance(found, SkillExecutionResult):
+        verified = bool(found.receipt_id and found.verification_evidence)
+        retry_safe = False
+    elif isinstance(found, Mapping):
+        verified = found.get("effect_verified") is True
+        retry_safe = found.get("retry_safe") is True
+    else:
+        return None, ""
+    if done and verified and not retry_safe:
+        payload = found.output if isinstance(found, SkillExecutionResult) else found
+        return True, _what_a_tool_returned(payload)
+    if retry_safe and not verified and not done:
+        return False, ""
+    return None, ""
+
+
 def _of(request: Request, step: Step) -> str:
     """One step of it as she thinks of it: what it is, what those it goes on from came back with, and what was said."""
     # Of her own, it is what she was thinking about, and nobody said it.
@@ -126,11 +156,10 @@ async def _take(request: Request, step: Step) -> None:
     if turned is not None:
         step.way = turned.way
     started_effect = step.stands == BEGUN and step.reaches
-    rejected = isinstance(returned, Mapping) and returned.get("input_dispatched") is False
-    unverified = isinstance(returned, Mapping) and returned.get("effect_verified") is False and not rejected
+    done, says = _settled_return(returned, effect_started=started_effect)
     measured = None
 
-    if tool_requires_reconciliation(returned) or (started_effect and (returned is None or unverified)):
+    if done is None:
         # A begun effect without a settled observation must not be retried.
         step.stands, step.says = MAY_BE_DONE, ""
     elif turned is None:
@@ -144,7 +173,6 @@ async def _take(request: Request, step: Step) -> None:
     elif turned.deferral is not None:
         step.stands, step.says = OPEN, ""
     else:
-        done, says = (False, "") if rejected else _came_back(returned)
         measured = done
         if done:
             step.stands, step.says = DONE, says[:SAYS]

@@ -184,7 +184,7 @@ def test_what_she_is_told_between_steps_is_a_part_of_the_steps_after_it(tmp_path
 
     came = asyncio.run(go())
     assert seen == [("Open the board", []), ("Post the notice", ["from all of us"])] and all(part.stands == "met" for part in came.parts)
-    assert "from all of us" in hers._not_hers(request, request.steps[1])
+    assert "from all of us" in hers._of(request, request.steps[1])
 
     again = ledger.asked("Do it.", effect="sent", conversation="c")
     again.steps = [Step("Open the board"), Step("Post the notice", [0])]

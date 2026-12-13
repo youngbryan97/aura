@@ -13,7 +13,6 @@ import time
 from collections.abc import Awaitable, Callable
 
 from core.runtime.errors import record_degradation
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.understanding.acts_held import HeldAct, get_acts_held
 from core.understanding.requests_of_her import SET_ASIDE, Request, Step, Try, get_requests_of_her
 
@@ -34,8 +33,9 @@ async def he_said_yes(
 ) -> bool:
     """Do an act that has been taken, and say what it came to; whether it came back done."""
     from core.cognition.invoking_herself import do_as_held
+    from core.skills.action_scope import within_scope
     from core.skills.where_it_goes import Place, let_into
-    from core.understanding.carriers.turning_to_herself import SAYS, TURNED_TO, _came_back
+    from core.understanding.carriers.turning_to_herself import NO_MORE_THAN, SAYS, TURNED_TO, _settled_return
     from core.understanding.carrying_out import stands_by, wait_for_attempt
     from core.understanding.steps_of_a_promise import DONE, MAY_BE_DONE, OPEN, WAITS, as_parts, can_be_taken
 
@@ -51,8 +51,7 @@ async def he_said_yes(
         record_degradation("doing_what_he_said_yes_to", exc, severity="warning", action="she asks again about a place he said yes to")
     try:
         result = await do_as_held(act.skill, act.params, no_more_than=act.scope, into=into)
-        if not tool_requires_reconciliation(result):
-            done, says = _came_back(result)
+        done, says = _settled_return(result, effect_started=not within_scope(act.scope, NO_MORE_THAN))
     except asyncio.CancelledError:
         # It may have been done. Left as it is, it is read after a restart as one that may have been.
         raise
@@ -79,7 +78,7 @@ async def he_said_yes(
     step.way, step.says = act.skill, says[:SAYS] if done else ""
     step.stands = MAY_BE_DONE if done is None else DONE if done else OPEN
     step.held_act_id = ""
-    if not done:
+    if done is False:
         step.tried.append(act.skill)
     if done:
         request.made["what came back"] = "\n\n".join(

@@ -199,7 +199,7 @@ def _engine(monkeypatch, **skills):
     class Engine:
         async def execute(self, name, params, context):
             used.append((name, params, context))
-            return {"ok": True, "summary": "it came back done"}
+            return dict(DONE_NOW)
 
     engine = Engine()
     engine.skills = {name: SimpleNamespace(description=f"what {name} is for", enabled=True, effect_scope=scope, input_model=None,
@@ -225,7 +225,7 @@ def test_where_he_can_be_asked_everything_is_among_her_ways(monkeypatch):
     assert ways(no_more_than=word.NO_MORE_THAN) == {"reads", "keeps"}
 
 
-DONE_NOW = {"ok": True, "summary": "it came back done"}
+DONE_NOW = {"ok": True, "effect_verified": True, "summary": "it came back done"}
 
 
 def test_for_her_or_for_him_all_is_done_unasked_but_what_cannot_be_told(monkeypatch):
@@ -301,7 +301,9 @@ def test_the_request_waits_with_it_and_nothing_else_is_tried(held, monkeypatch):
     asked = _turns_to(monkeypatch, _held_by)
     came: list[bool] = []
     monkeypatch.setattr(invoking, "came_of", lambda turned, good: came.append(good))
-    request = _carried_out(held, Request(id="r1", conversation="c", said="made up", effect=HERS, told="made up"))
+    admitted = held.ledger.asked("made up", effect=HERS, conversation="c", known_as="r1")
+    admitted.told = "made up"
+    request = _carried_out(held, admitted)
     (act,) = held.acts.waiting()
     assert request.stands == UNMET and len(asked) == 1 and act.request_id == "r1" and act.params == INPUTS
     assert act.code in request.tries[-1].came_to and act.code in request.parts[0].shown_by

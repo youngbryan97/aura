@@ -56,7 +56,9 @@ def _turns_to(monkeypatch, *each):
 def _carried_out(monkeypatch, tmp_path, request):
     ledger = RequestsOfHer(tmp_path / "requests.json")
     monkeypatch.setattr(word, "get_requests_of_her", lambda: ledger)
-    return asyncio.run(carrying_out.carry_out(request, word.do_what_she_said, tell=lambda _line: None, ledger=ledger))
+    admitted = ledger.asked(request.said, effect=request.effect, conversation=request.conversation, known_as=request.id)
+    admitted.told = request.told
+    return asyncio.run(carrying_out.carry_out(admitted, word.do_what_she_said, tell=lambda _line: None, ledger=ledger))
 
 
 @pytest.fixture(autouse=True)
