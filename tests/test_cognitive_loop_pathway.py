@@ -1,6 +1,7 @@
 """The agency pulse only offers work it could independently check."""
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -110,7 +111,7 @@ async def test_an_open_question_records_its_gap_without_drafting_or_publishing(m
 
 
 @pytest.mark.asyncio
-async def test_a_monologue_cannot_schedule_its_own_activity(monkeypatch):
+async def test_a_monologue_cannot_schedule_its_own_activity():
     agency = _Agency(monologue="Is n^5 - n divisible by 30 for every integer n?")
     assert await _pulse(agency) is None
     assert not hasattr(agency, "_cognitive_loop_task")
@@ -163,3 +164,54 @@ async def test_task_tracker_rejection_closes_cycle_and_rolls_back_cooldown(monke
     assert agency._cognitive_loop_last_run is None
     assert not hasattr(agency, "_cognitive_loop_task")
     assert degradations[-1][1] == "cognitive-loop supervised task creation rejected"
+
+
+@pytest.mark.asyncio
+async def test_a_pending_gap_does_not_starve_a_later_goal(monkeypatch):
+    monkeypatch.setattr(clp, "COOLDOWN_SECONDS", 0.0)
+
+    async def approved(**_kwargs):
+        return {"admitted": True}
+
+    monkeypatch.setattr(clp, "_publish_result_to_workspace", approved)
+    agency = _Agency({"text": "An unresolved question?"}, {"text": "2 + 3 = 5"})
+    assert await _pulse(agency) is None
+    await agency._cognitive_loop_task
+    assert await _pulse(agency) is None
+    assert agency._last_cognitive_loop_receipt["query"] == "An unresolved question?"
+    assert await _pulse(agency, now=1001.0) is None
+    await agency._cognitive_loop_task
+    found = await _pulse(agency, now=1001.0)
+    assert found["verified"]
+    assert found["receipt"]["query"] == "2 + 3 = 5"
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_goal_discards_a_result_already_in_flight(monkeypatch):
+    from core.epistemics.checked_answer import checked_answer
+    from core.learning.cognitive_loop import LoopResult
+
+    began = asyncio.Event()
+    released = asyncio.Event()
+
+    async def work(question):
+        began.set()
+        await released.wait()
+        evidence = checked_answer(question)
+        assert evidence is not None
+        return LoopResult(question, evidence.answer, True, 1, [], False, {"source": "arithmetic"})
+
+    async def no_publication(**_kwargs):
+        pytest.fail("The goal had been cancelled before the result arrived.")
+
+    monkeypatch.setattr(clp, "build_live_loop", lambda: SimpleNamespace(arun=work))
+    monkeypatch.setattr(clp, "_publish_result_to_workspace", no_publication)
+    goal = {"text": "2 + 3 = 5"}
+    agency = _Agency(goal)
+    assert await _pulse(agency) is None
+    await began.wait()
+    goal["status"] = "cancelled"
+    released.set()
+    await agency._cognitive_loop_task
+    assert await _pulse(agency) is None
+    assert agency._last_cognitive_loop_receipt["workspace"]["reason"] == "goal_no_longer_pending"

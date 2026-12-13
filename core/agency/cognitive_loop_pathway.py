@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Iterator
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -100,17 +101,28 @@ def build_live_loop() -> _ObservedInquiry:
     return _ObservedInquiry()
 
 
-def _derive_query(agency: Any) -> str:
-    """Use the complete subject of the first admitted, pending goal."""
+def _pending_goal_questions(agency: Any) -> Iterator[str]:
     goals = getattr(getattr(agency, "state", None), "pending_goals", None) or []
     for goal in goals:
         if not isinstance(goal, dict) or goal.get("status", "pending") != "pending":
             continue
-        text = next((goal[key].strip() for key in ("text", "goal", "description", "objective")
-                     if isinstance(goal.get(key), str) and goal[key].strip()), "")
-        if text:
-            return text
-    return ""
+        for key in ("text", "goal", "description", "objective"):
+            text = goal.get(key)
+            if isinstance(text, str) and text.strip():
+                yield text.strip()
+                break
+
+
+def _derive_query(agency: Any) -> str:
+    """Read the next pending goal in queue order, starting after the last examined one."""
+    questions = tuple(dict.fromkeys(_pending_goal_questions(agency)))
+    if not questions:
+        return ""
+    receipt = getattr(agency, "_last_cognitive_loop_receipt", None)
+    previous = receipt.get("query") if isinstance(receipt, dict) else None
+    if previous not in questions:
+        return questions[0]
+    return questions[(questions.index(previous) + 1) % len(questions)]
 
 
 async def cognitive_loop_provider(
@@ -240,8 +252,11 @@ async def _run_cognitive_loop_cycle(
         return None
     receipt = result.to_receipt()
     answer = result.answer or ""
+    still_pending = query in _pending_goal_questions(agency)
     workspace_receipt = {"admitted": False, "reason": "no_checked_answer"}
-    if answer and result.verified and result.evidence is not None:
+    if not still_pending:
+        workspace_receipt["reason"] = "goal_no_longer_pending"
+    elif answer and result.verified and result.evidence is not None:
         workspace_receipt = await _publish_result_to_workspace(
             answer=answer, pathway=pathway, loop_receipt=receipt,
         )
@@ -250,7 +265,7 @@ async def _run_cognitive_loop_cycle(
         agency._last_cognitive_loop_receipt = receipt
     except (AttributeError, TypeError):
         logger.warning("Cognitive-loop receipt could not be attached to AgencyCore")
-    if not answer or not result.verified or result.evidence is None:
+    if not still_pending or not answer or not result.verified or result.evidence is None:
         return None
     return {
         "type": "internal_reflection",

@@ -254,14 +254,13 @@ class CuriosityEngine:
             record_degradation('curiosity_engine', exc)
             logger.debug("Suppressed: %s", exc)        
         try:
-            # 1. Formulate a concrete search query around the topic itself.
-            clean_topic = research_query_for_goal(topic.topic)
-            if not clean_topic:
+            # The admitted subject supplies the query and its temporal scope.
+            query = research_query_for_goal(topic.topic)
+            if not query:
                 logger.info("Skipping non-research curiosity topic: %s", topic.topic[:120])
                 success = True
                 self.current_topic = None
                 return
-            query = f"latest research on {clean_topic}"
             
             # 2. Search & Learn
             if hasattr(self.orchestrator, 'execute_tool'):
@@ -285,7 +284,7 @@ class CuriosityEngine:
                         origin="curiosity",
                         payload_context={
                             "origin": "curiosity",
-                            "objective": f"research curiosity topic: {clean_topic}",
+                            "objective": f"research curiosity topic: {query}",
                         },
                     )
                     dispatching = False

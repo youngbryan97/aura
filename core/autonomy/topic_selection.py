@@ -2,7 +2,7 @@
 
 This module deliberately does not invent a fixed menu of things Aura is
 allowed to care about.  It ranks live signals from conversation, unresolved
-tensions, goals, durable user context, the knowledge graph, and motivation.
+tensions, the knowledge graph, and motivation.
 The selected topic still has to pass the normal initiative and tool-governance
 paths before it can cause an external action.
 """
@@ -157,34 +157,9 @@ def collect_autonomous_topics(
                 score=0.91,
             )
 
-    goal_engine = ServiceContainer.get("goal_engine", default=None)
-    if goal_engine is not None and hasattr(goal_engine, "get_active_goals"):
-        try:
-            goals = list(goal_engine.get_active_goals(limit=8) or [])
-        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
-            goals = []
-        for value in _iter_values(goals, "objective", "name", "summary"):
-            _append(
-                output,
-                seen,
-                value,
-                source="goal",
-                reason="active durable goal",
-                score=0.87,
-            )
-
-    identity = ServiceContainer.get("identity", default=None)
-    identity_state = getattr(identity, "state", None)
-    for value in _iter_values(list(getattr(identity_state, "long_term_goals", []) or []), "objective", "name", "goal"):
-        _append(
-            output,
-            seen,
-            value,
-            source="identity_goal",
-            reason="identity-level long-term goal",
-            score=0.84,
-        )
-
+    # An objective belongs to the plan or task that owns it. Reading its
+    # display text would turn an operational instruction into an external
+    # lookup, without an inquiry or a source having been chosen by that plan.
     knowledge_graph = (
         ServiceContainer.get("knowledge_graph", default=None)
         or getattr(orchestrator, "knowledge_graph", None)

@@ -2591,3 +2591,35 @@ The worker is shared by chat and autonomous inquiries. A paired test takes
 an arithmetic equality and a divisibility proof through the agency hook
 with the model unavailable. A third request leaves the workspace untouched,
 and a monologue alone starts no work.
+
+On 13 December 2026 the signed app started one replacement runtime at
+`44eff01367817c7ddf29eaeb68f4206f9a7fb8a6`. Its conversation lane was
+ready and integrity checks reported no blockers. The native chat window
+restored pre-restart replies and displayed the new divisibility proof.
+The reply was found under the same turn in SQLite. The turn took
+0.618 seconds, recorded zero model generation and finished under
+Floor proof receipt
+`76361ea0cf6796073d0615d63d26f743b16ca957acbf6459ebb19d4d86388e44`.
+
+The agency loop advances to the next pending question after an open
+result. A verified response that arrives after its goal leaves the
+queue is no longer offered as a reflection on pending work.
+
+The original request-understanding question also reached the signed app.
+It returned a runtime reading of request binding, evidence and action
+receipts in 0.028 seconds with zero model generation. SQLite held that
+reply under the matching delivery turn.
+
+The published v15 cases also passed a regression replay at this checkpoint.
+The replay used the existing suite through unified ingress with every
+external effect intercepted. Its receipt SHA-256 is
+`cb27759b57327e3dfd305aa88753adceb4c7f53cc3d4fff5cced9cbb85681990`.
+
+The signed app also exposed a background web search using the maintenance
+objective as its query. The topic collector was reading operational goals
+from the goal engine and identity store. Those goals stay with their
+owners. The curiosity reader now forwards an eligible research subject
+without supplying a request for recent material on its own. The test
+starts with the existing boot goals and checks that they yield no
+curiosity search. A separate case checks that a genuine subject still
+reaches retrieval.
