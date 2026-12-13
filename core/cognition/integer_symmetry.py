@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from itertools import product
-from math import comb, factorial, prod
+from math import comb, factorial, lcm, prod
 
 from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities, choices_size
 
@@ -233,6 +233,109 @@ def _count_exchangeable(
                       method="weighted_cycle_types", counting_terms=types)
 
 
+def _signed_cycle_periods(motion: Mapping[str, IntegerAffineCoordinate]) -> tuple[int, ...] | None:
+    """Compute generator periods without visiting any world or group element."""
+    visited: set[str] = set()
+    periods = []
+    for origin in motion:
+        if origin in visited:
+            continue
+        name, length, sign, shift = origin, 0, 1, 0
+        while name not in visited:
+            visited.add(name)
+            axis = motion[name]
+            shift += sign * axis.offset
+            sign *= axis.scale
+            name = axis.source
+            length += 1
+        if sign == 1 and shift != 0:
+            return None
+        periods.append(length if sign == 1 else 2 * length)
+    return tuple(periods)
+
+
+def _prime_powers(periods: tuple[int, ...]) -> dict[int, int]:
+    """Factor the LCM by factoring each coordinate period before multiplying."""
+    factors: dict[int, int] = {}
+    for period in set(periods):
+        divisor = 2
+        while divisor * divisor <= period:
+            exponent = 0
+            while period % divisor == 0:
+                period //= divisor
+                exponent += 1
+            if exponent:
+                factors[divisor] = max(exponent, factors.get(divisor, 0))
+            divisor += 1
+        if period != 1:
+            factors[period] = max(1, factors.get(period, 0))
+    return factors
+
+
+def _compose(
+    inward: Mapping[str, IntegerAffineCoordinate], outward: Mapping[str, IntegerAffineCoordinate],
+) -> dict[str, IntegerAffineCoordinate]:
+    return {name: inward[axis.source].then(axis.scale, axis.offset) for name, axis in outward.items()}
+
+
+def _count_cyclic(
+    worlds: IntegerPossibilities, generator: dict[str, IntegerAffineCoordinate],
+    periods: tuple[int, ...], order: int, population: int,
+    *, max_work: int, max_types: int,
+) -> OrbitCount:
+    # Factoring each period costs at most its length in divisions. The sum
+    # of periods is at most twice the number of coordinates.
+    work = sum(set(periods))
+    if work > max_work:
+        return OrbitCount("unresolved", 0, population, reason="cyclic order factoring exceeded the proof budget")
+    factors = _prime_powers(periods)
+    count_types = prod(exponent + 1 for exponent in factors.values())
+    if count_types > max_types:
+        return OrbitCount("unresolved", work, population, reason="cyclic divisor classes exceeded the proof budget")
+    if work + count_types * (len(factors) + 1) > max_work:
+        return OrbitCount("unresolved", work, population, reason="cyclic divisor construction exceeded the proof budget")
+    work += count_types * (len(factors) + 1)
+    # All powers with gcd(k, order) = d generate the same subgroup and
+    # therefore have the same fixed set. Their multiplicity is phi(order/d).
+    classes = [(1, 1)]
+    for prime, exponent in sorted(factors.items()):
+        options = [(prime**k, 1 if k == exponent else (prime - 1) * prime**(exponent - k - 1))
+                   for k in range(exponent + 1)]
+        classes = [(divisor * p, multiple * m) for divisor, multiple in classes for p, m in options]
+
+    power_count = (order - 1).bit_length()
+    composition_cost = 2 * len(generator)
+    if work + (power_count - 1) * composition_cost > max_work:
+        return OrbitCount("unresolved", work, population, reason="cyclic powers exceeded the proof budget")
+    powers = [generator]
+    for _ in range(1, power_count):
+        powers.append(_compose(powers[-1], powers[-1]))
+        work += composition_cost
+
+    weighted = population  # Identity is the sole class with divisor equal to the order.
+    for divisor, multiplicity in classes:
+        if divisor == order:
+            continue
+        cost = (divisor.bit_count() - 1) * composition_cost + 3 * len(generator)
+        if work + cost > max_work:
+            return OrbitCount("unresolved", work, population, reason="cyclic fixed points exceeded the proof budget")
+        work += cost
+        sections = (powers[i] for i in range(divisor.bit_length()) if divisor & (1 << i))
+        power = next(sections)
+        for section in sections:
+            power = _compose(power, section)
+        count, spent, reason = _fixed_points(worlds, power, max_work=max_work - work)
+        work += spent
+        if count is None:
+            return OrbitCount("unresolved", work, population, reason=reason)
+        weighted += count * multiplicity
+    count, remainder = divmod(weighted, order)
+    if remainder:
+        raise ArithmeticError("a finite group orbit count must be integral")
+    return OrbitCount("proved", work, population, count, group_order=order,
+                      method="weighted_cyclic_divisors", counting_terms=count_types)
+
+
 def count_integer_orbits(
     worlds: IntegerPossibilities,
     motion: Mapping[str, IntegerAffineCoordinate],
@@ -272,6 +375,16 @@ def count_integer_orbits(
                                                  max_work=max_work - work, max_types=max_powers)
                 return replace(compressed, work=work + compressed.work)
 
+    if len(generators) == 1 and work + 4 * len(names) <= max_work:
+        work += 4 * len(names)
+        periods = _signed_cycle_periods(generators[0])
+        if periods is not None:
+            order = lcm(*periods)
+            if order > max_powers:
+                compressed = _count_cyclic(worlds, generators[0], periods, order, population,
+                                           max_work=max_work - work, max_types=max_powers)
+                return replace(compressed, work=work + compressed.work)
+
     # Walk the generated group, keeping one copy of each exact composition.
     # The worlds never participate in this search and retain their compressed form.
     elements = [identity]
@@ -281,7 +394,7 @@ def count_integer_orbits(
             if work + 2 * len(names) > max_work:
                 return OrbitCount("unresolved", work, population, reason="the group order exceeded the proof budget")
             work += 2 * len(names)
-            image = {name: frame[axis.source].then(axis.scale, axis.offset) for name, axis in generator.items()}
+            image = _compose(frame, generator)
             key = tuple(image.values())
             if key not in seen:
                 if len(elements) >= max_powers:

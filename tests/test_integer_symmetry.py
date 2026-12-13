@@ -65,10 +65,67 @@ def test_symmetry_proof_can_leave_group_order_unresolved():
     choices = range(1_000_000)
     worlds = IntegerPossibilities({"x": choices, "y": choices, "z": choices})
     motion = dict(zip("xyz", (IntegerAffineCoordinate(axis, 1, 0) for axis in "yzx"), strict=True))
-    result = count_integer_orbits(worlds, motion, max_work=1_000, max_powers=2)
+    result = count_integer_orbits(worlds, motion, max_work=1_000, max_powers=1)
     assert result.status == "unresolved" and result.count is None
+    compressed = count_integer_orbits(worlds, motion, max_work=1_000, max_powers=2)
     solved = count_integer_orbits(worlds, motion, max_work=1_000, max_powers=3)
     assert solved.fixed_counts == (10**18, 10**6, 10**6)
+    assert compressed.count == solved.count
+    assert compressed.method == "weighted_cyclic_divisors" and compressed.counting_terms == 2
+
+
+def test_signed_cyclic_divisor_classes_preserve_correlated_worlds():
+    names = tuple("abcdefgh")
+    worlds = IntegerPossibilities({name: range(-1, 2) for name in names})
+    worlds.exclude_products([({name: (0,) for name in names}, "the all-zero observation is excluded")])
+    motion = {
+        **{name: IntegerAffineCoordinate(source, -1 if name == "a" else 1, 0)
+           for name, source in zip(names[:5], "bcdea", strict=True)},
+        **{name: IntegerAffineCoordinate(source, 1, 0)
+           for name, source in zip(names[5:], "ghf", strict=True)},
+    }
+    compressed = count_integer_orbits(worlds, motion, max_work=50_000, max_powers=8)
+    enumerated = count_integer_orbits(worlds, motion, max_work=50_000, max_powers=30)
+    assert compressed.status == "proved" and compressed.group_order == 30
+    assert compressed.counting_terms == 8 and compressed.count == enumerated.count
+    assert compressed.work < enumerated.work
+
+
+@pytest.mark.asyncio
+async def test_product_of_coprime_rotations_counts_huge_worlds_in_regular_chat():
+    from math import prod
+
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    width = 10**32
+    names = iter(f"coordinate_{i}" for i in range(15))
+    lengths = (3, 5, 7)
+    cycles = [tuple(next(names) for _ in range(length)) for length in lengths]
+    request = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1", "space": 8,
+        "problem": {
+            "kind": "symmetry",
+            "state_space": {name: {"start": 0, "stop": width} for cycle in cycles for name in cycle},
+            "generator": {
+                name: {"source": source, "scale": 1, "offset": 0}
+                for cycle in cycles
+                for name, source in zip(cycle, (*cycle[1:], cycle[0]), strict=True)
+            },
+        },
+    })
+    expected = prod((width**length + (length - 1) * width) // length for length in lengths)
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved", receipt
+    assert receipt["population"] == str(width**sum(lengths))
+    assert receipt["orbits"] == str(expected)
+    assert receipt["group_order"] == 105 and receipt["counting_terms"] == 8
+    assert receipt["counting_method"] == "weighted_cyclic_divisors"
+    assert floor_receipt_matches(receipt, request)
+    with recording_turn("cyclic symmetry", phases_available=()) as turn:
+        text, status = await read_explicit_floor_problem(request.model_dump_json(by_alias=True))
+    assert status == "floor_proved" and "105 distinct transformations" in text
+    assert not turn.model_generation
 
 
 @pytest.mark.asyncio

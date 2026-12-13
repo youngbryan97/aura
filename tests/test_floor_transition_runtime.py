@@ -419,7 +419,7 @@ async def test_native_completion_tracks_requested_symmetry_separately(
     if case == "asymmetric":
         raw["problem"]["observations"] = {"x": 10}
     elif case == "budget":
-        raw["space"] = 3
+        raw["space"] = 2
     elif case == "contradiction":
         raw["problem"]["observations"] = {"x": 15}
 
@@ -461,7 +461,7 @@ def test_a_floor_plan_does_not_read_an_open_symmetry_as_a_proved_request():
     from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
 
     raw = _shifted_square_with_symmetry(4)
-    raw["space"] = 3
+    raw["space"] = 2
     registry = ProcedureRegistry()
     register_floor_analysis(registry)
     initial = {FLOOR_REQUEST: raw}
@@ -491,7 +491,7 @@ async def test_owner_chat_keeps_the_state_result_when_requested_symmetry_runs_ou
     monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     raw = _shifted_square_with_symmetry(4)
-    raw["space"] = 3
+    raw["space"] = 2
     session = f"floor-mixed-result-{uuid4().hex}"
     body = chat.ChatRequest(message=json.dumps(raw), session_id=session)
     request = SimpleNamespace(headers={"X-Idempotency-Key": session}, client=SimpleNamespace(host="test"))
