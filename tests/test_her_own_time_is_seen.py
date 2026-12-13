@@ -37,13 +37,13 @@ def _page(tmp_path, works) -> Path:
     return path
 
 
-def _seen(path: Path, then):
+def _seen(path: Path, then, *, engine="chromium"):
     api = pytest.importorskip("playwright.async_api")
 
     async def go():
         async with api.async_playwright() as started:
             try:
-                browser = await started.chromium.launch(headless=True)
+                browser = await getattr(started, engine).launch(headless=True)
             except api.Error as exc:
                 pytest.skip(f"no browser: {exc}")
             page = await browser.new_page(viewport={"width": 1340, "height": 840})
@@ -56,6 +56,31 @@ def _seen(path: Path, then):
             return out
 
     return asyncio.run(go())
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_project_details_show_the_saved_description_and_goal(tmp_path, engine):
+    work = {
+        "id": "project", "title": "Experiment with waves", "kind": "program", "state": "done",
+        "began": 1, "ended": 2, "now": {}, "stalled": "", "happened": [],
+        "project": {
+            "temporary": True, "sandboxed": True, "expires_at": 2_000_000_000, "bytes": 2048,
+            "description": "Compare waves with <two> inputs.", "objective": "Explore wave interference.",
+            "purpose": "Prediction gain of 0.25",
+        },
+    }
+
+    async def then(page):
+        await page.locator("[data-work=project]").click()
+        await page.get_by_text("Project details", exact=True).click()
+        detail = page.locator(".wb-purpose")
+        assert "Compare waves with <two> inputs." in await detail.inner_text()
+        assert "Explore wave interference." in await detail.inner_text()
+        assert "Prediction gain" not in await detail.inner_text()
+        assert await detail.locator("two").count() == 0
+        assert await page.get_by_role("button", name="Delete", exact=True).is_enabled()
+
+    _seen(_page(tmp_path, [work]), then, engine=engine)
 
 
 def test_her_own_time_is_chosen_like_a_work_and_shows_what_she_is_finding_out(tmp_path):

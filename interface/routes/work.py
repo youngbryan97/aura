@@ -25,7 +25,7 @@ from core.runtime.task_ownership import drain_owned_awaitable
 from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
-from core.understanding.work_awareness import is_catalogued_program, work_name
+from core.understanding.work_awareness import is_catalogued_program, work_design_identity
 from interface.auth import _require_internal, request_access_profile
 
 logger = logging.getLogger("Aura.Server.Work")
@@ -75,6 +75,7 @@ def _listed(work: Work) -> dict[str, Any]:
     folder = _folder(work.id)
     seen["icon"] = folder is not None and (folder / "icon.png").is_file()
     request = get_requests_of_her().get(work.id)
+    name, description = work_design_identity(request, work)
     # What she made for herself, with nobody asking for it.
     seen["hers"] = request is not None and request.conversation == "herself"
     if request is not None:
@@ -85,6 +86,8 @@ def _listed(work: Work) -> dict[str, Any]:
         seen["retention_busy"] = project_lifecycle.project_is_busy(request)
         seen["project"] = {
             "bytes": project_lifecycle.project_bytes(request),
+            "description": description,
+            "objective": request.said,
             "purpose": request.purpose,
             "temporary": request.experiment and not request.retained_at,
             "expires_at": (
@@ -95,7 +98,7 @@ def _listed(work: Work) -> dict[str, Any]:
             "sandboxed": request.experiment,
         }
     # What it makes is named once it is designed: by that name it is known, and what was asked stands under it.
-    seen["name"] = work_name(request, work)
+    seen["name"] = name
     return seen
 
 

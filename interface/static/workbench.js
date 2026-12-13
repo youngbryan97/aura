@@ -138,7 +138,9 @@
           <button data-do="hold" class="wb-quiet" title="Hold it where it is">${icon('hold')}</button><button data-do="open" class="wb-quiet" title="Open what it made">${icon('open')}</button><button data-do="again" class="wb-quiet" title="Go on with it until every check holds" hidden>${icon('again')}</button>${wide ? '' : `<button data-do="wide" class="wb-quiet" title="Open in a window of its own">${icon('wide')}</button>`}</header>
         <div class="wb-retention" hidden>
           <div class="wb-project-detail"><span class="wb-storage"></span>
-            <details class="wb-purpose" hidden><summary>Why she started it</summary><p></p></details>
+            <details class="wb-purpose" hidden><summary>Project details</summary>
+              <p class="wb-project-description"></p><p class="wb-project-objective"></p>
+            </details>
             <span class="wb-budget" hidden></span></div>
           <button type="button" data-do="keep-project" class="wb-quiet" hidden>Keep</button>
           <button type="button" data-do="delete-project" class="wb-quiet">Delete</button>
@@ -174,13 +176,17 @@
         remove.textContent = project.deletion_pending ? 'Retry deletion' : 'Delete';
         $('.wb-storage').textContent = [project.sandboxed && temporary ? 'Experiment' : '', bytes, expiry].filter(Boolean).join(' · ');
         const purpose = $('.wb-purpose');
-        const detail = purpose.querySelector('p');
-        const nextPurpose = project.purpose || '';
-        if (detail.textContent !== nextPurpose) {
+        const description = $('.wb-project-description'), objective = $('.wb-project-objective');
+        const about = project.description || '';
+        const asked = project.objective || '';
+        if (description.textContent !== about || objective.textContent !== asked) {
           purpose.open = false;
-          detail.textContent = nextPurpose;
+          description.textContent = about;
+          objective.textContent = asked;
         }
-        purpose.hidden = !nextPurpose;
+        description.hidden = !about;
+        objective.hidden = !asked || about === asked;
+        purpose.hidden = !about && !asked;
       }
       const t = $('.wb-title'), sub = $('.wb-sub'), name = nameOf(at), asked = at.id === OWN ? 'What she does with nobody asking' : at.name && at.title !== at.name ? at.title : '';
       if (t.textContent !== name) t.textContent = name; if (sub.textContent !== asked) { sub.textContent = asked; sub.title = asked; }

@@ -342,8 +342,11 @@ async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletabl
     monkeypatch.setattr(work, "request_access_profile", lambda _request: {"surface": "owner"})
     project = _project(ledger)
     project.stands = PARTLY
+    project.project_name = "Current Lab"
+    project.purpose = "Observed gain of 0.25"
     root = projects.project_root(project)
     project.made["page"] = str(_write(root))
+    (root / "program.json").write_text(json.dumps({"design": {"about": "A simulation of changing currents."}}))
 
     def offline(_path):
         raise OSError("volume reading is unavailable")
@@ -352,6 +355,10 @@ async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletabl
     inventory = json.loads((await work.works()).body)
     row = next(row for row in inventory["works"] if row["id"] == project.id)
     assert row["state"] == "done" and row["progress"] == PARTLY
+    assert row["name"] == "Current Lab"
+    assert row["project"]["description"] == "A simulation of changing currents."
+    assert row["project"]["objective"] == project.said
+    assert row["project"]["purpose"] == "Observed gain of 0.25"
     assert inventory["experiments"]["bytes"] > 0
     assert inventory["experiments"]["volume_free_bytes"] is None
     with pytest.raises(projects.ProjectConflictError, match="could not measure"):

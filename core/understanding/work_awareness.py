@@ -22,18 +22,14 @@ def work_design(work: Work | None) -> dict[str, Any]:
     return {}
 
 
-def _design_identity(request: Request | None, work: Work | None) -> tuple[str, str]:
+def work_design_identity(request: Request | None, work: Work | None) -> tuple[str, str]:
     work_record = work_design(work)
     name = work_record.get("name") or (request.project_name if request else "")
     about = work_record.get("about") or (request.project_about if request else "")
-    if not name and request is not None and request.effect in {"program", "program_changed"}:
+    if (not name or not about) and request is not None and request.effect in {"program", "program_changed"}:
         saved = saved_project(request)
-        name, about = saved.name, saved.about
+        name, about = name or saved.name, about or saved.about
     return " ".join(str(name or "").split())[:120], _excerpt(about, 300)
-
-
-def work_name(request: Request | None, work: Work | None) -> str:
-    return _design_identity(request, work)[0]
 
 
 def is_catalogued_program(request: Request) -> bool:
@@ -234,7 +230,7 @@ def observe_work(
         if not in_conversation and not (include_desktop_catalogue and is_catalogued_program(request)):
             continue
         work = works.get(request.id)
-        name, description = _design_identity(request, work)
+        name, description = work_design_identity(request, work)
         phase = work.state if work is not None else ""
         step = _excerpt(work.now.get("what") if work is not None else request.now, 180) if (
             phase in {"going", "held"} or request.stands == WORKING
