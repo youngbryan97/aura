@@ -121,3 +121,12 @@ async def test_a_chat_request_keeps_its_own_record(monkeypatch):
     assert [detail for _origin, detail in current_provenance().ingests] == [
         "a page read before the request"
     ]
+
+
+@pytest.mark.parametrize("which", ["one", "the other"])
+def test_what_one_test_read_is_not_what_the_next_one_read(which) -> None:
+    """Whichever runs second fails where a test leaves what it read behind (tests/conftest.py)."""
+    from core.security.content_provenance import ProvenanceClass, current_provenance, record_ingest
+
+    assert not current_provenance().untrusted
+    record_ingest(ProvenanceClass.EXTERNAL_DOCUMENT, which)

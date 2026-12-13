@@ -2187,6 +2187,21 @@ def _environment_learning_isolation(_global_state_contamination_guard):
 
 
 @pytest.fixture(autouse=True)
+def _what_a_test_read_is_its_own():
+    """What one test read from outside does not refuse the acts of the next.
+
+    A turn that read a web page may not act on the desktop, and what a turn
+    read is kept where a test that opens no turn leaves it for the rest of the
+    process. Two tests of the volume and the wallpaper failed so in a run of
+    163 files on 13 December 2026, and passed alone.
+    """
+    from core.security.content_provenance import turn_scope
+
+    with turn_scope():
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _a_test_does_not_see_the_real_lock_screen(request, monkeypatch):
     """Whether the Mac's screen is locked is a fact about the host, not the test.
 
