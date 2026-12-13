@@ -184,10 +184,48 @@ def test_across_a_restart_it_still_waits_and_one_being_done_is_not_done_again(he
 
 def test_where_it_cannot_be_kept_that_it_is_taken_it_is_not_done(held, monkeypatch):
     act = _hold(held)
-    monkeypatch.setattr(held.acts, "_keep", lambda: (_ for _ in ()).throw(OSError("no room")))
+    monkeypatch.setattr(held.acts, "_keep", lambda _act: (_ for _ in ()).throw(OSError("no room")))
     with pytest.raises(OSError):
         asyncio.run(held.acts.take(act.id, act.digest))
     assert held.acts.get(act.id).stands == WAITS
+
+
+@pytest.mark.asyncio
+async def test_cancelled_reservation_releases_the_act_after_storage_settles(held, monkeypatch):
+    from core.runtime.lockdep import get_validator
+
+    act = await held.acts.hold("sends", INPUTS, scope="external_io")
+    keep = held.acts._keep
+    loop = asyncio.get_running_loop()
+    written = asyncio.Event()
+    finish = threading.Event()
+
+    def pause_after_write(revision):
+        assert "understanding.acts_held" not in get_validator().held_names()
+        saved = keep(revision)
+        if revision.stands == DOING and not finish.is_set():
+            loop.call_soon_threadsafe(written.set)
+            assert finish.wait(5)
+        return saved
+
+    monkeypatch.setattr(held.acts, "_keep", pause_after_write)
+    first = asyncio.create_task(held.acts.take(act.id, act.digest))
+    try:
+        await asyncio.wait_for(written.wait(), timeout=5)
+        assert held.acts.get(act.id).stands == WAITS
+        assert ActsHeld(held.path).get(act.id).stands == UNKNOWN
+        first.cancel()
+        await asyncio.sleep(0)
+        assert not first.done()
+    finally:
+        finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    assert held.acts.get(act.id).stands == ActsHeld(held.path).get(act.id).stands == WAITS
+    taken = await held.acts.take(act.id, act.digest)
+    assert taken.stands == DOING
+    assert await held.acts.take(act.id, act.digest) is None
 
 
 # ── where it comes from ─────────────────────────────────────────────────────

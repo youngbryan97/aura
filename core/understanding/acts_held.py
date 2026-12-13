@@ -26,12 +26,12 @@ import logging
 import secrets
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_async_lock, checked_lock
 
 logger = logging.getLogger("Aura.Understanding.ActsHeld")
 
@@ -87,6 +87,7 @@ class ActsHeld:
         self._path, self._loaded = path, False
         self._held: dict[str, HeldAct] = {}
         self._lock = checked_lock("understanding.acts_held")
+        self._writing = checked_async_lock("understanding.acts_held.write")
 
     def _where(self) -> Path:
         if self._path is None:
@@ -115,19 +116,34 @@ class ActsHeld:
         except (OSError, TypeError, ValueError, AttributeError) as exc:
             record_degradation("acts_held", exc, severity="warning", action="the acts that waited for his word are not held")
 
-    def _keep(self) -> None:
-        """Written before what it says is acted on, so it is so after a restart as well."""
+    def _keep(self, act: HeldAct) -> dict[str, HeldAct]:
+        """Write the prospective state without holding the reader lock."""
         from core.rebuilding.her_build_writes import governed
 
-        over = [act for act in self._held.values() if act.stands not in (WAITS, DOING)]
-        for act in over[:-KEPT]:
-            del self._held[act.id]
-        written = json.dumps({"acts": [asdict(act) for act in self._held.values()]}, ensure_ascii=False)
+        with self._lock:
+            kept = {**self._held, act.id: act}
+        over = [row.id for row in kept.values() if row.stands not in (WAITS, DOING)]
+        for expired in over[:-KEPT]:
+            del kept[expired]
+        written = json.dumps({"acts": [asdict(row) for row in kept.values()]}, ensure_ascii=False)
         governed("ensure_directory", self._where().parent, source="understanding.acts_held")
         governed("write_text", self._where(), written, source="understanding.acts_held")
+        return kept
 
-    def _hold(self, skill: str, params: Mapping[str, Any], what_for: str, scope: str, request_id: str,
-              into: Sequence[Mapping[str, str]]) -> HeldAct:
+    async def _commit(self, act: HeldAct) -> asyncio.CancelledError | None:
+        from core.runtime.task_ownership import drain_owned_awaitable
+
+        finished = await drain_owned_awaitable(
+            asyncio.to_thread(self._keep, act), name="HeldActLedgerWrite",
+            owner="understanding.acts_held", allow_during_shutdown=True,
+        )
+        saved = finished.task.result()
+        with self._lock:
+            self._held = saved
+        return finished.cancellation
+
+    def _offer(self, skill: str, params: Mapping[str, Any], what_for: str, scope: str, request_id: str,
+               into: Sequence[Mapping[str, str]]) -> tuple[HeldAct, bool]:
         # A copy of its own: what is held cannot be changed by whoever made it.
         own = json.loads(json.dumps(dict(params), allow_nan=False))
         places = [dict(place) for place in into]
@@ -136,22 +152,26 @@ class ActsHeld:
             self._load()
             same = next((act for act in self._held.values() if act.digest == digest and act.request_id == request_id and act.stands == WAITS), None)
             if same is not None:
-                return same
+                return same, False
             act = HeldAct(secrets.token_hex(8), skill, own, digest, what_for, scope, request_id, into=places)
-            self._held[act.id] = act
-            self._keep()
-        logger.info("an act waits for his word: %s (%s)", skill, scope)
-        return act
+        return act, True
 
     async def hold(self, skill: str, params: Mapping[str, Any], *, what_for: str = "", scope: str = "",
                    request_id: str = "", into: Sequence[Any] = ()) -> HeldAct | None:
         """Hold an act, exactly as it is. The same one for the same request is held once. None where it cannot be shown
         whole. ``into`` is each Place it goes into that she has not been let into."""
-        try:
-            return await asyncio.to_thread(self._hold, skill, params, what_for, scope, request_id, [asdict(place) for place in into])
-        except (TypeError, ValueError) as why:
-            logger.info("an act that cannot be shown whole is not held: %s (%s)", skill, type(why).__name__)
-            return None
+        async with self._writing:
+            try:
+                places = [asdict(place) for place in into]
+                act, new = await asyncio.to_thread(self._offer, skill, params, what_for, scope, request_id, places)
+            except (TypeError, ValueError) as why:
+                logger.info("an act that cannot be shown whole is not held: %s (%s)", skill, type(why).__name__)
+                return None
+            if new:
+                if cancellation := await self._commit(act):
+                    raise cancellation
+                logger.info("an act waits for his word: %s (%s)", skill, scope)
+            return act
 
     def for_request(self, request_id: str) -> HeldAct | None:
         """The act a request waits on, or is having done now; None where it waits on none. Not on the event loop."""
@@ -193,32 +213,37 @@ class ActsHeld:
                     and one.request_id == act.request_id]
             return max(same, key=lambda one: one.at).stands if same else ""
 
-    def _moved(self, act_id: str, digest: str, was: str, now: str) -> HeldAct | None:
+    def _revision(self, act_id: str, digest: str, was: str, now: str) -> HeldAct | None:
         with self._lock:
             self._load()
             act = self._held.get(act_id)
             if act is None or act.stands != was or not secrets.compare_digest(act.digest, str(digest)) or act.digest != digest_of(act.skill, act.params, act.into):
                 return None
-            act.stands = now
-            try:
-                self._keep()
-            except Exception:
-                # What could not be kept did not happen: were it done, it could be done again after a restart.
-                act.stands = was
-                raise
-            return act
+            return replace(act, stands=now)
+
+    async def _moved(self, act_id: str, digest: str, was: str, now: str) -> HeldAct | None:
+        async with self._writing:
+            revision = await asyncio.to_thread(self._revision, act_id, digest, was, now)
+            if revision is None:
+                return None
+            if cancellation := await self._commit(revision):
+                if now == DOING:
+                    # The reservation was never handed to an executor.
+                    await self._commit(replace(revision, stands=was))
+                raise cancellation
+            return revision
 
     async def take(self, act_id: str, digest: str) -> HeldAct | None:
         """The act, to be done now and only this once; None where it does not wait, or is not the act ``digest`` names."""
-        return await asyncio.to_thread(self._moved, act_id, digest, WAITS, DOING)
+        return await self._moved(act_id, digest, WAITS, DOING)
 
     async def deny(self, act_id: str, digest: str) -> HeldAct | None:
         """The act, never to be done; None where it does not wait, or is not the act ``digest`` names."""
-        return await asyncio.to_thread(self._moved, act_id, digest, WAITS, DENIED)
+        return await self._moved(act_id, digest, WAITS, DENIED)
 
     async def came(self, act: HeldAct, done: bool | None) -> None:
         """What came of an act that was taken. None where that is not known."""
-        await asyncio.to_thread(self._moved, act.id, act.digest, DOING, UNKNOWN if done is None else DONE if done else FAILED)
+        await self._moved(act.id, act.digest, DOING, UNKNOWN if done is None else DONE if done else FAILED)
 
 
 _HELD: ActsHeld | None = None
