@@ -9,6 +9,7 @@ import inspect
 import logging
 import os
 import re
+import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from math import isfinite
@@ -1513,6 +1514,19 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     })
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("memory_facade", exc, action="searched other stores without episodic recall")
+
+        search_archive = getattr(self.cold, "search_admitted", None)
+        if callable(search_archive) and len(results) < limit and query.strip():
+            def admits_archive(content: str, metadata: Mapping[str, Any]) -> bool:
+                return (admitted(content, metadata)
+                        and (bound_scope is not None or bool(principal_id and principal_surface)
+                             or self.recall_visible_in_scope(metadata)))
+
+            try:
+                for item in await self._call_maybe_async(search_archive, query, limit, admits=admits_archive) or ():
+                    _append(item)
+            except (RuntimeError, TypeError, ValueError, OSError, sqlite3.Error) as exc:
+                record_degradation("memory_facade", exc, action="returned recalled evidence without the archive")
 
         verified_results: list[dict[str, Any]] = []
         for order, item in enumerate(results):

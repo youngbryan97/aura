@@ -9,19 +9,46 @@ It is the final archival fallback, not a second semantic authority.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from core.runtime.lockdep import checked_lock
+from core.runtime.sqlite_search import literal_fts_query, sqlite_read_budget
+from core.runtime.sqlite_support import connecting
+from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
 
 _MAX_CONTENT_BYTES = 2 * 1024 * 1024
 _MAX_METADATA_BYTES = 256 * 1024
-_MAX_QUERY_TERMS = 8
-_WORD_RE = re.compile(r"[A-Za-z0-9_'-]{2,}")
+_QUERY_BUDGET_S = 0.15
+
+_INDEX_SCHEMA = (
+    """CREATE VIRTUAL TABLE cold_memory_text USING fts5(
+        content, content='cold_memories', content_rowid='rowid', tokenize='porter unicode61'
+    )""",
+    """CREATE TRIGGER cold_memory_added AFTER INSERT ON cold_memories BEGIN
+        INSERT INTO cold_memory_text(rowid, content) VALUES (new.rowid, new.content);
+    END""",
+    """CREATE TRIGGER cold_memory_removed AFTER DELETE ON cold_memories BEGIN
+        INSERT INTO cold_memory_text(cold_memory_text, rowid, content) VALUES ('delete', old.rowid, old.content);
+    END""",
+    """CREATE TRIGGER cold_memory_changed AFTER UPDATE OF content ON cold_memories BEGIN
+        INSERT INTO cold_memory_text(cold_memory_text, rowid, content) VALUES ('delete', old.rowid, old.content);
+        INSERT INTO cold_memory_text(rowid, content) VALUES (new.rowid, new.content);
+    END""",
+    "INSERT INTO cold_memory_text(cold_memory_text) VALUES ('rebuild')",
+)
+
+
+def _metadata(value: str) -> dict[str, Any] | None:
+    try:
+        result = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    return result if isinstance(result, dict) else None
 
 
 class ColdMemoryStore:
@@ -36,11 +63,9 @@ class ColdMemoryStore:
         self._item_count = 0
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(str(self.db_path), timeout=10.0)
+    def _connect(self, *, timeout: float = 10.0) -> sqlite3.Connection:
+        connection = sqlite3.connect(str(self.db_path), timeout=timeout)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout=10000")
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
         return connection
 
@@ -57,7 +82,8 @@ class ColdMemoryStore:
                 self.db_path.parent,
                 source="cold_store.initialize",
             )
-        with self._lock, self._connect() as connection:
+        with self._lock, connecting(self._connect()) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS cold_memories (
@@ -73,6 +99,16 @@ class ColdMemoryStore:
                 "ON cold_memories(created_at DESC)"
             )
             connection.commit()
+            # A reserved writer rechecks the schema so two initializers
+            # cannot rebuild over one another or miss a new row.
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                exists = connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name='cold_memory_text' AND type='table'",
+                ).fetchone()
+                if exists is None:
+                    for statement in _INDEX_SCHEMA:
+                        connection.execute(statement)
             row = connection.execute(
                 "SELECT COUNT(*) AS total FROM cold_memories"
             ).fetchone()
@@ -108,7 +144,7 @@ class ColdMemoryStore:
         )
         if len(encoded_metadata.encode("utf-8")) > _MAX_METADATA_BYTES:
             raise ValueError("cold memory metadata exceeds bounded record size")
-        with self._lock, self._connect() as connection:
+        with self._lock, connecting(self._connect()) as connection:
             connection.execute(
                 "INSERT INTO cold_memories(id, content, metadata_json, created_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -123,49 +159,56 @@ class ColdMemoryStore:
     write = add_memory
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        bounded_limit = max(1, min(int(limit or 5), 50))
-        terms = tuple(dict.fromkeys(_WORD_RE.findall(str(query or "").lower())))
-        terms = terms[:_MAX_QUERY_TERMS]
-        with self._lock, self._connect() as connection:
-            if terms:
-                predicates = " OR ".join("lower(content) LIKE ?" for _ in terms)
+        return self.search_admitted(query, limit, admits=None)
+
+    def search_admitted(
+        self, query: str, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool] | None,
+    ) -> list[dict[str, Any]]:
+        """Apply the caller's custody boundary before taking the top matches."""
+        bounded_limit = max(0, min(int(limit), 50))
+        if bounded_limit == 0:
+            return []
+        expression = literal_fts_query(str(query or ""))
+        if query and not expression:
+            return []
+        unreadable, blocked = in_a_time_not_to_be_read("m.created_at")
+        where = f"NOT ({unreadable})"
+        with connecting(self._connect(timeout=_QUERY_BUDGET_S)) as connection, sqlite_read_budget(connection, _QUERY_BUDGET_S):
+            if admits is not None:
+                def admit(text: str, raw: str) -> bool:
+                    metadata = _metadata(raw)
+                    return metadata is not None and admits(text, metadata)
+
+                connection.create_function("memory_admitted", 2, admit, deterministic=True)
+                where += " AND memory_admitted(m.content, m.metadata_json)"
+            if expression:
                 rows = connection.execute(
-                    f"SELECT id, content, metadata_json, created_at "
-                    f"FROM cold_memories WHERE {predicates} "
-                    "ORDER BY created_at DESC LIMIT ?",
-                    (*[f"%{term}%" for term in terms], bounded_limit * 8),
+                    "SELECT m.*, rank FROM cold_memory_text CROSS JOIN cold_memories m ON m.rowid = cold_memory_text.rowid "
+                    f"WHERE cold_memory_text MATCH ? AND {where} ORDER BY rank LIMIT ?",
+                    (expression, *blocked, bounded_limit),
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT id, content, metadata_json, created_at "
-                    "FROM cold_memories ORDER BY created_at DESC LIMIT ?",
-                    (bounded_limit,),
+                    f"SELECT m.*, 0.0 AS rank FROM cold_memories m WHERE {where} ORDER BY m.created_at DESC, m.id LIMIT ?",
+                    (*blocked, bounded_limit),
                 ).fetchall()
 
         results: list[dict[str, Any]] = []
         for row in rows:
-            content = str(row["content"])
-            lowered = content.lower()
-            matched = sum(1 for term in terms if term in lowered)
-            try:
-                metadata = json.loads(str(row["metadata_json"] or "{}"))
-            except (json.JSONDecodeError, TypeError, ValueError):
-                metadata = {}
+            metadata = _metadata(row["metadata_json"]) or {}
+            metadata.setdefault("timestamp", row["created_at"])
+            relevance = -float(row["rank"])
             results.append(
                 {
                     "id": str(row["id"]),
-                    "content": content,
-                    "metadata": metadata if isinstance(metadata, dict) else {},
+                    "content": str(row["content"]),
+                    "metadata": metadata,
                     "created_at": float(row["created_at"]),
-                    "score": (matched / len(terms)) if terms else 0.0,
+                    "score": relevance / (1 + relevance),
                     "source": "cold_store",
                 }
             )
-        results.sort(
-            key=lambda item: (float(item["score"]), float(item["created_at"])),
-            reverse=True,
-        )
-        return results[:bounded_limit]
+        return results
 
     retrieve = search
     get = search

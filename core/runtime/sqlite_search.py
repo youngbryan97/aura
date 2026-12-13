@@ -1,0 +1,27 @@
+"""Bounded FTS5 queries compiled from literal cues."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import time
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+
+def literal_fts_query(cue: str, *, max_chars: int = 1024, max_terms: int = 32) -> str:
+    """Compile Unicode words as literals, including words that resemble FTS operators."""
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", cue[:max_chars]).casefold())
+    return " OR ".join(f'"{word}"' for word in list(dict.fromkeys(words))[:max_terms])
+
+
+@contextmanager
+def sqlite_read_budget(con: sqlite3.Connection, seconds: float) -> Iterator[None]:
+    """Bound work on a reader-owned connection with a monotonic deadline."""
+    deadline = time.monotonic() + seconds
+    con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+    try:
+        yield
+    finally:
+        con.set_progress_handler(None, 0)

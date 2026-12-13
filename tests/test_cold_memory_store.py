@@ -1,3 +1,7 @@
+import sqlite3
+
+import pytest
+
 from core.memory.cold_store import ColdMemoryStore
 
 
@@ -53,3 +57,34 @@ def test_cold_store_reloads_cached_count_from_durable_state(tmp_path):
 
     assert reopened.count() == 2
     assert reopened.health_item_count == 2
+
+
+@pytest.mark.asyncio
+async def test_facade_retrieves_older_archived_evidence_under_exact_custody(tmp_path, monkeypatch):
+    from core.memory.memory_facade import MemoryFacade
+
+    path = tmp_path / "archive.db"
+    store = ColdMemoryStore(path)
+    own = {"principal_id": "device:a", "principal_surface": "paired_device", "session_id": "sitting"}
+    assert store.add_memory("We investigated a citrine crystal", own)
+    for index in range(55):
+        assert store.add_memory(f"Investigating citrine crystals number {index}", {**own, "principal_id": "device:b"})
+    assert store.add_memory("We investigated citrine crystallization in a private notebook", {**own, "session_id": "different"})
+    # Upgrade a pre-index store with an existing archive.
+    with sqlite3.connect(path) as con:
+        con.executescript("DROP TRIGGER cold_memory_added; DROP TRIGGER cold_memory_removed;"
+                          "DROP TRIGGER cold_memory_changed; DROP TABLE cold_memory_text;")
+    facade = MemoryFacade()
+    facade._cold = ColdMemoryStore(path)
+
+    async def no_gateway(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(facade, "_search_gateway_records", no_gateway)
+    assert await facade.search("investigating citrine crystals") == []
+    [result] = await facade.search("investigating citrine crystals", limit=1,
+                                   principal_id="device:a", principal_surface="paired_device",
+                                   conversation_session_id="sitting")
+    assert result["content"] == "We investigated a citrine crystal"
+    assert result["metadata"]["principal_id"] == "device:a"
+    assert result["metadata"]["session_id"] == "sitting"

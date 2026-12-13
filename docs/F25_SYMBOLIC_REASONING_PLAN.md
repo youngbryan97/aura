@@ -2432,3 +2432,40 @@ counts. Each shift removes one square and adds one square. A synthetic
 entries for the cached windows. The rolling calculation keeps a single
 23-square window and returned the same score. Warm scoring on that board
 took 6.43 ms per call, compared with 32.83 ms before the change.
+
+### Lifelong recall and restart continuity
+
+Durable storage can preserve decades of exact wording, dates, corrections,
+and source links. At 100 exchanges a day and 2 KiB per exchange, 80 years of
+text is about 5.6 GiB before indexes, other media, and backups. The harder
+problem is finding which past events explain the present and a person's
+meaning. Human autobiographical memory uses general events and lifetime
+periods to access particular memories. Even unusually strong human recall
+can produce false memories. Aura can keep dated passages alongside learned
+relationships, and check the relationships against the original evidence.
+[Autobiographical memory](https://pubmed.ncbi.nlm.nih.gov/10789197/),
+[Complementary learning systems](https://ccnlab.org/papers/McClellandMcNaughtonOReilly95.pdf),
+[False memories in superior autobiographical memory](https://pubmed.ncbi.nlm.nih.gov/24248358/).
+
+The running transcript pruner had deleted inactive sessions after 30 days.
+It now preserves sessions bound to an authenticated owner. The authority
+boundary still requires the same transcript, including its verified desktop
+epochs, and honors explicit deletion and blocked time ranges. Recent speech
+and indexed passages feed ordinary chat with dates. The index points to
+canonical turns, and only user-authored speech grounds claims about what the
+user previously said. A test recovered events separated by years after
+pruning and reopening the database. An isolated 100,004-turn transcript
+returned both old passages in 1.01 ms for a focused cue and 65.73 ms for a
+broad natural-language cue on that run. The test measures lexical recall
+from retained material. Paraphrase, changes over time, episodes expressed
+across separate interactions, and abstention when the record is absent
+each need their own end-to-end evidence. [LongMemEval](https://proceedings.iclr.cc/paper_files/paper/2025/file/d813d324dbf0598bbdc9c8e79740ed01-Paper-Conference.pdf).
+
+The encrypted vault used the encryption key to set a recall half-life in
+minutes. A retained, authenticated record stays available by relevance now.
+A vault reopened in isolation retrieved a record dated 25 years earlier.
+The startup state reader also records which committed state it recovered
+and which affect fields were in that record. Chat can know that prior state
+survived, when it was recorded, and what it covered. The runtime publishes
+its measured startup boundary directly. A checkpoint supplies evidence for
+its own time, and gaps between observations remain open.

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import re
 import sqlite3
-import time
-import unicodedata
 from dataclasses import dataclass
 
+from core.runtime.sqlite_search import literal_fts_query, sqlite_read_budget
 from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
 
 # Keep postings on disk and read passages from the canonical turn, with no
@@ -44,8 +42,6 @@ END;
 """
 
 BACKFILL_TURNS = 128
-CUE_CHARS = 1024
-CUE_TERMS = 32
 QUERY_BUDGET_S = 0.15
 
 
@@ -88,12 +84,6 @@ def backfill(con: sqlite3.Connection) -> bool:
     return end < target
 
 
-def cue_expression(cue: str) -> str:
-    """Compile literal words into FTS syntax. Operators in speech stay words."""
-    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", cue[:CUE_CHARS]).casefold())
-    return " OR ".join(f'"{word}"' for word in list(dict.fromkeys(words))[:CUE_TERMS])
-
-
 def read_statements(
     con: sqlite3.Connection, *, scope_filter: str, scope_args: tuple[str, ...],
     before: float, limit: int, cue: str | None,
@@ -109,19 +99,15 @@ def read_statements(
             f"WHERE {where} AND t.content <> '' ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?", args,
         )
     else:
-        expression = cue_expression(cue)
+        expression = literal_fts_query(cue)
         if not expression:
             return []
-        deadline = time.monotonic() + QUERY_BUDGET_S
-        con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
-        try:
+        with sqlite_read_budget(con, QUERY_BUDGET_S):
             rows = con.execute(
                 "SELECT t.id, t.session_id, t.created_at, snippet(transcript_speech, 0, '', '', ' … ', 32) "
-                "FROM transcript_speech JOIN turns t ON t.rowid = transcript_speech.rowid "
-                "JOIN sessions s ON s.id = t.session_id "
-                f"WHERE transcript_speech MATCH ? AND {where} ORDER BY rank, t.created_at DESC, t.rowid DESC LIMIT ?",
+                "FROM transcript_speech CROSS JOIN turns t ON t.rowid = transcript_speech.rowid "
+                "CROSS JOIN sessions s ON s.id = t.session_id "
+                f"WHERE transcript_speech MATCH ? AND {where} ORDER BY rank LIMIT ?",
                 (expression, *args),
             ).fetchall()
-        finally:
-            con.set_progress_handler(None, 0)
     return [PriorStatement(*row) for row in rows]
