@@ -19,7 +19,15 @@ from core.security.content_provenance import (
     current_provenance,
     describe_untrusted_context,
     record_ingest,
+    turn_scope,
 )
+
+
+@pytest.fixture(autouse=True)
+def _nothing_read_before():
+    """A test run before these in the same process leaves what it read in the record they would begin from."""
+    with turn_scope():
+        yield
 
 
 def test_her_practice_opens_its_own_record(monkeypatch):
