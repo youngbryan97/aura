@@ -2481,3 +2481,12 @@ An isolated copy of a 1,232-statement owner transcript took 47.44 ms to
 index. Three tested cues each retrieved candidates within 1.88 ms. Those
 measurements cover the database and reader. Open-ended historical narrative
 and signed-app adoption have separate acceptance checks.
+
+At larger scale, the reader can bound the influence of terms found in at
+least half the transcript. It returns a group early only when the score gap
+proves that the omitted terms cannot change which passages are in the group.
+A broad cue over a synthetic million-statement transcript retrieved both
+40-year-old passages in 88.37 ms. The direct reader reached its 150 ms budget
+without returning a passage. The focused cue returned both passages with
+either reader. [FTS5 ranking formula](https://www.sqlite.org/fts5.html#the_bm25_function),
+[SQLite implementation](https://github.com/sqlite/sqlite/blob/master/ext/fts5/fts5_aux.c#L627-L646).

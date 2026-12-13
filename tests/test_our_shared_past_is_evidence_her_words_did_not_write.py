@@ -77,6 +77,28 @@ def test_dated_speech_uses_exact_transcript_and_principal_boundaries(monkeypatch
     assert past.our_shared_past(denied) == []
 
 
+def test_common_words_cannot_displace_certified_older_passages(monkeypatch, tmp_path):
+    from core.conversation import persistence, transcript_recall
+
+    path = tmp_path / "ranked-speech.db"
+    store = persistence.ConversationPersistence(path)
+    now = time.time()
+    binding = {"session_id": "sitting", "principal_id": "owner", "principal_surface": "owner"}
+    with monkeypatch.context() as clock:
+        clock.setattr(persistence.time, "time", lambda: now - 40 * 365 * 86400)
+        older, _ = store.record_exchange("İstanbul has my old nacre recorder", "A reply", **binding)
+    other, _ = store.record_exchange("We tested the nacre recorder in the orchard", "A reply", **binding)
+    with sqlite3.connect(path) as con:
+        con.executemany(
+            "INSERT INTO turns(id,session_id,role,content,created_at) VALUES (?, 'sitting', 'user', ?, ?)",
+            ((f"ordinary-{index}", "How did we get back to the case we were discussing?", now) for index in range(1000)),
+        )
+    cue = "How did we get back to the İstanbul nacre recorder?"
+    monkeypatch.setattr(transcript_recall, "EXACT_QUERY_FIRST_BUDGET_S", 0)
+    rows = store.prior_statements(**binding, before=now + 5, limit=6, cue=cue)
+    assert {row.turn_id for row in rows} == {older, other}
+
+
 @pytest.mark.asyncio
 async def test_dated_recall_recovers_the_path_after_inactivity_and_reopen(monkeypatch, tmp_path):
     from core.conversation import our_shared_past as past
