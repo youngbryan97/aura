@@ -1,35 +1,19 @@
-"""Wire the cognitive loop into Aura's live Will (CP244).
+"""Let agency work out an admitted goal and offer its checked result to the workspace.
 
-The conductor (CP243) runs the full loop for any query. This connects it to
-agency through one dedicated pathway: a supervised hook runs the loop over a
-query drawn from Aura's current context and offers its trust-labelled result
-to Global Workspace. It is her Will invoking the loop in her actual life,
-instead of an operator hand-driving a lab pipeline.
-
-The wiring obeys the discipline that has kept the live instance safe all
-along -- the same one the halting head follows:
-
-* **On by default, explicitly disableable.** ``AURA_COGNITIVE_LOOP_PATHWAY=0``
-  is the kill switch. The live path remains bounded, background-classified,
-  and incapable of turning unverified output into action or retained belief.
-* **Degrades honestly.** If the memory or LLM organs are not resolvable, the
-  loop is not built and the hook proposes nothing; it never fabricates an
-  action to look busy. A pathway hook that raises is already caught by
-  agency as a degradation, so a failure here cannot break the pulse.
-* **Never retains the unverified.** In her real life most queries have no
-  oracle. When no verifier organ is available the loop marks its answer
-  UNVERIFIED and the learner never fires -- the conductor already enforces
-  this, and it is why turning the loop on cannot quietly train Aura on her
-  own guesses.
+The task is supervised and inert when its question has no checked answer.
+Recorded goals supply the subject. A private monologue can be context for
+conversation, but it cannot start this cycle or establish a result.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import os
-from typing import Any
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any
 
-from core.service_names import ServiceNames
+if TYPE_CHECKING:
+    from core.learning.cognitive_loop import LoopResult
 
 COGNITIVE_LOOP_PATHWAY_SCHEMA = "aura.cognitive_loop_pathway.v1"
 ENABLE_FLAG = "AURA_COGNITIVE_LOOP_PATHWAY"
@@ -51,19 +35,9 @@ def _bounded_seconds(name: str, default: float, *, minimum: float, maximum: floa
     return value
 
 
-# One dedicated pathway avoids duplicate model work through adjacent drives.
 TARGET_PATHWAYS = ("cognitive_loop",)
-# The loop runs real model inference. A cooldown keeps it from firing on every
-# agency pulse and loading a latency-sensitive live instance -- the same
-# rate-limit discipline the other autonomous pathways already use.
 COOLDOWN_SECONDS = _bounded_seconds(
     "AURA_COGNITIVE_LOOP_COOLDOWN", 180.0, minimum=1.0, maximum=86_400.0
-)
-# Every external call is bounded: an unbounded generate() could hang the
-# agency pulse hook. A whole loop (up to max_attempts generations) must also
-# not run away, so the cycle carries its own ceiling.
-GENERATE_TIMEOUT_S = _bounded_seconds(
-    "AURA_COGNITIVE_LOOP_GENERATE_TIMEOUT", 45.0, minimum=1.0, maximum=300.0
 )
 CYCLE_TIMEOUT_S = _bounded_seconds(
     "AURA_COGNITIVE_LOOP_CYCLE_TIMEOUT", 150.0, minimum=1.0, maximum=900.0
@@ -100,117 +74,42 @@ def _degrade(exc: BaseException, action: str, *, severity: str = "degraded") -> 
 
 
 def is_enabled() -> bool:
-    # ON by default now (owner's decision). Set AURA_COGNITIVE_LOOP_PATHWAY=0
-    # to disable. Safe-by-construction: degrades honestly, cannot break the
-    # pulse, and never retains unverified output -- so on-by-default cannot
-    # corrupt learning, only spend some inference the cooldown bounds.
     return os.environ.get(ENABLE_FLAG, "1") != "0"
 
 
-class _RouterDeliberator:
-    """Adapts the async llm_router.generate to the loop's deliberator seam."""
+class _ObservedInquiry:
+    async def arun(self, query: str) -> LoopResult:
+        from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+        from core.epistemics.checked_answer import answer_from_floor, checked_answer
+        from core.learning.cognitive_loop import LoopResult, StageResult
 
-    def __init__(self, router: Any) -> None:
-        self._router = router
-
-    async def deliberate(self, query: str, material: list[str]) -> str:
-        blocks = []
-        if material:
-            blocks.append("Known context:\n" + "\n".join(f"- {m}" for m in material))
-        blocks.append(query)
-        blocks.append("Work through it step by step, then give your answer.")
-        prompt = "\n\n".join(blocks)
-        try:
-            # Bounded: an unbounded generate() would hang the pulse hook.
-            return await asyncio.wait_for(
-                self._router.generate(
-                    prompt,
-                    origin="cognitive_loop_pathway",
-                    purpose="autonomous_internal_deliberation",
-                    is_background=True,
-                    foreground_request=False,
-                ),
-                timeout=GENERATE_TIMEOUT_S,
-            )
-        except TimeoutError as exc:
-            _degrade(exc, "cognitive-loop deliberation timed out", severity="warning")
-            return ""
-        except Exception as exc:
-            _degrade(exc, "cognitive-loop deliberation failed")
-            return ""
+        admitted = await read_floor_input(query)
+        if admitted is not None:
+            worked = await work_out_floor_problem(query, admitted, task="cognitive_loop", origin="agency-goal")
+            evidence = answer_from_floor(query, worked) if worked is not None else None
+            status = worked.status if worked is not None else "worker_unavailable"
+        else:
+            evidence = await asyncio.to_thread(checked_answer, query)
+            status = "checked_answer" if evidence is not None else "no_checked_answer"
+        stage = StageResult("resolve", "ok" if evidence else "unavailable", {"disposition": status})
+        return LoopResult(query, evidence.answer if evidence else None, evidence is not None, 1, [stage], False,
+                          evidence=asdict(evidence) if evidence is not None else None)
 
 
-def build_live_loop(container: Any = None) -> Any:
-    """Build a CognitiveLoop from live organs, or None if they are missing.
-
-    Resolves memory (retrieval) and the LLM router (deliberation) from the
-    ServiceContainer. Returns None -- not a crippled loop -- when the organs
-    are unavailable, so the caller proposes nothing rather than fabricating.
-    """
-    from core.learning.cognitive_loop import CognitiveLoop
-    from core.learning.facade_retrieval import FacadeRetrieval
-    from core.learning.workspace_producers import (
-        RetrievalProducer,
-        WorkspaceComposer,
-    )
-
-    resolve = _resolver(container)
-    router = resolve(ServiceNames.LLM_ROUTER)
-    if router is None or not hasattr(router, "generate"):
-        return None
-    facade = resolve(ServiceNames.MEMORY_FACADE)
-
-    producers = []
-    if facade is not None and hasattr(facade, "search_sync"):
-        producers.append(RetrievalProducer(FacadeRetrieval(facade)))
-    composer = WorkspaceComposer(producers=producers)
-
-    try:
-        return CognitiveLoop(
-            composer=composer,
-            deliberator=_RouterDeliberator(router),
-            # No live programmatic verifier for open-ended research: answers
-            # are UNVERIFIED and never retained. A real verifier organ can be
-            # wired here later, and only then does learning switch on.
-            verifier=None,
-            max_attempts=1,
-        )
-    except ValueError as exc:
-        _degrade(exc, "cognitive-loop live construction rejected")
-        return None
-
-
-def _resolver(container: Any):
-    if container is not None and hasattr(container, "get"):
-        return lambda name: container.get(name, default=None)
-    from core.container import ServiceContainer
-
-    return lambda name: ServiceContainer.get(name, default=None)
+def build_live_loop() -> _ObservedInquiry:
+    return _ObservedInquiry()
 
 
 def _derive_query(agency: Any) -> str:
-    """Draw a query from Aura's current context -- her monologue or a goal.
-
-    The loop is data-driven: it does not need a hand-written question, it
-    picks up whatever Aura is currently attending to. Returns '' when there
-    is nothing to reason about, which makes the hook propose nothing.
-    """
-    monologue = str(getattr(agency, "_current_monologue", "") or "").strip()
-    if len(monologue) > 12:
-        return monologue[:400]
+    """Use the complete subject of the first admitted, pending goal."""
     goals = getattr(getattr(agency, "state", None), "pending_goals", None) or []
     for goal in goals:
         if not isinstance(goal, dict) or goal.get("status", "pending") != "pending":
             continue
-        text = str(
-            goal.get("text")
-            or goal.get("goal")
-            or goal.get("description")
-            or goal.get("objective")
-            or ""
-        ).strip()
-        if len(text) > 8:
-            return text[:400]
+        text = next((goal[key].strip() for key in ("text", "goal", "description", "objective")
+                     if isinstance(goal.get(key), str) and goal[key].strip()), "")
+        if text:
+            return text
     return ""
 
 
@@ -266,12 +165,10 @@ async def cognitive_loop_provider(
         now <= last_run or now - last_run < COOLDOWN_SECONDS
     ):
         return None
-    loop = build_live_loop()
-    if loop is None:
-        return None
     query = _derive_query(agency)
     if not query:
         return None
+    loop = build_live_loop()
     try:
         agency._cognitive_loop_last_run = float(now)
     except (AttributeError, TypeError) as exc:
@@ -326,10 +223,8 @@ async def _run_cognitive_loop_cycle(
 ) -> dict[str, Any] | None:
     """Execute the governed background cycle and return an internal action."""
 
-    # Run inside the governed maintenance scope the rest of agency uses for
-    # internal model work, and under a whole-cycle timeout so a stuck loop
-    # cannot wedge the pulse. A failure degrades to "no proposal", never an
-    # exception into the pulse.
+    # The worker and receipt writer share the owned maintenance scope.
+    # The pulse supervises the cycle without waiting on it.
     try:
         from core.governance_context import local_internal_governed_scope
 
@@ -343,34 +238,30 @@ async def _run_cognitive_loop_cycle(
     except Exception as exc:
         _degrade(exc, f"cognitive-loop cycle failed on {pathway}")
         return None
-    if result.answer is None or not str(result.answer).strip():
-        return None
-
-    answer = str(result.answer).strip()[:600]
-    priority = 0.55 if result.verified else 0.3
-    workspace_receipt = await _publish_result_to_workspace(
-        answer=answer,
-        pathway=pathway,
-        verified=bool(result.verified),
-        priority=priority,
-        loop_receipt=result.to_receipt(),
-    )
     receipt = result.to_receipt()
-    receipt["workspace"] = workspace_receipt
+    answer = result.answer or ""
+    workspace_receipt = {"admitted": False, "reason": "no_checked_answer"}
+    if answer and result.verified and result.evidence is not None:
+        workspace_receipt = await _publish_result_to_workspace(
+            answer=answer, pathway=pathway, loop_receipt=receipt,
+        )
+    receipt = {**receipt, "workspace": workspace_receipt}
     try:
         agency._last_cognitive_loop_receipt = receipt
     except (AttributeError, TypeError):
         logger.warning("Cognitive-loop receipt could not be attached to AgencyCore")
+    if not answer or not result.verified or result.evidence is None:
+        return None
     return {
         "type": "internal_reflection",
         "internal_only": True,
         "source": f"{pathway}:cognitive_loop",
-        "thought": answer,
-        "content": answer,
-        "trust": "verified" if result.verified else "unverified_hypothesis",
-        "verified": result.verified,
+        "thought": answer[:600],
+        "content": answer[:600],
+        "trust": "verified",
+        "verified": True,
         "attempts": result.attempts,
-        "priority": priority,
+        "priority": 0.55,
         "workspace_admitted": bool(workspace_receipt.get("admitted")),
         "receipt": receipt,
     }
@@ -380,11 +271,11 @@ async def _publish_result_to_workspace(
     *,
     answer: str,
     pathway: str,
-    verified: bool,
-    priority: float,
     loop_receipt: dict[str, Any],
 ) -> dict[str, Any]:
-    """Offer the thought to attention without retaining it as a belief."""
+    """Offer a checked answer to attention with its identified evidence."""
+    if loop_receipt.get("verified") is not True or not isinstance(loop_receipt.get("evidence"), dict):
+        return {"admitted": False, "reason": "no_checked_answer"}
     try:
         from core.consciousness.workspace_candidate import ContentType
         from core.container import ServiceContainer
@@ -395,21 +286,20 @@ async def _publish_result_to_workspace(
         return {"admitted": False, "reason": "workspace_resolution_failed"}
     if workspace is None or not hasattr(workspace, "publish"):
         return {"admitted": False, "reason": "workspace_unavailable"}
-    trust = "verified" if verified else "unverified_hypothesis"
     try:
         admitted = await asyncio.wait_for(
             workspace.publish(
-                priority=priority,
+                priority=0.55,
                 source="cognitive_loop_pathway",
                 payload={
                     "schema": COGNITIVE_LOOP_PATHWAY_SCHEMA,
                     "pathway": pathway,
-                    "trust": trust,
-                    "answer": answer,
+                    "trust": "verified",
+                    "answer": answer[:600],
                     "loop_receipt": loop_receipt,
                     "retained_as_belief": False,
                 },
-                reason=f"[{trust}] {answer}",
+                reason=answer[:600],
                 content_type=ContentType.META,
             ),
             timeout=WORKSPACE_TIMEOUT_S,
@@ -423,7 +313,7 @@ async def _publish_result_to_workspace(
     return {
         "admitted": bool(admitted),
         "reason": "accepted_for_competition" if admitted else "workspace_rejected",
-        "trust": trust,
+        "trust": "verified",
     }
 
 

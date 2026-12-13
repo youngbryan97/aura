@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from core.conversation.sitting import DeskConversation, bind_desk_conversation, current_desk_conversation
-from core.epistemics.checked_answer import AnswerEvidence, Reading
+from core.epistemics.checked_answer import AnswerEvidence
 from core.epistemics.checked_answer import checked_answer as _checked_answer
 from core.runtime.errors import record_degradation
 from core.runtime.foreground_guard import foreground_activity_reason
@@ -204,10 +204,10 @@ async def _looks(
         page_from_her_library,
     )
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
-    from core.epistemics.checked_answer import checked_passage_answer
+    from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+    from core.epistemics.checked_answer import answer_from_floor, checked_passage_answer
     from core.epistemics.what_she_has_verified import SourceReading
     from core.security.search_query_privacy import has_private_search_address
-    from interface.routes.chat_floor_analysis import read_floor_input, work_out_floor_problem
 
     pending = inquiry.next()
     asked = pending.question if pending is not None else inquiry.about.strip()
@@ -217,11 +217,7 @@ async def _looks(
             result = await work_out_floor_problem(question, floor_input, task=ORIGIN, origin="own-time-floor-request")
             if result is None or (result.receipt is None and result.status == "floor_unresolved"):
                 raise NotNowError("the exact computation worker was unavailable")
-            if result.receipt is None or result.status not in {"floor_proved", "floor_refuted"}:
-                return None
-            digest = result.receipt["receipt_sha256"]
-            witness = Reading(f"program:floor/{digest}", digest, result.text, artifact=result.receipt)
-            return AnswerEvidence(question, result.text, (witness,))
+            return answer_from_floor(question, result)
 
         return await investigate_one(inquiry, resolve=calculate, resources=(), seen=seen, checkpoint=checkpoint)
 

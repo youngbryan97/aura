@@ -2579,3 +2579,15 @@ candidates need a known readable time while a withholding policy is in
 force. The isolation tests exercise hot and archived records and
 undated legacy vectors. Workspace retrieval reads this policy off the
 event loop.
+
+### Agency reads checked results for its pending goals
+
+The supervised cognitive-loop pathway used to send the current monologue
+to the language model. It could then offer the unverified draft as an
+internal reflection competing for workspace attention. It now takes its
+question from a pending goal and uses the shared exact worker or an
+independently checked claim. An unsupported goal leaves a recorded gap.
+The worker is shared by chat and autonomous inquiries. A paired test takes
+an arithmetic equality and a divisibility proof through the agency hook
+with the model unavailable. A third request leaves the workspace untouched,
+and a monologue alone starts no work.

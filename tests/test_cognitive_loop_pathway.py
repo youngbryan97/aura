@@ -1,267 +1,151 @@
-"""Wiring the supervised cognitive loop into Aura's live Will."""
+"""The agency pulse only offers work it could independently check."""
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 from core.agency import cognitive_loop_pathway as clp
-
-
-class _Container:
-    def __init__(self, services):
-        self._s = services
-
-    def get(self, name, default=None):
-        return self._s.get(name, default)
-
-
-class _Router:
-    def __init__(self, reply="the answer is 42"):
-        self.reply = reply
-        self.prompts = []
-        self.options = []
-
-    async def generate(self, prompt, **kwargs):
-        self.prompts.append(prompt)
-        self.options.append(dict(kwargs))
-        return self.reply
-
-
-class _Memory:
-    def search_sync(self, query, limit=5):
-        return [{"content": "a relevant fact"}]
+from core.container import ServiceContainer
 
 
 class _Agency:
-    def __init__(self, monologue=""):
+    def __init__(self, *goals, monologue=""):
+        self.state = SimpleNamespace(pending_goals=list(goals))
         self._current_monologue = monologue
         self.registered = []
 
     def register_pathway_hook(self, pathway, provider):
-        if pathway != "cognitive_loop":
-            raise ValueError("unknown pathway")
+        assert pathway == "cognitive_loop" and provider is clp.cognitive_loop_provider
         self.registered.append(pathway)
 
 
-# ── Gated OFF by default -- the live instance is unchanged ───────────────
+class _Workspace:
+    def __init__(self):
+        self.calls = []
+
+    async def publish(self, **kwargs):
+        self.calls.append(kwargs)
+        return True
 
 
-def test_on_by_default_registers_the_pathways(monkeypatch):
-    """Owner's decision: on unless explicitly disabled."""
-    monkeypatch.delenv(clp.ENABLE_FLAG, raising=False)
+@pytest.mark.parametrize("flag,enabled", [(None, True), ("0", False), ("1", True)])
+def test_the_observed_inquiry_is_registered_by_default(monkeypatch, flag, enabled):
+    if flag is None:
+        monkeypatch.delenv(clp.ENABLE_FLAG, raising=False)
+    else:
+        monkeypatch.setenv(clp.ENABLE_FLAG, flag)
+
     agency = _Agency()
     receipt = clp.register_if_enabled(agency)
-    assert receipt["enabled"] is True
-    assert set(agency.registered) == set(clp.TARGET_PATHWAYS)
+    assert receipt["enabled"] is enabled
+    assert receipt["registered"] == list(clp.TARGET_PATHWAYS if enabled else ())
+    assert receipt["registered"] == agency.registered
 
 
-def test_explicit_disable_registers_nothing(monkeypatch):
-    monkeypatch.setenv(clp.ENABLE_FLAG, "0")
-    agency = _Agency()
-    receipt = clp.register_if_enabled(agency)
-    assert receipt["enabled"] is False
-    assert agency.registered == []
-
-
-def test_enabled_registers_on_the_target_pathways(monkeypatch):
-    monkeypatch.setenv(clp.ENABLE_FLAG, "1")
-    agency = _Agency()
-    receipt = clp.register_if_enabled(agency)
-    assert receipt["enabled"] is True
-    assert set(receipt["registered"]) == set(clp.TARGET_PATHWAYS)
-    assert set(agency.registered) == set(clp.TARGET_PATHWAYS)
-
-
-# ── Builds from live organs, degrades honestly without them ─────────────
-
-
-def test_build_returns_none_without_an_llm():
-    assert clp.build_live_loop(_Container({})) is None
-
-
-def test_build_succeeds_with_router_and_memory():
-    loop = clp.build_live_loop(_Container({
-        "llm_router": _Router(), "memory_facade": _Memory(),
-    }))
-    assert loop is not None
-    # retrieval producer wired from real memory
-    assert len(loop.composer.producers) == 1
-
-
-def test_build_works_with_llm_but_no_memory():
-    """Deliberation without retrieval is degraded, not broken."""
-    loop = clp.build_live_loop(_Container({"llm_router": _Router()}))
-    assert loop is not None
-    assert loop.composer.producers == []
-
-
-def test_query_falls_back_to_pending_agency_goal():
-    agency = _Agency(monologue="")
-    agency.state = SimpleNamespace(
-        pending_goals=[
-            {"text": "already finished", "status": "completed"},
-            {"description": "Understand the current memory fault", "status": "pending"},
-        ]
+def test_the_goal_not_the_monologue_supplies_the_whole_question():
+    agency = _Agency(
+        {"text": "Already finished", "status": "completed"},
+        {"description": "Understand the current memory fault", "status": "pending"},
+        monologue="The current monologue is whatever happened to be spoken.",
     )
-
     assert clp._derive_query(agency) == "Understand the current memory fault"
+    agency.state.pending_goals[1]["text"] = "An exact obligation begins here. " * 20
+    assert len(clp._derive_query(agency)) > 400
 
 
-# ── The live async loop runs end to end ─────────────────────────────────
+async def _pulse(agency, now=1000.0):
+    return await clp.cognitive_loop_provider(pathway="cognitive_loop", now=now, idle_seconds=0.0, agency=agency)
 
 
-def test_router_deliberator_bridges_async_generation():
-    router = _Router("stepwise... 42")
-    delib = clp._RouterDeliberator(router)
-    out = asyncio.run(delib.deliberate("q", ["a fact"]))
-    assert out == "stepwise... 42"
-    # material and step-by-step framing reach the model
-    assert "a fact" in router.prompts[0]
-    assert "step by step" in router.prompts[0]
-    assert router.options == [{
-        "origin": "cognitive_loop_pathway",
-        "purpose": "autonomous_internal_deliberation",
-        "is_background": True,
-        "foreground_request": False,
-    }]
+@pytest.mark.parametrize("question,expected,kind", [
+    ("2 + 3 = 5", "The equality holds.", "arithmetic"),
+    ("Is n^5 - n divisible by 30 for every integer n?", "divisible by 30", "divisibility"),
+])
+async def test_a_pending_goal_can_broadcast_checked_work_without_a_language_model(monkeypatch, question, expected, kind):
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    workspace = _Workspace()
+    real_get = ServiceContainer.get
+
+    def get(name, default=None):
+        if name == "global_workspace":
+            return workspace
+        if name == "llm_router":
+            pytest.fail("The autonomous proof needed a language model.")
+        return real_get(name, default=default)
+
+    monkeypatch.setattr(ServiceContainer, "get", get)
+    agency = _Agency({"text": question}, monologue="A competing claim with no evidence.")
+    assert await _pulse(agency) is None
+    assert not agency._cognitive_loop_task.done()
+    await agency._cognitive_loop_task
+    found = await _pulse(agency)
+    assert found["type"] == "internal_reflection" and found["internal_only"]
+    assert found["verified"] and found["workspace_admitted"] and found["attempts"] == 1
+    assert expected in found["content"]
+    evidence = AnswerEvidence.of(found["receipt"]["evidence"])
+    assert evidence.matches(question)
+    assert evidence.readings[0].artifact["kind"] == kind if kind != "arithmetic" else evidence.claim_value == "holds"
+    published = [call for call in workspace.calls if call.get("source") == "cognitive_loop_pathway"]
+    assert len(published) == 1
+    assert published[0]["payload"]["loop_receipt"]["evidence"] == found["receipt"]["evidence"]
+    assert published[0]["payload"]["retained_as_belief"] is False
 
 
 @pytest.mark.asyncio
-async def test_provider_proposes_from_the_monologue_without_blocking_pulse(monkeypatch):
-    monkeypatch.setenv(clp.ENABLE_FLAG, "1")
-    monkeypatch.setattr(clp, "COOLDOWN_SECONDS", 0.0)
-    router = _Router("42")
-    container = _Container({"llm_router": router, "memory_facade": _Memory()})
-    loop = clp.build_live_loop(container)
-    monkeypatch.setattr(clp, "build_live_loop", lambda *a, **k: loop)
-    async def _accepted(**_kwargs):
-        return {"admitted": True, "reason": "accepted_for_competition"}
-    monkeypatch.setattr(clp, "_publish_result_to_workspace", _accepted)
-    agency = _Agency(monologue="I wonder how many moons Jupiter has")
-    scheduled = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=0.0, idle_seconds=0.0, agency=agency,
-    )
-    assert scheduled is None
-    assert agency._cognitive_loop_task.done() is False
+async def test_an_open_question_records_its_gap_without_drafting_or_publishing(monkeypatch):
+    async def no_publication(**_kwargs):
+        pytest.fail("An unresolved goal went to the workspace as a conclusion.")
+
+    monkeypatch.setattr(clp, "_publish_result_to_workspace", no_publication)
+    agency = _Agency({"text": "Which of these will I want next year?"}, monologue="I already know the answer.")
+    assert await _pulse(agency) is None
     await agency._cognitive_loop_task
-    proposal = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=0.0, idle_seconds=0.0, agency=agency,
-    )
-    assert proposal is not None
-    assert proposal["type"] == "internal_reflection"
-    assert proposal["internal_only"] is True
-    assert proposal["trust"] == "unverified_hypothesis"
-    assert proposal["content"] == "42"
-    # unverified (no verifier organ) -> lower priority, never over-trusted
-    assert proposal["verified"] is False
-    assert proposal["priority"] == 0.3
-    assert proposal["workspace_admitted"] is True
-    assert len(router.prompts) == 1
-    assert proposal["attempts"] == 1
+    assert await _pulse(agency) is None
+    receipt = agency._last_cognitive_loop_receipt
+    assert receipt["verified"] is False
+    assert receipt["attempts"] == 1
+    assert receipt["workspace"] == {"admitted": False, "reason": "no_checked_answer"}
 
 
-def test_provider_proposes_nothing_without_a_query(monkeypatch):
-    container = _Container({"llm_router": _Router()})
-    loop = clp.build_live_loop(container)
-    monkeypatch.setattr(clp, "build_live_loop", lambda *a, **k: loop)
-    monkeypatch.setattr(clp, "COOLDOWN_SECONDS", 0.0)
-    agency = _Agency(monologue="")  # nothing on her mind
-    proposal = asyncio.run(clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=0.0, idle_seconds=0.0, agency=agency,
-    ))
-    assert proposal is None
-
-
-def test_provider_proposes_nothing_when_organs_missing(monkeypatch):
-    monkeypatch.setattr(clp, "build_live_loop", lambda: None)
-    monkeypatch.setattr(clp, "COOLDOWN_SECONDS", 0.0)
-    proposal = asyncio.run(clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=0.0, idle_seconds=0.0,
-        agency=_Agency(monologue="a real question here"),
-    ))
-    assert proposal is None
+@pytest.mark.asyncio
+async def test_a_monologue_cannot_schedule_its_own_activity(monkeypatch):
+    agency = _Agency(monologue="Is n^5 - n divisible by 30 for every integer n?")
+    assert await _pulse(agency) is None
+    assert not hasattr(agency, "_cognitive_loop_task")
 
 
 @pytest.mark.asyncio
 async def test_cooldown_prevents_firing_the_loop_every_pulse(monkeypatch):
-    """On-by-default must not hammer the live 32B: one run, then a cooldown."""
     monkeypatch.setattr(clp, "COOLDOWN_SECONDS", 180.0)
-    router = _Router("42")
-    container = _Container({"llm_router": router, "memory_facade": _Memory()})
-    loop = clp.build_live_loop(container)
-    monkeypatch.setattr(clp, "build_live_loop", lambda *a, **k: loop)
-    async def _accepted(**_kwargs):
-        return {"admitted": True, "reason": "accepted_for_competition"}
-    monkeypatch.setattr(clp, "_publish_result_to_workspace", _accepted)
-    agency = _Agency(monologue="a real question to reason about")
 
-    scheduled = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=1000.0, idle_seconds=0.0, agency=agency)
-    assert scheduled is None
+    async def approved(**_kwargs):
+        return {"admitted": True, "reason": "accepted_for_competition"}
+
+    monkeypatch.setattr(clp, "_publish_result_to_workspace", approved)
+    agency = _Agency({"text": "2 + 3 = 5"})
+    assert await _pulse(agency, 1000.0) is None
     await agency._cognitive_loop_task
-    first = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=1000.0, idle_seconds=0.0, agency=agency)
-    assert first is not None
-    # a pulse 5s later is inside the cooldown -> no re-fire
-    second = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=1005.0, idle_seconds=0.0, agency=agency)
-    assert second is None
-    # well past the cooldown -> fires again
-    scheduled_again = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=1200.0, idle_seconds=0.0, agency=agency)
-    assert scheduled_again is None
+    assert (await _pulse(agency, 1000.0))["verified"]
+    assert await _pulse(agency, 1005.0) is None
+    assert agency._cognitive_loop_task is None
+    assert await _pulse(agency, 1200.0) is None
     await agency._cognitive_loop_task
-    third = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop", now=1200.0, idle_seconds=0.0, agency=agency)
-    assert third is not None
-    assert len(router.prompts) == 2
+    assert (await _pulse(agency, 1200.0))["verified"]
 
 
 @pytest.mark.asyncio
-async def test_workspace_publication_marks_unverified_result_non_belief(monkeypatch):
-    from core.container import ServiceContainer
+async def test_workspace_refuses_a_conclusion_without_a_checked_reading(monkeypatch):
+    def no_lookup(*_args, **_kwargs):
+        pytest.fail("An unverified conclusion reached the workspace.")
 
-    class Workspace:
-        def __init__(self):
-            self.calls = []
-
-        async def publish(self, **kwargs):
-            self.calls.append(kwargs)
-            return True
-
-    workspace = Workspace()
-    monkeypatch.setattr(
-        ServiceContainer,
-        "get",
-        staticmethod(
-            lambda name, default=None: workspace if name == "global_workspace" else default
-        ),
-    )
-    loop_receipt = {"schema": "aura.cognitive_loop.v1", "verified": False}
-
-    receipt = await clp._publish_result_to_workspace(
-        answer="A tentative internal conclusion",
-        pathway="cognitive_loop",
-        verified=False,
-        priority=0.3,
-        loop_receipt=loop_receipt,
-    )
-
-    assert receipt == {
-        "admitted": True,
-        "reason": "accepted_for_competition",
-        "trust": "unverified_hypothesis",
-    }
-    assert len(workspace.calls) == 1
-    call = workspace.calls[0]
-    assert call["source"] == "cognitive_loop_pathway"
-    assert call["content_type"].name == "META"
-    assert call["reason"].startswith("[unverified_hypothesis]")
-    assert call["payload"]["answer"] == "A tentative internal conclusion"
-    assert call["payload"]["loop_receipt"] == loop_receipt
-    assert call["payload"]["retained_as_belief"] is False
+    monkeypatch.setattr(ServiceContainer, "get", no_lookup)
+    for receipt in ({"verified": False}, {"verified": True}):
+        result = await clp._publish_result_to_workspace(
+            answer="A tentative internal conclusion", pathway="cognitive_loop", loop_receipt=receipt,
+        )
+        assert result == {"admitted": False, "reason": "no_checked_answer"}
 
 
 @pytest.mark.asyncio
@@ -272,23 +156,10 @@ async def test_task_tracker_rejection_closes_cycle_and_rolls_back_cooldown(monke
             return None
 
     degradations = []
-    loop = clp.build_live_loop(_Container({"llm_router": _Router("42")}))
-    monkeypatch.setattr(clp, "build_live_loop", lambda *args, **kwargs: loop)
     monkeypatch.setattr(clp, "_degrade", lambda error, action, **kwargs: degradations.append((error, action)))
-    monkeypatch.setattr(
-        "core.utils.task_tracker.get_task_tracker",
-        lambda: RejectingTracker(),
-    )
-    agency = _Agency(monologue="A substantive question for the loop")
-
-    result = await clp.cognitive_loop_provider(
-        pathway="cognitive_loop",
-        now=1000.0,
-        idle_seconds=300.0,
-        agency=agency,
-    )
-
-    assert result is None
+    monkeypatch.setattr("core.utils.task_tracker.get_task_tracker", lambda: RejectingTracker())
+    agency = _Agency({"text": "2 + 3 = 5"})
+    assert await _pulse(agency) is None
     assert agency._cognitive_loop_last_run is None
     assert not hasattr(agency, "_cognitive_loop_task")
     assert degradations[-1][1] == "cognitive-loop supervised task creation rejected"

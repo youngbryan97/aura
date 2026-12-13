@@ -12,6 +12,7 @@ from unicodedata import normalize
 from core.epistemics.what_she_has_verified import _ARITHMETIC_SOURCE
 
 if TYPE_CHECKING:
+    from core.cognition.floor_execution import FloorAnswer
     from core.epistemics.what_she_has_verified import SourceReading
 
 _FLOOR_ADDRESS = "program:floor/"
@@ -97,6 +98,16 @@ class AnswerEvidence:
         if len(evidence.readings) == 1 and evidence.readings[0].address.startswith(_FLOOR_ADDRESS):
             return evidence._project_floor_answer() or evidence
         return evidence
+
+
+def answer_from_floor(question: str, result: FloorAnswer) -> AnswerEvidence | None:
+    """Give a completed Floor result its request-bound evidence."""
+    receipt = result.receipt
+    if receipt is None or result.status not in {"floor_proved", "floor_refuted"}:
+        return None
+    digest = receipt["receipt_sha256"]
+    reading = Reading(f"{_FLOOR_ADDRESS}{digest}", digest, result.text, artifact=receipt)
+    return AnswerEvidence(question, result.text, (reading,))
 
 
 def _arithmetic_answer(question: str, excerpt: str, *, supported: bool) -> AnswerEvidence:

@@ -167,6 +167,7 @@ class LoopResult:
     attempts: int
     stages: list[StageResult]
     learned: bool
+    evidence: dict[str, Any] | None = None
 
     def to_receipt(self) -> dict[str, Any]:
         return {
@@ -176,6 +177,7 @@ class LoopResult:
             "verified": self.verified,
             "attempts": self.attempts,
             "learned": self.learned,
+            **({"evidence": self.evidence} if self.evidence is not None else {}),
             "stages": [
                 {"name": s.name, "status": s.status, **s.detail}
                 for s in self.stages

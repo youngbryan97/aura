@@ -533,7 +533,9 @@ async def test_floor_admission_leaves_the_event_loop_and_skips_nonformal_turns(m
         calls.append(message)
         return floor_problem_from_message(message)
 
-    monkeypatch.setattr(chat_floor_analysis, "floor_problem_from_message", read)
+    from core.cognition import floor_execution
+
+    monkeypatch.setattr(floor_execution, "floor_problem_from_message", read)
     assert await chat_floor_analysis.read_floor_input("What did you work on today?") is None
     question = "max x in [0, 4]: x"
     packet = await chat_floor_analysis.read_floor_input(question)
