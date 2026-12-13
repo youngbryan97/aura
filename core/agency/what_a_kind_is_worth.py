@@ -446,10 +446,8 @@ class Rehearsal:
     together_tried_at: float = 1.0
     #: What the positions of her games came to, for learning what lies beyond her search's horizon.
     came_to: WhatGamesCameTo = field(default_factory=WhatGamesCameTo)
-    #: A run of setting how she looks by trying it, under way (core/agency/how_she_looks_set_by_trying.py), and the
-    #: round of rehearsal after which a round of it was last played: rounds of the two take turns.
+    #: A run of setting how she looks by trying it, under way (core/agency/how_she_looks_set_by_trying.py).
     trying_looks: dict[str, Any] | None = None
-    looks_tried_after: int = -1
     #: Each group's pairs tested so far, its candidates against the weights she plays by, until a test decides.
     trials: dict[str, list[float]] = field(default_factory=dict)
     #: Where games in the world showed her wrong, looked at again for longer (core/agency/where_she_was_shown_wrong.py).
@@ -688,9 +686,8 @@ def _pace(engine: Any, description: str, begin: str, candidate: str, current: st
     return 1.0 if abs(math.log(pace)) <= math.log(scatter) else pace
 
 
-#: Pairs a group's candidates are given to show themselves better or not, as many as a run of trying how she looks is
-#: given (core/agency/how_she_looks_set_by_trying.py): about an hour of her practice, and a test of as many tells a gain
-#: of about one game in forty.
+#: Pairs a group's candidates are given to show themselves better or not: about an hour of her practice, and a test of
+#: as many tells a gain of about one game in forty.
 PAIRS_TESTED_AT_MOST = 400
 
 

@@ -151,7 +151,7 @@ def test_the_same_program_found_under_another_length_of_look_is_not_asked_again(
         def __exit__(self, *exc):
             return None
 
-    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks",
+    monkeypatch.setattr(practice, "_the_examiner_her_record_shows",
                         lambda *a, **k: (("a program, looking at 30000 positions", _Hold), lambda: None))
     monkeypatch.setattr(practice, "PREPARED_A_ROUND", 1)
     # Rules that have seen no move doubt every one, and a doubted answer is worked out again whoever gave it.
@@ -257,7 +257,7 @@ def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_
         assert rehearsal.better_one is record.better_one
         return (JUDGE, _Hold), lambda: events.append("closed")
 
-    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks", examiner)
+    monkeypatch.setattr(practice, "_the_examiner_her_record_shows", examiner)
     seen: dict = {}
     real = before.Prepared.prepare
 
@@ -288,7 +288,7 @@ def test_practice_prepares_with_her_own_look_where_her_record_shows_no_better_on
     monkeypatch.setattr(learned, "remember_beside", lambda *a, **k: None)
     monkeypatch.setattr(practice, "_the_other_side_as_the_world_runs_it",
                         lambda kept, name, family, first: (lambda *a: None, "a copy", lambda: None))
-    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks",
+    monkeypatch.setattr(practice, "_the_examiner_her_record_shows",
                         lambda name, kept, family, rehearsal, copies=None, first=None: (None, lambda: None))
     seen: dict = {}
     monkeypatch.setattr(before.Prepared, "prepare", lambda self, family, start, weights, **how: seen.update(how) or 0)

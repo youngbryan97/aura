@@ -114,7 +114,7 @@ def _writing(monkeypatch, *lines: str) -> list[subprocess.Popen]:
     apart._write(_a_lesson(1), whole)
     begun: list[subprocess.Popen] = []
 
-    def a_process(_asked: bytes, number: int):
+    def a_process(_module: str, _asked: bytes, number: int):
         result = tempfile.TemporaryFile()
         told = whole.getvalue() + whole.getvalue()[:-40]
         begun.append(subprocess.Popen(

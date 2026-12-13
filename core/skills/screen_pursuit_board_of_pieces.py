@@ -1116,7 +1116,6 @@ def _kept_under(record: str) -> dict[str, Any]:
                                   together_tried_at=float(worth.get("together_tried_at") or 1.0),
                                   trying_looks=(dict(worth["trying_looks"])
                                                 if isinstance(worth.get("trying_looks"), dict) else None),
-                                  looks_tried_after=int(worth.get("looks_tried_after", -1)),
                                   trials={str(k): [float(x) for x in v] for k, v in (worth.get("trials") or {}).items()},
                                   results_vary={str(k): [float(x) for x in v]
                                                 for k, v in (worth.get("results_vary") or {}).items()},
@@ -1227,7 +1226,7 @@ def _what_no_longer_holds_of_what_she_was_shown(world: str, record: dict[str, An
             run = Trying.from_dict(trying)
         except (KeyError, TypeError, ValueError) as why:
             return [*wrong, f"a run of trying how she looks cannot be read back ({why})"]
-        if any(not math.isfinite(value) or value <= 0 for value in run.habits().values()):
+        if run is not None and any(not math.isfinite(value) or value <= 0 for value in run.habits().values()):
             wrong.append("a run of trying how she looks holds a habit at or below nought")
     return wrong
 
@@ -1449,7 +1448,6 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
                            "rounds": int(getattr(rehearsal, "rounds", 0)),
                            "together_tried_at": float(getattr(rehearsal, "together_tried_at", 1.0)),
                            "trying_looks": getattr(rehearsal, "trying_looks", None),
-                           "looks_tried_after": int(getattr(rehearsal, "looks_tried_after", -1)),
                            "trials": {k: [round(x, 3) for x in v] for k, v in getattr(rehearsal, "trials", {}).items()},
                            "results_vary": dict(getattr(rehearsal, "results_vary", {}) or {}),
                            "on_trial": getattr(rehearsal, "on_trial", None)}

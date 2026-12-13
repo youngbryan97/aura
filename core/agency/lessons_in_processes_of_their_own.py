@@ -40,7 +40,7 @@ from core.agency.searching_by_kind import Weights
 
 logger = logging.getLogger("Aura.LessonsInProcessesOfTheirOwn")
 
-__all__ = ["LessonsApart", "rules_from", "rules_written"]
+__all__ = ["LessonsApart", "apart_until_done", "rules_from", "rules_written"]
 
 #: How long a process is given, past the time its lesson has, to start, finish its last batch and end, in seconds.
 TO_FINISH_S = 90.0
@@ -92,39 +92,52 @@ class LessonsApart:
         every second one of a process's her games against ``against`` at ``setting``, where given, the rest her
         practice games. Ended early where ``called_away`` says she is wanted elsewhere, with what was done by then.
         None of them where no process could be had."""
-        from core.runtime.errors import record_degradation
-
         asked = json.dumps({
             "rules": rules_written(family), "weights": json.loads(weights.as_json()), "app": self.app,
             "start": _start_written(self.start), "royal": list(self.royal), "looks": list(self.looks),
             "forced_end": self.forced_end, "teacher": teacher, "against": against, "setting": setting,
             "seed": int(seed), "batches": [batches.start, batches.stop], "processes": int(processes),
             "seconds": float(seconds)}).encode()
-        begun = [one for one in (_begun(asked, n) for n in range(max(1, int(processes)))) if one is not None]
-        try:
-            until, away = time.monotonic() + seconds + TO_FINISH_S, False
-            while any(child.poll() is None for child, _result in begun):
-                away = called_away is not None and called_away()
-                if away or time.monotonic() >= until:
-                    break
-                time.sleep(LOOKED_AT_EVERY_S)
-            late = not away and any(child.poll() is None for child, _result in begun)
-            _ended([child for child, _result in begun])
-            failed = [child.returncode for child, _result in begun if child.returncode not in (0, None)]
-            if late or (failed and not away):
-                record_degradation(
-                    "agency.lessons_in_processes_of_their_own",
-                    RuntimeError(f"{len(failed)} of {len(begun)} processes ended with {sorted(set(failed))}"),
-                    severity="warning", action="the lesson keeps what they had written down")
-            return sorted((lesson for _child, result in begun for lesson in _read(result)), key=lambda one: one.batch)
-        finally:
-            _ended([child for child, _result in begun])
-            for _child, result in begun:
-                result.close()
+        return sorted(
+            (lesson for result in apart_until_done(__name__, asked, processes=processes, seconds=seconds,
+                                                   called_away=called_away) for lesson in _read(result)),
+            key=lambda one: one.batch)
 
 
-def _begun(asked: bytes, number: int) -> tuple[subprocess.Popen, IO[bytes]] | None:
-    """A process begun on its share of a lesson, and the file it writes its batches to; None where none can be had."""
+def apart_until_done(module: str, asked: bytes, *, processes: int, seconds: float,
+                     called_away: Callable[[], bool] | None = None) -> Iterator[IO[bytes]]:
+    """``module`` run as a program by as many ``processes``, each given ``asked`` and its own number and working for
+    about ``seconds``; then what each had written down, in turn. Ended early where ``called_away`` says she is wanted
+    elsewhere. Nothing where no process could be had."""
+    from core.runtime.errors import record_degradation
+
+    begun = [one for one in (_begun(module, asked, n) for n in range(max(1, int(processes)))) if one is not None]
+    try:
+        until, away = time.monotonic() + seconds + TO_FINISH_S, False
+        while any(child.poll() is None for child, _result in begun):
+            away = called_away is not None and called_away()
+            if away or time.monotonic() >= until:
+                break
+            time.sleep(LOOKED_AT_EVERY_S)
+        late = not away and any(child.poll() is None for child, _result in begun)
+        _ended([child for child, _result in begun])
+        failed = [child.returncode for child, _result in begun if child.returncode not in (0, None)]
+        if late or (failed and not away):
+            record_degradation(
+                "agency.lessons_in_processes_of_their_own",
+                RuntimeError(f"{len(failed)} of {len(begun)} processes of {module} ended with {sorted(set(failed))}"),
+                severity="warning", action="what they had written down is kept")
+        for _child, result in begun:
+            result.seek(0)
+            yield result
+    finally:
+        _ended([child for child, _result in begun])
+        for _child, result in begun:
+            result.close()
+
+
+def _begun(module: str, asked: bytes, number: int) -> tuple[subprocess.Popen, IO[bytes]] | None:
+    """A process begun on its share of the work, and the file it writes to; None where none can be had."""
     from core.governance_context import GovernanceViolation
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
@@ -138,14 +151,14 @@ def _begun(asked: bytes, number: int) -> tuple[subprocess.Popen, IO[bytes]] | No
         with tempfile.TemporaryFile() as request:
             request.write(asked)
             request.seek(0)
-            # Read-only: it writes its batches to the file it is given, and nothing of hers.
+            # Read-only: it writes to the file it is given, and nothing of hers.
             return get_subprocess_gateway().spawn(
-                [sys.executable, "-m", "core.agency.lessons_in_processes_of_their_own", str(number)],
+                [sys.executable, "-m", module, str(number)],
                 cwd=root, env=environment, stdin=request, stdout=result, stderr=subprocess.DEVNULL, text=False,
                 start_new_session=False, read_only=True, source="agency.lessons_in_processes_of_their_own",
                 accelerator_capability="none"), result
     except (OSError, ValueError, GovernanceViolation) as why:
-        logger.info("a lesson stays in this process: %s", why)
+        logger.info("no process of its own for %s: %s", module, why)
         result.close()
         return None
 

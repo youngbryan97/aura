@@ -2,53 +2,55 @@
 
 Her compiled search's habits (how far a late move's look is shortened, how wide a margin lets a line go unlooked, how
 far a passed turn's look is cut) were set by hand and measured in one world. A world of other pieces on another board
-may want them elsewhere. Here she moves them herself. Every habit a look of a fixed length can feel is moved at once,
-each by a share of itself in a direction drawn at random, and the habits moved one way play the same habits moved the
-other way, each opening from both sides. Each pair of games says which way did better, and every habit moves toward its
-better side by as much as the pair says. This is simultaneous perturbation stochastic approximation (Spall 1992): one
-pair of games informs every habit at once, where moving one at a time would need a match for each.
+may want them elsewhere, and so may a judgement that has learned since. Here she moves them herself. Every habit a look
+of a fixed length can feel is moved at once, each by a share of itself in a direction drawn at random, and the habits
+moved one way play the same habits moved the other way, each opening from both sides. Each pair of games says which way
+did better, and every habit moves toward its better side by as much as the pair says. This is simultaneous perturbation
+stochastic approximation (Spall 1992): one pair of games informs every habit at once, where moving one at a time would
+need a match for each.
 
 A habit is moved in shares of itself, so it stays above nought and a small one moves as far, for its size, as a large
 one. Which habits a fixed look can feel is measured, not listed: each is set a share higher and a share lower on
 positions of the world, and a habit that changes no look's answer, nodes or score there is left where it is. A habit
-that only a clock or a second thread can feel is tried only where those are.
+that only a clock or a second thread can feel is left where it is.
 
-A run ends after the pairs it was given. What it found then plays the habits she has, pair by pair, and is kept only
-where the sequential test (core/cognition/whether_one_way_is_better.py) finds it better by what a test of that length
-can tell. Nothing here knows a game.
+One pair of games says very little. The two sides of a try are some ten Elo apart, and two games spread by about
+150. So each pair moves a habit by a small part of the share it was tried by (STEP), and the pairs are
+many, played in processes of their own (core/agency/lessons_in_processes_of_their_own.py). Until 12 December 2026 a
+pair moved a habit by as much as the whole share and a run was 400 pairs. LIVE her habits wandered (margins looked
+within from six plies to eleven and a half, the first window from 50 to 85) and no run was ever kept. SIMULATED that
+day, sixteen habits each best some way off from where it stood, 60 Elo in all to be had: that rule left her 15 worse
+than it found her, and 130 worse given 8,000 pairs. A tenth of the step finds 11 of the 60 in 400 pairs and 36 in 8,000.
 
-Where her record shows a player outside her that judges better than her first look, a pair is judged by games
-against it: the habits on each side each play it from the same openings, and the pair's score is what one side won
-more. It plays at the setting of its strength where her results against it vary at the look the habits are tried at
-(core/agency/where_her_results_vary.py), climbed to as the pairs are played: a pair played where both sides always
-win, or always lose, says nothing, and is not counted. Her own games against herself prefer what her own search prefers (see _the_examiner in
-core/agency/learning_from_a_better_one_at_a_board.py): MEASURED 3 December 2026, three ways of looking that her games
-against herself had moved toward each scored level with hers against Stockfish over 160 openings (within 0.046).
+What a run found then plays the habits she has, pair by pair, and is kept only where the sequential test
+(core/cognition/whether_one_way_is_better.py) finds it better by what a test of that length can tell. Her games in the
+world since are what can still put it back (core/agency/where_her_results_vary.py). Nothing here knows a game.
 """
 from __future__ import annotations
 
 import json
 import math
 import random
-from collections.abc import Callable
+import sys
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import IO, Any
 
-__all__ = ["HERSELF", "Trying", "against_the_examiner", "felt_habits", "tried_against_hers"]
-
-#: How a pair of habits is judged: by her games against herself, unless an examiner judges it.
-HERSELF = "her games against herself"
-#: A pair of ways of looking, judged: (family, weights, these habits, those habits, nodes a look, seed) to the score of
-#: ``these``, nought to one, a half for level; None where no game of the pair could be played.
-Pairing = Callable[..., float | None]
+__all__ = ["Trying", "a_round_of_trying", "felt_habits", "habits_as_set", "pairs_played"]
 
 #: The share of itself a habit is moved by to try each side of it: small enough that both sides are habits near hers,
-#: large enough that a pair of games can feel the difference.
+#: large enough that many pairs of games can feel the difference.
 SHARE = math.log(1.1)
+#: How much of that share the first pair of a run can move a habit by, won outright.
+STEP = 0.1
 #: Spall's exponents for how the step and the share shrink as pairs come in (Spall 1998, "Implementation of the
 #: simultaneous perturbation algorithm for stochastic optimization"): the slowest that still settle.
 STEP_FALLS = 0.602
 SHARE_FALLS = 0.101
+#: Pairs a run is given, and its test at most: at her longer look in her model of chess eight processes play some fifty
+#: a minute, so a run is about three hours of her practice.
+PAIRS_GIVEN = 8000
 
 
 def _engine() -> Any | None:
@@ -99,6 +101,11 @@ def felt_habits(family: Any, positions: list[Any], weights: Any, nodes: int) -> 
     return felt
 
 
+#: Pairs numbered from one on, played for so many seconds: each pair's number and its score for the first of its two
+#: ways of looking, nought to one, a half for level.
+Playing = Callable[["Trying", int, float], dict[int, float]]
+
+
 @dataclass
 class Trying:
     """A run of moving her habits: which, where each stands (as the log of its value), and the pairs played."""
@@ -109,126 +116,114 @@ class Trying:
     played: int = 0
     seed: int = 0
     scores: list[float] = field(default_factory=list)
-    #: Once the pairs given are played: the habits found, and the pairs they have played against hers since.
+    #: Once the pairs given are played: the habits found, the ones she has, and the pairs they have played since.
     found: dict[str, float] | None = None
+    hers: dict[str, float] = field(default_factory=dict)
     tested: list[float] = field(default_factory=list)
-    #: What judged the pairs tested so far: HERSELF, or the examiner. A test judged another way begins again.
-    tested_by: str = HERSELF
-    #: Her results against the examiner at each setting of its strength, at the look the habits are tried at; and
-    #: pairs played that were not counted, so that the next is played from other openings.
-    against: dict[str, list[float]] = field(default_factory=dict)
-    seed_turns: int = 0
+    #: The number of the next pair to be played, of the run or of its test: a pair begun and not finished is passed over.
+    next_pair: int = 0
 
     @classmethod
-    def begun(cls, names: list[str], standing: dict[str, float], pairs_given: int, seed: int = 0) -> Trying:
+    def begun(cls, names: list[str], standing: Mapping[str, float], pairs_given: int, seed: int = 0) -> Trying:
         return cls(names=list(names), at={n: math.log(standing[n]) for n in names}, pairs_given=pairs_given, seed=seed)
 
     def habits(self) -> dict[str, float]:
         return {name: math.exp(u) for name, u in self.at.items()}
 
-    def _gains(self) -> tuple[float, float]:
-        k = self.played
-        share = SHARE / (k + 1) ** SHARE_FALLS
-        # The step's first pair can move a habit by at most the share it was tried by.
-        held_back = self.pairs_given / 10
-        step = 2 * SHARE ** 2 * (held_back + 1) ** STEP_FALLS / (k + 1 + held_back) ** STEP_FALLS
-        return step, share
+    def _share(self, pair: int) -> float:
+        return SHARE / (pair + 1) ** SHARE_FALLS
 
-    def one_pair(self, family: Any, weights: Any, nodes: int, pair: Pairing | None = None) -> float | None:
-        """One opening played from both sides by her habits moved one way against the same moved the other; every
-        habit moved toward the better side. The pair's score for the side moved up; None, and nothing moved, where
-        no game of it could be played."""
-        rng = random.Random(self.seed * 1_000_003 + self.played + 7_919 * self.seed_turns)
-        step, share = self._gains()
-        sign = {name: rng.choice((-1.0, 1.0)) for name in self.names}
-        up = {name: math.exp(u + share * sign[name]) for name, u in self.at.items()}
-        down = {name: math.exp(u - share * sign[name]) for name, u in self.at.items()}
-        score = (pair or paired)(family, weights, up, down, nodes, seed=rng.randrange(1 << 30))
-        if score is None:
-            # Uncounted, it moves nothing and uses up none of the run; the next pair is played from other openings.
-            self.seed_turns += 1
-            return None
+    def _drawn(self, pair: int) -> tuple[dict[str, float], int]:
+        """Which way ``pair`` moves each habit, and the opening it is played from."""
+        rng = random.Random(self.seed * 1_000_003 + pair + (7_919 if self.found is not None else 0))
+        return {name: rng.choice((-1.0, 1.0)) for name in self.names}, rng.randrange(1 << 30)
+
+    def asked(self, pair: int) -> tuple[dict[str, float], dict[str, float], int]:
+        """The two ways of looking ``pair`` plays against each other, and its opening: the habits moved one way and the
+        other, or what the run found and the habits she has."""
+        sign, opening = self._drawn(pair)
+        if self.found is not None:
+            return self.found, {name: self.hers[name] for name in self.found}, opening
+        share = self._share(pair)
+        return ({name: math.exp(u + share * sign[name]) for name, u in self.at.items()},
+                {name: math.exp(u - share * sign[name]) for name, u in self.at.items()}, opening)
+
+    def came(self, pair: int, score: float) -> None:
+        """What ``pair`` of the run scored for the side moved up: every habit moved toward the better side."""
+        sign, _opening = self._drawn(pair)
+        held_back = self.pairs_given / 10
+        step = STEP * SHARE * ((held_back + 1) / (self.played + 1 + held_back)) ** STEP_FALLS
         for name in self.names:
-            self.at[name] += step * (2 * score - 1) / (2 * share * sign[name])
+            self.at[name] += step * (2 * score - 1) * sign[name]
         self.played += 1
         self.scores.append(score)
-        return score
 
     def done(self) -> bool:
         return self.played >= self.pairs_given
 
-    def a_round(self, family: Any, weights: Any, nodes: int, seconds: float, *, pair: Pairing | None = None,
-                by: str = HERSELF, called_away: Callable[[], bool] | None = None) -> str | None:
-        """Pairs played for about ``seconds``, each judged by ``pair`` (named ``by``): the habits moved while the
-        pairs given last, then what they found played against hers. "better" or "no better" once the sequential test
-        decides (undecided after as many pairs as the run was given is no better); None while it goes on, and where
-        ``called_away`` says she is wanted elsewhere before the next pair."""
+    def a_round(self, hers: Mapping[str, float], play: Playing, seconds: float,
+                called_away: Callable[[], bool] | None = None) -> str | None:
+        """Pairs played by ``play`` for about ``seconds``: the habits moved while the pairs given last, then what they
+        found played against ``hers``. "better" or "no better" once the sequential test decides (undecided after as
+        many pairs as the run was given is no better); None while it goes on, and where ``called_away`` says she is
+        wanted elsewhere."""
+        began = time.monotonic()
+        while (left := seconds - (time.monotonic() - began)) > 0 and not (called_away is not None and called_away()):
+            if self.found is None and self.done():
+                self.found, self.hers, self.next_pair = self.habits(), {n: float(hers[n]) for n in self.names}, 0
+            scored = play(self, self.next_pair, left)
+            if not scored:
+                return None
+            self.next_pair = max(scored) + 1
+            if self.found is None:
+                for pair in sorted(scored):
+                    self.came(pair, scored[pair])
+            elif said := self._test([scored[pair] for pair in sorted(scored)]):
+                return said
+        return None
+
+    def _test(self, scored: list[float]) -> str | None:
         import statistics
-        import time
 
         from core.cognition.whether_one_way_is_better import Comparison
 
-        pair = pair or paired
-        if by != self.tested_by:
-            # Pairs judged another way are not counted with these: the test begins again.
-            self.tested, self.tested_by = [], by
-        began = time.monotonic()
-        while time.monotonic() - began < seconds:
-            if called_away is not None and called_away():
-                return None
-            if not self.done():
-                self.one_pair(family, weights, nodes, pair)
-                continue
-            if self.found is None:
-                self.found = self.habits()
-            # The margin is what a test of as many pairs as the run had can tell: two standard errors of pairs that
-            # spread as the run's did.
-            spread = statistics.pstdev(self.scores) if len(self.scores) > 1 else 0.25
-            test = Comparison(better=0.5 + 2 * (spread or 0.25) / math.sqrt(max(1, self.pairs_given)),
-                              scores=list(self.tested))
-            hers = {**habits_as_set(), **dict(weights.habits or {})}
-            rng = random.Random(self.seed * 7_919 + len(self.tested) + 1_000_003 * self.seed_turns)
-            score = pair(family, weights, self.found, {n: hers[n] for n in self.found}, nodes,
-                         seed=rng.randrange(1 << 30))
-            if score is None:
-                self.seed_turns += 1
-            said = None if score is None else test.add(score)
-            self.tested = test.scores
-            if said:
+        # The margin is what a test of as many pairs as the run had can tell: two standard errors of pairs that
+        # spread as the run's did.
+        spread = statistics.pstdev(self.scores) if len(self.scores) > 1 else 0.25
+        test = Comparison(better=0.5 + 2 * (spread or 0.25) / math.sqrt(max(1, self.pairs_given)), scores=self.tested)
+        for score in scored:
+            if said := test.add(score):
                 return said
-            if len(self.tested) >= self.pairs_given:
-                return "no better"
-        return None
+        return "no better" if len(self.tested) >= self.pairs_given else None
 
     def as_dict(self) -> dict[str, Any]:
         return {"names": self.names, "at": self.at, "pairs_given": self.pairs_given, "played": self.played,
-                "seed": self.seed, "scores": self.scores, "found": self.found, "tested": self.tested,
-                "tested_by": self.tested_by, "against": self.against, "seed_turns": self.seed_turns}
+                "seed": self.seed, "scores": self.scores, "found": self.found, "hers": self.hers,
+                "tested": self.tested, "next_pair": self.next_pair}
 
     @classmethod
-    def from_dict(cls, held: dict[str, Any]) -> Trying:
+    def from_dict(cls, held: Mapping[str, Any]) -> Trying | None:
+        """The run written down; None where it was one of the few pairs each run had until 12 December 2026, whose
+        steps were no guide to anything."""
+        if "next_pair" not in held:
+            return None
         return cls(names=[str(n) for n in held["names"]], at={str(k): float(v) for k, v in held["at"].items()},
-                   pairs_given=int(held["pairs_given"]), played=int(held.get("played", 0)),
-                   seed=int(held.get("seed", 0)), scores=[float(x) for x in held.get("scores", [])],
-                   found=({str(k): float(v) for k, v in held["found"].items()} if held.get("found") else None),
-                   tested=[float(x) for x in held.get("tested", [])],
-                   tested_by=str(held.get("tested_by") or HERSELF),
-                   against={str(k): [float(x) for x in v] for k, v in (held.get("against") or {}).items()},
-                   seed_turns=int(held.get("seed_turns", 0)))
+                   pairs_given=int(held["pairs_given"]), played=int(held["played"]), seed=int(held["seed"]),
+                   scores=[float(x) for x in held["scores"]],
+                   found=({str(k): float(v) for k, v in held["found"].items()} if held["found"] else None),
+                   hers={str(k): float(v) for k, v in held["hers"].items()},
+                   tested=[float(x) for x in held["tested"]], next_pair=int(held["next_pair"]))
 
 
-def paired(family: Any, weights: Any, these: dict[str, float], those: dict[str, float], nodes: int, *,
-           seed: int) -> float:
+def paired(engine: Any, description: str, begin: str, family: Any, weights: Any, these: Mapping[str, float],
+           those: Mapping[str, float], nodes: int, *, seed: int) -> float:
     """One opening played twice, ``these`` habits on each side of it once against ``those``: their points over the
     two games, as a half of each."""
-    from core.agency.searching_by_kind import described, placed
     from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST, RANDOM_PLIES, _match_scored
 
-    engine = _engine()
     held = dict(weights.habits or {})
     a = replace(weights, habits={**held, **these})
     b = replace(weights, habits={**held, **those})
-    description, begin = described(family), placed(family.the_start())
     first = engine.self_play(description, begin, a.as_json(), b.as_json(), 1, nodes, random_plies=RANDOM_PLIES,
                              seed=seed, max_plies=GAME_PLIES_AT_MOST, nodes_per_move_b=nodes)
     second = engine.self_play(description, begin, b.as_json(), a.as_json(), 1, nodes, random_plies=RANDOM_PLIES,
@@ -238,66 +233,26 @@ def paired(family: Any, weights: Any, these: dict[str, float], those: dict[str, 
     return float((mine[0] + 1.0 - theirs[0]) / 2.0)
 
 
-def against_the_examiner(player: Callable[[], Any], ladder: Any, *, threads: int = 1) -> Pairing:
-    """Pairs judged by games against ``player``: ``these`` habits and ``those`` each play it from the same two
-    openings, she the first side in one and the second in the other, and the pair's score is a half and half of what
-    ``these`` won more, over the openings both played. It plays at the setting ``ladder`` (her results against it at
-    each setting, a where_her_results_vary.Ladder) says to play next, and every game is added to it; a pair played
-    before her results have gone both ways is not counted (None)."""
-    from core.agency.games_against_another_player import paired_games
-    from core.agency.searching_by_kind import search
-    from core.agency.where_her_results_vary import LOWEST
+def pairs_played(family: Any, weights: Any, nodes: int, *, processes: int,
+                 called_away: Callable[[], bool] | None = None) -> Playing:
+    """The pairs of a run played in ``processes`` of their own, at ``nodes`` a look."""
+    from core.agency.lessons_in_processes_of_their_own import apart_until_done, rules_written
 
-    def her_way(family: Any, weights: Any, nodes: int) -> Callable[[Any, list[Any]], Any]:
-        def move(position: Any, earlier: list[Any]) -> Any:
-            return search(family, position, seconds=60.0, nodes=nodes, weights=weights, threads=1,
-                          wary=position.turn, earlier=earlier).move
-        return move
+    def play(run: Trying, first: int, seconds: float) -> dict[int, float]:
+        asked = json.dumps({
+            "rules": rules_written(family), "weights": json.loads(weights.as_json()), "nodes": int(nodes),
+            "run": {**run.as_dict(), "scores": [], "tested": []}, "first": int(first),
+            "until": int(run.pairs_given if run.found is None else first + run.pairs_given),
+            "processes": int(processes), "seconds": float(seconds)}).encode()
+        scored: dict[int, float] = {}
+        for result in apart_until_done(__name__, asked, processes=processes, seconds=seconds,
+                                       called_away=called_away):
+            for line in result.read().split(b"\n")[:-1]:
+                pair, score = json.loads(line)
+                scored[int(pair)] = float(score)
+        return scored
 
-    def pair(family: Any, weights: Any, these: dict[str, float], those: dict[str, float], nodes: int, *,
-             seed: int) -> float | None:
-        held = dict(weights.habits or {})
-        ways = {"these": her_way(family, replace(weights, habits={**held, **these}), nodes),
-                "those": her_way(family, replace(weights, habits={**held, **those}), nodes)}
-        counted, setting = ladder.varies(), ladder.next_setting(LOWEST)
-        # An even seed and the odd one after it: she plays one opening from each side.
-        played = paired_games(family, [2 * (seed // 2), 2 * (seed // 2) + 1], ways, player, setting, threads=threads)
-        for _seed, points in played:
-            for won in points.values():
-                ladder.came(setting, won)
-        if not played or not counted:
-            return None
-        more = sum(points["these"] - points["those"] for _seed, points in played) / len(played)
-        return 0.5 + more / 2.0
-
-    return pair
-
-
-def tried_against_hers(family: Any, weights: Any, found: dict[str, float], nodes: int, *, pairs_at_most: int,
-                       spread: float, seed: int = 0, pair: Pairing | None = None) -> tuple[str, list[float]]:
-    """``found`` habits played against the ones she has until the sequential test decides, or ``pairs_at_most`` pairs
-    are played. The margin it tests for is what a test of that length can tell: two standard errors of pairs that
-    spread as ``spread`` says. Undecided at the end is no better."""
-    from core.cognition.whether_one_way_is_better import Comparison
-
-    pair = pair or paired
-    margin = 2 * spread / math.sqrt(max(1, pairs_at_most))
-    test = Comparison(better=0.5 + margin)
-    hers = {**habits_as_set(), **dict(weights.habits or {})}
-    rng = random.Random(seed)
-    for _ in range(pairs_at_most):
-        score = pair(family, weights, found, {n: hers[n] for n in found}, nodes, seed=rng.randrange(1 << 30))
-        if score is None:
-            continue
-        said = test.add(score)
-        if said:
-            return said, test.scores
-    return "no better", test.scores
-
-
-#: Pairs a run is given: about an hour of her practice at her longer look in her model of chess, and a test of as many
-#: pairs tells a gain of about one game in forty.
-PAIRS_GIVEN = 400
+    return play
 
 
 def _positions_of(family: Any, seed: int, count: int = 12) -> list[Any]:
@@ -321,45 +276,35 @@ def _positions_of(family: Any, seed: int, count: int = 12) -> list[Any]:
 
 
 def wants_a_round(rehearsal: Any) -> bool:
-    """Whether her practice's next round is one of trying how she looks: rounds of it and of rehearsal take turns."""
-    return _engine() is not None and hasattr(_engine(), "habits_as_set") and \
-        int(getattr(rehearsal, "looks_tried_after", -1)) < int(getattr(rehearsal, "rounds", 0))
+    """Whether her compiled search can say how it is set, so that there is something to move."""
+    return _engine() is not None and hasattr(_engine(), "habits_as_set") and getattr(rehearsal, "weights", None) is not None
 
 
-def a_round_of_trying(rehearsal: Any, family: Any, seconds: float,
-                      examined_by: tuple[str, Callable[[], Any]] | None = None, *, threads: int = 1,
-                      called_away: Callable[[], bool] | None = None) -> dict[str, Any]:
+def a_round_of_trying(rehearsal: Any, family: Any, seconds: float, *, processes: int = 1,
+                      called_away: Callable[[], bool] | None = None, play: Playing | None = None) -> dict[str, Any]:
     """One round of setting how she looks: a run begun where none is under way, its pairs played for about
-    ``seconds``, and what it found kept in the weights she plays by where the test finds it better. ``examined_by``,
-    where given, is the examiner's name and a way to play it: every pair is judged by games against it, from
-    ``threads`` threads. Without one, her games against herself judge them."""
+    ``seconds`` in ``processes`` of their own, and what it found kept in the weights she plays by where the test finds
+    it better."""
     from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES
-    from core.agency.where_her_results_vary import Ladder
 
     weights = rehearsal.weights
-    rehearsal.looks_tried_after = int(rehearsal.rounds)
+    standing = {**habits_as_set(), **dict(weights.habits or {})}
     run = Trying.from_dict(rehearsal.trying_looks) if rehearsal.trying_looks else None
+    if run is not None and any(name not in standing for name in run.names):
+        run = None
     if run is None:
         felt = felt_habits(family, _positions_of(family, int(rehearsal.rounds)), weights, LONGER_LOOK_NODES)
         if not felt:
             return {"tried": "how she looks", "felt": 0, "kept": False}
-        standing = {**habits_as_set(), **dict(weights.habits or {})}
         run = Trying.begun(felt, standing, PAIRS_GIVEN, seed=int(rehearsal.rounds))
-    by, pair, ladder = HERSELF, None, None
-    if examined_by is not None:
-        by, player = examined_by
-        if by != run.tested_by:
-            # Her results against another examiner say nothing of where they vary against this one.
-            run.against = {}
-        ladder = Ladder.from_dict(run.against)
-        pair = against_the_examiner(player, ladder, threads=threads)
-    said = run.a_round(family, weights, LONGER_LOOK_NODES, seconds, pair=pair, by=by, called_away=called_away)
-    if ladder is not None:
-        run.against = ladder.as_dict()
+    play = play or pairs_played(family, weights, LONGER_LOOK_NODES, processes=processes, called_away=called_away)
+    said = run.a_round(standing, play, seconds, called_away)
     last: dict[str, Any] = {"tried": "how she looks", "felt": len(run.names), "moving": run.played,
-                            "tested": len(run.tested), "kept": said == "better", "judged by": by}
+                            "tested": len(run.tested)}
     if run.tested:
         last["scored"] = round(sum(run.tested) / len(run.tested), 3)
+    if said is not None:
+        last["kept"] = said == "better"
     if said == "better" and run.found:
         from core.agency.where_her_results_vary import open_a_trial
 
@@ -368,3 +313,41 @@ def a_round_of_trying(rehearsal: Any, family: Any, seconds: float,
         last["habits"] = {name: round(value, 3) for name, value in run.found.items()}
     rehearsal.trying_looks = None if said else run.as_dict()
     return last
+
+
+def a_share(asked: Mapping[str, Any], number: int, out: IO[bytes], *, wanted: Callable[[], bool] = lambda: True) -> int:
+    """Process ``number``'s share of a round's pairs, each one's number and score written to ``out`` as it is played,
+    until its time is up, its pairs run out or it is ``wanted`` no longer. How many it played."""
+    from core.agency.lessons_in_processes_of_their_own import rules_from
+    from core.agency.searching_by_kind import Weights, described, placed
+
+    began = time.monotonic()
+    engine, run = _engine(), Trying.from_dict(asked["run"])
+    if engine is None or run is None:
+        return 0
+    family, weights = rules_from(asked["rules"]), Weights(**asked["weights"])
+    description, begin, played = described(family), placed(family.the_start()), 0
+    for pair in range(asked["first"] + number, asked["until"], int(asked["processes"])):
+        if time.monotonic() - began >= float(asked["seconds"]) or not wanted():
+            break
+        these, those, opening = run.asked(pair)
+        score = paired(engine, description, begin, family, weights, these, those, int(asked["nodes"]), seed=opening)
+        out.write(json.dumps([pair, score]).encode() + b"\n")
+        out.flush()
+        played += 1
+    return played
+
+
+def _answer_one() -> int:
+    """Read one round's request from the file given as this process's input, and write its share to its output."""
+    import os
+
+    if hasattr(os, "nice"):
+        os.nice(10)
+    asker = os.getppid()
+    a_share(json.load(sys.stdin.buffer), int(sys.argv[1]), sys.stdout.buffer, wanted=lambda: os.getppid() == asker)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_answer_one())

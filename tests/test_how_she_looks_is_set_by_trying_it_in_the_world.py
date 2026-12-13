@@ -42,76 +42,119 @@ def test_only_habits_a_look_of_fixed_length_can_feel_are_moved() -> None:
     assert all(trying.habits_as_set()[name] > 0 for name in felt)
 
 
-def test_each_habit_moves_toward_the_side_that_won(monkeypatch) -> None:
-    import random
+def _plays(score):
+    """Pairs played where ``score`` says what the first of two ways of looking scores against the second: ten at a time."""
+    def play(run: trying.Trying, first: int, _seconds: float) -> dict[int, float]:
+        return {pair: score(*run.asked(pair)[:2], pair) for pair in range(first, first + 10)}
 
-    # The side moved up wins its pair outright.
-    monkeypatch.setattr(trying, "paired", lambda *args, **kwargs: 1.0)
+    return play
+
+
+def test_each_habit_moves_toward_the_side_that_won() -> None:
     run = trying.Trying.begun(["a", "b", "c"], {"a": 1.0, "b": 2.0, "c": 4.0}, pairs_given=10, seed=5)
     before = dict(run.at)
-    drawn = random.Random(run.seed * 1_000_003 + run.played)
-    sign = {name: drawn.choice((-1.0, 1.0)) for name in run.names}
-    run.one_pair(None, None, 0)
+    up, down, _opening = run.asked(0)
+    run.came(0, 1.0)
     for name in run.names:
-        assert math.copysign(1.0, run.at[name] - before[name]) == sign[name]
-    # A first step moves a habit by no more than the share it was tried by.
-    assert all(abs(run.at[n] - before[n]) <= trying.SHARE + 1e-12 for n in run.names)
+        assert math.copysign(1.0, run.at[name] - before[name]) == math.copysign(1.0, up[name] - down[name])
+        assert abs(run.at[name] - before[name]) == pytest.approx(trying.STEP * trying.SHARE)
 
 
-def test_a_run_that_found_what_she_has_is_no_better(monkeypatch) -> None:
-    monkeypatch.setattr(trying, "paired", lambda *args, **kwargs: 0.5)
-    monkeypatch.setattr(trying, "habits_as_set", lambda: {"a": 1.0})
+def test_a_run_finds_what_is_better_where_one_pair_says_almost_nothing() -> None:
+    """Sixteen habits, some mattering much more than others, each best some way off from where it stands, 60 Elo in
+    all to be had, and pairs of games that spread as hers do. As until 12 December 2026, a pair moving a habit by the
+    whole share, the same run ends worse than it began."""
+    import random
 
-    class _Weights:
-        habits: dict = {}
+    import numpy as np
 
-    said, scores = trying.tried_against_hers(None, _Weights(), {"a": 1.0}, 0, pairs_at_most=300, spread=0.25)
-    assert said == "no better"
-    assert len(scores) < 300
+    def found(step: float, monkeypatch: pytest.MonkeyPatch) -> float:
+        monkeypatch.setattr(trying, "STEP", step)
+        worth = []
+        for seed in range(5):
+            draw = np.random.default_rng(seed)
+            names = [f"h{i}" for i in range(16)]
+            best = dict(zip(names, draw.normal(0.0, 0.35, 16), strict=True))
+            matters = dict(zip(names, draw.exponential(1.0, 16), strict=True))
+            weight = 60.0 / sum(matters[n] * best[n] ** 2 for n in names)
+
+            def elo(habits, best=best, matters=matters, weight=weight) -> float:
+                return -weight * sum(matters[n] * (math.log(v) - best[n]) ** 2 for n, v in habits.items())
+
+            run = trying.Trying.begun(names, dict.fromkeys(names, 1.0), pairs_given=3000, seed=seed)
+            noise = random.Random(seed)
+            for pair in range(3000):
+                up, down, _ = run.asked(pair)
+                chance = 1 / (1 + 10 ** ((elo(down) - elo(up)) / 400))
+                run.came(pair, min(1.0, max(0.0, noise.gauss(chance, 0.21))))
+            worth.append(elo(run.habits()) + 60.0)
+        return sum(worth) / len(worth)
+
+    with pytest.MonkeyPatch.context() as patched:
+        assert found(trying.STEP, patched) > 15.0
+        assert found(1.0, patched) < 0.0
 
 
-def test_rounds_of_trying_how_she_looks_take_turns_with_rounds_of_rehearsal(monkeypatch) -> None:
+def test_a_run_that_found_what_she_has_is_no_better() -> None:
+    run = trying.Trying.begun(["a"], {"a": 1.0}, pairs_given=300, seed=2)
+    said = None
+    for _ in range(100):
+        said = said or run.a_round({"a": 1.0}, _plays(lambda *_: 0.5), seconds=0.02)
+    assert said == "no better" and run.played >= 300
+
+
+def test_the_pairs_of_a_run_are_played_once_each_and_its_test_begins_from_the_first() -> None:
+    asked: list[tuple[bool, int]] = []
+
+    def play(run: trying.Trying, first: int, _seconds: float) -> dict[int, float]:
+        asked.append((run.found is not None, first))
+        # A pair begun and not finished when the time was up is passed over.
+        return {first: 0.5, first + 2: 0.5}
+
+    run = trying.Trying.begun(["a"], {"a": 1.0}, pairs_given=4, seed=2)
+    calls = iter([False] * 4 + [True] * 10)
+    # Level after as many pairs as the run had is no better.
+    assert run.a_round({"a": 1.0}, play, 30.0, called_away=lambda: next(calls)) == "no better"
+    assert asked == [(False, 0), (False, 3), (True, 0), (True, 3)]
+    assert run.played == 4 and len(run.tested) == 4
+
+
+def _a_rehearsal(monkeypatch, pairs: int):
     import core.agency.what_a_kind_is_worth as worth
 
     monkeypatch.setattr(trying, "felt_habits", lambda *args, **kwargs: ["shorten_by"])
     monkeypatch.setattr(trying, "habits_as_set", lambda: {"shorten_by": 2.25})
-    monkeypatch.setattr(trying, "paired", lambda *args, **kwargs: 0.5)
-    monkeypatch.setattr(trying, "_engine", lambda: type("Engine", (), {"habits_as_set": staticmethod(lambda: "{}")}))
+    monkeypatch.setattr(trying, "PAIRS_GIVEN", pairs)
     rehearsal = worth.a_first_rehearsal(NOBODYS_GAME)
-    rehearsal.rounds = 5
-    assert trying.wants_a_round(rehearsal)
-    last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.0)
-    assert last["tried"] == "how she looks" and last["kept"] is False
-    assert not trying.wants_a_round(rehearsal)
-    rehearsal.rounds = 6
-    assert trying.wants_a_round(rehearsal)
+    rehearsal.rounds = 1
+    return rehearsal
 
 
 def test_habits_a_run_finds_better_are_the_ones_she_plays_by(monkeypatch) -> None:
-    import core.agency.what_a_kind_is_worth as worth
-
-    monkeypatch.setattr(trying, "felt_habits", lambda *args, **kwargs: ["shorten_by"])
-    monkeypatch.setattr(trying, "habits_as_set", lambda: {"shorten_by": 2.25})
-    # Enough pairs for the test to decide: four pairs won outright cannot show a way better.
-    monkeypatch.setattr(trying, "PAIRS_GIVEN", 12)
-
-    def paired(family, weights, these, those, nodes, *, seed):
-        # Whatever is tried as found, or moved up, wins its pair.
-        return 1.0 if these != those and these.get("shorten_by", 0) >= those.get("shorten_by", 0) else 0.5
-
-    monkeypatch.setattr(trying, "paired", paired)
-    rehearsal = worth.a_first_rehearsal(NOBODYS_GAME)
-    rehearsal.rounds = 1
-    said = None
+    rehearsal = _a_rehearsal(monkeypatch, 60)
+    # Whatever looks less far at late moves wins.
+    play = _plays(lambda these, those, _pair: 1.0 if these["shorten_by"] < those["shorten_by"] else 0.0)
+    last: dict = {}
     for _ in range(40):
-        last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.001)
-        if last["kept"]:
-            said = last
+        last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.01, play=play)
+        if "kept" in last:
             break
-        rehearsal.rounds += 1
-    assert said is not None
-    assert rehearsal.weights.habits["shorten_by"] == pytest.approx(said["habits"]["shorten_by"], abs=1e-3)
+        assert rehearsal.trying_looks
+    assert last["kept"] is True
+    assert rehearsal.weights.habits["shorten_by"] == pytest.approx(last["habits"]["shorten_by"], abs=1e-3)
+    assert rehearsal.weights.habits["shorten_by"] < 2.25
     assert rehearsal.trying_looks is None
+
+
+def test_a_run_of_the_old_rule_is_begun_again(monkeypatch) -> None:
+    """A run under way on 12 December 2026 had its habits where its steps had thrown them."""
+    rehearsal = _a_rehearsal(monkeypatch, 1_000_000)
+    rehearsal.trying_looks = {"names": ["shorten_by"], "at": {"shorten_by": 2.4}, "pairs_given": 400, "played": 399,
+                              "seed": 550, "scores": [0.5], "found": None, "tested": [], "tested_by": "a program",
+                              "against": {}, "seed_turns": 32}
+    trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.01, play=_plays(lambda *_: 0.5))
+    back = trying.Trying.from_dict(rehearsal.trying_looks)
+    assert back is not None and back.seed == 1 and back.at["shorten_by"] == pytest.approx(math.log(2.25), abs=0.01)
 
 
 def test_a_run_under_way_is_kept_with_her_record_and_comes_back() -> None:
@@ -123,90 +166,47 @@ def test_a_run_under_way_is_kept_with_her_record_and_comes_back() -> None:
 
     rehearsal = worth.a_first_rehearsal(CHESS)
     rehearsal.earned = ["worth"]
-    run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=400, seed=3)
-    run.played, run.scores = 2, [0.5, 0.75]
-    rehearsal.trying_looks, rehearsal.looks_tried_after = run.as_dict(), 7
+    run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=8000, seed=3)
+    run.played, run.scores, run.next_pair = 2, [0.5, 0.75], 4
+    rehearsal.trying_looks = run.as_dict()
     pursuit._keep_what_she_learned("A Board App", Looks(), None, rehearsal)
     back = pursuit._what_she_kept("A Board App")["rehearsal"]
-    assert back.looks_tried_after == 7
     assert trying.Trying.from_dict(back.trying_looks) == run
 
 
-def _plays_level_until(strong_at: float):
-    """A stand-in for games against an outside player: below ``strong_at`` she wins every game either way; from it,
-    the habits on trial as ``these`` win and the others lose."""
-    asked: list[float] = []
-
-    def games(_family, openings, ways, _player, setting, *, threads):
-        asked.append(setting)
-        return [(seed, {name: 1.0 if setting < strong_at or name == "these" else 0.0 for name in ways})
-                for seed in openings]
-
-    return games, asked
-
-
-def test_a_pair_judged_by_the_examiner_counts_only_once_her_results_against_it_go_both_ways(monkeypatch) -> None:
-    """Both sides of a pair play the examiner from the same two openings. Where she wins every game it says nothing:
-    the examiner is played stronger, and pairs count from where her results have gone both ways."""
-    import core.agency.games_against_another_player as against
-    from core.agency.where_her_results_vary import Ladder
-
-    games, asked = _plays_level_until(4.0)
-    monkeypatch.setattr(against, "paired_games", games)
-    ladder = Ladder()
-    pair = trying.against_the_examiner(object(), ladder)
-    weights = first_weights(NOBODYS_GAME)
-    scores = [pair(NOBODYS_GAME, weights, {"shorten_by": 3.0}, {"shorten_by": 2.0}, 10, seed=s) for s in range(5)]
-    assert asked[:3] == [1.0, 2.0, 4.0]
-    assert scores[:3] == [None, None, None] and scores[3:] == [1.0, 1.0]
-    # Every game played is her result at its setting: two openings, two ways.
-    assert sum(len(points) for points in ladder.results.values()) == 4 * len(asked)
-
-
-def test_a_test_judged_by_the_examiner_begins_again_and_its_games_are_kept_with_the_run(monkeypatch) -> None:
-    import core.agency.games_against_another_player as against
-    import core.agency.what_a_kind_is_worth as worth
-
-    games, _asked = _plays_level_until(2.0)
-    monkeypatch.setattr(against, "paired_games", games)
-    monkeypatch.setattr(trying, "felt_habits", lambda *args, **kwargs: ["shorten_by"])
-    monkeypatch.setattr(trying, "habits_as_set", lambda: {"shorten_by": 2.25})
-    rehearsal = worth.a_first_rehearsal(NOBODYS_GAME)
-    rehearsal.rounds = 1
-    run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=4, seed=3)
-    run.played, run.found, run.tested = 4, {"shorten_by": 3.0}, [0.5, 0.5, 0.5]
-    rehearsal.trying_looks = run.as_dict()
-    last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.0, examined_by=("outside", object()))
-    back = trying.Trying.from_dict(rehearsal.trying_looks)
-    # Her pairs against herself are not counted with pairs judged by the examiner.
-    assert last["judged by"] == "outside" and back.tested_by == "outside" and back.tested == []
-    last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.05, examined_by=("outside", object()))
-    assert rehearsal.trying_looks is None or trying.Trying.from_dict(rehearsal.trying_looks).against
-    assert last["judged by"] == "outside"
-
-
-def test_with_no_record_of_a_better_one_her_habits_are_judged_by_her_games_against_herself() -> None:
-    from types import SimpleNamespace
-
-    from core.agency.practising_between_games import _the_examiner_of_how_she_looks
-
-    examined_by, close = _the_examiner_of_how_she_looks("A Board App", {}, NOBODYS_GAME, SimpleNamespace())
-    assert examined_by is None
-    close()
-
-
 def test_no_pair_is_played_once_she_is_called_away() -> None:
-    played: list = []
     run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=400, seed=3)
-    run.one_pair = lambda *args, **kwargs: played.append(1)
+    played: list[int] = []
+
+    def play(_run: trying.Trying, first: int, _seconds: float) -> dict[int, float]:
+        played.append(first)
+        return {first: 0.5}
+
+    assert run.a_round({"shorten_by": 2.25}, play, 30.0, called_away=lambda: True) is None
+    assert played == [] and run.played == 0
+
+
+@needs_the_compiled_search
+def test_the_pairs_are_played_in_processes_of_their_own() -> None:
     weights = first_weights(NOBODYS_GAME)
-    assert run.a_round(NOBODYS_GAME, weights, 10, 30.0, called_away=lambda: True) is None
-    assert played == []
-    calls: list = []
+    run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=6, seed=3)
+    scored = trying.pairs_played(NOBODYS_GAME, weights, 200, processes=2)(run, 0, 60.0)
+    assert sorted(scored) == [0, 1, 2, 3, 4, 5]
+    assert all(0.0 <= score <= 1.0 for score in scored.values())
+    # Each is the pair the run asked for, as it would be played here.
+    from core.agency.searching_by_kind import described, placed
 
-    def away_after_three() -> bool:
-        calls.append(1)
-        return len(calls) > 3
+    these, those, opening = run.asked(4)
+    assert scored[4] == trying.paired(_compiled(), described(NOBODYS_GAME), placed(NOBODYS_GAME.the_start()),
+                                      NOBODYS_GAME, weights, these, those, 200, seed=opening)
 
-    assert run.a_round(NOBODYS_GAME, weights, 10, 30.0, called_away=away_after_three) is None
-    assert len(played) == 3
+
+def test_setting_how_she_looks_is_a_kind_of_practice_paid_by_what_its_test_comes_to() -> None:
+    import core.agency.practising_between_games as practice
+
+    kind = "tries how she looks"
+    assert kind in practice._ROUNDS and kind in practice._A_ROUND_OF
+    under_way = {"tried how she looks": {"felt": 12, "moving": 150, "tested": 0}}
+    assert practice._tests_decided(kind, under_way) == []
+    for kept in (True, False):
+        assert practice._tests_decided(kind, {"tried how she looks": {"kept": kept}}) == [(kind, kept)]
