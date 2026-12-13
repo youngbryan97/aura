@@ -8078,6 +8078,24 @@ needs her 27B free (her app down, or her app's own influence trials).
     left (core/runtime/autonomy_conductor.py,
     core/understanding/carriers/building.py). Open: what took the driver is
     not known.
+  - A model evicted for a reservation that was then cancelled kept every model
+    lane on the host refused (12 December). At 15:48 her brainstem model
+    reserved a lane and had to evict two entailment readers: hers, and one in
+    a measurement process beside her, which shares her lane ledger. Nothing can
+    evict a model held inside another process, so the reservation was
+    cancelled, and her reader, already evicted, was left waiting for a restore.
+    Her reader registers no restore; it loads itself again when next used, and
+    did, 23 s later. The record still waited, and her brainstem and reflex
+    lanes were refused 191 times in 15 minutes. An owner that holds its lane
+    again after the reservation ended now counts as restored, and an owner
+    given no restore (her entailment reader, what_she_expects_next and
+    who_is_in_it) is not waited for (core/runtime/model_lane_control.py). A
+    plan for room counts on a model inside a process only where this process
+    holds its release, so one inside another process is left out and the
+    plan finds its room elsewhere or evicts nothing
+    (core/brain/lane_admission.py). Her own controller's drain, run with the
+    first rule at 16:03, cleared her ledger; the rules reach her running
+    process at her next restart.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she
