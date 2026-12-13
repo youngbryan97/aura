@@ -2311,6 +2311,18 @@ That follow-up and the shared ordering of durable and in-memory recall have
 isolated regression evidence. The signed observations above belong to the
 earlier revision.
 
+The signed launcher loaded source revision `b4518a0b8` and became
+conversation-ready. Five requests through the installed app's normal
+`/api/chat` endpoint returned with zero foreground model generations. Each
+answer was independently read back from the durable transcript by its content
+digest. The cube rotation proof counted 24 transformations over about
+8 × 10⁹⁶ positions. The exchangeability proof represented 10⁵¹² positions and
+16! transformations with one counting term. A partial discovery left three
+exchanges unresolved and reported its proved subset. A policy reverified
+after reordering named coordinates used 1,582 proof steps. Initial synthesis
+used 3,199 steps. The cube request took 17.33 seconds on this launch.
+[Signed-runtime receipt](evidence/F25_SIGNED_FLOOR_SYMMETRY_AND_POLICY_2026-12-12.json).
+
 The current owner-ingress regression still matches the 42 stages in the now
 inspected v15 corpus. The independent first-run receipt remains tied to its
 original sealed revision. General desktop effect planning, ordinary autonomous

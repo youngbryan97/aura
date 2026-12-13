@@ -1,0 +1,75 @@
+{
+  "schema": "aura.signed_floor_verification.v1",
+  "commit": "b4518a0b85ce82dacc0ec7ef37ecd1a5c42ef85c",
+  "launch_mode": "signed_app",
+  "runtime_verified": true,
+  "runtime_source_current": true,
+  "transport": "installed app /api/chat",
+  "replies_confirmed_durable": 5,
+  "checks": [
+    {
+      "name": "cube_rotations",
+      "status": "floor_proved",
+      "request_sha256": "7e07618b8b0996fea61ad91feb63be7cf58292d37f25c34bfd28b91870f11ed6",
+      "receipt_sha256": "793fc04ef03e2e607d13da97a69ee9c755b6f2e997878e4c02b278eb13eb3e67",
+      "reply_sha256": "55551c4155c8945cf3b35404847d26afb9703befe560c99886c84ec816934f92",
+      "generation_count": 0,
+      "semantic_complete": true,
+      "duration_s": 17.33,
+      "group_order": 24,
+      "positions": "8000000000000000000000000000000120000000000000000000000000000000600000000000000000000000000000001",
+      "classes": "333333333333333333333333333333338333333333333333333333333333333550000000000000000000000000000001",
+      "work": 801
+    },
+    {
+      "name": "compressed_permutations",
+      "status": "floor_proved",
+      "request_sha256": "f7cc4855e2b735a1524e69e9a9f39018bdc8da70cf90beffa67a515b521f32c9",
+      "receipt_sha256": "b1871c959a2af7e9e83f5b29becb9a57f8e730c6ad5d48c24043ec9f94a88587",
+      "reply_sha256": "1512f2de7917655c8316b996c2178de5faffe76a08185572c6c44ba45f4b33bc",
+      "generation_count": 0,
+      "semantic_complete": true,
+      "duration_s": 2.37,
+      "positions": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "transformations": 20922789888000,
+      "counting_terms": 1,
+      "work": 1372
+    },
+    {
+      "name": "scoped_partial_safety",
+      "status": "floor_unresolved",
+      "request_sha256": "f018c11d7de4a1af2682bda290a300a2f87c028f9e6c471ce5548ddfcceacba4",
+      "receipt_sha256": "4ba6938508d78a58ce6f6371a771514f8efb8c1af4536d8c25e21eca37e6efbb",
+      "reply_sha256": "02ed66bd347f4be11c1d64152ed10d84df4630b3e56e8eccd353ca7cd00c14a7",
+      "generation_count": 0,
+      "semantic_complete": false,
+      "duration_s": 0.73,
+      "proved_classes": "8",
+      "unresolved_exchanges": 3
+    },
+    {
+      "name": "retain_named_policy",
+      "status": "floor_proved",
+      "request_sha256": "9fc9029ecf335dc780dd9ec5a76de42852a2a02f4251e4357fdd90b0fafb671f",
+      "receipt_sha256": "dbc1bcfeb86a8d693b07c8cd39553b7b61b794c3d3c98569d5b90265a045396b",
+      "reply_sha256": "bc1cca5d64643ed09273bed0cecb2c8feca02612e6a2821a5e0f6926fbb839b1",
+      "generation_count": 0,
+      "semantic_complete": true,
+      "duration_s": 1.28,
+      "mode": "synthesis",
+      "work": 3199
+    },
+    {
+      "name": "reverify_reordered_policy",
+      "status": "floor_proved",
+      "request_sha256": "c66fc61b200e464568689a616dd77352f57651e70bfa767ef118e8349d0ed5d4",
+      "receipt_sha256": "793cbf2ef4d83e20e0d9afc315789ad18c1ac1cf65c137603db5f85a67985094",
+      "reply_sha256": "c0a63c981f383e635b2acebbfec2650d483f89488fc4e8e142f191f1a2d7c7d4",
+      "generation_count": 0,
+      "semantic_complete": true,
+      "duration_s": 0.98,
+      "mode": "reverified_prior_policy",
+      "work": 1582
+    }
+  ]
+}
