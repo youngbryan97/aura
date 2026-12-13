@@ -80,3 +80,76 @@ def test_corrupt_rows_do_not_consume_analogue_slots(tmp_path):
     assert FloorPolicyMemory(path).analogues("target", "shared") == (
         {"choice": 3}, {"choice": 1}, {"choice": 2},
     )
+
+
+def _ordered_request(order, actions=None):
+    from core.cognition.the_floor_she_stands_on import BELOW, IF
+
+    action = "allocate"
+    dynamics = *order, action, "draw"
+    east, north = V("east"), V("north")
+    successors = {"east": east, "north": IF(BELOW(north, N(8)), north, N(8))}
+    return FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "regime",
+            "state": list(order),
+            "state_space": {"east": [0, 1], "north": [8, 9]},
+            "action": action,
+            "action_space": actions if actions is not None else [0, 1],
+            "disturbances": {"draw": {"start": -10**31, "stop": 10**31}},
+            "entry": written_down(build(N(1))),
+            "exit": written_down(build(N(0))),
+            "bad": written_down(build(N(0))),
+            "legal": written_down(build(SAME(V(action), east), (*order, action))),
+            "successor": [written_down(build(successors[name], dynamics)) for name in order],
+        },
+    })
+
+
+def test_retained_policy_transfers_under_named_state_reordering_and_rechecks_actions(tmp_path):
+    from core.cognition.floor_problem import floor_receipt_matches
+    from core.cognition.floor_procedure import analyze_observed_floor_problem
+    from core.cognition.procedure import ProcedureRegistry
+    from core.cognition.the_floor_she_stands_on import read_back, run
+
+    path = tmp_path / "policy.sqlite3"
+    source = _ordered_request(("north", "east"))
+    learned = solve_floor_problem(source, memory=FloorPolicyMemory(path))
+    assert learned["status"] == "proved" and learned["retention"] == "kept", learned
+    assert run(read_back(learned["policy"]), (1, 9)) == 1
+
+    target = _ordered_request(("east", "north"))
+    reused = analyze_observed_floor_problem(
+        target, ProcedureRegistry(), roots=frozenset({"observed rotated regime"}), memory=FloorPolicyMemory(path),
+    )
+    assert reused["status"] == "proved" and reused["proof_source"] == "reverified_prior_policy", reused
+    assert reused["reuse_attempts"] == 1 and floor_receipt_matches(reused, target)
+    assert reused["work"] < solve_floor_problem(target)["work"]
+    assert run(read_back(reused["policy"]), (9, 1)) == 1
+    assert run(read_back(reused["policy"]), (8, 0)) == 0
+    assert all(status == "proved" for status in reused["obligations"].values())
+    again = solve_floor_problem(source, memory=FloorPolicyMemory(path))
+    assert again["proof_source"] == "reverified_prior_policy" and again["policy"] == learned["policy"]
+
+    restricted = solve_floor_problem(_ordered_request(("east", "north"), [0]), memory=FloorPolicyMemory(path))
+    assert restricted["reuse_attempts"] == 1 and restricted["status"] != "proved", restricted
+    assert restricted["policy"] is None
+
+
+def test_a_live_order_legacy_receipt_is_promoted_before_crossing_orders(tmp_path):
+    from core.cognition.floor_problem import _digest
+
+    path = tmp_path / "policy.sqlite3"
+    request = _ordered_request(("north", "east"))
+    old_result = solve_floor_problem(request)
+    assert old_result["status"] == "proved", old_result
+    model = request.model_dump(mode="json", by_alias=True)["problem"]
+    old_family = _digest({"schema": "aura.floor_policy_family.v2", "state_arity": 2, "disturbance_arity": 1,
+                          "legal": model["legal"], "successor": model["successor"]})
+    memory = FloorPolicyMemory(path)
+    assert memory.keep(old_family, {name: old_result[name] for name in ("invariant", "policy")})
+    migrated = solve_floor_problem(request, memory=memory)
+    assert migrated["proof_source"] == "reverified_prior_policy" and migrated["retention"] == "kept"
+    reordered = solve_floor_problem(_ordered_request(("east", "north")), memory=memory)
+    assert reordered["proof_source"] == "reverified_prior_policy"

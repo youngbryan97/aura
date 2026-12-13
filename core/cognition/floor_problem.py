@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.factored_floor_game import FloorDecision, prove_floor_turn, solve_factored_floor_game
-from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, joint_floor_outcomes
+from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, joint_floor_outcomes, reorder_floor_inputs
 from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
 )
@@ -27,7 +27,7 @@ from core.cognition.integer_possibilities import (
     IntegerAffineCoordinate, IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
     affine_predecessors, choices_size, integer_choices,
 )
-from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
+from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, OutOfFuel, V, _Meter, build, written_down
 
 _MAX_BITS = 4096
 _ACTIONS = 128
@@ -792,7 +792,9 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
     return {**result, "work": work}
 
 
-def _transition_structure(model: FloorTransitionModel) -> tuple[str, tuple[int, ...]]:
+def _transition_structure(
+    model: FloorTransitionModel, *, named_coordinates: bool = False,
+) -> tuple[str, tuple[int, ...]]:
     """Read the shared roles and literal equalities from executable terms."""
     parameters: dict[int, int] = {}
 
@@ -804,10 +806,38 @@ def _transition_structure(model: FloorTransitionModel) -> tuple[str, tuple[int, 
         return term.head, term.value, tuple(shape(part) for part in term.parts)
 
     key = _digest([
-        "aura.floor_policy_structure.v1", len(model.state), len(model.disturbance),
+        "aura.floor_policy_structure.v2" if named_coordinates else "aura.floor_policy_structure.v1",
+        len(model.state), len(model.disturbance),
         shape(model.legal.code), [shape(program.code) for program in model.successor],
     ])
     return key, tuple(parameters)
+
+
+def _ordered_policy_model(model: FloorTransitionModel, meter: _Meter) -> FloorTransitionModel:
+    """Express the transition's fields and terms in the same order for retrieval."""
+    names = tuple(sorted(model.state))
+    if names == model.state:
+        return model
+    successors = dict(zip(model.state, model.successor, strict=True))
+    dynamics = (*names, model.action, *model.disturbance)
+    return FloorTransitionModel(
+        names, model.action, model.disturbance,
+        reorder_floor_inputs(model.entry, names, meter=meter),
+        reorder_floor_inputs(model.exit, names, meter=meter),
+        reorder_floor_inputs(model.bad, names, meter=meter),
+        reorder_floor_inputs(model.legal, (*names, model.action), meter=meter),
+        tuple(reorder_floor_inputs(successors[name], dynamics, meter=meter) for name in names),
+    )
+
+
+def _policy_dynamics(model: FloorTransitionModel) -> dict[str, Any]:
+    return {"state_arity": len(model.state), "legal": written_down(model.legal.code),
+            "successor": [written_down(term.code) for term in model.successor]}
+
+
+def _policy_family(dynamics: dict[str, Any], model: FloorTransitionModel, *, named_coordinates: bool) -> str:
+    return _digest({**dynamics, "schema": "aura.floor_policy_family.v3" if named_coordinates else "aura.floor_policy_family.v2",
+                    "disturbance_arity": len(model.disturbance)})
 
 
 def _rebind_policy_term(term: Code, parameters: dict[int, int]) -> Code:
@@ -894,10 +924,6 @@ def _regime(
     else:
         actions = _choices(problem.action_space)
     wide_actions = actions is None or choices_size(actions) > _ACTIONS
-    dynamics_key = {"state_arity": len(names), "legal": written_down(model.legal.code),
-                    "successor": [written_down(term.code) for term in model.successor]}
-    family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v2",
-                      "disturbance_arity": len(disturbance_names)})
     if declared_state is None:
         found = discover_regime_domain(model, disturbances, actions, fuel=request.fuel - discovery_steps)
         discovery_steps += found.steps
@@ -921,52 +947,77 @@ def _regime(
             _if(membership, model.legal.code, Code("a number", value=0)), scope,
         ))
 
-    from_legacy = False
-    reuse_steps = reuse_attempts = 0
-    structure = None
-    parameters: tuple[int, ...] = ()
+    promote = False
+    reuse_steps = reuse_attempts = frame_steps = 0
     if memory is not None:
-        structure, parameters = _transition_structure(model)
+        frame_meter = _Meter(available // 16)
+        named_coordinates = len(names) > 1
+        try:
+            indexed = _ordered_policy_model(model, frame_meter) if named_coordinates else model
+        except OutOfFuel:
+            named_coordinates = False
+            indexed = model
+        frame_steps = frame_meter.used
+        available -= frame_steps
+        structure, parameters = _transition_structure(indexed, named_coordinates=named_coordinates)
+        dynamics_key = _policy_dynamics(model)
+        family = _policy_family(_policy_dynamics(indexed) if indexed is not model else dynamics_key,
+                                indexed, named_coordinates=named_coordinates)
+        legacy_family = _policy_family(dynamics_key, model, named_coordinates=False)
         try:
             exact = memory.candidates(family)
-            if not exact and actions is not None:
+            previous = memory.candidates(legacy_family) if named_coordinates else ()
+            if not exact and not previous and actions is not None:
                 old_family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v1", "actions": _domain(actions)})
-                exact = memory.candidates(old_family)
-                from_legacy = bool(exact)
+                previous = memory.candidates(old_family)
             related = memory.analogues(family, structure)
+            if named_coordinates:
+                legacy_structure, legacy_parameters = _transition_structure(model)
+                previous_related = memory.analogues(legacy_family, legacy_structure)
+            else:
+                previous_related, legacy_parameters = (), ()
         except (sqlite3.Error, OSError, ValueError):
-            exact = related = ()
+            exact = previous = related = previous_related = ()
             retained = "read_unavailable"
-        if exact or related:
-            # Candidate reuse always runs on the model and action choices
-            # in this request, including when the terms have the same shape.
+        if exact or previous or related or previous_related:
+            # Every retrieved candidate is checked against the current model,
+            # including state and action domains that retrieval did not read.
             reuse_budget = available // 2
             verifier = _FloorRegimeVerifier(current, world, max_cells=request.space, integer_bits=_MAX_BITS)
-            for recipes, by_analogy in ((exact, False), (related, True)):
+            groups = ((exact, indexed.state, None, False), (previous, names, None, True),
+                      (related, indexed.state, parameters, True), (previous_related, names, legacy_parameters, True))
+            for recipes, coordinate_order, current_parameters, needs_promotion in groups:
                 for index, recipe in enumerate(recipes):
                     left = reuse_budget - reuse_steps
                     if left <= 0:
                         break
                     share = max(1, left // (len(recipes) - index))
+                    transport = _Meter(share)
                     try:
-                        invariant, policy = _read_policy_programs(recipe, names)
-                        if by_analogy:
+                        invariant, policy = _read_policy_programs(recipe, coordinate_order)
+                        if current_parameters is not None:
                             prior = recipe.get("parameters")
-                            if (type(prior) is not list or len(prior) != len(parameters)
+                            if (type(prior) is not list or len(prior) != len(current_parameters)
                                     or any(type(value) is not int or value.bit_length() > _MAX_BITS for value in prior)
                                     or len(set(prior)) != len(prior)):
                                 continue
-                            substitutions = dict(zip(prior, parameters, strict=True))
-                            invariant = OpenFloorProgram(_rebind_policy_term(invariant.code, substitutions), names)
-                            policy = OpenFloorProgram(_rebind_policy_term(policy.code, substitutions), names)
-                    except (ValidationError, ValueError):
+                            substitutions = dict(zip(prior, current_parameters, strict=True))
+                            invariant = OpenFloorProgram(_rebind_policy_term(invariant.code, substitutions), coordinate_order)
+                            policy = OpenFloorProgram(_rebind_policy_term(policy.code, substitutions), coordinate_order)
+                        invariant = reorder_floor_inputs(invariant, names, meter=transport)
+                        policy = reorder_floor_inputs(policy, names, meter=transport)
+                    except (ValidationError, ValueError, OutOfFuel):
                         continue
-                    checked = verifier.check(invariant, policy, fuel=share)
+                    finally:
+                        reuse_steps += transport.used
+                    if transport.used >= share:
+                        continue
+                    checked = verifier.check(invariant, policy, fuel=share - transport.used)
                     reuse_attempts += 1
                     reuse_steps += checked.steps
                     if checked.status == "proved":
-                        reused = checked
-                        source = "reverified_analogue" if by_analogy else "reverified_prior_policy"
+                        reused, promote = checked, needs_promotion
+                        source = "reverified_analogue" if current_parameters is not None else "reverified_prior_policy"
                         retained = "kept"
                         break
                 if reused is not None:
@@ -999,13 +1050,22 @@ def _regime(
         if programs is not None and _readable_policy_trees(programs):
             invariant = written_down(proof.invariant.code)
             policy = written_down(proof.witness.code)
-        if (programs is not None and memory is not None
-                and (reused is None or from_legacy or source == "reverified_analogue")):
+        if programs is not None and memory is not None and (reused is None or promote):
+            transport = _Meter(available - steps - reuse_steps - witness_steps)
             try:
-                recipe = {"programs": programs, "parameters": parameters}
+                stored = programs
+                if indexed.state != names:
+                    stored_invariant = reorder_floor_inputs(proof.invariant, indexed.state, meter=transport)
+                    stored_policy = reorder_floor_inputs(proof.witness, indexed.state, meter=transport)
+                    stored = _pack_policy_programs(stored_invariant.code, stored_policy.code)
+                recipe = {"programs": stored, "parameters": parameters}
                 retained = "kept" if memory.keep(family, recipe, structure=structure) else "retention_budget"
+            except OutOfFuel:
+                retained = "retention_budget"
             except (sqlite3.Error, OSError, ValueError):
                 retained = "write_unavailable"
+            finally:
+                frame_steps += transport.used
     return {
         "status": status,
         "state_space": {name: _domain(values) for name, values in domain.items()},
@@ -1015,7 +1075,7 @@ def _regime(
             "legality_guard" if actions is None else "discovered" if problem.action_space is None else "declared"
         ),
         "discovery_work": discovery_steps + witness_steps,
-        "work": discovery_steps + witness_steps + steps + reuse_steps,
+        "work": discovery_steps + witness_steps + steps + reuse_steps + frame_steps,
         "action_search": "symbolic_witnesses" if wide_actions else "enumerated_domain",
         "witness_candidates": len(witnesses),
         **({"reason": reason} if reason else {}),

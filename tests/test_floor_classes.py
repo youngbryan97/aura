@@ -326,3 +326,24 @@ def test_exchangeable_corner_coordinates_cover_an_astronomical_integer_product()
     total_pairs = width * (width - 1) // 2
     assert multiaffine_box_bounds(form, ((0, edge),) * width, meter=meter) == (0, total_pairs * edge**2)
     assert meter.used < 300_000
+
+
+def test_reorder_preserves_binder_ownership_sharing_and_quoted_syntax():
+    from core.cognition.floor_classes import reorder_floor_inputs
+    from core.cognition.the_floor_she_stands_on import MINUS, OutOfFuel, _Meter, encode
+
+    old = ("west", "north")
+    new = ("north", "west")
+    subtraction = MINUS(V("west"), V("north"))
+    program = OpenFloorProgram.from_expression(LET("local", subtraction, MINUS(V("local"), V("west"))), old)
+    rewritten = reorder_floor_inputs(program, new, meter=_Meter(100))
+    assert run(program.code, (3, 20)) == run(rewritten.code, (20, 3)) == -3
+    shared = OpenFloorProgram(Code("plus", (program.code, program.code)), old)
+    parts = reorder_floor_inputs(shared, new, meter=_Meter(100)).code.parts
+    assert parts[0] is parts[1]
+    quoted = OpenFloorProgram.from_expression(QUOTE(program.code), old)
+    assert encode(reorder_floor_inputs(quoted, new, meter=_Meter(100)).code) == encode(quoted.code)
+    with pytest.raises(ValueError, match="permute"):
+        reorder_floor_inputs(program, ("west", "east"), meter=_Meter(100))
+    with pytest.raises(OutOfFuel):
+        reorder_floor_inputs(program, new, meter=_Meter(1))

@@ -69,6 +69,40 @@ class OpenFloorProgram:
         return OpenFloorProgram(Code("same as", (self.code, Code("a number", value=expected))), self.scope)
 
 
+def reorder_floor_inputs(program: OpenFloorProgram, scope: tuple[str, ...], *, meter: _Meter) -> OpenFloorProgram:
+    """Carry a program to a new order of its named inputs without moving local binders."""
+    if program.scope == scope:
+        return program
+    if len(scope) != len(program.scope) or set(scope) != set(program.scope):
+        raise ValueError("the new scope must permute the program's declared inputs")
+    new_position = {name: index for index, name in enumerate(reversed(scope))}
+    positions = tuple(new_position[name] for name in reversed(program.scope))
+    pending = [(program.code, 0, False)]
+    transported: dict[tuple[int, int], Code] = {}
+    while pending:
+        term, depth, revisiting = pending.pop()
+        key = id(term), depth
+        if key in transported:
+            continue
+        if not revisiting:
+            meter.step()
+        if term.head == "the one it was given":
+            if type(term.value) is not int or term.value < 0 or term.value >= depth + len(positions):
+                raise ValueError("the program reads an undeclared input")
+            rebound = Code(term.head, value=depth + positions[term.value - depth]) if term.value >= depth else term
+        elif not term.parts or term.head == "as it is written":
+            rebound = term
+        else:
+            inside = depth + (term.head == "given a thing")
+            if not revisiting:
+                pending.append((term, depth, True))
+                pending.extend((part, inside, False) for part in reversed(term.parts))
+                continue
+            rebound = Code(term.head, tuple(transported[id(part), inside] for part in term.parts), term.value)
+        transported[key] = rebound
+    return OpenFloorProgram(transported[id(program.code), 0], scope)
+
+
 def commutative_floor_key(code: Code, *, meter: _Meter) -> tuple | None:
     """Name the same pure computation after exchanges of strict integer operands.
 
