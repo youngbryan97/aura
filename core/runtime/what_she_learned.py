@@ -861,7 +861,6 @@ def remember_beside(world: str, what: str, payload: bytes, *, packed_already: bo
         return False
     try:
         from core.governance_context import local_internal_governed_scope
-        from core.runtime.file_write_gateway import get_file_write_gateway
 
         ancestry = retained_ancestry(payload)
         packed = payload if packed_already and as_it_was(payload) == payload else smaller(payload)
@@ -875,14 +874,20 @@ def remember_beside(world: str, what: str, payload: bytes, *, packed_already: bo
             domain="state_mutation",
             constraints={"world": named(world), "what": what},
         ):
-            get_file_write_gateway().ensure_directory(_kept_in(), source="what_she_learned")
-            get_file_write_gateway().write_bytes(
-                _kept_in() / f"{named(world)}.{what}", packed, source="what_she_learned"
-            )
+            _put_down(_kept_in() / f"{named(world)}.{what}", packed)
         return True
     except Exception as exc:  # noqa: BLE001 - remembering is never the task
         logger.info("what she gathered about %r was not kept (%s: %s)", world, type(exc).__name__, exc)
         return False
+
+
+def _put_down(path: Path, data: bytes) -> None:
+    """``data`` as the file at ``path``, in a directory only she can read. For a caller that holds the scope to write."""
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    gateway = get_file_write_gateway()
+    gateway.ensure_directory(path.parent, source="what_she_learned")
+    gateway.write_bytes(path, data, source="what_she_learned")
 
 
 def _holds(path: Path, data: bytes) -> bool:
@@ -939,7 +944,6 @@ def gather(world: str, name: str, payload: bytes) -> bool:
     if not payload or not re.fullmatch(r"[a-z0-9-]+", name or ""):
         return False
     from core.governance_context import local_internal_governed_scope
-    from core.runtime.file_write_gateway import get_file_write_gateway
 
     path = _kept_in() / _GATHERED / f"{named(world)}.{name}"
     try:
@@ -947,8 +951,7 @@ def gather(world: str, name: str, payload: bytes) -> bool:
             return True
         with _mutating_records(), local_internal_governed_scope("what_she_learned.gather", domain="state_mutation",
                                                                  constraints={"world": named(world), "what": name}):
-            get_file_write_gateway().ensure_directory(path.parent, source="what_she_learned")
-            get_file_write_gateway().write_bytes(path, payload, source="what_she_learned")
+            _put_down(path, payload)
         return True
     except Exception as exc:  # noqa: BLE001 - what could not be gathered apart is kept with the record by its caller
         record_degradation("what_she_learned", exc, severity="info", action=f"kept {name!r} with its record")

@@ -6257,6 +6257,22 @@
       "scope": "<module>._write_down"
     },
     {
+      "callee": "<file_write_gateway>.ensure_directory",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>._put_down"
+    },
+    {
+      "callee": "<file_write_gateway>.write_bytes",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>._put_down"
+    },
+    {
       "callee": "<file_write_gateway>.delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -6287,22 +6303,6 @@
       "count": 2,
       "path": "core/runtime/what_she_learned.py",
       "scope": "<module>.forget"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().ensure_directory",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/runtime/what_she_learned.py",
-      "scope": "<module>.gather"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/runtime/what_she_learned.py",
-      "scope": "<module>.gather"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
@@ -6343,22 +6343,6 @@
       "count": 1,
       "path": "core/runtime/what_she_learned.py",
       "scope": "<module>.remember"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().ensure_directory",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/runtime/what_she_learned.py",
-      "scope": "<module>.remember_beside"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/runtime/what_she_learned.py",
-      "scope": "<module>.remember_beside"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
@@ -17666,6 +17650,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "d78ba0094a8a30ba112367c58de05a1d47b86a79b313b7ed8aee2652b9284457",
+  "inventory_sha256": "5726319e1abb92a12840cc68ac04efd1200130af70d155cdad7847d1d6c2cb14",
   "schema_version": 1
 }
