@@ -80,7 +80,9 @@ class Ladder:
             # A curve that does not fall as the player grows stronger says nothing yet of where it crosses a half: the
             # setting played most is played again.
             return max(played, key=lambda s: len(played[s]))
-        return min(top, max(lowest, math.exp(-level / slope)))
+        # No further than a doubling past what has been played: where few games say how fast her results fall, the curve
+        # crosses a half anywhere. LIVE 13 December 2026, won at 1 to 16 and one of two at 32, it was put at 7,283.
+        return min(top, max(played) * 2, max(lowest, min(played) / 2, math.exp(-level / slope)))
 
     def varies(self) -> bool:
         """Whether her results have been seen on both sides of even: a half or more at one setting, a half or less at

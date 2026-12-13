@@ -132,6 +132,9 @@ class ABetterOne:
     #: Her games with the judgement she keeps in tests by games, as (the examiner's setting, her points), the latest
     #: of as many openings as a whole test plays: where her results against it vary is read off them.
     against: list[tuple[float, float]] = field(default_factory=list)
+    #: How many positions she looked at for a move in those games; None before any was played, and nought where it was
+    #: as many as half a second afforded, as in every test until 13 December 2026.
+    looked: int | None = None
     sheets: list[Sheet] = field(default_factory=list)
 
     def _latest(self, at_most: int | None = None) -> Taught:
@@ -219,6 +222,7 @@ class ABetterOne:
                                    len(names), len(self.taught.parts)),
                                games=np.array(self.games), rounds=np.array(self.rounds),
                                against=np.array(self.against, dtype=np.float64).reshape(-1, 2),
+                               looked=np.array(-1 if self.looked is None else self.looked),
                                sheets_within=np.frombuffer(b"".join(sheet.held or b"" for sheet in within),
                                                            dtype=np.uint8),
                                # Each sheet, and its name where it is kept in a file of its own.
@@ -249,6 +253,7 @@ class ABetterOne:
             elif not taught_by:
                 taught = LookedAtLonger()
         against = [(float(s), float(p)) for s, p in held["against"]] if "against" in held.files else []
+        looked = int(held["looked"]) if "looked" in held.files else 0 if against else -1
         sheets, at = [], 0
         many: list[dict[str, Any]] | None = None
         if "every_sheet" in held.files:
@@ -269,7 +274,8 @@ class ABetterOne:
             # ``taught`` read by itself keeps the scales of its own positions' rounds alone.
             taught.scales = [float(x) for x in held["scales"]]
         return cls(learning=LearningFromABetterOne.from_dict(json.loads(str(held["learning"]))), taught=taught,
-                   said=said, games=int(held["games"]), rounds=int(held["rounds"]), against=against, sheets=sheets)
+                   said=said, games=int(held["games"]), rounds=int(held["rounds"]), against=against, sheets=sheets,
+                   looked=None if looked < 0 else looked)
 
 
 def _rounds_of(games: Any) -> int:

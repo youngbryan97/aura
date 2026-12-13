@@ -99,6 +99,12 @@ HELD_AGAINST_AT_MOST = 40_000
 #: Her time for one move in the test of what she learned: half a second, the time the gain of 2 December 2026 was
 #: measured at.
 A_MOVE_S = 0.5
+#: The positions she looks at for a move in a game of that test: as many as her longer look. A judgement's lead over
+#: another showed as well in quick games as in slow ones: 0.674 +- 0.022 a game at 30,000 positions a move, 0.700 +-
+#: 0.033 at 300,000 and 0.667 +- 0.060 at 3 million (12 December 2026, one taught 4.65 million positions against the
+#: one she kept). Every test until 13 December gave her half a second a move, some 250,000 positions: an opening played
+#: with two judgements took 18.2 seconds, and at 30,000 positions 2.3 (five threads).
+LOOKS_OF_A_GAME = LONGER_LOOK_NODES
 #: Practice games played in a round, a fifth of a rehearsal round's: each position sampled is also looked at longer
 #: and asked of every judge.
 GAMES_A_ROUND = 8
@@ -111,7 +117,19 @@ PARTS_AT_MOST = 1 << 16
 #: judgement learned from Stockfish's scores won 0.090 a game more than the one she kept. Looked at after 60, 120, 240
 #: and 480 openings, against the bound for two judgements on test (2.67 standard errors), a gain of that size is kept 85
 #: times in a hundred and one of 0.12 99 times; with 240 openings at most, 52 and 81 times (simulated at that spread).
-GAMES_LOOKED_AT = (60, 120, 240, 480)
+#:
+#: At 4.6 million positions, a fit on twice as many was worth some 0.045 a game (12 December 2026). Looked at four times
+#: to 480 openings, a judgement better by that much was let go 66 times in a hundred, and one better by 0.03, 83 times.
+#: Looked at seven times to 3,840, they are let go 1 and 18 times, against a bound of 2.60 standard errors where it was
+#: 2.41, and one no better is still kept less than 3 times in a hundred (simulated at that spread, one on test).
+GAMES_LOOKED_AT = tuple(60 * 2 ** look for look in range(7))
+#: How many of her latest games with the judgement she keeps say at which setting of the examiner her results vary: more
+#: would hold the setting where it was when what she keeps has changed.
+RESULTS_READ = 480
+#: How many positions a round's test hands on to be taught: about as many as one came to at half a second a move (live, 13
+#: December 2026: 9,263 to 22,972 quiet ones a round). They are held whole in her process until they are taught, 5.9 KB
+#: each, so those of ten times the games would take 1.2 GB. Her lessons, in processes of their own, teach as many a second.
+HANDED_ON_AT_MOST = 20_000
 #: Why her lessons come also from her games against the examiner. MEASURED 4 December 2026 on 1,264 positions of 57 of
 #: her games against Stockfish that no fit saw, each within three pawns as Stockfish judged it at depth 12: her
 #: judgement did not follow Stockfish's there (correlation -0.13, slope of hers on its -0.19), so that she read a
@@ -218,7 +236,7 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
     number. Where ``called_away`` says she is wanted elsewhere, every game stops at her next move and none of the
     batch is counted. Where ``met`` is given, every position a move was asked for in its games is added there once,
     with the number of the first game of the test that came to it, and after each of hers the positions along the line
-    her search believed the game goes (_where_she_believed_it_goes)."""
+    her search believed the game goes (_where_she_believed_it_goes), until there are HANDED_ON_AT_MOST."""
     learning = better.learning
     if learning.testing is None:
         return None
@@ -229,11 +247,17 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
     for choices in learning.testing.values():
         choices.by = by
     on_test = {judge: replace(weights, learned=learning.candidates[judge]) for judge in learning.testing}
+    if better.looked not in (None, LOOKS_OF_A_GAME):
+        # Found at another length of look, they say nothing of the setting her results vary at now.
+        better.against = []
+    better.looked = LOOKS_OF_A_GAME
     began = time.monotonic()
-    afforded, paces = _afforded_and_paces(family, weights, on_test, family.the_start())
+    _afforded, paces = _afforded_and_paces(family, weights, on_test, family.the_start())
 
     # Where each of her searches believed its game goes, by the position it moved from (_where_she_believed_it_goes).
     believed: dict[Any, list[Position]] = {}
+    # What is still being gathered to be taught: nothing more once there is enough.
+    gathering = {"met": met is not None}
 
     def her_way(with_it: Any, nodes: int) -> Callable[[Position, list[Position]], Any]:
         # A search of a count of positions is never stopped by time before the test it is part of would be.
@@ -242,14 +266,14 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
                 return None
             found = search(family, position, seconds=seconds, nodes=nodes, weights=with_it, threads=1,
                            wary=position.turn, earlier=earlier)
-            if met is not None:
+            if gathering["met"]:
                 believed[position.key()] = _where_she_believed_it_goes(family, position, found)
             return found.move
         return move
 
-    every_way = {_KEPT: her_way(weights, afforded)}
+    every_way = {_KEPT: her_way(weights, LOOKS_OF_A_GAME)}
     for judge, with_it in on_test.items():
-        every_way[judge] = her_way(with_it, max(1, round(afforded * paces[judge])))
+        every_way[judge] = her_way(with_it, max(1, round(LOOKS_OF_A_GAME * paces[judge])))
     played, games_met, keys_met = 0, 0, set()
     while time.monotonic() - began <= seconds and not (called_away is not None and called_away()):
         ladder = Ladder()
@@ -263,8 +287,9 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
         openings = [seed * PARTS_AT_MOST + played + n for n in range(max(1, int(threads)))]
         played += len(openings)
         seen: dict[tuple[int, str], list[Position]] = {}
+        gathering["met"] = met is not None and len(met) < HANDED_ON_AT_MOST
         batch = paired_games(family, openings, ways, player, setting, threads=threads,
-                             **({"met": seen} if met is not None else {}))
+                             **({"met": seen} if gathering["met"] else {}))
         for game in sorted(seen):
             for position in seen[game]:
                 for one in (position, *believed.pop(position.key(), ())):
@@ -280,9 +305,9 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
                 said = learning.judged({judge: (points[judge], points[_KEPT]) for judge in learning.testing},
                                        looks=GAMES_LOOKED_AT)
                 if said is not None:
-                    del better.against[:-GAMES_LOOKED_AT[-1]]
+                    del better.against[:-RESULTS_READ]
                     return said
-        del better.against[:-GAMES_LOOKED_AT[-1]]
+        del better.against[:-RESULTS_READ]
     return None
 
 

@@ -35,8 +35,8 @@ Every step is hers, and none is a model's:
   judgement and search refused judgements that games showed better (_the_examiner in
   core/agency/learning_from_a_better_one_at_a_board.py). Each judgement is read as the chance her record shows the
   examiner's judgements worth, so that a choice counts by how much it changed what came of the undertaking. The pairs
-  are looked at four times, at each doubling from 250 to 2,000 (fewer where each pair is a pair of whole
-  undertakings), against a bound worked out for those looks and for
+  are looked at four times, at each doubling from 250 to 2,000 (at counts of their own where each pair is a pair of
+  whole undertakings), against a bound worked out for those looks and for
   how many judgements are on test (core/cognition/looking_more_than_once.py), so that neither looking more than once
   nor testing several makes keeping something no better likelier than one time in forty. Of those that pass, the one
   whose choices the examiner judged best is kept. Her practice against herself does not decide it: LIVE 26-27

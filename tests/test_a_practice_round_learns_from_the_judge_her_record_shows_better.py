@@ -982,3 +982,38 @@ def test_a_round_says_how_long_each_part_of_it_took(practice, monkeypatch):
     assert said[0] == ["her games and what each judge says", "lessons"]
     # The round that came to a fit says so too.
     assert ["her games and what each judge says", "lessons", "the fit"] in said
+
+
+def test_her_test_goes_on_when_it_has_met_as_many_positions_as_are_taught(practice, monkeypatch):
+    """What a round's test hands on is held whole in her process, so it stops gathering where there is enough, and the
+    walk along each line with it; the games go on."""
+    from core.agency.games_against_another_player import an_opening
+    from core.cognition.learning_from_a_better_one import ChoicesJudged
+
+    _believing_her_first_moves(monkeypatch)
+    walk, walked = board._where_she_believed_it_goes, []
+    monkeypatch.setattr(board, "_where_she_believed_it_goes", lambda *a: walked.append(1) or walk(*a))
+    better = ABetterOne()
+    better.learning.candidates = {"outside": None}
+    better.learning.testing = {"outside": ChoicesJudged()}
+    better.against, better.looked = [(1.0, 1.0), (1.0, 0.0)], board.LOOKS_OF_A_GAME
+    monkeypatch.setattr(board, "_afforded_and_paces", lambda *_a: (1000, {"outside": 1.0}))
+    monkeypatch.setattr(board, "HANDED_ON_AT_MOST", 3)
+    batches: list[bool] = []
+
+    def paired_games(family, openings, ways, _player, _setting, *, threads, met=None):
+        batches.append(met is not None)
+        for opening in openings:
+            position = an_opening(family, opening)[0]
+            ways[board._KEPT](position, [])
+            if met is not None:
+                met[(opening, board._KEPT)] = [position]
+        return [(opening, dict.fromkeys(ways, 0.5)) for opening in openings]
+
+    monkeypatch.setattr(board, "paired_games", paired_games)
+    met: list = []
+    board._test_by_games(better, CHESS, first_weights(CHESS), "outside", object(), threads=2, seconds=60.0, seed=3,
+                         called_away=lambda: len(batches) >= 4, met=met)
+    gathered = sum(batches)
+    assert len(batches) == 4 and batches == [True] * gathered + [False] * (4 - gathered) and gathered < 4
+    assert len(walked) == 2 * gathered and len(met) >= 3
