@@ -62,6 +62,7 @@ class GatewayRecordArchive:
             columns = {row[1] for row in con.execute("PRAGMA table_info(records)")}
             if "association_projection" not in columns:
                 con.execute("ALTER TABLE records ADD COLUMN association_projection INTEGER NOT NULL DEFAULT 0")
+            con.execute("CREATE INDEX IF NOT EXISTS records_by_written_at ON records(written_at DESC)")
             con.execute("""CREATE TABLE IF NOT EXISTS episode_cues (
                 record_id INTEGER NOT NULL, cue TEXT NOT NULL, PRIMARY KEY (record_id, cue)
             ) WITHOUT ROWID""")
@@ -116,12 +117,22 @@ class GatewayRecordArchive:
         return pending
 
     def candidates(
-        self, terms: list[str], *, cause: str | None, times: tuple[tuple[float, float], ...],
+        self, terms: list[str] | None, *, cause: str | None, times: tuple[tuple[float, float], ...],
     ) -> Iterator[tuple[Path, tuple[int, ...]]]:
-        """Yield cue candidates under the same score ordering as the hot index."""
+        """Yield archive candidates in cue order, or by recency when no cue was supplied."""
+        withheld, parameters_for_times = in_a_time_not_to_be_read("records.recorded_at", times=times)
+        if terms is None:
+            with self._query(
+                f"""SELECT name, mtime, ctime, device, inode, size FROM records
+                WHERE NOT ({withheld}) AND (? IS NULL OR cause=?)
+                ORDER BY written_at DESC, substr(name, instr(name, '/') + 1) DESC, name DESC""",
+                (*parameters_for_times, cause, cause),
+            ) as rows:
+                for name, *revision in rows:
+                    yield self.root / name, tuple(revision)
+            return
         if not terms:
             return
-        withheld, parameters_for_times = in_a_time_not_to_be_read("records.recorded_at", times=times)
         counts = Counter(terms)
         hits = " UNION ALL ".join("SELECT rowid, ? AS votes FROM cues WHERE cues MATCH ?" for _ in counts)
         parameters = [value for term, count in counts.items() for value in (count, fts_disjunction((term,)))]

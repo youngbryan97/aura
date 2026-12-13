@@ -90,6 +90,28 @@ def test_warm_search_uses_index_without_reparsing(tmp_path, monkeypatch):
     assert results[0][1].content.startswith("reactor maintenance")
 
 
+def test_hot_recall_drops_a_record_that_enters_mutation_after_admission(tmp_path):
+    source = _write_record(tmp_path, "source", "record of an old friendship", pin=True)
+    neighbor = _write_record(tmp_path, "neighbor", "older friendship", written_at=1000)
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+
+    def admit(content, _metadata):
+        if content.startswith("record of"):
+            index.begin_gateway_change(source)
+        return True
+
+    try:
+        assert [entry.memory_id for _, entry in index.search("friendship", 1, admits=admit)] == ["neighbor"]
+        assert [entry.memory_id for entry in index.recent(cause="")] == ["neighbor"]
+        assert index.stamped("session_memory_pin") == []
+        assert [entry.memory_id for entry in index.recent_matching(1, admits=lambda *_: True)] == ["neighbor"]
+    finally:
+        source.unlink()
+        index.note_change(source, completes_gateway_change=True)
+    assert [entry.memory_id for _, entry in index.search("friendship", 2)] == [neighbor.stem]
+
+
 def test_recall_keeps_serving_the_snapshot_during_a_slow_disk_probe(tmp_path, monkeypatch):
     _write_record(tmp_path, "note", "the reactor maintenance finished", pin=True)
     index = GatewayRecordIndex(tmp_path)
@@ -307,6 +329,8 @@ async def test_facade_recalls_overflow_across_restart_in_scope(tmp_path, monkeyp
     assert matches[0]["id"] == "old"
     assert matches[0]["content"] == "telescope prism"
     assert matches[0]["metadata"]["timestamp"] == 1500
+    recent = await facade._search_gateway_records(None, 5, admits=admitted)
+    assert [item["id"] for item in recent] == ["later", "recent", "old-other", "old"]
 
     settings = tmp_path / "self" / "not_to_be_read.json"
     settings.parent.mkdir()
@@ -314,6 +338,9 @@ async def test_facade_recalls_overflow_across_restart_in_scope(tmp_path, monkeyp
     assert {item["id"] for item in await facade._search_gateway_records(
         "telescope prism", 3, admits=admitted,
     )}.isdisjoint({"old", "foreign"})
+    assert [item["id"] for item in await facade._search_gateway_records(None, 5, admits=admitted)] == [
+        "later", "recent", "old-other",
+    ]
     settings.unlink()
 
     # A stale archive posting may never resurrect a revised or removed source.
