@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -129,6 +130,37 @@ async def test_a_cancelled_stop_is_published_before_the_next_work_snapshot(ledge
     assert restored.stands == request.stands == SET_ASIDE
     assert restored.user_held is request.user_held is False
     assert restored.now == request.now == "Saved the last observation"
+
+
+@pytest.mark.asyncio
+async def test_work_snapshot_serialization_leaves_the_loop_available(ledger, monkeypatch):
+    request = ledger.asked("Check the retained measurements", effect="found", conversation="owner")
+    await ledger.changed(request, stands=PARTLY)
+    encode = json.dumps
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    encoding = asyncio.Event()
+    release = threading.Event()
+
+    def encode_snapshot(value, *args, **kwargs):
+        if isinstance(value, dict) and "requests" in value and "gave" in value:
+            assert threading.get_ident() != loop_thread
+            loop.call_soon_threadsafe(encoding.set)
+            assert release.wait(5)
+        return encode(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", encode_snapshot)
+    stopped = asyncio.create_task(ledger.keep_work_hold(request, held=False, stopped=True))
+    try:
+        await asyncio.wait_for(encoding.wait(), timeout=5)
+        assert not stopped.done()
+        assert request.stands == PARTLY
+        assert RequestsOfHer(ledger._where()).get(request.id).stands == PARTLY
+    finally:
+        release.set()
+        await stopped
+
+    assert RequestsOfHer(ledger._where()).get(request.id).stands == request.stands == SET_ASIDE
 
 
 @pytest.mark.asyncio

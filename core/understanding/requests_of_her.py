@@ -12,6 +12,7 @@ Kept on disk as it changes. Work that was under way when she stopped is read bac
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -367,9 +368,10 @@ class RequestsOfHer:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
+        payload = await asyncio.to_thread(json.dumps, kept, ensure_ascii=False)
         with local_internal_governed_scope("understanding.requests", domain="file_write"):
             await get_file_write_gateway().write_text_async(
-                self._where(), json.dumps(kept, ensure_ascii=False), source="understanding.requests",
+                self._where(), payload, source="understanding.requests",
             )
 
     async def keep(self) -> None:
