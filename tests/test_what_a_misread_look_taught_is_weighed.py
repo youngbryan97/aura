@@ -128,3 +128,34 @@ def test_a_becoming_seen_away_from_the_far_row_is_not_held_and_landings_there_sa
     rules._becomes("P", Move((6, 1), (FAR, 1), becomes="Q"), FAR)
     rules._becomes("P", Move((4, 2), (5, 2)), 5)  # landed six rows up, stayed: nothing against the far row
     assert rules.becomings("P") == ["Q"]
+
+
+def test_landings_that_stayed_count_before_any_change_of_kind_has_been_seen_there() -> None:
+    """A piece that has come to its far row again and again and stayed what it was has that against the first look that
+    reads it as another kind."""
+    rules = _rules()
+    for _ in range(4):
+        rules._becomes("Q", Move((3, 3), (FAR, 3)), FAR)
+    rules._becomes("Q", Move((3, 3), (FAR, 3), becomes="R"), FAR)
+    assert rules.becomings("Q") == []
+
+
+def test_what_an_earlier_reading_held_to_change_is_weighed_by_the_positions_it_kept() -> None:
+    from core.agency.what_the_game_showed import WhatTheGameShowed
+
+    rules = _rules()
+    rules.became_at = {"Q": {FAR: {"R": 1}}, "P": {FAR: {"Q": 1}}}
+    rules.becomes = {"Q": ["R"], "P": ["Q"]}
+    kept = {**rules.as_memory(), "read_by": 7}
+    read = HowThePiecesMove.from_memory(kept)
+    assert read.becomings("Q") == ["R"], "with nothing kept to weigh it by, it stands as it was read"
+    read.shown = WhatTheGameShowed()
+    # Her many-way runner standing on its far row as what it is, through two positions, and later again.
+    on_the_far_row, away = from_fen("3Q2k1/8/8/8/8/8/P7/K7 w - -"), from_fen("6k1/8/8/8/3Q4/8/P7/K7 w - -")
+    for position in (on_the_far_row, on_the_far_row, away, on_the_far_row):
+        read.shown.offered(position, (0, 0), {(0, 1)})
+    read.read_again()
+    assert read.stayed_at["Q"][FAR] == 2, "a piece that stands on came there once"
+    assert read.becomings("Q") == [] and read.becomings("P") == ["Q"]
+    # Once: what is kept now was counted by this reading.
+    assert read.read_by == READING and not read.stays_unchecked

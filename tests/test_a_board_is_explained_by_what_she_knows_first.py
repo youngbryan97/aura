@@ -138,6 +138,22 @@ def test_a_look_her_piece_had_where_it_landed_that_goes_with_the_next_move_was_a
     assert game.believed.cells[(2, 3)] == (FIRST, "M")
 
 
+def test_a_piece_taken_where_it_became_another_and_its_taker_taken_there_in_turn_teach_no_change_of_kind() -> None:
+    """LIVE 13 December 2026: their forward stepper became the many-way runner on its far row, her straight runner took it
+    there, and their straight runner took hers, all before the board was read again."""
+    learned = HowThePiecesMove.from_the_start(8, 8, CHESS.start)
+    learned.family = lambda **_: CHESS
+    before = {(0, 0): (SECOND, "Q"), (0, 1): (SECOND, "R"), (7, 0): (FIRST, "R"), (2, 6): (FIRST, "K"), (4, 5): (SECOND, "K")}
+    game = playing._Game(learned=learned, believed=_board(before))
+    game.last_followed = Move((1, 0), (0, 0), becomes="Q")
+    both_taken = {(0, 0): (SECOND, "R"), (2, 6): (FIRST, "K"), (4, 5): (SECOND, "K")}
+    game.became_on_landing(both_taken)
+    assert game.becoming is None and game.believed.cells == before
+    # With the other still where it stood, the piece itself is shown changed.
+    game.became_on_landing({**both_taken, (0, 1): (SECOND, "R"), (7, 0): (FIRST, "R")})
+    assert game.becoming is not None and game.becoming[1:3] == ("Q", "R")
+
+
 def test_a_change_of_kind_one_look_showed_and_the_next_did_not_is_not_learned() -> None:
     learned = HowThePiecesMove.from_the_start(8, 8, DRAUGHTS.start)
     game = playing._Game(learned=learned, believed=_board({(6, 0): (FIRST, "M"), (5, 5): (SECOND, "M")}))

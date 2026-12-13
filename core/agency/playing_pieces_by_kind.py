@@ -40,6 +40,7 @@ from core.agency.pieces_by_their_kind import (
     in_check,
     moves,
     outcome,
+    possible,
 )
 from core.agency.thinking_on_their_time import Pondering, WhatTheyAnsweredWhere
 from core.agency.what_a_small_ending_comes_to import worked_to_the_end
@@ -901,6 +902,23 @@ class _Game:
             self.believed = Position(cells=cells, turn=self.believed.turn, unmoved=self.believed.unmoved,
                                      passable=self.believed.passable)
 
+    def _another_came_there(self, landed: tuple[int, int], piece: tuple[int, str], shown: dict) -> bool:
+        """Whether the ``piece`` shown where the last move landed is another of its side's, come there since: one of the
+        kind is gone from where it stood, and could have taken there. LIVE 13 December 2026 a piece was taken on the far
+        row and its taker taken in turn before the board was read again, and the square shown the last of them taught
+        her that the first becomes that kind there."""
+        def gone(square: tuple[int, int]) -> bool:
+            there = shown.get(square)
+            return there is None or there[0] != piece[0] or there[1] not in (None, piece[1])
+
+        left = {square for square, held in self.believed.cells.items()
+                if held == piece and square != landed and gone(square)}
+        if not left:
+            return False
+        taken_there = Position(cells={**self.believed.cells, landed: (1 - piece[0], self.believed.cells[landed][1])},
+                               turn=piece[0])
+        return any(move.start in left and move.end == landed for move in possible(self.learned.family(), taken_there))
+
     def became_on_landing(self, shown: dict) -> None:
         """The piece of the last move followed, shown on the square it came to as another kind than she holds: the
         move made it that kind there. LIVE-like 22 November 2026 her man crowned on the far row was held a man, its look
@@ -937,6 +955,8 @@ class _Game:
             return
         if _where_it_may_have_become(self, move.end) is None:
             # Her rules make a piece another kind only on its far row: a look it lands with anywhere else is a mark.
+            return
+        if self._another_came_there(move.end, (held[0], seen[1]), shown):
             return
         self.becoming = (move.end, held[1], seen[1], len(self.played))
         self.believed = Position(cells={**self.believed.cells, move.end: (held[0], seen[1])}, turn=self.believed.turn,

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -83,8 +84,9 @@ SEEN_TO_BELIEVE = 3
 #: game did not offer counts against taking that way only where nothing else explains it (e9745c00a). What an earlier
 #: reading gathered weighs as kept knowledge does when it comes back (core/runtime/what_she_learned.py,
 #: TRUST_CARRIED_OVER), once, the first time the record is read after. 7 since what the game withheld or refused in a
-#: position she held without the kind it keeps safe teaches nothing of the ways (``refusals_read_again``).
-READING = 7
+#: position she held without the kind it keeps safe teaches nothing of the ways (``refusals_read_again``). 8 since a
+#: landing that left a piece what it was counts whatever was seen on that row before (``stays_read_again``).
+READING = 8
 #: What one look counts for against SEEN_TO_BELIEVE, which counted squares: three squares were to make sure of two
 #: looks, since one misread look shows two at most, so two looks that agree are what it asked for.
 A_LOOK_IS_WORTH = SEEN_TO_BELIEVE / 2
@@ -321,11 +323,14 @@ class HowThePiecesMove:
     #: Refusals counted by a reading before READING 7, to be read again against the answers kept
     #: (``refusals_read_again``).
     refusals_unchecked: bool = field(default=False, repr=False, compare=False)
+    #: Landings that left a piece what it was, not counted by a reading before READING 8, to be read from the positions
+    #: kept (``stays_read_again``).
+    stays_unchecked: bool = field(default=False, repr=False, compare=False)
     #: For each kind, each row (counted from its own side's back row) and each kind it was seen to become there, how
     #: many times.
     became_at: dict[str, dict[int, dict[str, int]]] = field(default_factory=dict)
-    #: For each kind and each row on which it was seen to become another, how many times it ended a move there and
-    #: stayed what it was: what a becoming there is weighed against.
+    #: For each kind and each row, how many times it ended a move there and stayed what it was: what a becoming there is
+    #: weighed against.
     stayed_at: dict[str, dict[int, int]] = field(default_factory=dict)
     #: The last landing counted as staying (kind, row), undone if a second look shows the piece became another kind.
     _last_stay: tuple[str, int] | None = field(default=None, repr=False, compare=False)
@@ -769,7 +774,7 @@ class HowThePiecesMove:
 
     def _becomes(self, kind: str, move: Move, row: int | None = None) -> None:
         """A move's end: where it made the piece another kind, that becoming is counted, with the row it happened on;
-        where it did not, and the piece ended on a row where its kind has been seen to become another, it stayed."""
+        where it did not, the piece stayed what it was there, and that is counted too."""
         self._last_stay = None
         if move.becomes and move.becomes != kind:
             options = self.becomes.setdefault(kind, [])
@@ -779,7 +784,7 @@ class HowThePiecesMove:
             if row is not None:
                 counts = self.became_at.setdefault(kind, {}).setdefault(row, {})
                 counts[move.becomes] = counts.get(move.becomes, 0) + 1
-        elif row is not None and row in self.became_at.get(kind, {}):
+        elif row is not None:
             stays = self.stayed_at.setdefault(kind, {})
             stays[row] = stays.get(row, 0) + 1
             self._last_stay = (kind, row)
@@ -1256,6 +1261,8 @@ class HowThePiecesMove:
             if read_by < 7:
                 learned.withheld_takes_unchecked = learned.withheld_moves_unchecked = True
                 learned.refusals_unchecked = True
+            if read_by < 8:
+                learned.stays_unchecked = True
             learned.read_by = READING
             return learned
         except (KeyError, TypeError, ValueError) as why:
@@ -1458,6 +1465,39 @@ class HowThePiecesMove:
         self.refusals_unchecked = False
         logger.info("refusals an earlier reading counted, read again against %d kept: %d let go",
                     len(self.shown.refusals), let_go)
+
+    def stays_read_again(self) -> None:
+        """How often each kind came to its far row and stayed what it was, read from the positions kept (``shown``): a
+        piece standing there as its own kind did. Before READING 8 a landing that stayed counted only on a row where the
+        kind had been seen to become another, so the first misreading had nothing against it. LIVE 13 December 2026 a
+        piece taken on the far row, and its taker taken there in turn, were read as the first having become the last,
+        once: her rules then held that her many-way runner becomes the straight runner there, which it had stood on in
+        23 of the 507 positions she had kept. The kind that does become another there stood on it in none."""
+        if not self.stays_unchecked or self.shown is None:
+            return
+        far, stood, before = self.rows - 1, Counter[str](), set[tuple[Square, tuple[int, str]]]()
+        for answer in (*self.shown.offers, *self.shown.refusals):
+            try:
+                there = {((int(r), int(c)), (int(side), str(kind))) for r, c, side, kind in answer["at"]["cells"]
+                         if self._row_from_its_back(int(side), (int(r), int(c))) == far}
+            # not a failure: an answer kept by an older reader that cannot be read back bears out nothing.
+            except (KeyError, TypeError, ValueError):
+                continue
+            # A piece that stands on from one position to the next came there once.
+            stood.update(kind for _square, (_side, kind) in there - before)
+            before = there
+        for kind, times in stood.items():
+            stays = self.stayed_at.setdefault(kind, {})
+            stays[far] = max(stays.get(far, 0), times)
+        self.stays_unchecked = False
+        logger.info("landings that left a piece what it was, read from the positions kept: %s", dict(stood))
+
+    def read_again(self) -> None:
+        """What an earlier reading counted, read again against what the game showed (``shown``), each part once."""
+        self.withheld_takes_read_again()
+        self.withheld_moves_read_again()
+        self.refusals_read_again()
+        self.stays_read_again()
 
     def _unlisted_as_read_before_mending(self) -> None:
         """What a reading before READING 6 kept of kinds a piece was read as having become, as a bare list with no count
