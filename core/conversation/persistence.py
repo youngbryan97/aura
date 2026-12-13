@@ -1535,6 +1535,7 @@ class ConversationPersistence:
         principal_id: str = "",
         principal_surface: str = "",
         desktop_host: str | None = None,
+        before: float | None = None,
         include_terminal_notices: bool = False,
         include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
@@ -1543,8 +1544,12 @@ class ConversationPersistence:
         principal, surface = _principal_binding(principal_id, principal_surface)
         with connecting(self._connect()) as con:
             where = self._transcript_filter(con, principal, surface, desktop_host)
+            parameters = ()
+            if before is not None:
+                where += " AND t.created_at < ?"
+                parameters = (before,)
             return self._read_turn_history(
-                con, where, (), limit, include_terminal_notices=bool(principal and include_terminal_notices),
+                con, where, parameters, limit, include_terminal_notices=bool(principal and include_terminal_notices),
                 include_work_notices=include_work_notices,
             )
 

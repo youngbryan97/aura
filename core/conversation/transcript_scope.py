@@ -22,7 +22,16 @@ def in_exchange_order[T: Mapping[str, object]](entries: list[T]) -> list[T]:
 
 
 def _opening_time(entry: Mapping[str, object]) -> float | None:
-    stamp = entry.get("opened_at") or entry.get("timestamp")
+    return _recorded_time(entry.get("opened_at") or entry.get("timestamp"))
+
+
+def exchange_completed_before(entry: Mapping[str, object], cutoff: float) -> bool:
+    """Require a recorded completion before the request that reads it."""
+    moment = _recorded_time(entry.get("completed_at") or entry.get("timestamp"))
+    return moment is not None and moment < cutoff
+
+
+def _recorded_time(stamp: object) -> float | None:
     if not isinstance(stamp, str) or not stamp:
         return None
     try:

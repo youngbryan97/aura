@@ -1655,8 +1655,9 @@ async def _recent_completed_conversation_exchanges(
     limit: int = 6,
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
+    before: float | None = None,
 ) -> list[dict[str, Any]]:
-    from core.conversation.transcript_scope import desktop_transcript_host, in_exchange_order
+    from core.conversation.transcript_scope import desktop_transcript_host, exchange_completed_before, in_exchange_order
 
     safe_session_id = str(session_id or "")[:64]
     principal_id, principal_surface = _chat_memory_identity()
@@ -1669,6 +1670,8 @@ async def _recent_completed_conversation_exchanges(
         completed = []
         for entry in reversed(_conversation_log):
             if str(entry.get("status") or "complete").strip().lower() != "complete":
+                continue
+            if before is not None and not exchange_completed_before(entry, before):
                 continue
             if not (str(entry.get("user") or "").strip() or str(entry.get("aura") or "").strip()):
                 continue
@@ -1735,6 +1738,7 @@ async def _recent_completed_conversation_exchanges(
         session_id=safe_session_id,
         allow_cross_session=allow_cross_session,
         **({"desktop_host": desktop_host} if desktop_host is not None else {}),
+        **({"before": before} if before is not None else {}),
     )
     in_memory_ids = {
         str(entry.get("exchange_id") or "").strip()
@@ -1794,6 +1798,7 @@ def _load_durable_conversation_exchanges_sync(
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
     include_terminal_notices: bool = False,
+    before: float | None = None,
     persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
 ) -> list[dict[str, Any]]:
     from core.conversation.transcript_scope import desktop_transcript_host
@@ -1819,6 +1824,8 @@ def _load_durable_conversation_exchanges_sync(
         else {}
     )
     history_kwargs = {**scope_kwargs, "include_terminal_notices": True} if include_terminal_notices else scope_kwargs
+    if before is not None:
+        history_kwargs = {**history_kwargs, "before": before}
 
     current_rows: list[dict[str, Any]] = []
     chronological_rows: list[dict[str, Any]] | None = None
@@ -1834,7 +1841,9 @@ def _load_durable_conversation_exchanges_sync(
             history = get_recent_history(limit=fetch_limit, **history_kwargs)
         if history is not None:
             chronological_rows = [item for item in history if isinstance(item, dict)]
-    elif safe_session_id:
+    if safe_session_id and chronological_rows is None and (
+        not allow_cross_session or not callable(get_recent_history) or desktop_host is not None
+    ):
         history = get_session_history(
             safe_session_id,
             limit=fetch_limit,
@@ -2106,6 +2115,7 @@ async def _read_durable_conversation_history(
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
     include_terminal_notices: bool = False,
+    before: float | None = None,
 ) -> ConversationHistorySnapshot:
     from core.runtime.executors import run_durable_receipt_io
 
@@ -2129,6 +2139,7 @@ async def _read_durable_conversation_history(
             persistence=store,
             **({"desktop_host": desktop_host} if desktop_host is not None else {}),
             **({"include_terminal_notices": True} if include_terminal_notices else {}),
+            **({"before": before} if before is not None else {}),
             timeout_s=None,
             label="conversation_history_read",
         )
@@ -2140,7 +2151,7 @@ async def _read_durable_conversation_history(
             read_key = (
                 id(store), getattr(store, "_db", ""), revision,
                 principal, surface, safe_session, bool(allow_cross_session), desktop_host, safe_limit,
-                include_terminal_notices,
+                include_terminal_notices, before,
             )
             rows = await _durable_history_reads.read(
                 read_key, lambda store=store: read_history(store), wait_s=remaining, wait_for_slot=True,
@@ -2163,10 +2174,11 @@ async def _load_durable_conversation_exchanges(
     session_id: str = "",
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
+    before: float | None = None,
 ) -> list[dict[str, Any]]:
     snapshot = await _read_durable_conversation_history(
         limit=limit, session_id=session_id, allow_cross_session=allow_cross_session,
-        desktop_host=desktop_host,
+        desktop_host=desktop_host, before=before,
     )
     return snapshot.exchanges
 

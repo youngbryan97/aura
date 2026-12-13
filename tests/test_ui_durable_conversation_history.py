@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -39,6 +40,37 @@ DESKTOP = "127.0.0.1:deadbeef:deadbeef"
 def record(store, cid, user="same question", answer="same answer", *, principal="owner-a", surface="owner", session=DESKTOP):
     store.record_exchange(user, answer, session_id=session, cid=cid,
                           principal_id=principal, principal_surface=surface)
+
+
+async def test_previous_reply_survives_restart_and_excludes_replies_completed_after_admission(history_store):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.language.what_a_word_names import noun_senses_of_kind
+    from interface.routes import chat_preflight
+
+    if noun_senses_of_kind("answer", "reply") is None:
+        pytest.skip("local WordNet ontology unavailable")
+    new_session = "127.0.0.1:deadbeef:cafebabe"
+    question = "What answer did you give me immediately before this message?"
+    record(history_store, "earlier-epoch", answer="The reply that was already visible.")
+    record(history_store, "different-owner", principal="owner-b", session="127.0.0.1:abcdef01:aaaa5555",
+           answer="Another owner's reply.")
+    cutoff = time.time()
+    record(history_store, "too-late", session=new_session, answer="A reply after the question was admitted.")
+    chat_memory_state._conversation_log.append({
+        "id": "late-in-memory", "session_id": new_session, "status": "complete",
+        "timestamp": str(cutoff - 1), "completed_at": str(cutoff + 1), "user": "still working",
+        "aura": "Another reply completed after admission.", "principal_id": "owner-a", "principal_surface": "owner",
+    })
+    principal_token = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    surface_token = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        with bind_shared_past_scope(SharedPastScope(new_session, "owner-a", "owner", True, cutoff)):
+            answer = await chat_preflight._read_previous_transcript_reply(question)
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface_token)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal_token)
+    assert answer is not None
+    assert answer.text == "My previous reply was:\n\nThe reply that was already visible."
 
 
 @pytest.mark.asyncio

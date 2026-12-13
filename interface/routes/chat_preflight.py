@@ -2405,7 +2405,7 @@ async def _read_native_chat_answer(
 
 async def _read_previous_transcript_reply(message: str) -> _NativeChatAnswer | None:
     from core.conversation.our_shared_past import current_shared_past_scope
-    from core.conversation.transcript_scope import same_transcript
+    from core.conversation.transcript_scope import exchange_completed_before, same_transcript
     from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
     from core.language.transcript_question import asks_for_previous_reply
     from core.verify.turn_receipt import record_response_path
@@ -2418,15 +2418,17 @@ async def _read_previous_transcript_reply(message: str) -> _NativeChatAnswer | N
         return None
     exchanges = await chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=message, session_id=scope.session_id,
-        allow_cross_session=False, desktop_host=scope.desktop_host,
+        allow_cross_session=scope.desktop_host is not None, desktop_host=scope.desktop_host, before=scope.admitted_at,
     )
     for exchange in reversed(exchanges):
         if not same_transcript(str(exchange.get("session_id") or ""), scope.session_id, desktop_host=scope.desktop_host):
             continue
-        said = str(exchange.get("aura") or "").strip()
-        if not said or chat_memory_state._is_non_answer_surface(said) or not exchange.get("exchange_id"):
+        if not exchange_completed_before(exchange, scope.admitted_at):
             continue
-        if scope.exchange_id and exchange["exchange_id"] == scope.exchange_id:
+        said = str(exchange.get("aura") or "").strip()
+        if not said or chat_memory_state._is_non_answer_surface(said):
+            continue
+        if scope.exchange_id and exchange.get("exchange_id") == scope.exchange_id:
             continue
         answer = _NativeChatAnswer("My previous reply was:\n\n" + said, "observed_previous_reply", transcript_quote=True)
         record_complete_runtime_answer(CompleteRuntimeAnswer(message, answer.text, answer.status, "observed"))
