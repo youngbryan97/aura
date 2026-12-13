@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import lru_cache
 from itertools import pairwise
 
 import numpy as np
@@ -10,6 +11,12 @@ from core.cognition.swept_boxes import SweptBoxes
 from core.worlds.physics import Body, PhysicsWorld
 
 Point = tuple[float, float]
+
+
+def _box_passes_local_segment(
+    shape: SweptBoxes, start: tuple[float, ...], end: tuple[float, ...], radius: float,
+) -> bool:
+    return shape.ball_clear(start, end, radius)
 
 
 class WalkingGeometry:
@@ -43,6 +50,7 @@ class WalkingGeometry:
             # Each query still transports its segment into the body's frame.
             oriented.append((body.position.copy(), body.rotation_matrix().T, shape))
         self._oriented = tuple(oriented)
+        self._checked_in_local_frame = lru_cache(maxsize=2048)(_box_passes_local_segment)
         spheres = tuple(body for body in static if body.shape == "sphere")
         self._centers = np.asarray([body.position for body in spheres], dtype=float).reshape(-1, 3)
         self._squared = np.asarray([(body.radius + self.radius) ** 2 for body in spheres])
@@ -98,7 +106,9 @@ class WalkingGeometry:
             return False
         a, b = np.asarray(start), np.asarray(end)
         for center, local, box in self._oriented:
-            if not box.ball_clear(local @ (a - center), local @ (b - center), self.radius):
+            start_local = tuple(float(coordinate) for coordinate in local @ (a - center))
+            end_local = tuple(float(coordinate) for coordinate in local @ (b - center))
+            if not self._checked_in_local_frame(box, start_local, end_local, self.radius):
                 return False
         delta = b - a
         norm = float(delta @ delta)

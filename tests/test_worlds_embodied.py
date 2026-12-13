@@ -544,6 +544,24 @@ def test_walking_clearance_shares_box_shapes_across_independent_poses():
     assert not geometry.clear((-3, 0, 0.6), (-1, 0, 0.6))
 
 
+def test_congruent_segments_reuse_the_same_checked_contact_geometry():
+    from core.worlds.walking_geometry import WalkingGeometry
+
+    world = _flat_world()
+    agent = _spawned(world)
+    size = (0.25, 0.75, 0.75)
+    world.add_body(Body("first", "box", (-2, 0, 0.75), (0, 0, 0), mass=0, oriented=True, half_extents=size))
+    world.add_body(Body("second", "box", (2, 0, 0.75), (0, 0, 0), mass=0, oriented=True, half_extents=size,
+                        orientation=(0, 0, 0, 1)))
+    geometry = WalkingGeometry(world, agent.body)
+    assert not geometry.clear((-3, 0, 0.75), (-1, 0, 0.75))
+    first = geometry._checked_in_local_frame.cache_info()
+    assert not geometry.clear((3, 0, 0.75), (1, 0, 0.75))
+    after = geometry._checked_in_local_frame.cache_info()
+    assert after.hits == first.hits + 1
+    assert geometry.clear((3, 2, 0.75), (1, 2, 0.75))
+
+
 async def test_world_skill_senses_only_current_reachable_objects_and_rechecks_pickup(host):
     from core.skills.world_forge import WorldForgeSkill
 
