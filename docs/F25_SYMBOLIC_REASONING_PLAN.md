@@ -2476,6 +2476,16 @@ a larger budget. It could not finish within the 40,000-step distribution
 budget of this chat request. Direct enumeration also agreed on 1,000 small
 products with mixed signs, strides, moduli, and an excluded point.
 
+Disjoint pieces of an axis also share a sweep when they have the same
+stride and residue at that stride. Their complete cycles add, and the
+offset of each piece locates its partial cycle in the common frame.
+Different lattices contribute separate exact counts. On a product with
+three disjoint pieces at two strides, the distribution used 44,083 steps
+and a warm median of 6.2 ms. The previous kernel needed 2,106,380 steps
+and a warm median of 598 ms. The two distributions agreed on all 1,024
+residues, and a separate test checks selected counts by modular inversion.
+Another 1,200 small signed products agreed with direct enumeration.
+
 Repeated affine transitions compose algebraically before the specified
 endpoint observation is applied. An isolated owner `/api/chat` run composed
 10⁶⁵ + 1 updates, checked a measurement in the resulting frame, and

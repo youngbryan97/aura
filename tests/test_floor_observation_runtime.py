@@ -642,6 +642,7 @@ def test_residue_distributions_match_enumeration_for_signed_and_strided_regions(
         (range(-6, 6), range(-9, 3)),
         (range(-6, 7, 2), range(-9, 6, 3)),
         (IntegerProgressions((range(-6, -2, 2), range(1, 8, 2))), {-9, 0, 4}),
+        (range(-7, 13, 2), IntegerProgressions((range(-29, -17, 3), range(1, 10, 3), range(20, 30, 2)))),
     )
     for (xs, ys), (a, b) in product(domains, ((4, -3), (2, 6), (-7, 5), (24, -12))):
         worlds = IntegerPossibilities({"x": xs, "y": ys})
@@ -653,6 +654,41 @@ def test_residue_distributions_match_enumeration_for_signed_and_strided_regions(
             for x, y in product(xs, ys) if worlds.count(x=x, y=y)
         )
         assert count_integer_residues(worlds, forms, work=AffineWork(15_000, 128)) == expected
+
+
+def test_gapped_strided_axes_keep_their_exact_modular_population():
+    from math import gcd
+
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork
+    from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions, choices_size
+    from core.cognition.integer_residue_count import AffineResidue, count_integer_residues
+
+    modulus = 1024
+    xs = range(-modulus * 10**47, 681)
+    ys = IntegerProgressions((
+        range(-modulus * 10**50 + 1, 733, 2),
+        range(2049, modulus * 10**51 + 441, 2),
+        range(modulus * 10**53 + 1, modulus * 10**54 + 987, 3),
+    ))
+    worlds = IntegerPossibilities({"x": xs, "y": ys})
+    forms = (AffineResidue(AffineExpression((("x", 1), ("y", 1)), 0), modulus),)
+    counts = count_integer_residues(worlds, forms, work=AffineWork(60_000, 512))
+
+    def occurrences(axis, residue):
+        distance = residue - axis.start
+        common = gcd(axis.step, modulus)
+        if distance % common:
+            return 0
+        period = modulus // common
+        first = (distance // common * pow(axis.step // common, -1, period)) % period
+        return max(0, 1 + (choices_size(axis) - 1 - first) // period)
+
+    for phase in (0, 1, 40, 100, 700, 1023):
+        assert counts[(phase,)] == sum(
+            occurrences(xs, residue) * sum(occurrences(piece, phase - residue) for piece in ys.pieces)
+            for residue in range(modulus)
+        )
+    assert sum(counts.values()) == choices_size(xs) * choices_size(ys)
 
 
 @pytest.mark.parametrize("scale,modulus", [(-6, 12), (5, -7), (0, -9), (6, 9)])

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from math import gcd, lcm
@@ -46,11 +46,12 @@ def _axis_counts(
 
 
 def _convolve_progression(
-    counts: Counter[_Residue], values: range, weights: tuple[int, ...], moduli: tuple[int, ...], work: AffineWork,
+    counts: Counter[_Residue], pieces: Sequence[range], weights: tuple[int, ...], moduli: tuple[int, ...], work: AffineWork,
 ) -> Counter[_Residue]:
-    """Sweep the wrapped intervals laid down by an arithmetic progression on each coset."""
-    steps = tuple(weight * (values.step % m) % m for weight, m in zip(weights, moduli, strict=True))
-    offset = tuple(weight * (values.start % m) % m for weight, m in zip(weights, moduli, strict=True))
+    """Sweep the intervals from disjoint pieces of one arithmetic progression."""
+    base_piece = pieces[0]
+    steps = tuple(weight * (base_piece.step % m) % m for weight, m in zip(weights, moduli, strict=True))
+    offset = tuple(weight * (base_piece.start % m) % m for weight, m in zip(weights, moduli, strict=True))
     work.charge(len(moduli))
     period = 1
     coordinates = []
@@ -78,19 +79,29 @@ def _convolve_progression(
             representative.append(first)
         groups.setdefault(tuple(representative), Counter())[-shift % period] += count
 
-    cycles, tail = divmod(choices_size(values), period)
+    complete_cycles = 0
+    tails: Counter[tuple[int, int]] = Counter()
+    work.charge(len(pieces))
+    for piece in pieces:
+        cycles, tail = divmod(choices_size(piece), period)
+        complete_cycles += cycles
+        if tail:
+            offset_phase = ((piece.start - base_piece.start) // base_piece.step) % period
+            tails[offset_phase, tail] += 1
     updated: Counter[_Residue] = Counter()
     for representative, counts_by_phase in groups.items():
-        changes: Counter[int] = Counter({0: cycles * sum(counts_by_phase.values()), period: 0})
-        work.charge(len(counts_by_phase))
-        if tail:
+        changes: Counter[int] = Counter({0: complete_cycles * sum(counts_by_phase.values()), period: 0})
+        work.charge(len(counts_by_phase) * (1 + len(tails)))
+        for (offset_phase, tail), frequency in tails.items():
             for phase, count in counts_by_phase.items():
-                changes[phase] += count
-                end = phase + tail
+                arc_start = (phase + offset_phase) % period
+                added = count * frequency
+                changes[arc_start] += added
+                end = arc_start + tail
                 if end >= period:
-                    changes[0] += count
+                    changes[0] += added
                     end -= period
-                changes[end] -= count
+                changes[end] -= added
         work.charge(len(changes) * (1 + len(changes).bit_length()))
         frame = tuple(a + b for a, b in zip(representative, offset, strict=True))
         level = start = 0
@@ -104,6 +115,23 @@ def _convolve_progression(
             level += difference
             start = stop
     return updated
+
+
+def _convolve_integer_progressions(
+    counts: Counter[_Residue], values: IntegerProgressions, weights: tuple[int, ...],
+    moduli: tuple[int, ...], work: AffineWork,
+) -> Counter[_Residue]:
+    """Group disjoint intervals by the integer lattice that contains them."""
+    groups: dict[tuple[int, int], list[range]] = defaultdict(list)
+    work.charge(len(values.pieces))
+    for piece in values.pieces:
+        groups[piece.step, piece.start % piece.step].append(piece)
+    result: Counter[_Residue] = Counter()
+    for pieces in groups.values():
+        contribution = _convolve_progression(counts, pieces, weights, moduli, work)
+        work.charge(len(contribution))
+        result.update(contribution)
+    return result
 
 
 def count_integer_residues(
@@ -138,7 +166,10 @@ def count_integer_residues(
                 work.check(scale)
                 continue
             if isinstance(values, range) and len(counts) > 1 and choices_size(values) > 1:
-                counts = _convolve_progression(counts, values, vector, moduli, work)
+                counts = _convolve_progression(counts, (values,), vector, moduli, work)
+                continue
+            if isinstance(values, IntegerProgressions) and len(counts) > 1:
+                counts = _convolve_integer_progressions(counts, values, vector, moduli, work)
                 continue
             key = values, vector
             if key not in local:
