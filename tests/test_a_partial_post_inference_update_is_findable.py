@@ -220,3 +220,48 @@ def test_draft_words_do_not_change_the_recurrent_self_model(tmp_path, monkeypatc
 
     assert np.array_equal(model.hidden_state, before)
     assert model._tick_count == 1
+
+
+def test_post_reply_learning_uses_the_same_measured_affect_axes_as_the_turn(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.consciousness import hedonic_gradient
+    from core.container import ServiceContainer
+
+    gate = _gate()
+    unit_valence = 0.5
+    liquid = {"energy": 70.0, "curiosity": 40.0}
+    measured = []
+    def update(**axes):
+        measured.append(axes)
+        return SimpleNamespace(hedonic_score=0.42)
+
+    gradient = SimpleNamespace(update=update)
+    services = {
+        "affective_circumplex": SimpleNamespace(get_coordinates=lambda: (unit_valence, 0.25)),
+        "liquid_state": SimpleNamespace(get_status=lambda: liquid),
+    }
+    original_get = ServiceContainer.get
+
+    def get(name, default=None):
+        return services[name] if name in services else original_get(name, default)
+
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(get))
+    monkeypatch.setattr(hedonic_gradient, "get_hedonic_gradient", lambda: gradient)
+    axes, observed = gate._read_living_affect()
+    assert all(observed.values())
+    gate._post_inference_update("reply")
+    assert measured == [axes]
+    assert axes == {"valence": 0.0, "arousal": 0.25, "curiosity": 0.4, "energy": 0.7}
+    assert gate.post_inference_receipt()["hedonic_observation"]["status"] == "measured"
+
+    unit_valence = 0.25
+    gate._post_inference_update("reply after a change")
+    assert measured[-1]["valence"] == -0.5
+
+    liquid.pop("energy")
+    gate._post_inference_update("reply while the battery reading is unavailable")
+    assert len(measured) == 2
+    assert gate.post_inference_receipt()["hedonic_observation"] == {
+        "status": "unavailable", "missing_axes": ["energy"],
+    }

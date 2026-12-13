@@ -10515,29 +10515,26 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             )
             _skipped_stages.append("hot_reflexive_feedback")
             logger.debug("Suppressed Exception: %s", _exc)
+        _hg_score: float | None = None
+        hedonic_observation: dict[str, Any] = {"status": "unavailable", "missing_axes": []}
         try:
             from core.consciousness.hedonic_gradient import get_hedonic_gradient
             from core.container import ServiceContainer
 
-            hg = get_hedonic_gradient()
-            _v, _a, _c, _e = 0.0, 0.5, 0.5, 0.7
-            _circ2 = ServiceContainer.get("affective_circumplex", default=None)
-            if _circ2 and hasattr(_circ2, "_sample_raw_axes"):
-                _v, _a = _circ2._sample_raw_axes()
-            _ls2 = ServiceContainer.get("liquid_state", default=None)
-            if _ls2 and hasattr(_ls2, "get_status"):
-                _lsd2 = _ls2.get_status()
-                _c = float(_lsd2.get("curiosity", 50)) / 100.0
-                _e = float(_lsd2.get("energy", 70)) / 100.0
-            hg.update(valence=_v, arousal=_a, curiosity=_c, energy=_e)
-            # LoRA Bridge: complete the post-inference capture
+            axes, observed = self._read_living_affect()
+            missing = [name for name, available in observed.items() if not available]
+            hedonic_observation["missing_axes"] = missing
+            if not missing:
+                hg = get_hedonic_gradient()
+                _hg_score = _finite(hg.update(**axes).hedonic_score)
+                hedonic_observation["status"] = "measured" if _hg_score is not None else "unavailable"
             try:
                 from core.consciousness.crsm_lora_bridge import get_crsm_lora_bridge
 
                 from core.runtime.turn_outcome import current_turn
 
                 if (turn := current_turn()) is not None:
-                    get_crsm_lora_bridge().post_inference_capture(turn_id=turn.turn_id, hedonic_after=hg.score)
+                    get_crsm_lora_bridge().post_inference_capture(turn_id=turn.turn_id, hedonic_after=_hg_score)
             except _INFERENCE_RECOVERABLE_ERRORS as _exc:
                 _record_inference_degradation(
                     _exc,
@@ -10687,20 +10684,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         try:
             _plasticity = ServiceContainer.get("synaptic_plasticity", default=None)
             if _plasticity is not None:
-                _hg_score: float | None = None
                 _surprise: float | None = None
-                try:
-                    from core.consciousness.hedonic_gradient import get_hedonic_gradient
-                    _hg_score = _finite(get_hedonic_gradient().score)
-                except _INFERENCE_RECOVERABLE_ERRORS as _hedonic_exc:
-                    _record_inference_degradation(
-                        _hedonic_exc,
-                        action="continued synaptic plasticity post-inference update without hedonic score",
-                    )
-                    logger.debug(
-                        "SynapticPlasticity post-inference hedonic score unavailable: %s",
-                        _hedonic_exc,
-                    )
                 try:
                     from core.consciousness.crsm import get_crsm
                     _crsm = get_crsm()
@@ -10729,10 +10713,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     _plasticity.post_inference_learn(
                         response_text=response_text,
                         # An external verdict outranks the internal feeling.
-                        hedonic_after=(
-                            _external if _external is not None else (_hg_score or 0.0)
-                        ),
-                        surprise=_surprise or 0.0,
+                        hedonic_after=_external if _external is not None else _hg_score,
+                        surprise=_surprise,
                     )
                     self._last_plasticity_reward = {
                         "external_grade": _external,
@@ -10781,6 +10763,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             "stages": list(_POST_INFERENCE_STAGES),
             "skipped": list(_skipped_stages),
             "complete": not _skipped_stages,
+            "hedonic_observation": hedonic_observation,
         }
         if _skipped_stages:
             _record_inference_degradation(

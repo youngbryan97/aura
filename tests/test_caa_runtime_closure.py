@@ -537,6 +537,11 @@ def test_crsm_affect_observations_keep_their_turn_without_training_a_draft(monke
     bridge.pre_inference_capture(
         turn_id="second", surprise_magnitude=0.3, hedonic_score=0.8, crsm_hidden_norm=0.5,
     )
+    bridge.pre_inference_capture(
+        turn_id="unavailable", surprise_magnitude=0.5, hedonic_score=0.7, crsm_hidden_norm=0.4,
+    )
+    bridge.post_inference_capture(turn_id="unavailable", hedonic_after=None)
+    bridge.post_inference_capture(turn_id="unavailable", hedonic_after=0.1)
     bridge.post_inference_capture(turn_id="unknown", hedonic_after=0.5)
     bridge.post_inference_capture(turn_id="second", hedonic_after=0.4)
     bridge.post_inference_capture(turn_id="first", hedonic_after=0.5)

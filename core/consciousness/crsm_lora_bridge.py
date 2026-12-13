@@ -93,10 +93,14 @@ class CRSMLoraBridge:
             while len(self._pending) > MAX_BUFFER_SIZE:
                 self._pending.pop(next(iter(self._pending)))
 
-    def post_inference_capture(self, *, turn_id: str, hedonic_after: float) -> None:
+    def post_inference_capture(self, *, turn_id: str, hedonic_after: float | None) -> None:
         with self._lock:
             moment = self._pending.pop(turn_id, None)
             if moment is None:
+                return
+            if hedonic_after is None:
+                self._capture_health = ComponentHealth(None, "The after-inference affect reading was unavailable")
+                self._status_cache = None
                 return
             if not math.isfinite(hedonic_after):
                 self._capture_health = ComponentHealth(0.0, "An after-inference observation was nonfinite").at_sample()

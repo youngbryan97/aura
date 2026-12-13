@@ -158,8 +158,8 @@ class SynapticPlasticityEngine:
     def post_inference_learn(
         self,
         response_text: str,
-        hedonic_after: float,
-        surprise: float,
+        hedonic_after: float | None,
+        surprise: float | None,
     ):
         """Called AFTER inference. Compute reward and update the projection matrix.
 
@@ -177,11 +177,14 @@ class SynapticPlasticityEngine:
             self._pre_substrate = None
 
             # 1. Compute reward signal
-            hedonic_delta = hedonic_after - self._pre_hedonic
+            if hedonic_after is None and surprise is None:
+                return
+            hedonic_delta = 0.0 if hedonic_after is None else hedonic_after - self._pre_hedonic
             # Reward = hedonic improvement - surprise penalty
             # Positive hedonic delta with low surprise = strong positive reward
             # Negative hedonic delta or high surprise = negative reward
-            raw_reward = hedonic_delta - 0.3 * np.tanh(surprise)
+            surprise_cost = 0.0 if surprise is None else float(0.3 * np.tanh(surprise))
+            raw_reward = hedonic_delta - surprise_cost
             # Advantage: reward relative to baseline (reduces variance)
             advantage = raw_reward - self._reward_baseline
             self._reward_baseline = REWARD_DECAY * self._reward_baseline + (

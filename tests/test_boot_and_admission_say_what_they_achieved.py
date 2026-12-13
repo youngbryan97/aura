@@ -161,15 +161,16 @@ def test_the_public_reader_is_preferred_over_the_private_one():
     """Reaching past a public accessor into a subsystem's internals is how a
     rename becomes an outage."""
 
-    import core.brain.inference_gate as gate_mod
+    from types import SimpleNamespace
 
-    source = family_text(gate_mod)
-    public_at = source.index('_circ and hasattr(_circ, "get_llm_params")')
-    private_at = source.index('hasattr(_circ, "_sample_raw_axes")')
+    def legacy():
+        pytest.fail("The legacy reader was consulted despite a complete public reading")
 
-    assert public_at < private_at
-    # And the private read only runs when the public one produced nothing.
-    assert 'not _affect_observed["valence"]' in source
+    service = SimpleNamespace(get_coordinates=lambda: (0.25, 0.75), _sample_raw_axes=legacy)
+    observed = {"valence": False, "arousal": False}
+    gate = InferenceGate.__new__(InferenceGate)
+    assert gate._build_living_mind_context_part_3(observed, service, None, None) == (0.75, -0.5)
+    assert observed == {"arousal": True, "valence": True}
 
 
 def test_defaulted_axes_are_named_in_the_receipt():

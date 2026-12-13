@@ -736,34 +736,56 @@ class _BuildsTheLivingContext:
         _shared_arousal: Any,
         _shared_valence: Any,
     ) -> tuple[Any, Any]:
-        # The circumplex publishes unit coordinates. The shared affect
-        # vector uses signed valence with zero at its midpoint.
-        if _circ and hasattr(_circ, "get_llm_params"):
-            # The PUBLIC reader first. _sample_raw_axes is private, and
-            # reaching past a public accessor into a subsystem's internals
-            # is how a rename becomes an outage.
-            _cp = _circ.get_llm_params()
-            if isinstance(_cp, dict):
-                _v = self._bounded_affect(_cp.get("valence"), low=0.0, high=1.0)
-                _a = self._bounded_affect(_cp.get("arousal"), low=0.0, high=1.0)
-                if _v is not None:
-                    _shared_valence, _affect_observed["valence"] = 2.0 * _v - 1.0, True
-                if _a is not None:
-                    _shared_arousal, _affect_observed["arousal"] = _a, True
-        if (
-            not _affect_observed["valence"]
-            and _circ
-            and hasattr(_circ, "_sample_raw_axes")
-        ):
-            _raw = _circ._sample_raw_axes()
-            if isinstance(_raw, (tuple, list)) and len(_raw) == 2:
-                _v = self._bounded_affect(_raw[0], low=0.0, high=1.0)
-                _a = self._bounded_affect(_raw[1], low=0.0, high=1.0)
-                if _v is not None:
-                    _shared_valence, _affect_observed["valence"] = 2.0 * _v - 1.0, True
-                if _a is not None:
-                    _shared_arousal, _affect_observed["arousal"] = _a, True
+        # Unit valence crosses into signed valence here for every consumer of
+        # the living affect snapshot, including learning after a reply.
+        if _circ:
+            reader = getattr(_circ, "get_coordinates", None)
+            if callable(reader):
+                unit, arousal = reader()
+            else:
+                reader = getattr(_circ, "get_llm_params", None)
+                params = reader() if callable(reader) else None
+                unit, arousal = (params.get("valence"), params.get("arousal")) if isinstance(params, dict) else (None, None)
+                legacy_reader = getattr(_circ, "_sample_raw_axes", None)
+                if (unit is None or arousal is None) and callable(legacy_reader):
+                    legacy_unit, legacy_arousal = legacy_reader()
+                    if unit is None:
+                        unit = legacy_unit
+                    if arousal is None:
+                        arousal = legacy_arousal
+            valence = self._bounded_affect(unit, low=0.0, high=1.0)
+            arousal = self._bounded_affect(arousal, low=0.0, high=1.0)
+            if valence is not None:
+                _shared_valence, _affect_observed["valence"] = 2.0 * valence - 1.0, True
+            if arousal is not None:
+                _shared_arousal, _affect_observed["arousal"] = arousal, True
         return _shared_arousal, _shared_valence
+
+    def _read_living_affect(self) -> tuple[dict[str, float], dict[str, bool]]:
+        from core.container import ServiceContainer
+
+        from .inference_gate import _INFERENCE_RECOVERABLE_ERRORS, _record_inference_degradation
+
+        axes = {"valence": 0.0, "arousal": 0.5, "curiosity": 0.5, "energy": 0.7}
+        observed = dict.fromkeys(axes, False)
+        try:
+            circumplex = ServiceContainer.get("affective_circumplex", default=None)
+            axes["arousal"], axes["valence"] = self._build_living_mind_context_part_3(
+                observed, circumplex, axes["arousal"], axes["valence"],
+            )
+        except _INFERENCE_RECOVERABLE_ERRORS as exc:
+            _record_inference_degradation(exc, action="could not observe the circumplex axes")
+        try:
+            liquid = ServiceContainer.get("liquid_state", default=None)
+            status = liquid.get_status() if liquid is not None else None
+            if isinstance(status, dict):
+                for name in ("curiosity", "energy"):
+                    value = self._bounded_affect(status.get(name), low=0.0, high=100.0)
+                    if value is not None:
+                        axes[name], observed[name] = value / 100.0, True
+        except _INFERENCE_RECOVERABLE_ERRORS as exc:
+            _record_inference_degradation(exc, action="could not observe curiosity or energy")
+        return axes, observed
 
     @staticmethod
     def _build_living_mind_context_part_4(
@@ -774,7 +796,7 @@ class _BuildsTheLivingContext:
         _shared_valence: Any,
         advance_state: bool,
         segments: Any,
-    ) -> None:
+    ) -> float | None:
         from .inference_gate import (
             _INFERENCE_RECOVERABLE_ERRORS,
             _record_inference_degradation,
@@ -835,18 +857,20 @@ class _BuildsTheLivingContext:
             logger.debug("HOT Engine injection unavailable: %s", exc)
 
         # ── Hedonic Gradient ──────────────────────────────────────────────────
+        hedonic_before = None
         try:
             from core.consciousness.hedonic_gradient import get_hedonic_gradient
 
             _hg = get_hedonic_gradient()
             # Update with current affect state before reading context block
-            if advance_state:
-                _hg.update(
+            if advance_state and all(_affect_observed.values()):
+                allocation = _hg.update(
                     valence=_shared_valence,
                     arousal=_shared_arousal,
                     curiosity=_shared_curiosity,
                     energy=_shared_energy,
                 )
+                hedonic_before = allocation.hedonic_score
                 segments.advanced("hedonic_gradient")
             _hg_block = _hg.get_context_block()
             if _hg_block:
@@ -858,11 +882,13 @@ class _BuildsTheLivingContext:
                 action="omitted unavailable living-mind context signal and continued prompt assembly",
             )
             logger.debug("HedoniGradient injection unavailable: %s", exc)
+        return hedonic_before
 
     @staticmethod
     def _build_living_mind_context_temporal_state(
         advance_state: bool,
         segments: Any,
+        hedonic_before: float | None,
     ) -> None:
         from .inference_gate import (
             _INFERENCE_RECOVERABLE_ERRORS,
@@ -910,15 +936,14 @@ class _BuildsTheLivingContext:
         try:
             from core.consciousness.crsm import get_crsm
             from core.consciousness.crsm_lora_bridge import get_crsm_lora_bridge
-            from core.consciousness.hedonic_gradient import get_hedonic_gradient
             from core.runtime.turn_outcome import current_turn
 
-            if (turn := current_turn()) is not None:
+            if hedonic_before is not None and (turn := current_turn()) is not None:
                 crsm = get_crsm()
                 get_crsm_lora_bridge().pre_inference_capture(
                     turn_id=turn.turn_id,
                     surprise_magnitude=crsm.surprise_signal,
-                    hedonic_score=get_hedonic_gradient().score,
+                    hedonic_score=hedonic_before,
                     crsm_hidden_norm=float(sum(value**2 for value in crsm.hidden_state) ** 0.5),
                 )
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
@@ -1162,52 +1187,13 @@ class _BuildsTheLivingContext:
 
         self._build_living_mind_context_pneuma_active_inference(prompt, segments)
 
-        # ── Continuous Recurrent Self-Model (CRSM) ───────────────────────────
-        # Shared affect state — pulled once, fed to CRSM, HOT and Hedonic.
-        #
-        # Every value here comes off another subsystem, and each read used to
-        # be a bare float() with an assumed scale: valence and arousal from a
-        # PRIVATE `_sample_raw_axes`, curiosity and energy divided by 100 on
-        # the assumption they are percentages, with no check of type, range or
-        # finiteness. A subsystem returning 0..1 instead of 0..100 silently
-        # became 0.005, and a NaN propagated into CRSM, the hedonic gradient
-        # and the higher-order thought engine at once. A partial failure also
-        # left a mix of observed and default values that nothing could tell
-        # apart afterwards.
-        _shared_valence, _shared_arousal, _shared_curiosity, _shared_energy = 0.0, 0.5, 0.5, 0.7
-        _affect_observed: dict[str, bool] = {
-            "valence": False,
-            "arousal": False,
-            "curiosity": False,
-            "energy": False,
-        }
-        try:
-            from core.container import ServiceContainer
+        affect_axes, affect_observed = self._read_living_affect()
+        hedonic_before = self._build_living_mind_context_part_4(
+            affect_observed, affect_axes["arousal"], affect_axes["curiosity"], affect_axes["energy"],
+            affect_axes["valence"], advance_state, segments,
+        )
 
-            # valence + arousal from AffectiveCircumplex (authoritative source)
-            _circ = ServiceContainer.get("affective_circumplex", default=None)
-            _shared_arousal, _shared_valence = self._build_living_mind_context_part_3(_affect_observed, _circ, _shared_arousal, _shared_valence)
-            # curiosity + energy from liquid_state, reported as percentages
-            _ls = ServiceContainer.get("liquid_state", default=None)
-            if _ls and hasattr(_ls, "get_status"):
-                _lsd = _ls.get_status()
-                if isinstance(_lsd, dict):
-                    _c = self._bounded_affect(_lsd.get("curiosity"), low=0.0, high=100.0)
-                    _e = self._bounded_affect(_lsd.get("energy"), low=0.0, high=100.0)
-                    if _c is not None:
-                        _shared_curiosity, _affect_observed["curiosity"] = _c / 100.0, True
-                    if _e is not None:
-                        _shared_energy, _affect_observed["energy"] = _e / 100.0, True
-        except _INFERENCE_RECOVERABLE_ERRORS as _exc:
-            _record_inference_degradation(
-                _exc,
-                action="used default affect axes after the affect snapshot failed",
-                extra={"observed": dict(_affect_observed)},
-            )
-            logger.debug("Affect snapshot unavailable: %s", _exc)
-        self._build_living_mind_context_part_4(_affect_observed, _shared_arousal, _shared_curiosity, _shared_energy, _shared_valence, advance_state, segments)
-
-        self._build_living_mind_context_temporal_state(advance_state, segments)
+        self._build_living_mind_context_temporal_state(advance_state, segments, hedonic_before)
 
         # ══════════════════════════════════════════════════════════════════
         # DEEPENED CONSCIOUSNESS CONTEXT BLOCKS
