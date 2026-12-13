@@ -2662,6 +2662,13 @@ takes its snapshot. If saving a verified sandbox result fails, its reported
 status and progress remain at the last successful write. The regressions
 reopen the ledger during and after a cancellation and compare both views.
 
+Chat can now quote both sides of a selected earlier exchange. Positional
+questions keep the exact turn ID. Quoted-prompt lookup requires a unique
+readable match across the admitted session. The replay passes beyond 1,000
+turns, finds the old exact prompt, and keeps two identical prompts open
+until a position identifies the exchange. A reply revision made after
+admission stays outside both reads.
+
 ### Agency reads checked results for its pending goals
 
 The supervised cognitive-loop pathway used to send the current monologue

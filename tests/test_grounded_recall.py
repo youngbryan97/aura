@@ -113,17 +113,20 @@ async def test_chat_can_find_the_beginning_beyond_the_working_window(monkeypatch
     assert reading == 'The earliest retained statement in this conversation: "Statement 000"'
 
 
-def test_positional_recall_joins_the_exact_reply_and_its_admitted_revision(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+async def test_positional_recall_joins_the_exact_reply_and_its_admitted_revision(monkeypatch, tmp_path):
     import hashlib
 
     from core.conversation import persistence
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from interface.routes import chat_memory_state
 
     path = tmp_path / "repeated-request.db"
     store = persistence.ConversationPersistence(path)
     binding = {"session_id": "repeated", "principal_id": "owner", "principal_surface": "owner"}
     words = "What did the orchard recorder find?"
     store.record_exchange(words, "The first answer was about owls", cid="early", **binding)
+    store.record_exchange("What was the gauge   reading?", "The gauge read 23", cid="gauge", **binding)
     for index in range(510):
         store.record_exchange(f"Later question {index}", "A later answer", cid=f"later-{index}", **binding)
     old_reply = "The last answer was about foxes"
@@ -135,10 +138,18 @@ def test_positional_recall_joins_the_exact_reply_and_its_admitted_revision(monke
     reopened = persistence.ConversationPersistence(path)
     monkeypatch.setattr(persistence, "get_persistence", lambda: reopened)
     with bind_shared_past_scope(scope):
-        first = gr.build_grounded_recall_context("What was my first question, and what did you say?")
-        last = gr.build_grounded_recall_context("What was my last question, and what did you say?")
+        first_question = "What was my first question, and what did you say?"
+        last_question = "What was my last question, and what did you say?"
+        first = gr.build_grounded_recall_context(first_question)
+        last = gr.build_grounded_recall_context(last_question)
+        routed_first = await chat_memory_state._what_the_conversation_holds_for(first_question, session_id="repeated")
+        routed_last = await chat_memory_state._what_the_conversation_holds_for(last_question, session_id="repeated")
+        assert gr.resolve_what_she_answered("What was the GAUGE reading?") == "The gauge read 23"
+        assert gr.resolve_what_she_answered(words) is None
     assert "first answer was about owls" in first and "foxes" not in first
     assert "last answer was about foxes" in last and "Replacement after admission" not in last
+    assert "first answer was about owls" in routed_first and "foxes" not in routed_first
+    assert "last answer was about foxes" in routed_last and "Replacement after admission" not in routed_last
 
 
 def test_build_context_block_contains_quote(monkeypatch):

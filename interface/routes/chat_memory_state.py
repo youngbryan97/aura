@@ -2445,7 +2445,11 @@ async def _what_the_conversation_holds_for(
     # Positional recall ("what did I first ask") is a key the content reading below cannot resolve: the earliest
     # turn rarely shares words with the question.
     try:
-        from core.conversation.grounded_recall import detect_positional_recall, resolve_positional_turn
+        from core.conversation.grounded_recall import (
+            detect_own_statement_recall,
+            detect_positional_recall,
+            resolve_admitted_positional_exchange,
+        )
         from core.conversation.our_shared_past import current_shared_past_scope
 
         _position = detect_positional_recall(user_message)
@@ -2454,12 +2458,21 @@ async def _what_the_conversation_holds_for(
         _position = None
     if _position in {"first", "last"}:
         scope = current_shared_past_scope()
-        if _position == "first" and scope is not None:
+        include_reply = detect_own_statement_recall(user_message)
+        if scope is not None and (_position == "first" or include_reply):
             if session_id and session_id != scope.session_id:
                 return None
-            first_user = await asyncio.to_thread(resolve_positional_turn, user_message, "first")
-            return (f'The earliest retained statement in this conversation: "{first_user}"' if first_user
-                    else "I have no earlier statement I can read in this conversation.")
+            statement, reply = await asyncio.to_thread(
+                resolve_admitted_positional_exchange, scope, _position, include_reply=include_reply,
+            )
+            if not statement:
+                return "I have no earlier statement I can read in this conversation."
+            ordinal = "earliest" if _position == "first" else "most recent"
+            reading = f'The {ordinal} retained statement in this conversation: "{statement}"'
+            if include_reply:
+                reading += (f'\nHer reply to that exact statement: "{reply}"' if reply
+                            else "\nA reply linked to this exact statement could not be read.")
+            return reading
         # THIS conversation, and no other. LIVE 2026-09-07, asked in a fresh session what the first thing said was,
         # she quoted a turn from a different session. Only where there is a session to scope by: with none, the
         # durable rows arrive through the cross-session scan, and refusing it removes recall altogether

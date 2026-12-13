@@ -150,13 +150,28 @@ def _certified_prefix(rows: list[sqlite3.Row], limit: int, omitted_score: float)
 
 def read_statements(
     con: sqlite3.Connection, *, scope_filter: str, scope_args: tuple[str, ...],
-    before: float, limit: int, cue: str | None, earliest: bool,
+    before: float, limit: int, cue: str | None, earliest: bool, exact: str | None = None,
 ) -> list[PriorStatement]:
     """Apply custody and the read boundary before selecting any passages."""
     unreadable, blocked = in_a_time_not_to_be_read("t.created_at")
     where = f"{scope_filter} AND t.role = 'user' AND t.created_at < ? AND NOT ({unreadable})"
     args = (*scope_args, before, *blocked, limit)
-    if cue is None:
+    if exact is not None:
+        def normalized(text: str) -> str:
+            return " ".join(text.split()).lower()
+
+        wanted = normalized(exact)
+        if not wanted:
+            return []
+        con.create_function("normalized_statement", 1, normalized, deterministic=True)
+        with sqlite_read_budget(con, QUERY_BUDGET_S):
+            rows = con.execute(
+                "SELECT t.id, t.session_id, t.created_at, substr(t.content, 1, 401) "
+                "FROM turns t JOIN sessions s ON s.id = t.session_id "
+                f"WHERE {where} AND normalized_statement(t.content) = ? LIMIT ?",
+                (*args[:-1], wanted, limit),
+            ).fetchall()
+    elif cue is None:
         direction = "ASC" if earliest else "DESC"
         rows = con.execute(
             "SELECT t.id, t.session_id, t.created_at, substr(t.content, 1, 401) "

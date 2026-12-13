@@ -717,6 +717,17 @@ def _reply_to_statement(scope: SharedPastScope, statement: PriorStatement) -> st
         return None
 
 
+def resolve_admitted_positional_exchange(
+    scope: SharedPastScope, position: RecallPosition, *, include_reply: bool,
+) -> tuple[str | None, str | None]:
+    """Read a selected utterance and its exact reply from the admitted transcript."""
+    statement = _statement_at_position(scope, position)
+    if statement is None:
+        return None, None
+    reply = _reply_to_statement(scope, statement) if include_reply else None
+    return _clip_recalled_turn(statement.passage) or None, reply
+
+
 def resolve_what_she_answered(
     prompt: str, history: Any = None
 ) -> str | None:
@@ -731,9 +742,23 @@ def resolve_what_she_answered(
     wanted = " ".join(str(prompt or "").split()).lower()
     if not wanted:
         return None
-    exchanges = _scoped_own_exchanges("")
-    if exchanges is None:
-        exchanges = _history_own_exchanges(history, "") or _transcript_own_exchanges("")
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is not None:
+        try:
+            from core.conversation.persistence import get_persistence
+
+            statements = get_persistence().prior_statements(
+                scope.session_id, principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+                before=scope.admitted_at, exact=prompt, limit=2,
+            )
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+            logger.debug("Grounded recall: the exact prior utterance could not be read: %s", exc)
+            return None
+        return _reply_to_statement(scope, statements[0]) if len(statements) == 1 else None
+
+    exchanges = _history_own_exchanges(history, "") or _transcript_own_exchanges("")
     for asked, answered in exchanges:
         if " ".join(str(asked or "").split()).lower() == wanted:
             return _clip_recalled_turn(str(answered or "")) or None
@@ -756,11 +781,12 @@ def build_grounded_recall_context(user_message: str, history: Any = None) -> str
     if position is None:
         return None
     scope = current_shared_past_scope()
-    statement = _statement_at_position(scope, position) if scope is not None else None
+    include_reply = detect_own_statement_recall(user_message)
+    answered = None
     if scope is None:
         turn = resolve_positional_turn(user_message, position, history=history)
     else:
-        turn = _clip_recalled_turn(statement.passage) if statement is not None else None
+        turn, answered = resolve_admitted_positional_exchange(scope, position, include_reply=include_reply)
     if not turn:
         logger.info(
             "[GroundedRecall] positional=%s detected but no prior turn found "
@@ -782,11 +808,9 @@ def build_grounded_recall_context(user_message: str, history: Any = None) -> str
     # and leaving the other to invention is how "what did I ask, and what did
     # you say?" got a real quote followed by a made-up account of her own
     # silence.
-    if detect_own_statement_recall(user_message):
+    if include_reply:
         if scope is None:
             answered = resolve_what_she_answered(turn, history=history)
-        else:
-            answered = _reply_to_statement(scope, statement) if statement is not None else None
         if answered:
             block += (
                 "What YOU said in reply to that, verbatim:\n"
