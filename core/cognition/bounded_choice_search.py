@@ -38,6 +38,7 @@ class _Entry(Generic[Action]):
     value: Value
     bound: _Bound
     action: Action | None
+    action_state: Hashable | None = None
 
 
 class _BudgetEnded(Exception):
@@ -61,6 +62,7 @@ def search_choices(
     cache_entries: int = 16_384,
     allow_pruning: bool = True,
     root_value_bound: Value | None = None,
+    value_key: Callable[[State], Hashable] | None = None,
 ) -> SearchDecision[Action]:
     """Choose over a deterministic graph with two opposed objectives.
 
@@ -70,6 +72,8 @@ def search_choices(
     retains the last completed horizon and records work on unfinished ones.
     The transition model and action order must stay stable during the search.
     Disable pruning when evaluating every terminal continuation is required.
+    A custom value key may group states only if every horizon has the same
+    value. Preferred moves remain in their original state frame.
     At the requested final horizon, a proved upper bound for a maximizing
     root (or lower bound for a minimizing root) allows a cutoff on attainment.
     """
@@ -79,7 +83,7 @@ def search_choices(
         raise ValueError("search budgets must be nonnegative")
 
     visited = reused = 0
-    table: dict[tuple[State, int], _Entry[Action]] = {}
+    table: dict[tuple[Hashable, int], _Entry[Action]] = {}
 
     def check_budget() -> None:
         if ((deadline != math.inf and time.monotonic() >= deadline)
@@ -91,7 +95,8 @@ def search_choices(
         nonlocal visited, reused
         check_budget()
         visited += 1
-        key = state, depth
+        state_key = state if value_key is None else value_key(state)
+        key = state_key, depth
         entry = table.get(key)
         if entry is not None and (
             entry.bound is _Bound.EXACT
@@ -109,14 +114,15 @@ def search_choices(
         if depth == 0:
             raise ValueError("a horizon state must have a value")
 
-        previous = table.get((state, depth - 1)) if entry is None else entry
-        actions = _first(legal(state), previous.action if previous else None)
+        previous = table.get((state_key, depth - 1)) if entry is None else entry
+        preferred = previous.action if previous is not None and previous.action_state == state else None
+        actions = _first(legal(state), preferred)
         action, value = compare(state, actions, depth, alpha, beta)
         if action is None:
             raise ValueError("a state without legal actions must have a terminal value")
         if key in table or len(table) < cache_entries:
             bound = _Bound.UPPER if value <= alpha else _Bound.LOWER if value >= beta else _Bound.EXACT
-            table[key] = _Entry(value, bound, action)
+            table[key] = _Entry(value, bound, action, state)
         return value
 
     def compare(

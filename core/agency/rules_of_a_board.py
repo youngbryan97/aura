@@ -189,6 +189,23 @@ class Placing:
     first: str = "a"
     second: str = "b"
 
+    def value_key(self, position: Position) -> Position:
+        """Canonical frame of a line-placement position for value reuse.
+
+        Reversing columns preserves every winning line and preserves gravity.
+        Without gravity we can reverse rows too, and on a square transpose
+        also preserves the board shape. Each transformation maps an empty
+        cell and every line to another of the same kind, with turn unchanged.
+        """
+        cells = position.cells
+        left_right = tuple(row[::-1] for row in cells)
+        frames = (cells, left_right)
+        if not self.falls:
+            frames += tuple(frame[::-1] for frame in frames)
+            if position.rows == position.columns:
+                frames += tuple(tuple(zip(*frame, strict=True)) for frame in frames)
+        return Position(min(frames), position.turn)
+
     def other(self, side: str) -> str:
         return self.second if side == self.first else self.first
 
@@ -234,7 +251,7 @@ class Placing:
 
     def worth(self, position: Position, side: str) -> float:
         """Open lines: each line holding pieces of one side only is worth more the more it holds."""
-        total = 0.0
+        total = 0
         for cells in self._lines(position):
             mine = sum(1 for cell in cells if cell == side)
             theirs = sum(1 for cell in cells if cell == self.other(side))

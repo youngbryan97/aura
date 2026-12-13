@@ -170,6 +170,7 @@ def search(
         position, legal=rules.moves, follow=rules.after, maximizing=lambda state: state.turn == position.turn,
         evaluate=evaluate, maximum_depth=deepest, root_actions=moves, deadline=ends_at, stop_requested=stop_requested,
         decided=lambda value: abs(value) >= _WON,
+        value_key=rules.value_key if type(rules) is Placing else None,
     )
     return Searched(
         found.action, found.value if found.value is not None else -math.inf, found.depth, found.visited, found.reused,

@@ -404,3 +404,33 @@ def test_a_grid_of_three_by_three_on_a_place_whose_words_speak_of_no_contest_is_
     assert a_board_game(board, "TEXTURES SUIT THEMES RANDOMIZE I'M DONE! START OVER") == ""
     assert a_board_game(board, "Get three in a row before the computer does!") == "placing"
     assert a_board_game(board) == "placing"
+
+
+def test_placing_search_reuses_rotations_and_returns_moves_in_the_observed_frame():
+    from core.agency.rules_of_a_board import Placing
+
+    class ExactPositionOnly(Placing):
+        pass
+
+    rules = Placing()
+    position = _position(["a..", ".b.", "..."], "a")
+    rotated = Position(tuple(zip(*position.cells[::-1], strict=True)), position.turn)
+    assert rules.value_key(position) == rules.value_key(rotated)
+    refused = frozenset({((2, 2),)})
+    regular = search(ExactPositionOnly(), position, deepest=7, refused=refused)
+    reduced = search(rules, position, deepest=7, refused=refused)
+    assert (reduced.depth, reduced.worth) == (regular.depth, regular.worth)
+    assert reduced.move in rules.moves(position) and reduced.move not in refused
+    assert reduced.looked_at < regular.looked_at
+
+
+def test_gravity_preserves_column_reflection_and_distinguishes_row_reflection():
+    from core.agency.rules_of_a_board import Placing
+
+    rules = Placing(line=4, falls=True)
+    position = _position(["....", "....", "a...", "ab.."], "b")
+    mirrored = Position(tuple(row[::-1] for row in position.cells), position.turn)
+    upside_down = Position(position.cells[::-1], position.turn)
+    assert rules.value_key(position) == rules.value_key(mirrored)
+    assert rules.value_key(position) != rules.value_key(upside_down)
+    assert {((r, position.columns - c - 1),) for ((r, c),) in rules.moves(position)} == set(rules.moves(mirrored))
