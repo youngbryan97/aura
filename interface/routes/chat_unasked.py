@@ -8,6 +8,7 @@ registers the keeper with core/conversation/said_unasked.py as before; the conve
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ from core.conversation.said_unasked import is_remark_id
 from core.conversation.sitting import desk_context
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
+from core.runtime.executors import run_durable_receipt_io
 from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
@@ -84,6 +86,30 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
                 and entry.get("session_id") == conversation.session_id
                 and entry.get("principal_id") == conversation.principal
                 and entry.get("principal_surface") == "owner")
+
+    if conversation is not None and remark_id and origin != WORK_ORIGIN:
+        record = getattr(ServiceContainer.get("persistence", default=None), "record_delivered_remark", None)
+        if not callable(record):
+            return False
+        try:
+            kept = await run_durable_receipt_io(
+                record, session_id=conversation.session_id, principal_id=conversation.principal,
+                exchange_id=conversation.exchange_id, occurrence_id=remark_id, text=words,
+                origin=origin, shown_at=at, label="desktop_conversation_remark",
+            )
+        except (*_CHAT_RECOVERABLE_ERRORS, sqlite3.Error) as exc:
+            record_degradation("chat.conversation_persistence", exc,
+                               action="could not keep the remark with its delivered exchange")
+            return False
+        if not kept:
+            return False
+        async with state._get_convo_lock():
+            target = next((entry for entry in reversed(state._conversation_log) if matches(entry)), None)
+            if target is not None:
+                remarks = target.setdefault("said_after", [])
+                if not any(isinstance(remark, dict) and remark.get("id") == remark_id for remark in remarks):
+                    remarks.append({"words": words, "at": at, "origin": origin, "id": remark_id})
+        return True
 
     async with state._get_convo_lock():
         target = next((entry for entry in reversed(state._conversation_log) if matches(entry)), None)

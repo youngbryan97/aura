@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -460,7 +461,7 @@ class ConversationPersistence:
         principal_surface: str = "",
         metadata: dict[str, Any] | None = None,
         *,
-        _work_anchor: tuple[str, str, str] | None = None,
+        _exchange_anchor: tuple[str, str, str | None] | None = None,
     ) -> str:
         sid = _safe_text(session_id or self._current_session_id, max_chars=64)
         if not sid:
@@ -476,9 +477,9 @@ class ConversationPersistence:
         inserted = False
         with self._write_lock, connecting(self._connect()) as con:
             con.execute("BEGIN IMMEDIATE")
-            if _work_anchor is not None:
-                exchange_id, principal_digest, work_id = _work_anchor
-                owner = self._owner_of_work_exchange(con, sid, exchange_id, principal_digest, work_id)
+            if _exchange_anchor is not None:
+                exchange_id, principal_digest, work_id = _exchange_anchor
+                owner = self._owner_of_completed_exchange(con, sid, exchange_id, principal_digest, work_id)
                 if owner is None:
                     return ""
                 principal_id, principal_surface = owner, "owner"
@@ -492,7 +493,7 @@ class ConversationPersistence:
                 )
             if cid:
                 existing = con.execute(
-                    "SELECT id, role, content, metadata_json FROM turns "
+                    "SELECT id, role, content, origin, metadata_json FROM turns "
                     "WHERE session_id = ? AND cid = ? "
                     "ORDER BY created_at ASC, rowid ASC LIMIT 1",
                     (sid, cid),
@@ -504,13 +505,25 @@ class ConversationPersistence:
                         expected_content=content,
                         cid=cid,
                     )
+                    if _exchange_anchor is not None:
+                        if existing["origin"] != origin:
+                            raise ValueError(f"conversation remark origin conflict: {cid}")
+                        # A retry may have a later acknowledgement timestamp. The first
+                        # recorded occurrence owns its time, including legacy rows.
+                        proposed = _turn_metadata(metadata_json)
+                        if "remark_at" in proposed:
+                            proposed.pop("remark_at")
+                            saved = _turn_metadata(existing["metadata_json"])
+                            if "remark_at" in saved:
+                                proposed["remark_at"] = saved["remark_at"]
+                            metadata_json = _turn_metadata_json(proposed)
                     _reconcile_existing_turn_metadata(
                         con,
                         turn_id=str(existing_id),
                         existing_json=existing["metadata_json"],
                         expected_json=metadata_json,
                     )
-                    if _work_anchor is None:
+                    if _exchange_anchor is None:
                         con.execute(
                             "UPDATE sessions SET last_active = ? WHERE id = ?",
                             (now, sid),
@@ -523,7 +536,7 @@ class ConversationPersistence:
                 "VALUES (?,?,?,?,?,?,?,?)",
                 (turn_id, sid, role, content, origin, now, cid, metadata_json),
             )
-            if _work_anchor is None:
+            if _exchange_anchor is None:
                 con.execute("UPDATE sessions SET last_active = ? WHERE id = ?", (now, sid))
             self._commit_history(con)
             inserted = True
@@ -1431,12 +1444,34 @@ class ConversationPersistence:
         return bool(self.record_turn(
             "aura", text, WORK_ORIGIN, f"{exchange_id}:after:{occurrence_id}", session_id,
             metadata={"unasked": True, "work_subject_id": work_id},
-            _work_anchor=(exchange_id, principal_digest, work_id),
+            _exchange_anchor=(exchange_id, principal_digest, work_id),
+        ))
+
+    def record_delivered_remark(
+        self, *, session_id: str, principal_id: str, exchange_id: str,
+        occurrence_id: str, text: str, origin: str, shown_at: float,
+    ) -> bool:
+        """Keep one observed occurrence under the exact completed owner exchange."""
+        from core.conversation.said_unasked import is_remark_id
+        from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+        if (not is_remark_id(occurrence_id) or not text.strip() or not origin or origin == WORK_ORIGIN
+                or not math.isfinite(shown_at) or shown_at <= 0
+                or not all(isinstance(value, str) and value and "\x00" not in value
+                           for value in (session_id, principal_id, exchange_id))
+                or len(session_id) > 64 or len(exchange_id) > 64):
+            return False
+        principal, _surface = _principal_binding(principal_id, "owner")
+        digest = hashlib.sha256(principal.encode()).hexdigest()
+        return bool(self.record_turn(
+            "aura", text, origin, f"{exchange_id}:after:{occurrence_id}", session_id,
+            metadata={"unasked": True, "remark_at": shown_at},
+            _exchange_anchor=(exchange_id, digest, None),
         ))
 
     @staticmethod
-    def _owner_of_work_exchange(
-        con: sqlite3.Connection, session_id: str, exchange_id: str, principal_digest: str, work_id: str,
+    def _owner_of_completed_exchange(
+        con: sqlite3.Connection, session_id: str, exchange_id: str, principal_digest: str, work_id: str | None,
     ) -> str | None:
         rows = con.execute(
             "SELECT s.metadata AS session_metadata, a.metadata_json AS answer_metadata "
@@ -1445,7 +1480,9 @@ class ConversationPersistence:
             "WHERE s.id = ? AND u.rowid < a.rowid AND a.content <> '' LIMIT 2",
             (f"{exchange_id}:aura", f"{exchange_id}:user", session_id),
         ).fetchall()
-        if len(rows) != 1 or _turn_metadata(rows[0]["answer_metadata"]).get("work_subject_id") != work_id:
+        if len(rows) != 1:
+            return None
+        if work_id is not None and _turn_metadata(rows[0]["answer_metadata"]).get("work_subject_id") != work_id:
             return None
         principal, surface = _metadata_principal_binding(rows[0]["session_metadata"])
         digest = hashlib.sha256(" ".join(principal.split()).encode()).hexdigest()

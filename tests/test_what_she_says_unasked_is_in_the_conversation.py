@@ -200,6 +200,40 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
 
 
 @pytest.mark.asyncio
+async def test_rendered_remark_keeps_original_owner_exchange_after_new_turn_and_restart(store):
+    import time
+    from dataclasses import replace
+
+    from core.conversation.sitting import DeskConversation, bind_desk_conversation
+
+    session = _exchange("started-here", "First question?", "First reply.")["session_id"]
+    for exchange in ("started-here", "already-moved-on"):
+        store.record_exchange(
+            "Question about " + exchange, "Answer for " + exchange,
+            cid=exchange, session_id=session, principal_id="owner-a", principal_surface="owner",
+        )
+    chat_memory_state._conversation_log.clear()
+    displayed_at = time.time()
+    desk = DeskConversation(session, "owner-a", "started-here", displayed_at)
+    receipt = said_unasked.new_remark_id()
+    keep = chat_memory_state._keep_what_she_said_unasked
+
+    for inaccessible in (replace(desk, principal="other-owner"), replace(desk, exchange_id="missing")):
+        with bind_desk_conversation(inaccessible):
+            assert not await keep("The remark.", "ambient_remark", displayed_at, receipt)
+    with bind_desk_conversation(desk):
+        assert await keep("The remark.", "ambient_remark", displayed_at, receipt)
+        assert await keep("The remark.", "ambient_remark", displayed_at + 1.0, receipt)
+        assert not await keep("Other words.", "ambient_remark", displayed_at, receipt)
+
+    remarks = [row for row in store.get_session_history(session) if ":after:" in row["cid"]]
+    assert len(remarks) == 1
+    assert remarks[0]["cid"] == f"started-here:after:{receipt}"
+    assert remarks[0]["content"] == "The remark."
+    assert remarks[0]["metadata"]["remark_at"] == displayed_at
+
+
+@pytest.mark.asyncio
 async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, monkeypatch):
     import time
     from types import SimpleNamespace
