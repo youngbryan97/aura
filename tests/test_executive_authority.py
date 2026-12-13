@@ -72,6 +72,24 @@ async def test_executive_authority_queues_and_refreshes_initiatives(service_cont
 
 
 @pytest.mark.asyncio
+async def test_same_title_keeps_producer_subjects_separate():
+    authority = ExecutiveAuthority()
+    state = AuraState()
+    state, _ = await authority.propose_initiative_to_state(
+        state, "Check the observation", source="owner_work", kind="assessment",
+    )
+    state, _ = await authority.propose_initiative_to_state(
+        state, "Check the observation", source="motivation_update", kind="marked",
+        metadata={"research_subject": "the sampling gap"},
+    )
+
+    by_source = {item["source"]: item for item in state.cognition.pending_initiatives}
+    assert len(by_source) == 2
+    assert "research_subject" not in by_source["owner_work"]["metadata"]
+    assert by_source["motivation_update"]["metadata"]["research_subject"] == "the sampling gap"
+
+
+@pytest.mark.asyncio
 async def test_executive_authority_reroutes_low_urgency_output_to_secondary(service_container):
     gate = SimpleNamespace(emit=AsyncCallFixture())
     orch = SimpleNamespace(

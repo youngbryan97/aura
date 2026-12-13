@@ -4,13 +4,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.runtime.errors import get_degradation_tracker
 from core.autonomy import research_cycle as research_module
 from core.autonomy.research_cycle import ResearchCycle, ResearchRecord
+from core.runtime.errors import get_degradation_tracker
 
 
 def test_research_cycle_respects_background_policy_gate_before_starting(monkeypatch):
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle.orchestrator = SimpleNamespace(_last_user_interaction_time=0.0, status=SimpleNamespace(is_processing=False))
     cycle._last_cycle_mono = 0.0
     cycle._get_state = lambda: SimpleNamespace(
@@ -27,125 +28,92 @@ def test_research_cycle_respects_background_policy_gate_before_starting(monkeypa
     assert cycle._should_run() is False
 
 
-def test_research_cycle_refuses_stale_desktop_action_as_search_query():
+def test_research_uses_the_producers_subject_without_parsing_the_goal_title():
     cycle = ResearchCycle.__new__(ResearchCycle)
-
-    # The query helper is a module-level delegate now.
-    query = research_module.research_query_for_goal(
-        "Stalled goal: Please create a folder named 'Aura Live Proof' in my Documents folder "
-        "and write a file named live_test.txt in it."
-    )
-
-    assert query == ""
-
-
-def test_research_cycle_filters_prompt_shaped_synthesis_from_selection():
-    cycle = ResearchCycle.__new__(ResearchCycle)
-    state = SimpleNamespace(
-        cognition=SimpleNamespace(
-            pending_initiatives=[
-                {
-                    "goal": (
-                        "SUBCONSCIOUS SYNTHESIS Concept A: autonomy Concept B: desktop "
-                        "Task: 1. Analyze the concepts and produce a universal principle."
-                    ),
-                    "urgency": 0.99,
-                    "timestamp": time.time(),
-                },
-                {
-                    "goal": "Research how operating systems expose accessibility APIs",
-                    "urgency": 0.4,
-                    "timestamp": time.time() - 60,
-                },
-            ],
-            pending_intents=[],
-        )
-    )
+    cycle._retry_after = {}
+    unrelated = {"goal": "Research an urgent question", "type": "user_task", "urgency": 1.0}
+    inquiry = {
+        "goal": "Follow up on yesterday's field reading",
+        "type": "marked",
+        "source": "motivation_update",
+        "metadata": {"research_subject": "how operating systems expose accessibility APIs"},
+    }
+    state = SimpleNamespace(cognition=SimpleNamespace(pending_initiatives=[unrelated, inquiry]))
 
     selected = cycle._select_initiative(state)
 
-    assert selected is not None
-    assert selected["goal"] == "Research how operating systems expose accessibility APIs"
+    assert selected["goal"] == inquiry["goal"]
+    assert selected["research_subject"] == inquiry["metadata"]["research_subject"]
+    assert state.cognition.pending_initiatives == [unrelated, inquiry]
 
 
 @pytest.mark.asyncio
-async def test_research_cycle_suppresses_unresearchable_initiatives(monkeypatch):
-    suppressed = []
-
-    class FakeAuthority:
-        async def suppress_initiatives(self, state, *, predicate, reason, source):
-            suppressed.append((reason, source))
-            state.cognition.pending_initiatives = [
-                item for item in state.cognition.pending_initiatives if not predicate(item)
-            ]
-            return state, {"action": "suppressed"}
-
-    monkeypatch.setattr(
-        "core.consciousness.executive_authority.get_executive_authority",
-        lambda _orchestrator=None: FakeAuthority(),
-    )
-
+async def test_an_open_inquiry_yields_to_the_next_pending_question(monkeypatch):
     cycle = ResearchCycle.__new__(ResearchCycle)
-    cycle.orchestrator = SimpleNamespace()
-    cycle._last_cycle_error = None
-    state = SimpleNamespace(
-        cognition=SimpleNamespace(
-            pending_initiatives=[
-                {
-                    "goal": (
-                        "Stalled goal: Please create a folder named 'Aura Live Proof' "
-                        "in my Documents folder and write a file named live_test.txt in it."
-                    )
-                },
-                {"goal": "Research durable autonomy monitoring"},
-            ]
-        )
-    )
+    cycle._retry_after = {}
+    cycle._transient_failure_counts = {}
+    now = 10
+    monkeypatch.setattr(research_module, "monotonic", lambda: now)
+    first = {"goal": "First", "metadata": {"research_subject": "calcium transport"}, "urgency": 1.0}
+    second = {"goal": "Next", "metadata": {"research_subject": "tidal resonance"}, "urgency": 0.4}
+    state = SimpleNamespace(cognition=SimpleNamespace(pending_initiatives=[first, second]))
 
-    await cycle._suppress_unresearchable_initiatives(state)
+    assert cycle._select_initiative(state)["goal"] == "First"
+    cycle._last_cycle_error = research_module._ResearchBlocker.SOURCE_UNAVAILABLE
+    await cycle._handle_no_findings("calcium transport")
+    now += cycle.MIN_CYCLE_INTERVAL_S
+    assert cycle._select_initiative(state)["goal"] == "Next"
+    now += cycle.MIN_CYCLE_INTERVAL_S
+    assert cycle._select_initiative(state)["goal"] == "First"
 
-    assert suppressed == [("research_cycle_non_research_goal_quarantined", "research_cycle")]
-    assert state.cognition.pending_initiatives == [{"goal": "Research durable autonomy monitoring"}]
+
+def test_a_legacy_world_mark_retains_its_structured_subject():
+    cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
+    inquiry = {"goal": "An unfamiliar signal", "type": "marked", "source": "motivation_update",
+               "metadata": {"entity": "magnetic field drift"}}
+    state = SimpleNamespace(cognition=SimpleNamespace(pending_initiatives=[inquiry]))
+
+    assert cycle._select_initiative(state)["research_subject"] == "magnetic field drift"
 
 
 @pytest.mark.asyncio
-async def test_research_cycle_repeated_no_findings_suppresses_goal(monkeypatch):
-    suppressed = []
+async def test_research_retirement_commits_the_exact_producers_objective(monkeypatch, service_container):
+    from unittest.mock import AsyncMock
 
-    class FakeAuthority:
-        async def suppress_initiatives(self, state, *, predicate, reason, source):
-            suppressed.append((reason, source))
-            state.cognition.pending_initiatives = [
-                item for item in state.cognition.pending_initiatives if not predicate(item)
-            ]
-            return state, {"action": "suppressed"}
+    from core.state.aura_state import AuraState
 
-    monkeypatch.setenv("AURA_RESEARCH_SUPPRESS_AFTER_FAILURES", "1")
-    monkeypatch.setattr(
-        "core.consciousness.executive_authority.get_executive_authority",
-        lambda _orchestrator=None: FakeAuthority(),
-    )
+    state = AuraState()
+    inquiry = {"goal": "Look at what changed", "type": "marked", "source": "motivation_update",
+               "metadata": {"research_subject": "a discontinuity in sampling"}}
+    other_owner = {**inquiry, "source": "owner_work"}
+    other_question = {**inquiry, "metadata": {"research_subject": "sensor drift"}}
+    state.cognition.pending_initiatives = [inquiry]
+    current = state.derive("two further inquiries")
+    current.cognition.pending_initiatives += [other_owner, other_question]
+    repo = SimpleNamespace(get_current=AsyncMock(return_value=current), commit=AsyncMock())
+    service_container.register_instance("state_repository", repo)
 
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle.orchestrator = SimpleNamespace()
     cycle._last_cycle_error = None
     cycle._goal_failure_counts = {}
-    state = SimpleNamespace(
-        cognition=SimpleNamespace(
-            pending_initiatives=[
-                {"goal": "Research durable autonomy monitoring"},
-            ]
-        )
-    )
+    selected = cycle._select_initiative(state)
 
-    await cycle._handle_no_findings(state, "Research durable autonomy monitoring", "curiosity")
+    await cycle._retire_initiative(selected["identity"], "research_cycle_goal_completed")
 
-    assert suppressed == [("research_cycle_repeated_no_findings", "research_cycle")]
-    assert state.cognition.pending_initiatives == []
+    repo.commit.assert_awaited_once()
+    committed, cause = repo.commit.await_args.args
+    assert committed.parent_state_id == current.state_id
+    assert committed.cognition.pending_initiatives == [other_owner, other_question]
+    assert current.cognition.pending_initiatives == [inquiry, other_owner, other_question]
+    assert cause == "executive_authority:research_cycle"
 
 
 def test_research_cycle_defers_during_boot_grace(monkeypatch):
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle.orchestrator = SimpleNamespace(_last_user_interaction_time=0.0, status=SimpleNamespace(is_processing=False))
     cycle._last_cycle_mono = 0.0
     cycle._started_mono = time.monotonic()
@@ -173,6 +141,7 @@ def test_research_cycle_defers_when_background_policy_gate_fails(monkeypatch):
     )
 
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle.orchestrator = SimpleNamespace(_last_user_interaction_time=0.0, status=SimpleNamespace(is_processing=False))
     cycle._last_cycle_mono = 0.0
     cycle._started_mono = time.monotonic() - 1000
@@ -208,6 +177,7 @@ def test_research_cycle_save_record_keeps_memory_copy_when_history_append_fails(
     )
 
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle._record_path = tmp_path
     cycle._last_cycle_error = None
     # The fields the constructor sets. A fixture that fills them by hand
@@ -249,6 +219,7 @@ async def test_research_cycle_extract_findings_falls_back_when_her_reader_cannot
     )
 
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     result = await cycle._extract_findings(
         "A replayable log gives external evaluators enough detail to reproduce decisions.",
         "Research replayable evaluation logs",
@@ -269,6 +240,7 @@ async def test_research_cycle_findings_are_the_statements_her_reader_finds(monke
 
     monkeypatch.setattr("core.cognition.what_a_text_says_toward.statements_toward", reader)
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     result = await cycle._extract_findings(
         {"answer": "Menu. Logs that replay let evaluators reproduce a decision.", "evidence_boundary": "parametric_only"},
         "Research replayable evaluation logs",
@@ -311,6 +283,7 @@ async def test_research_cycle_start_recovers_dead_daemon_task(monkeypatch):
         await release.wait()
 
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle._running = True
     cycle._task = old_task
     cycle._daemon = replacement_daemon

@@ -13,16 +13,13 @@ from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
-from core.autonomy.research_goal_filter import (
-    is_unresearchable_goal,
-    research_query_for_goal,
-)
 from core.autonomy.research_history import ResearchHistory
 from core.autonomy.research_text_policy import (
     PARAMETRIC_PREFIX,
     is_transient_failure,
     label_findings,
 )
+from core.autonomy.topic_selection import initiative_subject
 from core.conversation.word_markers import names_any
 from core.runtime import background_policy
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
@@ -186,41 +183,20 @@ class ResearchRecord:
 
 # ── The Research Cycle ────────────────────────────────────────────────────────
 
-def _materialize_research_goal(
-    cycle: ResearchCycle,
-    initiative: dict[str, Any],
-    state: Any,
-) -> dict[str, Any] | None:
-    """Turn a placeholder initiative into something researchable."""
-    metadata = dict(initiative.get("metadata", {}) or {})
-    goal = str(initiative.get("goal", "") or "").strip()
-    drive = str(initiative.get("drive") or metadata.get("triggered_by") or "curiosity")
-
-    if _generic_internal_goal(goal):
-        topic = _derive_autotelic_topic(cycle, state)
-        if not topic:
-            return None
-        initiative["goal"] = f"Research and learn something new about {topic}"
-        initiative["drive"] = "curiosity" if drive in {"curiosity", "boredom"} else drive
-        metadata["materialized_from"] = goal[:120]
-        metadata["materialized_topic"] = topic
-        initiative["metadata"] = metadata
-    return initiative
+def _initiative_identity(initiative: dict[str, Any]) -> tuple[str, str, str, str]:
+    """The subject belongs to this producer's objective, even if two titles coincide."""
+    return (str(initiative.get("source") or ""), str(initiative.get("type") or ""),
+            str(initiative.get("goal") or ""), initiative_subject(initiative))
 
 
-def _generic_internal_goal(goal: str) -> bool:
-    """Whether a goal is a placeholder rather than something to look up."""
-    lowered = str(goal or "").lower()
-    return any(
-        marker in lowered
-        for marker in (
-            "review internal knowledge graph continuity",
-            "quietly consolidate internal state",
-            "wait for a stronger signal",
-            "reflect on recent interactions",
-            "hold attentive idle posture",
-        )
-    )
+def _autotelic_intents(state: Any) -> list[dict[str, Any]]:
+    cognition = getattr(state, "cognition", None)
+    intents = getattr(cognition, "pending_intents", None)
+    if isinstance(intents, list) and intents:
+        return intents
+    legacy = getattr(state, "pending_intents", None)
+    return legacy if isinstance(legacy, list) else []
+
 
 def _derive_autotelic_topic(cycle: ResearchCycle, state: Any) -> str:
     """A topic worth researching, drawn from live state."""
@@ -275,6 +251,7 @@ class ResearchCycle:
         self._leased_intent: tuple[list, dict] | None = None
         self._last_energy_reading: dict[str, float] = {}
         self._transient_failure_counts: dict[str, int] = {}
+        self._retry_after: dict[str, float] = {}
         self._last_cycle_error: str | None = None
         self._history_load_errors: int = 0
         self._restart_count: int = 0
@@ -533,13 +510,11 @@ class ResearchCycle:
         if curiosity < self.MIN_CURIOSITY:
             return False
 
-        # 7. Must have pending initiatives OR autotelic intent
-        if not state.cognition.pending_initiatives:
-            # Check for autotelic intent from LearningPhase
-            if not any(i.get("type") == "autotelic_objective" for i in getattr(state, "pending_intents", [])):
-                return False
+        return any(initiative_subject(item) for item in (state.cognition.pending_initiatives or ())) or any(
+            isinstance(intent, dict) and intent.get("type") == "autotelic_objective"
+            for intent in _autotelic_intents(state)
+        )
 
-        return True
 
     # ── One research cycle ────────────────────────────────────────────────────
 
@@ -551,16 +526,14 @@ class ResearchCycle:
         if state is None:
             return None
 
-        await self._suppress_unresearchable_initiatives(state)
-        state = self._get_state() or state
-
         # 1. Select the best initiative
         initiative = self._select_initiative(state)
         if initiative is None:
             logger.debug("ResearchCycle: no suitable initiative found.")
             return None
 
-        goal  = initiative.get("goal", "")
+        goal = initiative["goal"]
+        question = initiative.get("research_subject", goal)
         drive = initiative.get("drive", "curiosity")
 
         logger.info("ResearchCycle: pursuing '%s' (drive=%s)", goal[:80], drive)
@@ -574,14 +547,14 @@ class ResearchCycle:
         phi_before: float = float(state.phi or 0.0)
 
         # 2. Compute or read what can be established for the question
-        research_result = await self._execute_research(goal, drive)
+        research_result = await self._execute_research(question, drive)
 
         # 4. Extract findings
         findings = await self._extract_findings(research_result, goal)
 
         if len(findings) < self.MIN_FINDINGS:
             logger.info("ResearchCycle: insufficient findings for '%s'. Skipping integration.", goal[:60])
-            await self._handle_no_findings(state, goal, drive)
+            await self._handle_no_findings(question, identity=initiative.get("identity"))
             # The objective was not researched, so it goes back.
             self._settle_intent_lease(completed=False)
             self._last_cycle_mono = monotonic()
@@ -686,14 +659,8 @@ class ResearchCycle:
 
         # Retire an initiative only after its evidence is durable.
         try:
-            from core.consciousness.executive_authority import get_executive_authority
-
-            state, _ = await get_executive_authority(self.orchestrator).suppress_initiatives(
-                state,
-                predicate=lambda item: str(item.get("goal", "") or "") == goal,
-                reason="research_cycle_goal_completed",
-                source="research_cycle",
-            )
+            if (identity := initiative.get("identity")) is not None:
+                await self._retire_initiative(identity, "research_cycle_goal_completed")
             self._settle_intent_lease(completed=True)
         except RESEARCH_RECOVERABLE_ERRORS as exc:
             self._last_cycle_error = f"{type(exc).__name__}: {exc}"
@@ -710,7 +677,6 @@ class ResearchCycle:
             )
             self._settle_intent_lease(completed=False)
 
-        # 11. Snapshot state after
         self._cycle_count += 1
 
         logger.info(
@@ -762,23 +728,14 @@ class ResearchCycle:
           1. Explicit initiatives (scored by urgency)
           2. Autotelic intents (Implicit curiosity)
         """
-        # 1. Try explicit pending initiatives
-        initiatives = getattr(state.cognition, "pending_initiatives", [])
-        if initiatives:
-            eligible = [
-                item
-                for item in initiatives
-                if not is_unresearchable_goal(item.get("goal", item.get("description", "")) if isinstance(item, dict) else item)
-            ]
-            if len(eligible) != len(initiatives):
-                logger.info(
-                    "ResearchCycle: quarantined %d non-research initiative(s) from autonomous search selection.",
-                    len(initiatives) - len(eligible),
-                )
-            initiatives = eligible
-            if not initiatives:
-                return None
-
+        now = monotonic()
+        self._retry_after = {subject: at for subject, at in self._retry_after.items() if at > now}
+        candidates = [
+            item
+            for item in (getattr(state.cognition, "pending_initiatives", None) or ())
+            if (subject := initiative_subject(item)) and subject not in self._retry_after
+        ]
+        if candidates:
             def _priority(item: dict[str, Any]) -> tuple[float, float]:
                 metadata = dict(item.get("metadata", {}) or {})
                 continuity_bonus = 0.0
@@ -797,50 +754,29 @@ class ResearchCycle:
                     float(item.get("timestamp", 0.0) or 0.0),
                 )
 
-            # Sort by continuity-aware urgency (highest first)
-            sorted_init = sorted(initiatives, key=_priority, reverse=True)
-            return _materialize_research_goal(self, dict(sorted_init[0]), state)
+            selected = max(candidates, key=_priority)
+            subject = initiative_subject(selected)
+            identity = _initiative_identity(selected)
+            return {
+                "goal": identity[2] or subject,
+                "research_subject": subject,
+                "drive": selected.get("drive") or (selected.get("metadata") or {}).get("drive") or "curiosity",
+                "identity": identity,
+            }
 
-        # 2. Fallback: Autotelic intent generated by learning/self-review modules.
-        # Use a unified approach to finding pending intents
-        possible_intents = getattr(state.cognition, "pending_intents", []) or getattr(state, "pending_intents", [])
-        
-        if isinstance(possible_intents, list):
-            for intent in list(possible_intents):
-                if isinstance(intent, dict) and intent.get("type") == "autotelic_objective":
-                    domain = intent.get("domain") or _derive_autotelic_topic(self, state)
-                    if not domain:
-                        logger.debug("Autotelic intent deferred: no grounded topic is available yet.")
-                        return None
-                    logger.info("[AUTOTELIC] Autotelic signal identified: %s", domain)
-                    
-                    # LEASED, not consumed. The intent used to be removed
-                    # here, before any search ran — so a failure in search,
-                    # extraction, integration or persistence lost the
-                    # objective outright, with nothing to roll back to
-                    # (CP126 ``58359965``). It is marked in flight and
-                    # returned to the queue if the cycle does not complete.
-                    try:
-                        intent["research_lease"] = {
-                            "leased_at": time.time(),
-                            "by": "research_cycle",
-                        }
-                        self._leased_intent = (possible_intents, intent)
-                    except (TypeError, AttributeError) as exc:
-                        _record_research_degradation(
-                            exc,
-                            action="continued with selected autotelic intent without a lease marker",
-                            severity="debug",
-                        )
-                        self._leased_intent = None
-
-                    return {
-                        "goal": f"Self-directed exploration of {domain}",
-                        "drive": "curiosity",
-                        "urgency": 0.9,
-                        "origin": "autotelic_curiosity",
-                    }
-
+        intents = _autotelic_intents(state)
+        for intent in intents:
+            if not isinstance(intent, dict) or intent.get("type") != "autotelic_objective":
+                continue
+            domain = intent.get("domain")
+            # Earlier learning records marked an unbound input with this sentinel.
+            if not isinstance(domain, str) or not domain.strip() or domain == "UNKNOWN":
+                domain = _derive_autotelic_topic(self, state)
+            if not domain or domain in self._retry_after:
+                continue
+            intent["research_lease"] = {"leased_at": time.time(), "by": "research_cycle"}
+            self._leased_intent = (intents, intent)
+            return {"goal": domain, "research_subject": domain, "drive": "curiosity"}
         return None
 
     async def _execute_research(self, goal: str, drive: str) -> Any:
@@ -883,7 +819,7 @@ class ResearchCycle:
             if answer is not None:
                 return {"facts": [answer.answer], "checked_answer": asdict(answer)}
 
-            query = research_query_for_goal(goal)
+            query = goal.strip()
             if not query:
                 return None
             reads = await read_local_sources(query)
@@ -1161,82 +1097,28 @@ class ResearchCycle:
         pieces = await read_search_results(query, result.get("sources"))
         return SourceRead(WEB, "complete" if pieces else "unavailable", time.time(), tuple(pieces))
 
-    async def _suppress_unresearchable_initiatives(self, state: Any) -> None:
-        cognition = getattr(state, "cognition", None)
-        initiatives = list(getattr(cognition, "pending_initiatives", []) or [])
-        blocked_goals: set[str] = set()
-        for initiative in initiatives:
-            goal = initiative.get("goal", initiative.get("description", "")) if isinstance(initiative, dict) else initiative
-            goal_text = str(goal or "")
-            if is_unresearchable_goal(goal_text):
-                blocked_goals.add(goal_text)
-        if not blocked_goals:
-            return
-        await self._suppress_matching_initiatives(
-            state,
-            goals=blocked_goals,
-            reason="research_cycle_non_research_goal_quarantined",
-        )
-
-
-
-    async def _handle_no_findings(self, state: Any, goal: str, drive: str) -> None:
+    async def _handle_no_findings(
+        self, goal: str, *, identity: tuple[str, str, str, str] | None = None,
+    ) -> None:
         key = goal.casefold()
+        # An open subject yields one scheduling slot to a different subject.
+        self._retry_after[goal] = monotonic() + 2 * self.MIN_CYCLE_INTERVAL_S
         if isinstance(self._last_cycle_error, _ResearchBlocker) or is_transient_failure(self._last_cycle_error):
-            # The lane broke, not the goal. Counting this toward suppression
-            # is how a network outage retires an initiative.
             self._transient_failure_counts[key] = self._transient_failure_counts.get(key, 0) + 1
-            logger.info(
-                "ResearchCycle: '%s' produced no findings for a transient reason "
-                "(%s); not counted toward suppression.",
-                goal[:60],
-                str(self._last_cycle_error or "")[:80],
-            )
             return
         failures = self._goal_failure_counts.get(key, 0) + 1
         self._goal_failure_counts[key] = failures
-        suppress_after = _env_int("AURA_RESEARCH_SUPPRESS_AFTER_FAILURES", 2)
-        if failures < suppress_after:
-            return
-        await self._suppress_matching_initiatives(
-            state,
-            goals={goal},
-            reason="research_cycle_repeated_no_findings",
-        )
-        logger.info(
-            "ResearchCycle: suppressed '%s' after %d failed research attempt(s) (drive=%s).",
-            goal[:80],
-            failures,
-            drive,
-        )
+        if identity is not None and failures >= _env_int("AURA_RESEARCH_SUPPRESS_AFTER_FAILURES", 2):
+            await self._retire_initiative(identity, "research_cycle_repeated_no_findings")
 
-    async def _suppress_matching_initiatives(
-        self,
-        state: Any,
-        *,
-        goals: set[str],
-        reason: str,
-    ) -> None:
-        if not goals:
-            return
-        normalized = {goal.casefold() for goal in goals if goal}
-        try:
-            from core.consciousness.executive_authority import get_executive_authority
+    async def _retire_initiative(self, identity: tuple[str, str, str, str], reason: str) -> None:
+        from core.consciousness.executive_authority import get_executive_authority
 
-            await get_executive_authority(self.orchestrator).suppress_initiatives(
-                state,
-                predicate=lambda item: str(item.get("goal", item.get("description", "")) or "").casefold() in normalized,
-                reason=reason,
-                source="research_cycle",
-            )
-        except RESEARCH_RECOVERABLE_ERRORS as exc:
-            self._last_cycle_error = f"{type(exc).__name__}: {exc}"
-            _record_research_degradation(
-                exc,
-                action="left non-integrable research initiative for executive reconciliation after suppression failed",
-                extra={"reason": reason, "goals": [goal[:160] for goal in goals]},
-            )
-            logger.debug("ResearchCycle initiative suppression failed (%s): %s", reason, exc)
+        decision = await get_executive_authority(self.orchestrator).retire_queued_initiatives(
+            lambda item: _initiative_identity(item) == identity, reason=reason, source="research_cycle",
+        )
+        if decision.get("action") == "rejected":
+            raise RuntimeError(f"Research initiative retirement unavailable: {decision.get('reason')}")
 
     def _get_state(self) -> Any | None:
         try:
@@ -1247,7 +1129,7 @@ class ResearchCycle:
             # Fallback: get from state_repo
             repo = ServiceContainer.get("state_repository", default=None)
             if repo:
-                return repo.get_state()
+                return repo.cached_current()
         except RESEARCH_RECOVERABLE_ERRORS as _e:
             self._last_cycle_error = f"{type(_e).__name__}: {_e}"
             _record_research_degradation(

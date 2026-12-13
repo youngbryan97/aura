@@ -2633,3 +2633,11 @@ gateway. A source outage or an unavailable proof worker leaves the
 initiative open. The cycle records progress after the evidence write.
 The focused regressions cover available and unavailable sources, a
 failed evidence write, and recovery of a library witness from disk.
+
+Pending inquiries now carry their subject from the faculty that observed
+it. The research worker reads the subject, and the curiosity collector
+uses the same field. Display titles on maintenance or owner work supply
+no query. A blocked subject yields one scheduling slot while keeping its
+place in the queue. After a durable result, the executive submits a
+retirement for the producer, objective and subject it read. Tests check
+that a second producer or a new subject with the same title survives.

@@ -270,21 +270,15 @@ class ExecutiveAuthority:
 
         now = time.time()
         initiatives = list(getattr(state.cognition, "pending_initiatives", []) or [])
-        matched = None
-        for item in initiatives:
-            if not isinstance(item, dict):
-                continue
-            if _normalize_text(item.get("goal", "")) == goal:
-                matched = item
-                break
+        def same_proposal(item: Any) -> bool:
+            return (isinstance(item, dict) and _normalize_text(item.get("goal", "")) == goal
+                    and item.get("source") == source and item.get("type") == kind)
 
-        if matched is not None:
+        if any(same_proposal(item) for item in initiatives):
             new_state = state.derive("executive_authority_refresh", origin=source)
             refreshed = list(getattr(new_state.cognition, "pending_initiatives", []) or [])
             for item in refreshed:
-                if not isinstance(item, dict):
-                    continue
-                if _normalize_text(item.get("goal", "")) == goal:
+                if same_proposal(item):
                     # What it is asking for now, not the loudest it has ever
                     # asked. This was a max, so an intention's claim on
                     # attention could only ratchet up: the motivation phase
@@ -811,6 +805,23 @@ class ExecutiveAuthority:
             queued_initiatives=len(kept),
             target="pending_initiatives",
         )
+
+    async def retire_queued_initiatives(
+        self,
+        predicate: Callable[[Dict[str, Any]], bool],
+        *,
+        reason: str,
+        source: str,
+    ) -> Dict[str, Any]:
+        """Submit a retirement from the current repository state."""
+        repo = self._get_state_repository()
+        if repo is None:
+            return self._record("rejected", "state_repository_missing", source=source)
+        state = await repo.get_current()
+        updated, decision = await self.suppress_initiatives(state, predicate, reason, source=source)
+        if updated is not state and decision.get("action") == "suppressed":
+            await repo.commit(updated, f"executive_authority:{source}")
+        return decision
 
     def record_user_objective(
         self,

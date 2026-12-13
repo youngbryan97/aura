@@ -36,6 +36,7 @@ from core.autonomy.research_text_policy import label_findings
 
 def _cycle(tmp_path) -> ResearchCycle:
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     cycle.orchestrator = SimpleNamespace()
     cycle._record_path = tmp_path / "history.jsonl"
     cycle._history = []
@@ -168,10 +169,10 @@ async def test_no_source_leaves_the_research_open(tmp_path, monkeypatch):
 
     monkeypatch.setattr("core.cognition.asking_her_sources.read_local_sources", read_local)
     monkeypatch.setattr("core.capability_engine.live_capability_engine", lambda: None)
-    monkeypatch.setattr(cycle, "_suppress_matching_initiatives", suppress)
+    monkeypatch.setattr(cycle, "_retire_initiative", suppress)
     for _ in range(3):
         assert await cycle._execute_research("the tides", "curiosity") is None
-        await cycle._handle_no_findings(SimpleNamespace(), "the tides", "curiosity")
+        await cycle._handle_no_findings("the tides", identity=("owner", "inquiry", "host", "the tides"))
     assert cycle._last_cycle_error == "research_source_unavailable"
 
 
@@ -220,7 +221,7 @@ def test_integration_happens_before_the_initiative_is_retired():
 
     source = inspect.getsource(ResearchCycle._run_one_cycle)
     integrate = source.index("_integrate_knowledge")
-    suppress = source.index("suppress_initiatives")
+    suppress = source.index("_retire_initiative")
     assert integrate < suppress, (
         "executive suppression ran before knowledge, the vault, the narrative, "
         "affect and budgets, so a later failure retired a goal whose work was "
@@ -329,10 +330,8 @@ def test_an_unreadable_energy_budget_does_not_disable_research(tmp_path):
 async def test_a_transient_failure_does_not_count_toward_suppression(tmp_path, error):
     cycle = _cycle(tmp_path)
     cycle._last_cycle_error = error
-    state = SimpleNamespace()
-
     for _ in range(5):
-        await cycle._handle_no_findings(state, "a valuable goal", "curiosity")
+        await cycle._handle_no_findings("a valuable goal")
 
     assert cycle._goal_failure_counts == {}, (
         "a network outage or a denied tool retired an initiative after two "
@@ -345,18 +344,17 @@ async def test_a_transient_failure_does_not_count_toward_suppression(tmp_path, e
 async def test_a_genuine_no_finding_still_counts(tmp_path, monkeypatch):
     cycle = _cycle(tmp_path)
     cycle._last_cycle_error = None
-    suppressed: list[str] = []
+    identity = ("owner", "inquiry", "a pending objective", "an exhausted question")
+    retired = []
 
-    async def _suppress(state, *, goals, reason):
-        suppressed.extend(goals)
+    async def retire(selected, reason):
+        retired.append((selected, reason))
 
-    cycle._suppress_matching_initiatives = _suppress  # type: ignore[method-assign]
-    state = SimpleNamespace()
-
-    await cycle._handle_no_findings(state, "an unresearchable goal", "curiosity")
-    assert not suppressed
-    await cycle._handle_no_findings(state, "an unresearchable goal", "curiosity")
-    assert suppressed == ["an unresearchable goal"]
+    monkeypatch.setattr(cycle, "_retire_initiative", retire)
+    await cycle._handle_no_findings("an exhausted question", identity=identity)
+    assert not retired
+    await cycle._handle_no_findings("an exhausted question", identity=identity)
+    assert retired == [(identity, "research_cycle_repeated_no_findings")]
 
 
 # ── 6e817da1: health is whether research can happen ────────────────────────

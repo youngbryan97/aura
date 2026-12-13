@@ -113,6 +113,22 @@ def test_topic_selection_does_not_recycle_stale_desktop_action_objectives(monkey
     assert select_autonomous_topic(SimpleNamespace(), state) is None
 
 
+def test_topic_selection_uses_the_attached_inquiry_subject(monkeypatch):
+    from core.autonomy.topic_selection import select_autonomous_topic
+    from core.container import ServiceContainer
+
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None, **kw: default))
+    state = SimpleNamespace(cognition=SimpleNamespace(pending_initiatives=[
+        {"goal": "Evaluate fluorescence during a flood", "source": "maintenance"},
+        {"goal": "Something I observed in the field", "metadata": {"research_subject": "Tidal bores"}},
+    ]))
+
+    selected = select_autonomous_topic(SimpleNamespace(), state)
+
+    assert selected.source == "initiative"
+    assert selected.text == "Tidal bores"
+
+
 def test_failed_curiosity_search_remains_retryable():
     import asyncio
 

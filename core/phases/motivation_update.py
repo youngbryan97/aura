@@ -365,6 +365,7 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
                     "phase": "motivation_update",
                     "spontaneous": True,
                     "conative_origin": spike.get("origin"),
+                    "research_subject": spike.get("subject"),
                     "conative_evidence": spike.get("evidence"),
                     "conative_topology": spike.get("topology"),
                 },
@@ -482,7 +483,7 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
                 kind="marked",
                 urgency=urgency,
                 triggered_by="world",
-                metadata={"entity": name, "phase": "motivation_update"},
+                metadata={"entity": name, "phase": "motivation_update", "research_subject": name},
             )
             logger.debug("MotivationUpdate: marked %s at %.3f, decision=%s", name, urgency, decision.get("reason"))
         return state
@@ -871,6 +872,7 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
             progress = float(best.get("learning_progress") or 0.0)
             return {
                 "goal": f"Return to {best['key']}: still learning from it.",
+                "subject": best["key"],
                 "origin": "epistemic",
                 "urgency": max(0.1, min(0.9, progress)),
                 "topology": "solo",

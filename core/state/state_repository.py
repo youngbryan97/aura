@@ -1094,6 +1094,10 @@ class StateRepository:
             return max(0, len(drained) - 1)
         return len(drained)
 
+    def cached_current(self) -> AuraState | None:
+        """Return the last state observed by this repository without refreshing it."""
+        return self._current
+
     async def get_current(self) -> AuraState | None:
         """Async-compatible alias for get_state (Internal API Standardization)."""
         return await self.get_state()

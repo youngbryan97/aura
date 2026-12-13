@@ -15,7 +15,6 @@ from typing import Any, Iterable
 
 from core.autonomy.research_goal_filter import is_unresearchable_goal
 
-
 _LOW_INFORMATION = {
     "hello",
     "hey",
@@ -99,6 +98,20 @@ def _iter_values(items: Iterable[Any], *keys: str) -> Iterable[str]:
             yield str(item)
 
 
+
+def initiative_subject(initiative: Any) -> str:
+    """Read the inquiry input a producer attached to its initiative."""
+    if not isinstance(initiative, dict) or initiative.get("status") not in (None, "suggested", "queued"):
+        return ""
+    metadata = initiative.get("metadata")
+    if not isinstance(metadata, dict):
+        return ""
+    subject = metadata.get("research_subject")
+    if subject is None and initiative.get("source") == "motivation_update" and initiative.get("type") == "marked":
+        subject = metadata.get("entity")  # Earlier versions stored the observation under its world-state field.
+    return subject.strip() if isinstance(subject, str) else ""
+
+
 def collect_autonomous_topics(
     orchestrator: Any,
     state: Any | None = None,
@@ -135,9 +148,9 @@ def collect_autonomous_topics(
         _append(
             output,
             seen,
-            initiative.get("goal") if isinstance(initiative, dict) else initiative,
+            initiative_subject(initiative),
             source="initiative",
-            reason="unresolved canonical initiative",
+            reason="subject carried by a pending inquiry",
             score=0.94,
         )
 
