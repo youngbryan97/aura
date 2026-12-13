@@ -452,6 +452,24 @@ class IntegerPossibilities:
             return None, 0
         return self.conditioned(bindings), work
 
+    def restrict_product_within(
+        self, axes: Mapping[str, IntegerChoices], *, max_work: int,
+    ) -> IntegerProjection:
+        """Restrict the signed support and the evaluator's enclosing product together."""
+        if axes.keys() - self.unknowns.keys():
+            raise ValueError("the restriction refers to undeclared state fields")
+        cost = 1 + len(self._domain) + sum(_intersection_work(self.unknowns[name], values)
+                                           for name, values in axes.items())
+        if cost > max_work:
+            return IntegerProjection(None, 0, "product restriction exhausted its work budget")
+        base = _intersect(self._domain, axes)
+        cells = () if base is None else (tuple(axes.items()),)
+        result = self._retain_disjoint_products(cells, max_work=max_work - cost)
+        if result.worlds is not None and base is not None:
+            result.worlds._domain = base
+            result.worlds.unknowns = MappingProxyType(dict(base))
+        return IntegerProjection(result.worlds, cost + result.work, result.reason)
+
     def _retain_disjoint_products(self, cells: Iterable[Domain], *, max_work: int) -> IntegerProjection:
         """Intersect with disjoint cells from a verified partition of this state."""
         terms: dict[Domain, int] = {}

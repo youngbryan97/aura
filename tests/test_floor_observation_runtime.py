@@ -513,6 +513,21 @@ async def test_native_observation_intersects_two_modular_readings_at_huge_scale(
     assert not turn.model_generation
 
 
+def test_conditioned_residues_reach_the_next_floor_program_as_exact_domains():
+    raw = _multi_residue_request(10**35)
+    problem = raw["problem"]
+    residue = _operation("left over", _given(0), _number(60))
+    problem["hypothesis"] = residue
+    problem["probes"]["combined"] = {"measure": residue, "cost_in_bits": 0.0}
+
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+
+    assert result["status"] == "proved", result
+    assert result["hypothesis_counts"] == {"28": result["population"]}
+    assert result["joint_counts"]["combined"] == {"28": {"28": result["population"]}}
+    assert result["readings"][-1]["remaining"] == result["population"]
+
+
 def test_third_modular_reading_conflicting_only_with_prior_readings_is_refuted():
     raw = _multi_residue_request(10**35)
     problem = raw["problem"]

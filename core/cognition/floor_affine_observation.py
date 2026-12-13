@@ -15,7 +15,6 @@ from core.cognition.floor_regime import _call
 from core.cognition.integer_affine_count import count_affine_region
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
 from core.cognition.integer_possibilities import (
-    Domain,
     IntegerPossibilities,
     IntegerProgressions,
     IntegerProjection,
@@ -112,7 +111,6 @@ def restrict_modular_reading(
 
         offset, coefficients = dividend
         modulus = divisor[0]
-        cells: tuple[Domain, ...] = ()
         # A remainder has the divisor's sign, including for a negative divisor.
         if reading % modulus == reading:
             if not coefficients:
@@ -134,8 +132,11 @@ def restrict_modular_reading(
                                         if isinstance(domain, IntegerProgressions) else (domain[0], domain[-1]))
                     start = lower + (first - lower) % period
                     if start <= upper:
-                        cells = (((axis, range(start, upper + 1, period)),),)
-        return worlds._retain_disjoint_products(cells, max_work=fuel - meter.used), meter.used
+                        restricted = worlds.restrict_product_within(
+                            {axis: range(start, upper + 1, period)}, max_work=fuel - meter.used,
+                        )
+                        return restricted, meter.used
+        return worlds._retain_disjoint_products((), max_work=fuel - meter.used), meter.used
     except (OutOfFuel, FloorResourceLimit):
         return None, meter.used
 

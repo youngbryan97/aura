@@ -2416,6 +2416,10 @@ exclusions stay in the signed support. The Floor checks that the original
 measurement is defined before applying the shortcut. A chat replay counted
 the surviving states of a 10³⁵-scale interval with two modular readings and
 one excluded state. A third reading was refuted by the retained class.
+The retained progression is also the declared axis for subsequent
+proofs. On the same region, the Floor proved the remainder of the
+coordinate modulo 60 is always 28 within a two-cell partition budget
+and preserved the excluded state in a joint probe.
 [Generalized Chinese remainder theorem](https://archive.nptel.ac.in/content/storage2/courses/111103020/module2_lec4.pdf).
 
 Bounds on one weighted integer sum now use the same rational coefficient
