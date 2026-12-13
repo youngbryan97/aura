@@ -126,13 +126,6 @@ class ReasoningStrategies:
         r'explain|calculate|what year|capital of|population)\b',
         re.IGNORECASE
     )
-    # Conjecture / number-theoretic discovery questions. Routed to the Frontier
-    # Discovery Engine, which returns an EXACT, epistemic-status-labeled verdict
-    # (proven / refuted / supported / conjecture) — never a sampled guess.
-    _DISCOVERY_SIGNALS = re.compile(
-        r'(divisible by|closed[ -]?form|conjecture|for (all|every) (integer|n)\b|≡|congruent to)',
-        re.IGNORECASE,
-    )
     _INSTRUCTIONAL_MARKERS = (
         "## intrinsic identity anchor",
         "[sovereign core protocol]",
@@ -321,24 +314,10 @@ class ReasoningStrategies:
         return str(os.getenv("AURA_REASONING_AMPLIFIER_V2", "1")).strip().lower() not in {"0", "false", "off", "no"}
 
     def _should_discover(self, query: str) -> bool:
-        """True if the turn is a verifiable conjecture/number-theory question.
+        """Check whether the native prover has a complete proposition to read."""
+        from core.discovery.frontier_discovery_engine import FrontierDiscoveryEngine
 
-        Narrow on purpose: only divisibility/congruence/closed-form/"for all n" claims
-        qualify, so ordinary arithmetic still flows to the amplifier and casual chat is
-        untouched. The Frontier Discovery Engine answers these by exact falsification.
-        """
-        q = str(query or "")
-        if len(q) < 8 or not self._DISCOVERY_SIGNALS.search(q):
-            return False
-        ql = q.lower()
-        has_n = re.search(r'\bn\b', ql) is not None
-        if "closed form" in ql or "closed-form" in ql or "conjecture" in ql:
-            return True
-        if has_n and ("divisible by" in ql or "≡" in q or "congruent" in ql or "mod" in ql):
-            return True
-        if has_n and ("for all" in ql or "for every" in ql):
-            return True
-        return False
+        return FrontierDiscoveryEngine._parse_claim(query) is not None
 
     async def _try_discovery(self, query: str, **kwargs) -> StrategyResult | None:
         """Route a conjecture question to the Frontier Discovery Engine for an exact verdict."""
@@ -347,7 +326,10 @@ class ReasoningStrategies:
         try:
             from core.discovery.frontier_discovery_engine import get_frontier_discovery_engine
 
-            assessment = get_frontier_discovery_engine().assess_claim(query)
+            def assess() -> dict[str, Any]:
+                return get_frontier_discovery_engine().assess_claim(query)
+
+            assessment = await asyncio.to_thread(assess)
         except _REASONING_RECOVERABLE_ERRORS as exc:
             _record_reasoning_degradation(
                 exc,

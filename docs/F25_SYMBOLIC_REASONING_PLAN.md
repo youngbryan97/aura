@@ -2526,3 +2526,20 @@ transcript recovered 23 applicable measured turns across a synthetic
 epoch boundary. Twenty-one retained answer evidence and two recovered
 only the measured state. The focused tests also check excluded periods
 and an independently regenerated answer with the same wording.
+
+The Floor now checks universal polynomial divisibility from the Newton
+basis. It tests only integer points below the polynomial's nonzero
+monomials after reduction modulo the divisor. Mixed forward differences
+from those points establish every coefficient that can matter. The
+integer binomial basis carries the result to negative inputs as well.
+An observation that disagrees supplies a concrete input and remainder.
+An unsupported form or exhausted budget leaves the proof open.
+[Chabert's survey of integer-valued polynomials](https://www.lamfa.u-picardie.fr/chabert/graz.survey.pdf).
+
+The reasoning strategy passes complete written divisibility propositions
+to this same Floor proof. A 10⁸⁴ scale required six checked values for a
+degree-five law, and a sparse two-variable case needed seven of the
+sixteen points in its full degree grid. Partial sentences and qualified
+claims stay outside the universal checker. Samples remain in the
+discovery record. Only proved claims with the required authorization
+enter scientific belief as established observations.

@@ -42,7 +42,6 @@ the result's status, it never fabricates one.
 """
 from __future__ import annotations
 
-import ast
 import logging
 import random
 import re
@@ -148,93 +147,6 @@ class DiscoveryReport:
             "budget_s": self.budget_s,
             "notes": self.notes[:12],
         }
-
-
-# ---------------------------------------------------------------------------
-# Safe polynomial parsing — turn "n**5 - n" into a sound callable with NO eval.
-# ---------------------------------------------------------------------------
-_MAX_EXPONENT = 12  # bound pow cost; user/number-theory claims live well under this
-
-
-class _PolyParseError(ValueError):
-    pass
-
-
-def _compile_integer_poly(expr: str) -> Callable[[int], int]:
-    """Compile a single-variable integer polynomial in ``n`` to a callable.
-
-    Only ``+ - * ** %`` over integer constants and the variable ``n`` are allowed —
-    parsed from the AST with a hard node allowlist, so no arbitrary code can run and
-    nothing but bounded integer arithmetic is ever evaluated. ``^`` is accepted as a
-    synonym for ``**`` (the way people write powers in math).
-    """
-    src = str(expr or "").strip().replace("^", "**")
-    if not src:
-        raise _PolyParseError("empty expression")
-    try:
-        tree = ast.parse(src, mode="eval")
-    except SyntaxError as exc:  # noqa: PERF203
-        raise _PolyParseError(f"unparseable: {exc}") from exc
-
-    def _check(node: ast.AST) -> None:
-        if isinstance(node, ast.Expression):
-            _check(node.body)
-            return
-        if isinstance(node, ast.BinOp):
-            if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Pow, ast.Mod)):
-                raise _PolyParseError("unsupported operator")
-            if isinstance(node.op, ast.Pow):
-                exp = node.right
-                if not (isinstance(exp, ast.Constant) and isinstance(exp.value, int) and 0 <= exp.value <= _MAX_EXPONENT):
-                    raise _PolyParseError("power exponent must be a small non-negative int")
-            _check(node.left)
-            _check(node.right)
-            return
-        if isinstance(node, ast.UnaryOp):
-            if not isinstance(node.op, (ast.UAdd, ast.USub)):
-                raise _PolyParseError("unsupported unary operator")
-            _check(node.operand)
-            return
-        if isinstance(node, ast.Constant):
-            if not isinstance(node.value, int) or isinstance(node.value, bool):
-                raise _PolyParseError("only integer constants allowed")
-            return
-        if isinstance(node, ast.Name):
-            if node.id != "n":
-                raise _PolyParseError(f"only variable 'n' allowed, got {node.id!r}")
-            return
-        raise _PolyParseError(f"disallowed syntax: {type(node).__name__}")
-
-    _check(tree)
-    def _evaluate(node: ast.AST, n: int) -> int:
-        if isinstance(node, ast.Expression):
-            return _evaluate(node.body, n)
-        if isinstance(node, ast.Constant):
-            return int(node.value)
-        if isinstance(node, ast.Name):
-            return n
-        if isinstance(node, ast.UnaryOp):
-            operand = _evaluate(node.operand, n)
-            return operand if isinstance(node.op, ast.UAdd) else -operand
-        if isinstance(node, ast.BinOp):
-            left = _evaluate(node.left, n)
-            right = _evaluate(node.right, n)
-            if isinstance(node.op, ast.Add):
-                return left + right
-            if isinstance(node.op, ast.Sub):
-                return left - right
-            if isinstance(node.op, ast.Mult):
-                return left * right
-            if isinstance(node.op, ast.Pow):
-                return left**right
-            if isinstance(node.op, ast.Mod):
-                return left % right
-        raise _PolyParseError(f"unevaluable syntax: {type(node).__name__}")
-
-    def _f(n: int) -> int:
-        return _evaluate(tree, int(n))
-
-    return _f
 
 
 # Claim-parsing patterns for the response lane. Each maps natural-language phrasing
@@ -425,6 +337,12 @@ class FrontierDiscoveryEngine:
                         c.provenance, c.receipt_id, c.created_at,
                     ),
                 )
+                if c.receipt_id:
+                    conn.execute(
+                        "UPDATE discoveries SET receipt_id=? WHERE statement=? AND formal_form=? "
+                        "AND status=? AND receipt_id IS NULL",
+                        (c.receipt_id, c.statement, c.formal_form, c.status.value),
+                    )
                 conn.commit()
         except (sqlite3.Error, OSError) as exc:
             record_degradation("frontier_persist", exc)
@@ -495,6 +413,15 @@ class FrontierDiscoveryEngine:
         falsification_plan: str,
     ) -> Conjecture:
         outcome = self._falsifier.test(predicate, cases, exhaustive=exhaustive)
+        return self._from_falsification(
+            outcome, statement=statement, formal_form=formal_form, domain=domain,
+            provenance=provenance, falsification_plan=falsification_plan,
+        )
+
+    def _from_falsification(
+        self, outcome: FalsificationOutcome, *, statement: str, formal_form: str,
+        domain: str, provenance: str, falsification_plan: str,
+    ) -> Conjecture:
         novelty = 1.0
         if self._novelty is not None and outcome.status in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED):
             try:
@@ -596,19 +523,17 @@ class FrontierDiscoveryEngine:
             if self._commit_to_mind(c):
                 c.committed = True
                 report.committed += 1
+                self._persist(c)
 
     # ── governance ─────────────────────────────────────────────────────────
     def _governance_ok(self, c: Conjecture) -> bool:
         """Only assertable knowledge in an allowed domain may be committed as belief.
 
-        REFUTED/CONJECTURE never commit. An optional Will/constitution veto can block any
-        commit (e.g. a domain the operator has fenced off). Fail-closed on veto, fail-open
-        on a broken hook (a crashed governor must not silently approve — we require an
-        explicit non-False).
+        A declared Will/constitution gate must explicitly approve the proven claim.
         """
         if c.domain not in self._ALLOWED_DOMAINS:
             return False
-        if c.status not in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED):
+        if c.status is not EpistemicStatus.PROVEN or not c.exhaustive:
             return False
         if self._will_decide_fn is None:
             return True
@@ -616,11 +541,11 @@ class FrontierDiscoveryEngine:
             decision = self._will_decide_fn(c.to_dict())
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("frontier_will_decide", exc, severity="warning")
-            return True  # a broken governor does not get to block discovery silently
-        if isinstance(decision, dict) and decision.get("approved") is False:
-            logger.info("[FrontierDiscovery] governance vetoed commit of: %s", c.statement[:80])
             return False
-        return True
+        approved = decision.get("approved") is True if isinstance(decision, dict) else decision is True
+        if not approved:
+            logger.info("[FrontierDiscovery] governance vetoed commit of: %s", c.statement[:80])
+        return approved
 
     # ── causal commit into the mind ─────────────────────────────────────────
     def _scientific_engine(self) -> Any:
@@ -640,29 +565,31 @@ class FrontierDiscoveryEngine:
         form_hypothesis registers the claim with an observable and expected value;
         run_experiment opens an Outcome-Ledger receipt; observe resolves it and revises
         the belief (which the ScientificEngine publishes into ``world_state``). The
-        ``observed`` we feed is the verification pass-rate (1.0 for a proof), so the
-        belief's confidence is grounded in the actual check, not asserted.
+        A structural proof establishes the proposition for the full declared domain.
+        Samples remain in the discovery record with their tested coverage.
         """
-        committed = False
+        if c.status is not EpistemicStatus.PROVEN or not c.exhaustive:
+            return False
         sci = self._scientific_engine()
-        if sci is not None:
-            try:
-                hyp_id = sci.form_hypothesis(
-                    c.statement,
-                    predicted_observable="verifier_holds",
-                    expected=1.0,
-                    prior_confidence=c.confidence,
-                )
-                sci.run_experiment(hyp_id)
-                observed = 1.0 if c.status is EpistemicStatus.PROVEN else min(1.0, 0.5 + 0.5 * c.confidence)
-                sci.observe(hyp_id, observed=observed, note=f"frontier_discovery:{c.domain}")
-                committed = True
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                record_degradation("frontier_commit_sci", exc, severity="warning")
-        c.receipt_id = self._emit_discovery_receipt(c) or c.receipt_id
-        return committed or c.receipt_id is not None
+        if sci is None:
+            return False
+        try:
+            hyp_id = sci.form_hypothesis(
+                c.statement,
+                predicted_observable="verifier_holds",
+                expected=1.0,
+                prior_confidence=c.confidence,
+            )
+            experiment = sci.run_experiment(hyp_id)
+            if not experiment or sci.observe(hyp_id, observed=1.0, note=f"frontier_discovery:{c.domain}") is None:
+                return False
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("frontier_commit_sci", exc, severity="warning")
+            return False
+        c.receipt_id = self._emit_discovery_receipt(c, experiment) or c.receipt_id
+        return True
 
-    def _emit_discovery_receipt(self, c: Conjecture) -> Optional[str]:
+    def _emit_discovery_receipt(self, c: Conjecture, experiment: str) -> Optional[str]:
         try:
             from core.runtime.receipts import StateMutationReceipt, get_receipt_store
 
@@ -678,6 +605,7 @@ class FrontierDiscoveryEngine:
                         "trials": c.trials,
                         "exhaustive": c.exhaustive,
                         "provenance": c.provenance,
+                        "experiment_receipt_id": experiment,
                     },
                 )
             )
@@ -744,10 +672,8 @@ class FrontierDiscoveryEngine:
     def assess_claim(self, claim: str) -> dict[str, Any]:
         """Sound-check a natural-language claim; return a status-labeled verdict.
 
-        If the claim parses to an integer-divisibility/congruence law, it is falsified by
-        exhaustive residue checking (a real proof or a real counterexample). If it cannot
-        be formalized into a sound check, the engine refuses to assert — it returns a
-        CONJECTURE verdict naming the experiment that would settle it. It never guesses.
+        A complete integer divisibility claim is passed to the metered Floor.
+        Its polynomial proof checks only points that determine the congruence.
         """
         text = str(claim or "").strip()
         parsed = self._parse_claim(text)
@@ -764,43 +690,49 @@ class FrontierDiscoveryEngine:
             )
             return {"verdict": c.to_dict(), "rendered": self.render(c)}
 
-        expr, m, formal, statement = parsed
-        try:
-            f = _compile_integer_poly(expr)
-        except _PolyParseError as exc:
-            c = Conjecture(
-                statement=statement, domain="user_claim", formal_form=formal,
-                status=EpistemicStatus.CONJECTURE, confidence=0.15, provenance="user",
-                falsification_plan=f"the expression did not parse as an integer polynomial in n ({exc}).",
-            )
-            return {"verdict": c.to_dict(), "rendered": self.render(c)}
-
-        def _pred(n: int) -> bool:
-            return f(n) % m == 0
-
-        c = self._evaluate_candidate(
-            statement=statement, formal_form=formal, predicate=_pred,
-            cases=range(m), exhaustive=True, domain="user_claim",
-            provenance="user", falsification_plan=f"checking all residues mod {m}",
+        from core.cognition.floor_polynomial_congruence import (
+            PolynomialCongruence,
+            prove_polynomial_divisibility,
         )
-        # A user-checked PROVEN/SUPPORTED law is worth committing to the mind too.
-        if c.status in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED) and self._commit_enabled:
+        from core.cognition.the_floor_she_stands_on import _Meter
+        from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+        expr, m, formal, statement = parsed
+        program = compile_open_integer_expression(expr.replace("^", "**"), scope=("n",))
+        check = (prove_polynomial_divisibility(program, m, meter=_Meter(50_000, integer_bits=12_000))
+                 if program is not None else PolynomialCongruence("unresolved", 0))
+        status = {"proved": EpistemicStatus.PROVEN, "refuted": EpistemicStatus.REFUTED,
+                  "unresolved": EpistemicStatus.CONJECTURE}[check.status]
+        outcome = FalsificationOutcome(status, check.checked, check.status == "proved",
+                                       dict(check.counterexample).get("n"))
+        c = self._from_falsification(
+            outcome, statement=statement, formal_form=formal, domain="user_claim", provenance="user",
+            falsification_plan=("the Floor's exact Newton basis for integer polynomial divisibility"
+                                if check.status == "proved" else "a complete polynomial divisibility proof"),
+        )
+        if c.status is EpistemicStatus.PROVEN and self._commit_enabled:
             if not self._already_known(c.statement) and self._governance_ok(c):
                 self._persist(c)
                 if self._commit_to_mind(c):
                     c.committed = True
+                    self._persist(c)
         return {"verdict": c.to_dict(), "rendered": self.render(c)}
 
-    def _parse_claim(self, text: str) -> Optional[tuple[str, int, str, str]]:
+    @staticmethod
+    def _parse_claim(text: str) -> Optional[tuple[str, int, str, str]]:
+        if len(text) > 4096:
+            return None
+        text = re.sub(r"^is\s+", "", text.strip().removesuffix("?").strip(), flags=re.IGNORECASE)
+        text = re.sub(r"\s+for\s+(?:all|every)\s+(?:integers?\s+)?n$", "", text, flags=re.IGNORECASE)
         for kind, pattern in _CLAIM_PATTERNS:
-            match = pattern.search(text)
+            match = pattern.fullmatch(text)
             if not match:
                 continue
             try:
                 if kind == "congruence":
                     k = int(match.group("k"))
                     m = int(match.group("m"))
-                    if m < 1 or k < 0 or k > _MAX_EXPONENT:
+                    if m < 1:
                         return None
                     expr = f"n**{k} - n"
                     formal = f"(n**{k} - n) % {m} == 0  ∀ n"

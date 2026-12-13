@@ -19,6 +19,8 @@ include_rules = [
     "+core.container",
     "+core.memory",
     "+core.observability",
+    # Written claims use the same metered integer compiler as foreground arithmetic.
+    "+core.reasoning.arithmetic_on_the_floor",
     "+core.runtime",
     "+core.self_modification",
     "+core.unknowns",

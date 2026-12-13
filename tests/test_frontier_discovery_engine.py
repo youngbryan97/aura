@@ -17,8 +17,6 @@ import pytest
 from core.discovery.frontier_discovery_engine import (
     EpistemicStatus,
     FrontierDiscoveryEngine,
-    _compile_integer_poly,
-    _PolyParseError,
     get_frontier_discovery_engine,
 )
 
@@ -81,13 +79,51 @@ def test_render_distinguishes_supported_from_proven():
     ["__import__('os').system('echo x')", "n.__class__", "open('x')", "n + foo", "eval('1')"],
 )
 def test_safe_poly_parser_rejects_code(payload):
-    with pytest.raises(_PolyParseError):
-        _compile_integer_poly(payload)
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    assert compile_open_integer_expression(payload, scope=("n",)) is None
 
 
 def test_safe_poly_parser_accepts_real_polynomial():
-    f = _compile_integer_poly("n**5 - n")
-    assert f(2) == 30 and f(3) == 240
+    from core.cognition.the_floor_she_stands_on import run
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    compiled = compile_open_integer_expression("n**5 - n", scope=("n",))
+    assert compiled is not None
+    assert run(compiled.code, (2,)) == 30 and run(compiled.code, (3,)) == 240
+
+
+def test_huge_modulus_uses_the_polynomial_degree_and_only_the_complete_claim(engine):
+    factor = 10**84
+    query = f"Is {factor}*(n^5 - n) divisible by {30 * factor} for all integers n?"
+    outcome = engine.assess_claim(query)["verdict"]
+    assert outcome["status"] == "proven"
+    assert outcome["trials"] == 6
+    for compound in (
+        f"{factor}*(n^5-n) is divisible by {30 * factor} and n is even",
+        "A claim in the book says n^3 - n is divisible by 6",
+        "Is n^3 - n divisible by 6 for positive integers below 10?",
+    ):
+        assert engine.assess_claim(compound)["verdict"]["status"] == "conjecture"
+
+
+def test_sparse_multivariate_congruence_and_checked_counterexample():
+    from core.cognition.floor_polynomial_congruence import prove_polynomial_divisibility
+    from core.cognition.the_floor_she_stands_on import _Meter, run
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    def proof(expression, divisor, *, fuel=10_000):
+        program = compile_open_integer_expression(expression, scope=("x", "y"))
+        assert program is not None
+        return program, prove_polynomial_divisibility(program, divisor, meter=_Meter(fuel, integer_bits=2048))
+
+    _, closed = proof("x**3 - x + y**3 - y", 6)
+    assert closed.status == "proved" and closed.checked == 7
+    program, refuted = proof("x*(x-1) + y", 2)
+    assignment = dict(refuted.counterexample)
+    assert refuted.status == "refuted" and run(program.code, (assignment["y"], assignment["x"])) % 2 == 1
+    assert proof("x % 5 - x", 3)[1].status == "unresolved"
+    assert proof("x**40 * y**40", 3, fuel=1)[1].status == "unresolved"
 
 
 # ── the closed discovery loop ────────────────────────────────────────────────
@@ -152,6 +188,7 @@ class _FakeSci:
 
     def observe(self, hyp_id, observed, note=""):
         self.observed.append((hyp_id, observed, note))
+        return hyp_id
 
 
 def test_proven_law_commits_into_belief_substrate(tmp_path):
@@ -180,6 +217,28 @@ def test_governance_veto_blocks_commit(tmp_path):
     assert r["verdict"]["status"] == EpistemicStatus.PROVEN.value
     assert r["verdict"]["committed"] is False
     assert sci.formed == []  # veto means nothing was written to belief
+
+
+def test_samples_and_unavailable_authorization_add_no_scientific_observation(tmp_path):
+    from core.discovery.frontier_discovery_engine import DiscoveryReport
+
+    def unnamed(_):
+        return {}
+
+    sci = _FakeSci()
+    engine = FrontierDiscoveryEngine(
+        db_path=str(tmp_path / "fde.db"), commit_enabled=True, scientific_engine=sci, will_decide_fn=unnamed,
+    )
+    sample = engine._evaluate_candidate(
+        statement="An unbounded claim only tried on three samples", formal_form="P(n)", predicate=lambda n: n < 3,
+        cases=range(3), exhaustive=False, domain="user_claim", provenance="test", falsification_plan="try another n",
+    )
+    report = DiscoveryReport(0, 1, 1)
+    engine._record_discovery(sample, report)
+    assert sample in report.supported and not sample.committed
+    result = engine.assess_claim("n^3 ≡ n (mod 6)")["verdict"]
+    assert result["status"] == "proven" and not result["committed"]
+    assert not sci.formed and not sci.observed
 
 
 def test_refuted_law_never_commits(tmp_path):

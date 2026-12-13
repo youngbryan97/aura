@@ -1,0 +1,82 @@
+"""Prove universal integer divisibility on the Floor's exact polynomial form."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Literal
+
+from core.cognition.floor_classes import OpenFloorProgram
+from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
+from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, _Meter
+
+
+@dataclass(frozen=True, slots=True)
+class PolynomialCongruence:
+    status: Literal["proved", "refuted", "unresolved"]
+    checked: int
+    counterexample: tuple[tuple[str, int], ...] = ()
+    remainder: int | None = None
+
+
+def _box(stops: Monomial) -> Iterator[Monomial]:
+    """Visit the lower box lazily, including the sole point of a constant."""
+    point = [0] * len(stops)
+    while True:
+        yield tuple(point)
+        for axis in reversed(range(len(stops))):
+            point[axis] += 1
+            if point[axis] < stops[axis]:
+                break
+            point[axis] = 0
+        else:
+            return
+
+
+def prove_polynomial_divisibility(
+    program: OpenFloorProgram, divisor: int, *, meter: _Meter,
+) -> PolynomialCongruence:
+    """Check a polynomial on the integer grid that determines its Newton coefficients.
+
+    Only the lower set under its monomials is needed. Mixed forward differences
+    in that set are integer linear combinations of its grid values. The Newton
+    basis multiplies those coefficients by integer-valued binomials, even for
+    negative arguments. Values at coordinates beyond a full residue system
+    repeat, since the original coefficients are integers.
+    """
+    if type(divisor) is not int or divisor <= 0:
+        raise ValueError("integer divisibility requires a positive divisor")
+    checked: set[Monomial] = set()
+    try:
+        meter.check_value(divisor)
+        form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
+        if form is None:
+            return PolynomialCongruence("unresolved", 0)
+        terms = {powers: residue for powers, coefficient in form.items() if (residue := coefficient % divisor)}
+        modulus_cost = max(1, divisor.bit_length() // 64)
+        # Large boxes cover the small ones in their lower closure. Visiting the
+        # larger ones first lets their boundary points do that work once.
+        boxes = sorted(
+            {tuple(min(degree + 1, divisor) for degree in powers) for powers in terms},
+            key=lambda box: (sum(box), box), reverse=True,
+        )
+        for stops in boxes:
+            for point in _box(stops):
+                meter.step(1 + len(point))
+                if point in checked:
+                    continue
+                checked.add(point)
+                value = 0
+                for powers, residue in terms.items():
+                    meter.step(modulus_cost + len(point))
+                    for n, exponent in zip(point, powers, strict=True):
+                        if exponent:
+                            meter.step(modulus_cost * exponent.bit_length())
+                            residue = residue * pow(n, exponent, divisor) % divisor
+                    value = (value + residue) % divisor
+                if value:
+                    witness = tuple(zip(program.scope, reversed(point), strict=True))
+                    return PolynomialCongruence("refuted", len(checked), witness, value)
+    except (OutOfFuel, FloorResourceLimit):
+        return PolynomialCongruence("unresolved", len(checked))
+    return PolynomialCongruence("proved", len(checked))
