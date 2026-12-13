@@ -635,3 +635,23 @@ async def test_a_preview_is_read_only_and_an_old_observation_cannot_move_the_age
     }, {})
     assert final["ok"] and final["navigation"]["status"] == "reached"
     assert final["durable"] and world.journal[-1]["navigation"] == final["navigation"]
+
+
+def test_walking_terrain_support_and_boundaries_share_one_immutable_frame():
+    from core.worlds.walking_geometry import WalkingGeometry
+
+    world = _flat_world()
+    agent = _spawned(world)
+    terrain = world.add_body(Body("column", "box", (0.0, 0.0, 0.5), (0, 0, 0), mass=0,
+                                  half_extents=(0.25, 0.5, 0.5), terrain_column=True))
+    first = WalkingGeometry(world, agent.body)
+    assert first.support((0, 0)) == 1.0
+    assert first.crossing((-1, 0), (1, 0), 0.0, 0.0) is None
+    assert first.crossing((1, 0), (-1, 0), 0.0, 0.0) is None
+
+    terrain.position[:] = (2.0, 0.0, 0.5)
+    fresh = WalkingGeometry(world, agent.body)
+    assert first.support((0, 0)) == 1.0 and first.support((2, 0)) == 0.0
+    assert fresh.support((0, 0)) == 0.0 and fresh.support((2, 0)) == 1.0
+    assert first.crossing((-1, 0), (1, 0), 0.0, 0.0) is None
+    assert fresh.crossing((-1, 0), (1, 0), 0.0, 0.0) == 0.0

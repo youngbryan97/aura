@@ -1,9 +1,11 @@
 """Clearance in the realized static scene for an embodied walking route."""
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from functools import lru_cache
 from itertools import pairwise
+from typing import NamedTuple
 
 import numpy as np
 
@@ -19,6 +21,12 @@ def _box_passes_local_segment(
     return shape.ball_clear(start, end, radius)
 
 
+class _TerrainColumn(NamedTuple):
+    center: Point
+    half_size: Point
+    top: float
+
+
 class WalkingGeometry:
     """Supports and obstacles as they were when a navigation command began."""
 
@@ -26,9 +34,16 @@ class WalkingGeometry:
         self.radius = agent.radius
         static = tuple(body for body in world.bodies.values() if body.is_static)
         self._plane = max((body.plane_height for body in static if body.shape == "plane"), default=0.0)
-        self._terrain = tuple(body for body in static if body.terrain_column)
+        self._terrain = tuple(
+            _TerrainColumn(
+                (float(body.position[0]), float(body.position[1])),
+                (float(body.half_extents[0]), float(body.half_extents[1])),
+                float(body.position[2] + body.half_extents[2]),
+            )
+            for body in static if body.terrain_column
+        )
         self._boundaries = tuple(
-            sorted({float(column.position[axis] + side * column.half_extents[axis])
+            sorted({column.center[axis] + side * column.half_size[axis]
                     for column in self._terrain for side in (-1, 1)})
             for axis in (0, 1)
         )
@@ -60,9 +75,9 @@ class WalkingGeometry:
         x, y = position
         return max(
             self._plane,
-            max((float(column.position[2] + column.half_extents[2]) for column in self._terrain
-                 if abs(x - column.position[0]) <= column.half_extents[0]
-                 and abs(y - column.position[1]) <= column.half_extents[1]), default=self._plane),
+            max((column.top for column in self._terrain
+                 if abs(x - column.center[0]) <= column.half_size[0]
+                 and abs(y - column.center[1]) <= column.half_size[1]), default=self._plane),
         )
 
     def crossing(self, start: Point, end: Point, start_support: float, end_support: float) -> float | None:
@@ -77,8 +92,9 @@ class WalkingGeometry:
         for axis, distance in enumerate((dx, dy)):
             if distance:
                 lo, hi = sorted((start[axis], end[axis]))
-                boundaries.update((coordinate - start[axis]) / distance
-                                  for coordinate in self._boundaries[axis] if lo < coordinate < hi)
+                edges = self._boundaries[axis]
+                crossed = edges[bisect_right(edges, lo):bisect_left(edges, hi)]
+                boundaries.update((coordinate - start[axis]) / distance for coordinate in crossed)
 
         def at(fraction: float, height: float) -> tuple[float, float, float]:
             return start[0] + dx * fraction, start[1] + dy * fraction, height + self.radius
