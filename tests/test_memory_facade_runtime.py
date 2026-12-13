@@ -1411,3 +1411,29 @@ async def test_memory_panel_inspection_does_not_rehearse_episodes(monkeypatch, t
         assert not payload["degraded"]
         assert {item["episode_id"] for item in payload["items"]} == {identity, gateway.episode_id}
     assert memory._fetch_by_ids([identity])[0].access_count == stored.access_count
+
+
+def test_synchronous_recall_admits_only_the_current_transcript_before_ranking(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    owner = {"principal_id": "reader", "principal_surface": "remote", "session_id": "here", "conversation_turn": True}
+    foreign = {**owner, "principal_id": "other-reader"}
+    previous = {**owner, "session_id": "there"}
+
+    def rows(source):
+        return [{"id": f"{source}-{index}", "content": f"{source} answer {index}", "metadata": metadata}
+                for index, metadata in enumerate((foreign, previous, owner, {}))]
+
+    facade = MemoryFacade.__new__(MemoryFacade)
+    facade._vector = SimpleNamespace(search_similar=lambda query, *, limit: rows("vector")[:limit])
+
+    def gateway(query, limit, *, admits):
+        return [row for row in rows("gateway") if admits(row["content"], row["metadata"])][:limit]
+
+    monkeypatch.setattr(facade, "_search_gateway_records_sync", gateway)
+    with bind_shared_past_scope(SharedPastScope("here", "reader", "remote")):
+        assert [item["id"] for item in facade.search_sync("answer", limit=1)] == ["vector-2"]
+        assert [item["id"] for item in facade.search_sync("answer", limit=4)] == [
+            "vector-2", "vector-3", "gateway-2", "gateway-3",
+        ]
+    assert [item["id"] for item in facade.search_sync("answer", limit=4)] == ["vector-3", "gateway-3"]

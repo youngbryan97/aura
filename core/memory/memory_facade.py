@@ -797,7 +797,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         the vault never saw what she had written that way. In a subject run the
         vault was empty and every memory she had was in the gateway's records,
         so recall by feeling and by her inner state found nothing at all
-        (26 October). As (content, metadata, id), each content once.
+        (26 October). Admit each record before deduplication and before it
+        can contribute to the baseline used to score another memory.
         """
         found: dict[str, tuple[str, dict[str, Any], str]] = {}
         vector = self.vector if self.vector is not None else ServiceContainer.get("vector_memory", default=None)
@@ -811,7 +812,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             metas = list((rows or {}).get("metadatas", []) or [])
             ids = list((rows or {}).get("ids", []) or [])
             for index, metadata in enumerate(metas):
-                if isinstance(metadata, dict) and metadata.get(key) and index < len(docs):
+                if (isinstance(metadata, dict) and metadata.get(key) and index < len(docs)
+                        and self._hot_memory_visible(metadata)):
                     found.setdefault(str(docs[index]), (str(docs[index]), metadata, str(ids[index]) if index < len(ids) else ""))
         try:
             from core.memory.gateway_record_index import get_gateway_record_index
@@ -820,7 +822,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             root = Path(get_memory_write_gateway().root)
             if root.exists():
                 for entry in get_gateway_record_index(root).stamped(key):
-                    found.setdefault(entry.content, (entry.content, self._safe_metadata(entry.metadata), entry.memory_id))
+                    metadata = self._safe_metadata(entry.metadata)
+                    if self._hot_memory_visible(metadata):
+                        found.setdefault(entry.content, (entry.content, metadata, entry.memory_id))
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as e:
             record_degradation('memory_facade', e)
         return list(found.values())
@@ -1545,6 +1549,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
 
+        def admitted(_content: str, metadata: Mapping[str, Any]) -> bool:
+            return self._hot_memory_visible(metadata)
+
         def _append(item: Any) -> None:
             if isinstance(item, dict):
                 content = str(item.get("content") or item.get("text") or "").strip()
@@ -1557,6 +1564,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 )
             else:
                 normalized = self._normalize_memory_result(content=str(item or "").strip())
+            if not admitted(normalized["content"], self._safe_metadata(normalized.get("metadata"))):
+                return
             key = f"{normalized.get('id', '')}::{normalized['content']}".lower()
             if not normalized["content"] or key in seen:
                 return
@@ -1569,6 +1578,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 filter_key=filter_key,
                 filter_value=filter_value,
                 limit=limit,
+                admits=admitted,
             ):
                 metadata = self._safe_metadata(item.get("metadata")) if isinstance(item, dict) else {}
                 if metadata.get("type") != "episode" or not metadata.get("episode_id"):
@@ -1578,7 +1588,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             logger.debug("Synchronous vector recall failed: %s", exc)
 
         try:
-            for item in self._search_gateway_records_sync(query, limit=limit):
+            for item in self._search_gateway_records_sync(query, limit=limit, admits=admitted):
                 _append(item)
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade.search_sync", exc)

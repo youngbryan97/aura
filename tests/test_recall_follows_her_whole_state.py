@@ -183,3 +183,42 @@ def test_the_control_stamps_memories_with_a_state_they_were_not_made_in(monkeypa
     stamped = context.decode(context.stamp({}, state)[context.CONTEXT_KEY])
     assert sorted(stamped.tolist()) == sorted(state.tolist())
     assert not np.array_equal(stamped, state)
+
+
+def test_stamped_recall_filters_transcripts_before_scoring_and_content_deduplication(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.memory import gateway_record_index, memory_write_gateway
+    from core.memory.felt_at_encoding import encode as encode_felt
+    from core.memory.memory_facade import MemoryFacade
+
+    here, there = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
+    scope = SharedPastScope("this-session", "principal", "remote")
+
+    def stamps(vector, emotion):
+        return {"context": context.encode(vector), "felt": encode_felt(emotion)}
+
+    own = stamps(here, {"joy": 0.5}) | {"principal_id": "principal", "principal_surface": "remote",
+                                         "session_id": "this-session", "conversation_turn": True}
+    public = stamps(there, {"fear": 0.5})
+    foreign = {**own, "principal_id": "someone-else"}
+    other_session = {**own, "session_id": "other-session"}
+    records = [SimpleNamespace(content="shared term", metadata=own, memory_id="own"),
+               SimpleNamespace(content="ordinary observation", metadata=public, memory_id="public")]
+    monkeypatch.setattr(memory_write_gateway, "get_memory_write_gateway", lambda: SimpleNamespace(root=tmp_path))
+    monkeypatch.setattr(gateway_record_index, "get_gateway_record_index",
+                        lambda root: SimpleNamespace(stamped=lambda key: [r for r in records if r.metadata.get(key)]))
+    vector_rows = {"documents": [], "metadatas": [], "ids": []}
+    facade = MemoryFacade.__new__(MemoryFacade)
+    facade._vector = SimpleNamespace(_collection=SimpleNamespace(get=lambda **kwargs: vector_rows))
+
+    with bind_shared_past_scope(scope):
+        before = (facade.search_by_context(here), facade.search_by_feeling({"joy": 0.5}))
+        assert all([hit["id"] for hit in channel] == ["own"] for channel in before)
+        vector_rows.update(documents=["shared term", "foreign vector"], metadatas=[foreign, other_session],
+                           ids=["foreign-duplicate", "other-vector"])
+        records.extend([SimpleNamespace(content="foreign gateway", metadata=foreign, memory_id="foreign-gateway"),
+                        SimpleNamespace(content="same person elsewhere", metadata=other_session, memory_id="other-gateway")])
+        after = (facade.search_by_context(here), facade.search_by_feeling({"joy": 0.5}))
+        assert after == before
+
+    assert [row[2] for row in facade._stamped_memories("felt")] == ["public"]
