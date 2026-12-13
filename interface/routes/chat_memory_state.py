@@ -38,6 +38,7 @@ from core.runtime import resource_psutil as psutil
 import re
 from core.runtime.errors import describe_error, record_degradation
 from core.utils.injected_blocks import stamp_runtime_payload
+from core.conversation.delivered_history import delivered_history_metadata
 from core.conversation.said_unasked import is_remark_id
 from core.conversation.said_unasked import keep_with_identity as _keep_with
 import threading
@@ -1719,15 +1720,6 @@ async def _recent_completed_conversation_exchanges(
         aura_text = str(entry.get("aura") or "").strip()
         if not user_text and not aura_text:
             continue
-        action_episode = None
-        answer_provenance = None
-        metadata = entry.get("metadata")
-        work_subject_id = metadata.get("work_subject_id") if isinstance(metadata, dict) else None
-        inquiry_binding = metadata.get("inquiry_binding") if isinstance(metadata, dict) else None
-        if isinstance(metadata, dict) and isinstance(metadata.get("action_episode"), dict):
-            action_episode = dict(metadata["action_episode"])
-        if isinstance(metadata, dict) and isinstance(metadata.get("answer_provenance"), dict):
-            answer_provenance = dict(metadata["answer_provenance"])
         exchanges.append(
             # Stamped per entry: the cognitive engine promotes these straight
             # into chat roles, so a forged entry mixed into a real list would
@@ -1740,10 +1732,7 @@ async def _recent_completed_conversation_exchanges(
                     "timestamp": str(entry.get("completed_at") or entry.get("timestamp") or ""),
                     "opened_at": str(entry.get("timestamp") or ""),
                     "session_id": str(entry.get("session_id") or "")[:64],
-                    "action_episode": action_episode,
-                    "answer_provenance": answer_provenance,
-                    **({"inquiry_binding": inquiry_binding} if isinstance(inquiry_binding, dict) else {}),
-                    **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
+                    **delivered_history_metadata(entry.get("metadata"), original_answer=not entry.get("regenerated")),
                     # Only where she said something after it: an exchange's shape is otherwise unchanged.
                     **(
                         {"said_after": _said_after(entry), "last_said_at": _last_said_at(entry)}
@@ -2066,9 +2055,8 @@ def _load_durable_conversation_exchanges_sync(
                     **({"binding_reply_to": user_row["binding_reply_to"]} if user_row.get("binding_reply_to") else {}),
                 }))
             continue
-        aura_metadata = aura_row.get("metadata")
-        work_subject_id = aura_metadata.get("work_subject_id") if isinstance(aura_metadata, dict) else None
-        inquiry_binding = aura_metadata.get("inquiry_binding") if isinstance(aura_metadata, dict) else None
+        metadata = delivered_history_metadata(aura_row.get("metadata"), original_answer=aura_row.get("revision", 1) == 1)
+        work_subject_id = metadata.get("work_subject_id")
         legacy_remarks = [remark for _nth, remark in sorted(state.get("after", {}).items())]
         identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
         remarks = [*legacy_remarks, *identified_remarks]
@@ -2086,20 +2074,7 @@ def _load_durable_conversation_exchanges_sync(
                     ),
                     "opened_at": str(user_row.get("created_at") or ""),
                     "session_id": str(state.get("session_id") or "")[:64],
-                    "action_episode": (
-                        dict(aura_row["metadata"]["action_episode"])
-                        if isinstance(aura_row.get("metadata"), dict)
-                        and isinstance(aura_row["metadata"].get("action_episode"), dict)
-                        else None
-                    ),
-                    "answer_provenance": (
-                        dict(aura_row["metadata"]["answer_provenance"])
-                        if isinstance(aura_row.get("metadata"), dict)
-                        and isinstance(aura_row["metadata"].get("answer_provenance"), dict)
-                        else None
-                    ),
-                    **({"inquiry_binding": inquiry_binding} if isinstance(inquiry_binding, dict) else {}),
-                    **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
+                    **metadata,
                     **(
                         {
                             "said_after": [remark["words"] for remark in remarks],

@@ -439,6 +439,111 @@ async def test_live_projection_leaves_prior_answer_content_for_the_cortex(
     assert evidence is None
 
 
+@pytest.mark.asyncio
+async def test_appraisal_follows_an_authenticated_desktop_transcript_across_epochs(monkeypatch, tmp_path):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import turn_grounding_evidence
+    from core.runtime import state_ownership
+    from core.runtime.cognitive_provenance import AppraisalContribution
+    from interface.routes import chat, chat_memory_state
+
+    old_session = "desktop:12345678:12345678"
+    current_session = "desktop:98765432:98765432"
+    answer = "I finished the calibration."
+    provenance = AnswerProvenance(
+        answer_sha256=_digest(answer), session_id=old_session, turn_id="previous-turn", captured_at=150.0,
+        affect_change={"curiosity": (0.3, 0.7)},
+        appraisal=(AppraisalContribution("interest", 0.4, ("novelty",)),),
+    )
+    exchange = {
+        "user": "How did the calibration go?", "aura": answer, "opened_at": "120", "timestamp": "155",
+        "session_id": old_session, "answer_provenance": provenance.to_dict(),
+    }
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+
+    async def _recent(**kwargs):
+        assert kwargs["limit"] == 1
+        assert kwargs["allow_cross_session"] is True
+        return [exchange]
+
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", _recent)
+    scope = SharedPastScope(current_session, "owner", "owner", desktop_continuity=True, admitted_at=200.0)
+    with bind_shared_past_scope(scope):
+        recovered = await chat._resolve_prior_answer_provenance(
+            "How did you know that?", session_id=current_session,
+        )
+        assert recovered == provenance.to_dict()
+        assert "Curiosity rose from 0.3 to 0.7" in affect_context_for_prior_answer(AnswerProvenance.from_value(recovered))
+        assert select_prior_delivered_answer(
+            [{**exchange, "session_id": "other:12345678:12345678"}], session_id=current_session, scope=scope,
+        ) is None
+        assert select_prior_delivered_answer(
+            [{**exchange, "timestamp": "201"}], session_id=current_session, scope=scope,
+        ) is None
+        cleaned_reply = "The calibration is complete."
+        exchange.update({
+            "aura": cleaned_reply, "delivered_response_sha256": _digest(cleaned_reply),
+            "delivery_turn_id": provenance.turn_id,
+        })
+        assert select_prior_delivered_answer([exchange], session_id=current_session, scope=scope) is None
+        with bind_turn_evidence_custody(session_id=current_session, turn_id="follow-up"):
+            assert await chat._resolve_prior_answer_provenance(
+                "Why did you answer it that way?", session_id=current_session,
+            ) is None
+            measured = turn_grounding_evidence()
+        assert len(measured) == 1 and "Curiosity rose from 0.3 to 0.7" in measured[0]
+        assert "aura.answer_provenance" not in measured[0]
+        with bind_turn_evidence_custody(session_id=current_session, turn_id="after-forged-record"):
+            exchange["delivery_turn_id"] = "different-turn"
+            assert await chat._resolve_prior_answer_provenance(
+                "Why did you answer it that way?", session_id=current_session,
+            ) is None
+            assert not turn_grounding_evidence()
+        exchange["delivery_turn_id"] = provenance.turn_id
+        settings = tmp_path / "self" / "not_to_be_read.json"
+        settings.parent.mkdir()
+        settings.write_text('[{"from": 140, "until": 149}]')
+        with bind_turn_evidence_custody(session_id=current_session, turn_id="after-exclusion"):
+            assert await chat._resolve_prior_answer_provenance(
+                "Why did you answer it that way?", session_id=current_session,
+            ) is None
+            assert not turn_grounding_evidence()
+
+
+def test_durable_regeneration_cannot_reuse_the_first_turns_affect_with_identical_words(tmp_path):
+    import time
+
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.persistence import ConversationPersistence
+    from interface.routes.chat_memory_state import _load_durable_conversation_exchanges_sync
+
+    store = ConversationPersistence(tmp_path / "history.db")
+    ownership = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    answer = "The calibration is complete."
+    digest = _digest(answer)
+    provenance = AnswerProvenance(digest, "desk", "first-turn", time.time(), affect_change={"curiosity": (0.3, 0.7)})
+    store.record_exchange(
+        "Did the instrument work?", answer, cid="observed", **ownership,
+        exchange_metadata={"answer_provenance": provenance.to_dict(), "delivery_turn_id": "first-turn",
+                           "delivered_response_sha256": digest},
+    )
+
+    def load():
+        with bind_shared_past_scope(SharedPastScope("desk", "owner", "owner")):
+            return _load_durable_conversation_exchanges_sync(
+                limit=1, session_id="desk", allow_cross_session=False, persistence=store,
+            )
+
+    assert select_prior_delivered_answer(load(), session_id="desk") == provenance
+    store.replace_aura_turn(
+        exchange_id="observed", expected_revision=1, expected_content_sha256=digest,
+        replacement_content=answer, **ownership,
+    )
+    [edited] = load()
+    assert edited["aura"] == answer
+    assert select_prior_delivered_answer([edited], session_id="desk") is None
+
+
 def test_provenance_projection_has_verified_serialization_authority() -> None:
     from interface.routes import chat
 

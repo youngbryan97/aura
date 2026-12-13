@@ -2514,3 +2514,15 @@ cannot independently correct a dated claim. Live and retained versions
 that share an observed digest, canonical address, or redirect ancestry
 are shown as one publication lineage even when the versions differ.
 The same ancestry calculation is used when checking a claim.
+
+The ordinary prior-answer reader now follows the authenticated desktop
+transcript across runtime epochs. Its custody check requires the exact
+delivered answer and the record's original session, within the current
+admission time. Where final wording changed, the terminal turn identifier
+and hash can still establish which turn's affect was measured. This path
+returns state changes alone. It does not turn draft inputs into
+attribution for new wording. A replay on an isolated copy of the owner
+transcript recovered 23 applicable measured turns across a synthetic
+epoch boundary. Twenty-one retained answer evidence and two recovered
+only the measured state. The focused tests also check excluded periods
+and an independently regenerated answer with the same wording.

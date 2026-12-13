@@ -180,8 +180,10 @@ async def _resolve_prior_answer_provenance(
         affect_context_for_prior_answer,
         asks_for_prior_answer_provenance,
         provenance_grounding_json,
+        select_prior_affect_observation,
         select_prior_delivered_answer,
     )
+    from core.conversation.our_shared_past import current_shared_past_scope
     from core.introspection.decision_provenance import asks_why_she_did_that
 
     # This inexpensive hint has retrieval authority, never answer authority.
@@ -190,17 +192,26 @@ async def _resolve_prior_answer_provenance(
     asks_for_account = asks_why_she_did_that(user_message)
     if not asks_for_sources and not asks_for_account:
         return None
+    scope = current_shared_past_scope()
     recent_exchanges = await _chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=user_message,
         session_id=session_id,
         limit=1,
-        allow_cross_session=False,
+        allow_cross_session=bool(scope and scope.desktop_host),
     )
-    provenance = select_prior_delivered_answer(recent_exchanges, session_id=session_id)
-    if provenance is None:
-        return None
+    provenance = await asyncio.to_thread(
+        select_prior_delivered_answer, recent_exchanges, session_id=session_id, scope=scope,
+    )
     from core.conversation.turn_evidence_custody import record_turn_grounding
 
+    if provenance is None:
+        if asks_for_account and scope is not None:
+            observation = await asyncio.to_thread(
+                select_prior_affect_observation, recent_exchanges, session_id=session_id, scope=scope,
+            )
+            if observation:
+                record_turn_grounding(observation)
+        return None
     record_turn_grounding(provenance_grounding_json(provenance))
     if asks_for_account:
         record_turn_grounding(affect_context_for_prior_answer(provenance))
@@ -615,7 +626,6 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
 async def _read_named_document(user_message: str, url: str) -> dict[str, Any]:
     """Read one address selected from the original message's observed literals."""
     from core.cognition.invoking_herself import document_read_arguments
-
     from core.intent.opaque_spans import named_web_addresses
 
     if url not in named_web_addresses(user_message):
@@ -729,7 +739,6 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
     if not refuted:
         return reply_text
     from core.brain.her_turn_as_asked import the_record_says
-
     from core.utils.text_after_removal import closed_up
 
     text = str(reply_text or "")

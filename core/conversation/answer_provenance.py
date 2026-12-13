@@ -15,7 +15,7 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.conversation.discourse_repair_pursuit import question_focus
 from core.runtime.cognitive_provenance import (
@@ -27,6 +27,9 @@ from core.runtime.cognitive_provenance import (
     turn_affect_evidence,
 )
 
+if TYPE_CHECKING:
+    from core.conversation.our_shared_past import SharedPastScope
+
 __all__ = [
     "AnswerProvenance",
     "answer_provenance_from_turn",
@@ -36,6 +39,7 @@ __all__ = [
     "asks_for_prior_answer_provenance",
     "provenance_grounding_json",
     "select_prior_answer_provenance",
+    "select_prior_affect_observation",
     "select_prior_delivered_answer",
 ]
 
@@ -451,20 +455,72 @@ def select_prior_answer_provenance(
 
 
 def select_prior_delivered_answer(
-    recent_exchanges: Sequence[Mapping[str, Any]], *, session_id: str,
+    recent_exchanges: Sequence[Mapping[str, Any]], *, session_id: str, scope: SharedPastScope | None = None,
 ) -> AnswerProvenance | None:
     """Bind a follow-up to the latest delivered answer, with no fallback to older turns."""
+    latest = _prior_delivery(recent_exchanges, session_id=session_id, scope=scope)
+    if latest is None:
+        return None
+    exchange, provenance = latest
+    return provenance if provenance.answer_sha256 == _sha256(exchange["aura"]) else None
+
+
+def select_prior_affect_observation(
+    recent_exchanges: Sequence[Mapping[str, Any]], *, session_id: str, scope: SharedPastScope,
+) -> str:
+    """Describe only state measured on a sealed turn whose delivered wording changed."""
+    latest = _prior_delivery(recent_exchanges, session_id=session_id, scope=scope)
+    if latest is None:
+        return ""
+    exchange, provenance = latest
+    if (provenance.turn_id != exchange.get("delivery_turn_id")
+            or _sha256(exchange["aura"]) != exchange.get("delivered_response_sha256")):
+        return ""
+    return affect_context_for_prior_answer(provenance)
+
+
+def _prior_delivery(
+    recent_exchanges: Sequence[Mapping[str, Any]], *, session_id: str, scope: SharedPastScope | None,
+) -> tuple[Mapping[str, Any], AnswerProvenance] | None:
+    from core.conversation.transcript_scope import same_transcript
+
     if not session_id:
         return None
     exchange = next((row for row in reversed(recent_exchanges) if row.get("aura")), None)
-    if exchange is None or str(exchange.get("session_id") or "") != session_id:
+    if exchange is None:
+        return None
+    origin = str(exchange.get("session_id") or "")
+    if scope is not None and (scope.session_id != session_id or not scope.principal_id or not scope.principal_surface):
+        return None
+    if not same_transcript(origin, session_id, desktop_host=scope.desktop_host if scope is not None else None):
         return None
     provenance = AnswerProvenance.from_value(exchange.get("answer_provenance"))
-    if provenance is None or provenance.session_id != session_id or not provenance.turn_id:
+    if provenance is None or provenance.session_id != origin or not provenance.turn_id:
         return None
-    if provenance.answer_sha256 != _sha256(exchange["aura"]):
+    if scope is not None and not _readable_for_followup(exchange, provenance, scope.admitted_at):
         return None
-    return provenance
+    return exchange, provenance
+
+
+def _readable_for_followup(exchange: Mapping[str, Any], provenance: AnswerProvenance, before: float) -> bool:
+    from core.conversation.sitting import when
+    from core.runtime.what_is_not_to_be_read import (
+        CannotTellError,
+        may_be_read_during,
+        times_not_to_be_read,
+    )
+
+    try:
+        policy = times_not_to_be_read()
+        opened = when(exchange.get("opened_at") or exchange.get("timestamp"))
+        delivered = when(exchange.get("completed_at") or exchange.get("timestamp"))
+    except (CannotTellError, OverflowError, OSError):
+        return False
+    captured = provenance.captured_at
+    if opened is None or delivered is None or not 0 < opened <= captured <= delivered < before:
+        return False
+    return (all(may_be_read_during(at, policy) for at in (opened, captured, delivered))
+            and not any(start <= delivered and opened < end for start, end in policy))
 
 
 def answer_provenance_reply(provenance: AnswerProvenance) -> str:

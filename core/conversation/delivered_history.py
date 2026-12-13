@@ -14,6 +14,27 @@ from core.utils.injected_blocks import is_stamped_runtime_payload
 
 VISIBLE_CONVERSATION_EXCHANGES = 40
 
+
+def delivered_history_metadata(metadata: object, *, original_answer: bool) -> dict[str, Any]:
+    """Project the same evidence from an in-memory or durably stored exchange."""
+    metadata = metadata if isinstance(metadata, dict) else {}
+    action = metadata.get("action_episode")
+    provenance = metadata.get("answer_provenance")
+    work = metadata.get("work_subject_id")
+    inquiry = metadata.get("inquiry_binding")
+    result = {
+        "action_episode": dict(action) if isinstance(action, dict) else None,
+        "answer_provenance": dict(provenance) if original_answer and isinstance(provenance, dict) else None,
+        **({"work_subject_id": work} if isinstance(work, str) and work else {}),
+        **({"inquiry_binding": inquiry} if isinstance(inquiry, dict) else {}),
+    }
+    turn = metadata.get("delivery_turn_id")
+    digest = metadata.get("delivered_response_sha256")
+    if original_answer and isinstance(turn, str) and turn and isinstance(digest, str) and len(digest) == 64:
+        result.update(delivery_turn_id=turn, delivered_response_sha256=digest)
+    return result
+
+
 @dataclass
 class ReachedHistory:
     """The dialogue this turn reaches, and an honest note about the rest."""
