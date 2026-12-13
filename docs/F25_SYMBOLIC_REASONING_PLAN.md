@@ -2359,3 +2359,39 @@ preserved all 42 stage outcomes. Two requests shared this improvement in the
 local replay. The open file request went from 8.67 s to 0.057 s, and the open
 HTTP request returned in 0.115 s after timing out at 12 s in a preceding run.
 An open package request still took 10.78 s with alternate grammars eligible.
+
+### Exact reuse across shifted positions and coupled observations
+
+A typed Floor transport checks the map from a declared source to a target
+frame and derives the correction for the target calculation. Across
+10⁶⁴ source positions, shifting the two coordinates of a product in opposite
+directions gives the original product plus `b - a - 1`. The receipt names
+the source axes and retains the source scale, correction and covered count.
+A conflicting boundary or proposed correction can return a source witness.
+
+An optional target restriction proves the calculation on precisely the
+source positions that land inside the target. One check counted
+`n(n+1)/2 - 2` admitted positions from a square with `n = 10³⁵` and two
+excluded predecessors. The count uses arithmetic progression sums and the
+intersection of affine bounds. The same lattice count supplies joint
+outcomes for competing threshold observations. It retains earlier readings
+as constraints and refutes a later reading when their intersection is
+empty. Boundary cells with more than two coupled varying axes still require
+the general partition solver or return an open proof.
+
+Repeated affine transitions compose algebraically before the specified
+endpoint observation is applied. An isolated owner `/api/chat` run composed
+10⁶⁵ + 1 updates, checked a measurement in the resulting frame, and
+verified its receipt with zero model generation. Separate requests through
+the same ingress proved target restriction and joint threshold counts.
+Each returned HTTP 200. A repeat describes the mathematical update and
+the observations at the end of that block. Physical motion still uses the
+collision queries and state observations appropriate to its environment.
+
+Python board rules and the native board search share movement geometry
+across translated positions and evaluate occupancy and legality from the
+current board. The fresh native build passed 48 focused tests, including
+published chess position counts and cross-checks on multiple board families.
+Desktop drag and 3D clearance share geometry only within their checked
+frames. Forty focused desktop and embodied tests passed. The signed desktop
+observations above belong to the earlier source revision.
