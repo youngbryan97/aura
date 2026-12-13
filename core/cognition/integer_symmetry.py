@@ -1,7 +1,7 @@
-"""Count orbits of exact retained worlds under a finite signed coordinate rotation."""
+"""Count orbits of exact retained worlds under a finite group of signed coordinate transformations."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities
@@ -112,25 +112,48 @@ def count_integer_orbits(
     *,
     max_work: int,
     max_powers: int,
+    additional_generators: Sequence[Mapping[str, IntegerAffineCoordinate]] = (),
 ) -> OrbitCount:
-    """Use Burnside's identity after proving the generator preserves support."""
+    """Use Burnside's identity after proving each generator preserves support."""
     if max_powers < 1:
         return OrbitCount("unresolved", 0, reason="the symmetry proof has no remaining budget")
-    support = prove_integer_support_symmetry(worlds, motion, max_work=max_work)
-    work, population = support.work, support.population
-    if support.status != "proved":
-        return OrbitCount(support.status, work, population, reason=support.reason)
-    assert population is not None
-    names = worlds.unknowns.keys()
+    names = tuple(worlds.unknowns)
     identity = {name: IntegerAffineCoordinate(name, 1, 0) for name in names}
-    generator = {**identity, **motion}
-    sources = {name: axis.source for name, axis in generator.items() if axis.source is not None}
+    generators = []
+    work = 0
+    for transform in (motion, *additional_generators):
+        support = prove_integer_support_symmetry(worlds, transform, max_work=max_work - work)
+        work += support.work
+        if support.status != "proved":
+            return OrbitCount(support.status, work, support.population, reason=support.reason)
+        generator = {**identity, **transform}
+        if generator != identity and generator not in generators:
+            generators.append(generator)
+    population = support.population
+    assert population is not None
+
+    # Walk the generated group, keeping one copy of each exact composition.
+    # The worlds never participate in this search and retain their compressed form.
+    elements = [identity]
+    seen = {tuple(identity.values())}
+    for frame in elements:
+        for generator in generators:
+            if work + 2 * len(names) > max_work:
+                return OrbitCount("unresolved", work, population, reason="the group order exceeded the proof budget")
+            work += 2 * len(names)
+            image = {name: frame[axis.source].then(axis.scale, axis.offset) for name, axis in generator.items()}
+            key = tuple(image.values())
+            if key not in seen:
+                if len(elements) >= max_powers:
+                    return OrbitCount("unresolved", work, population, reason="the group order exceeded the proof budget")
+                elements.append(image)
+                seen.add(key)
+
     fixed = [population]
-    power = generator
-    while power != identity:
-        if len(fixed) >= max_powers or work + 4 * len(names) > max_work:
-            return OrbitCount("unresolved", work, population, reason="the group order exceeded the proof budget")
-        work += 4 * len(names)
+    for power in elements[1:]:
+        if work + 3 * len(names) > max_work:
+            return OrbitCount("unresolved", work, population, reason="fixed points exceeded the counting budget")
+        work += 3 * len(names)
         lattice = _fixed_coordinates(power)
         count = 0
         if lattice is not None:
@@ -143,7 +166,6 @@ def count_integer_orbits(
             if count is None:
                 return OrbitCount("unresolved", work, population, reason="fixed points exceeded the counting budget")
         fixed.append(count)
-        power = {name: power[sources[name]].then(axis.scale, axis.offset) for name, axis in generator.items()}
     count, remainder = divmod(sum(fixed), len(fixed))
     if remainder:
         raise ArithmeticError("a finite group orbit count must be integral")

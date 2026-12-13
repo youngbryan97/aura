@@ -139,9 +139,13 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
     following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
 
 
+_FloorGenerator = Annotated[dict[_Name, FloorAffineChange], Field(max_length=16)]
+
+
 class FloorSymmetryProblem(_FloorState):
     kind: Literal["symmetry"]
-    generator: dict[_Name, FloorAffineChange] = Field(max_length=16)
+    generator: _FloorGenerator
+    additional_generators: list[_FloorGenerator] = Field(default_factory=list, max_length=8)
     payoff: FloorTerm | None = None
 
 
@@ -160,7 +164,7 @@ class FloorObservationProblem(_FloorState):
     hypothesis: FloorTerm
     probes: dict[_Name, FloorObservationProbe] = Field(min_length=1, max_length=32)
     readings: list[FloorObservationReading] = Field(default_factory=list, max_length=32)
-    generator: dict[_Name, FloorAffineChange] | None = Field(default=None, max_length=16)
+    generator: _FloorGenerator | None = None
 
 
 class FloorProblemRequest(_Request):
@@ -380,21 +384,25 @@ def _symmetry(
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work}
     coordinates = _symmetry_coordinates(problem.generator)
-    result = count_integer_orbits(worlds, coordinates, max_work=request.fuel - work, max_powers=request.space)
+    others = tuple(_symmetry_coordinates(other) for other in problem.additional_generators)
+    result = count_integer_orbits(
+        worlds, coordinates, max_work=request.fuel - work, max_powers=request.space, additional_generators=others,
+    )
     status, reason = result.status, result.reason
     counterexample = None
     work += result.work
     if status == "proved" and problem.payoff is not None:
-        if work >= request.fuel:
-            status, reason = "unresolved", "no fuel remains to check payoff invariance"
-        else:
-            from core.cognition.floor_regime import _call
+        from core.cognition.floor_regime import _call
 
-            scope = tuple(worlds.unknowns)
-            payoff = compiler.program(problem.payoff, scope)
+        scope = tuple(worlds.unknowns)
+        payoff = compiler.program(problem.payoff, scope)
+        for transformation in (coordinates, *others):
+            if work >= request.fuel:
+                status, reason = "unresolved", "no fuel remains to check payoff invariance"
+                break
             moved = []
             for name in scope:
-                axis = coordinates.get(name, IntegerAffineCoordinate(name, 1, 0))
+                axis = transformation.get(name, IntegerAffineCoordinate(name, 1, 0))
                 assert axis.source is not None
                 coordinate = build(V(axis.source), scope)
                 if axis.scale == -1:
@@ -414,10 +422,15 @@ def _symmetry(
                     OpenFloorProgram(equal, scope), worlds, fuel=request.fuel - work, max_cells=request.space,
                 )
                 work += checked.steps
-                if dict(checked.counts).get(0):
+                failing = next((cell for cell in checked.classes if cell.outcome == 0 and cell.size), None)
+                if failing is not None:
                     status, reason = "refuted", "the transformation changes the payoff on a retained position"
+                    counterexample, spent = worlds.witness_product_within(failing.domain, max_work=request.fuel - work)
+                    work += spent
                 elif not checked.complete:
                     status, reason = "unresolved", "payoff invariance could not be proved over every retained position"
+            if status != "proved":
+                break
 
     def encoded_count(value: int | None) -> str | None:
         return None if value is None else _population(value) or hex(value)
@@ -976,6 +989,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
             body["problem"].pop("readings", None)
         if request.problem.generator is None:
             body["problem"].pop("generator", None)
+    if isinstance(request.problem, FloorSymmetryProblem) and not request.problem.additional_generators:
+        body["problem"].pop("additional_generators", None)
     if isinstance(request.problem, FloorTransitionProblem):
         # Same-axis transitions retain the established v1 receipt identity.
         for step in (body["problem"], *body["problem"]["following"]):

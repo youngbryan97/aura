@@ -88,7 +88,8 @@ original position's frame.
   coordinate domains, original Floor definedness, and all polynomial
   coefficients before reusing a payoff. A directed three-coordinate cycle
   took 119 evaluations for 343 terminal positions. An asymmetric cost
-  restored all 343. The original order of decisions and policy choices
+  restored all 343. When only two of three axes are interchangeable,
+  the solver still shares those payoffs. The original order of decisions and policy choices
   survived both tests.
 - [Integer possibility spaces](../core/cognition/integer_symmetry.py)
   preserve exact exclusions during a candidate rotation. Orbit counts come
@@ -97,8 +98,11 @@ original position's frame.
   a square with `10**32 + 1` integer positions on each axis and a quarter turn.
   Adding a single forbidden corner refuted that symmetry. The typed Floor
   request with `kind: symmetry` returns a sealed count through the ordinary
-  proof path. An optional scalar payoff adds a separate equality proof across
-  the transformation. A checked counterexample can refute that payoff even
+  proof path. Several admitted rotations can generate a larger group. Two
+  quarter turns on different axes generated all 24 proper cube rotations
+  over a grid with more than `10**96` positions. An optional scalar payoff
+  adds a separate equality proof for each generator. A checked
+  counterexample can refute that payoff even
   when the set of positions stays fixed. Transition invariance remains a
   separate obligation.
 - [Polynomial bounds](../core/cognition/floor_polynomial.py) prove swaps by

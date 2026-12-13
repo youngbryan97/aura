@@ -116,3 +116,58 @@ def test_the_same_world_rotation_has_to_also_preserve_the_payoff(preserve):
     if not preserve:
         point = receipt["counterexample"]
         assert point["x"] != -point["y"]
+
+
+def _cube_request(edge):
+    return {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "symmetry",
+            "state_space": {axis: {"start": -edge, "stop": edge + 1} for axis in "xyz"},
+            "generator": {
+                "x": {"source": "y", "scale": -1, "offset": 0},
+                "y": {"source": "x", "scale": 1, "offset": 0},
+            },
+            "additional_generators": [{
+                "y": {"source": "z", "scale": -1, "offset": 0},
+                "z": {"source": "y", "scale": 1, "offset": 0},
+            }],
+        },
+    }
+
+
+async def test_full_cube_rotation_group_counts_classes_on_huge_integer_ranges():
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    edge = 10**32
+    width = 2 * edge + 1
+    request = FloorProblemRequest.model_validate(_cube_request(edge))
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved", receipt
+    assert receipt["group_order"] == 24
+    assert receipt["population"] == str(width**3)
+    assert receipt["fixed_counts"] == (str(width**3), *((str(width),) * 23))
+    assert receipt["orbits"] == str((width**3 + 23 * width) // 24)
+    assert receipt["work"] < 3_000 and floor_receipt_matches(receipt, request)
+    answer, status = await read_explicit_floor_problem(request.model_dump_json(by_alias=True))
+    assert status == "floor_proved" and "24 distinct transformations" in answer
+
+
+@pytest.mark.parametrize("constraint", ["support", "payoff", "space"])
+def test_an_additional_generator_cannot_bypass_any_symmetry_obligation(constraint):
+    from core.cognition.the_floor_she_stands_on import TIMES, V, build, written_down
+
+    raw = _cube_request(3)
+    problem = raw["problem"]
+    if constraint == "support":
+        problem["refutations"] = [{"where": {"z": [-3]}, "because": "a boundary occurred on this side"}]
+    elif constraint == "payoff":
+        problem["payoff"] = written_down(build(TIMES(V("z"), V("z")), tuple("xyz")))
+    else:
+        raw["space"] = 23
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == ("unresolved" if constraint == "space" else "refuted"), receipt
+    assert receipt["orbits"] is None
+    if constraint == "payoff":
+        point = receipt["counterexample"]
+        assert point["y"] ** 2 != point["z"] ** 2

@@ -347,6 +347,53 @@ class IntegerPossibilities:
             count += coefficient * volume
         return count, work
 
+    def witness_product_within(self, domain: Domain, *, max_work: int) -> tuple[dict[str, int] | None, int]:
+        """Pick one retained point by counting slices of the compressed support."""
+        candidates = {**self.unknowns, **dict(domain)}
+        population, work = self.count_product_within(tuple(candidates.items()), max_work=max_work)
+        if not population:
+            return None, work
+        witness = {}
+        for name, values in candidates.items():
+            cost = _axis_work(values)
+            if work + cost > max_work:
+                return None, work
+            work += cost
+            if isinstance(values, IntegerProgressions):
+                low, high = values.pieces[0][0], values.pieces[-1][-1]
+            elif isinstance(values, range):
+                low, high = sorted((values[0], values[-1]))
+            else:
+                low, high = min(values), max(values)
+            if low < high:
+                candidates[name] = frozenset({low})
+                found, spent = self.count_product_within(tuple(candidates.items()), max_work=max_work - work)
+                work += spent
+                if found is None:
+                    return None, work
+                if found:
+                    high = low
+                else:
+                    low += 1
+            while low < high:
+                if work + cost > max_work:
+                    return None, work
+                work += cost
+                middle = (low + high) // 2
+                candidates[name] = _intersect_axis(values, range(low, middle + 1))
+                found, spent = self.count_product_within(tuple(candidates.items()), max_work=max_work - work)
+                work += spent
+                if found is None:
+                    return None, work
+                if found:
+                    high = middle
+                else:
+                    low = middle + 1
+            candidates[name] = frozenset({low})
+            witness[name] = low
+        return witness, work
+
+
     def intersection_count(self, other: IntegerPossibilities, *, max_work: int) -> tuple[int | None, int]:
         """Count common retained worlds using signed products under a shared budget."""
         if self.unknowns.keys() != other.unknowns.keys():

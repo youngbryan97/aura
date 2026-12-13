@@ -140,10 +140,10 @@ async def work_out_floor_problem(
     elif receipt["kind"] == "symmetry" and status == "proved":
         population, orbits = receipt["population"], receipt["orbits"]
         if len(population) + len(orbits) <= 320:
-            summary = (f"The rotation groups {population} retained positions into {orbits} equivalence classes.")
+            summary = f"The symmetry groups {population} retained positions into {orbits} equivalence classes."
         else:
             summary = "I proved the number of rotational equivalence classes. The exact counts are in the receipt."
-        summary += f" The rotation has order {receipt['group_order']}."
+        summary += f" The group has {receipt['group_order']} distinct transformations."
         if receipt["scope"] == "retained_state_and_payoff":
             summary += " Each position in a class has the same payoff."
     elif receipt["kind"] == "symmetry" and status == "refuted":
