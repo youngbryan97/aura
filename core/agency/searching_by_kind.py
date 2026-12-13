@@ -20,6 +20,7 @@ import time
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
+from core.agency import room_for_a_look
 from core.agency.pieces_by_their_kind import (
     Family,
     Move,
@@ -311,8 +312,9 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         excluded = [(m.start[0], m.start[1], m.end[0], m.end[1], m.becomes) for m in aside]
         threaded = {"threads": int(threads)} if threads > 1 else {}
         known = _endings_held(engine, family, endings)
+        timed = {} if nodes else {"hash_mb": room_for_a_look.megabytes_for(float(soft or seconds), int(threads))}
         try:
-            result = engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded,
+            result = engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded, **timed,
                                    **({"soft": float(soft)} if soft else {}), **({"endings": known} if known else {}))
         # not a failure: a build of the compiled search from before it took a soft time searches for the time it was
         # meant to take, as a hard one; one from before it could think in threads thinks in one.
@@ -323,6 +325,9 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
             except TypeError:
                 result = engine.search(*asked, nodes=int(nodes), excluded=excluded)
         thought.noted(result.get("iterations") or [], result.get("margin") or 0)
+        if timed:
+            room_for_a_look.noted(int(result.get("nodes", 0)), int(result.get("qnodes", 0)), int(result.get("ms", 0)),
+                                  int(threads))
         if result.get("move") is None:
             return Found(None, 0, 0, int(result.get("nodes", 0)), [], by="compiled")
         line: list[Move] = []

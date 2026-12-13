@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from core.agency import room_for_a_look
 from core.agency.how_the_pieces_move import (
     SEEN_TO_BELIEVE,
     HowThePiecesMove,
@@ -1029,6 +1030,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
         map_pool.stop()
         pool.shutdown(wait=False, cancel_futures=True)
         ponder_pool.shutdown(wait=False, cancel_futures=True)
+        room_for_a_look.let_go()
         if session is not None:
             session.rehearsal = rehearsing.rehearsal
             if session.game is not None:

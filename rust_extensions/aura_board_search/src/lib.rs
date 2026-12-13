@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -2125,6 +2125,8 @@ struct Entry {
     score: i32,
     /// The best move as ``packed``: its squares and what it becomes, which find it again among the moves made.
     best: Option<u32>,
+    /// Which of her looks it was last of use to, as the table counts them (`Table::look`).
+    look: u8,
 }
 
 /// A move as a table keeps it: its two squares and what it becomes. None where a board or a family is too big to pack.
@@ -2144,6 +2146,8 @@ fn found_among(moves: &[Move], key: u32) -> Option<Move> {
 /// thread wrote it reads as some other position's, and is not used.
 struct Table {
     slots: Vec<(AtomicU64, AtomicU64)>,
+    /// Which of her looks is under way: what an earlier one found goes before what this one has.
+    look: AtomicU8,
     /// How far her quick judgement has been off from what looking further found, kept by the side to move and by how
     /// the commonest kind's pieces stand (in sixteenths of a point of judgement): shared by her searchers, and kept with
     /// the table from one move to the next.
@@ -2158,7 +2162,8 @@ struct Table {
 /// change the table: with the table keyed by all her weights, every game began with an empty
 /// one. A changed judgement keeps only which move was best where, since what each was worth was judged by the old one.
 /// Another world is another table, and one is kept, so what is kept is never more than one table's size: (world,
-/// judgement, table).
+/// judgement, table). A look that asks for more places than the one kept has is given a larger one, with what was kept
+/// carried over into it.
 static KEPT: OnceLock<Mutex<Option<(u64, u64, Arc<Table>)>>> = OnceLock::new();
 
 fn fnv(parts: &[&str]) -> u64 {
@@ -2188,22 +2193,30 @@ fn judgement_part(weights: &str) -> String {
 }
 
 fn kept_table(description: &str, weights: &str, entries: usize) -> Arc<Table> {
-    let world = fnv(&[description]) ^ entries as u64;
+    let world = fnv(&[description]);
     let judged = fnv(&[&judgement_part(weights)]);
     let mut held = KEPT.get_or_init(|| Mutex::new(None)).lock().unwrap();
     if let Some((was_world, was_judged, was)) = held.as_ref() {
-        if *was_world == world && *was_judged == judged {
+        if *was_world == world && *was_judged == judged && was.len() >= entries {
             return Arc::clone(was);
         }
     }
     let table = Arc::new(Table::new(entries));
-    if let Some((was_world, _, was)) = held.as_ref() {
-        if *was_world == world && was.len() == table.len() {
-            // Judged otherwise now: which move was best where is still where to begin, and what it was worth is not.
-            for i in 0..was.len() {
-                let e = was.get(i);
-                if e.best.is_some() {
-                    table.set(i, Entry { key: e.key, depth: 0, flag: 3, score: 0, best: e.best });
+    if let Some((was_world, was_judged, was)) = held.as_ref() {
+        if *was_world == world {
+            table.look.store(was.look.load(Ordering::Relaxed), Ordering::Relaxed);
+            if *was_judged == judged {
+                for (into, from) in table.corrections.iter().zip(&was.corrections) {
+                    into.store(from.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+            }
+            for e in (0..was.len()).filter(|&i| !was.empty(i)).map(|i| was.get(i)) {
+                if *was_judged == judged {
+                    table.keep(e);
+                } else if e.best.is_some() {
+                    // Judged otherwise now: which move was best where is still where to begin, and what it was worth is
+                    // not.
+                    table.keep(Entry { depth: 0, flag: 3, score: 0, ..e });
                 }
             }
         }
@@ -2212,10 +2225,29 @@ fn kept_table(description: &str, weights: &str, entries: usize) -> Arc<Table> {
     table
 }
 
+/// How many places of the table a position may be kept in: as many as are read from memory together.
+const PLACES: usize = 4;
+
+/// How many looks the table tells apart before it counts from the first again.
+const LOOKS: u8 = 32;
+
+/// How many plies a game goes on between one of her looks and the next: her move and the answer to it. What a look
+/// found to a depth is worth that much less to the next one, which looks as far from further on.
+const PLIES_BETWEEN_LOOKS: i32 = 2;
+
+/// Lets go of the table kept between looks: a search under way keeps it until it is done.
+#[pyfunction]
+fn let_go_of_the_table() {
+    if let Some(held) = KEPT.get() {
+        *held.lock().unwrap() = None;
+    }
+}
+
 impl Table {
     fn new(entries: usize) -> Table {
         Table {
-            slots: (0..entries.max(1)).map(|_| (AtomicU64::new(0), AtomicU64::new(0))).collect(),
+            slots: (0..entries.max(1).next_multiple_of(PLACES)).map(|_| (AtomicU64::new(0), AtomicU64::new(0))).collect(),
+            look: AtomicU8::new(0),
             // A table of one entry is for a single judgement, where nothing is searched to correct it by.
             corrections: if entries > 1 { (0..2 * CORRECTIONS).map(|_| AtomicI32::new(0)).collect() } else { vec![] },
             ordering: Mutex::new(None),
@@ -2224,6 +2256,62 @@ impl Table {
 
     fn len(&self) -> usize {
         self.slots.len()
+    }
+
+    fn empty(&self, i: usize) -> bool {
+        self.slots[i].1.load(Ordering::Relaxed) == 0
+    }
+
+    fn another_look(&self) {
+        let now = self.look.load(Ordering::Relaxed);
+        self.look.store((now + 1) % LOOKS, Ordering::Relaxed);
+    }
+
+    /// The places ``key`` may be kept in.
+    fn places(&self, key: u64) -> std::ops::Range<usize> {
+        let first = (key as usize % (self.slots.len() / PLACES)) * PLACES;
+        first..first + PLACES
+    }
+
+    /// What is kept of a position: an entry of another key, or of none, where nothing is. What an earlier look kept is
+    /// marked as of use to this one.
+    fn found(&self, key: u64) -> Entry {
+        for i in self.places(key) {
+            let e = self.get(i);
+            if e.key == key {
+                let now = self.look.load(Ordering::Relaxed);
+                if e.look != now {
+                    self.set(i, Entry { look: now, ..e });
+                }
+                return e;
+            }
+        }
+        Entry { key: !key, ..Entry::default() }
+    }
+
+    /// Keeps what was found of a position: where it is kept already, or over the one of its places that is worth least
+    /// now, by how far it was looked into and how many looks ago.
+    /// LIVE 12 December 2026: a position had one place and the last to come took it, however far the one there had been
+    /// looked into, and a look at 400 to 700 million positions had 4 million places.
+    fn keep(&self, e: Entry) {
+        let now = self.look.load(Ordering::Relaxed);
+        let (mut into, mut least) = (0, i32::MAX);
+        for i in self.places(e.key) {
+            let held = self.get(i);
+            if held.key == e.key {
+                return self.set(i, Entry { look: now, best: e.best.or(held.best), ..e });
+            }
+            let ago = (now + LOOKS - held.look) % LOOKS;
+            let worth = if self.empty(i) {
+                i32::MIN
+            } else {
+                held.depth as i32 - PLIES_BETWEEN_LOOKS * ago as i32
+            };
+            if worth < least {
+                (into, least) = (i, worth);
+            }
+        }
+        self.set(into, Entry { look: now, ..e });
     }
 
     fn get(&self, i: usize) -> Entry {
@@ -2236,7 +2324,7 @@ impl Table {
         let depth = ((data >> 22) & 0xFF) as u8 as i8;
         let flag = ((data >> 30) & 0x3) as u8;
         let best = if (data >> 32) & 1 == 1 { Some(((data >> 33) & 0x1FF_FFFF) as u32) } else { None };
-        Entry { key, depth, flag, score, best }
+        Entry { key, depth, flag, score, best, look: ((data >> 58) & 0x1F) as u8 }
     }
 
     fn set(&self, i: usize, e: Entry) {
@@ -2245,6 +2333,7 @@ impl Table {
         if let Some(b) = e.best {
             data |= 1 << 32 | (b as u64 & 0x1FF_FFFF) << 33;
         }
+        data |= (e.look as u64 & 0x1F) << 58;
         // Never a word of nothing for a position kept: nothing is what an empty slot reads as.
         data |= 1 << 63;
         self.slots[i].0.store(e.key ^ data, Ordering::Relaxed);
@@ -3047,10 +3136,6 @@ impl<'a> Searcher<'a> {
         self.stop
     }
 
-    fn tt_index(&self, key: u64) -> usize {
-        (key as usize) % self.tt.len()
-    }
-
     /// A position's worth past the horizon of a look: her judgement of it where she may stand on it, or the best of
     /// the takes, and at the horizon itself (``at_the_horizon``) also of the moves that leave the other side's royal
     /// piece attacked. A move like that leaves them only its answers, so where it leads is decided by them and not by
@@ -3068,8 +3153,7 @@ impl<'a> Searcher<'a> {
     fn quiesce_inner(&mut self, alpha: i32, beta: i32, ply: usize, with_checks: bool) -> i32 {
         let found = self.quiesce_looked(alpha, beta, ply, with_checks);
         if self.g.habits.keeps_the_horizon > 0.0 && !self.stop && found.abs() < INF {
-            let idx = self.tt_index(self.b.hash);
-            let entry = self.tt.get(idx);
+            let entry = self.tt.found(self.b.hash);
             if entry.depth <= 0 {
                 let flag = if found >= beta { 1 } else if found <= alpha { 2 } else { 0 };
                 let mut stored = found;
@@ -3078,7 +3162,7 @@ impl<'a> Searcher<'a> {
                 } else if stored < -MATE + 1000 {
                     stored -= ply as i32;
                 }
-                self.tt.set(idx, Entry { key: self.b.hash, depth: 0, flag, score: stored, best: None });
+                self.tt.keep(Entry { key: self.b.hash, depth: 0, flag, score: stored, best: None, look: 0 });
             }
         }
         found
@@ -3093,7 +3177,7 @@ impl<'a> Searcher<'a> {
         }
         {
             // What a search of this position already found, where it settles the bound.
-            let entry = self.tt.get(self.tt_index(self.b.hash));
+            let entry = self.tt.found(self.b.hash);
             if entry.key == self.b.hash {
                 let mut s = entry.score;
                 if s > MATE - 1000 {
@@ -3291,8 +3375,7 @@ impl<'a> Searcher<'a> {
             return self.quiesce_from(alpha, beta, ply, true);
         }
         let key = self.b.hash;
-        let idx = self.tt_index(key);
-        let entry = self.tt.get(idx);
+        let entry = self.tt.found(key);
         let mut tt_move = None;
         let leaving_out = self.left_out[ply];
         if entry.key == key {
@@ -3611,8 +3694,8 @@ impl<'a> Searcher<'a> {
         }
         let replace = (entry.key != key || depth >= entry.depth as i32 || flag == 0) && leaving_out.is_none();
         if replace {
-            self.tt.set(idx, Entry { key, depth: depth.min(127) as i8, flag, score: stored,
-                                     best: best_move.and_then(|m| packed(&m)) });
+            self.tt.keep(Entry { key, depth: depth.min(127) as i8, flag, score: stored,
+                                 best: best_move.and_then(|m| packed(&m)), look: 0 });
         }
         // What looking further found, where it says how far off the quick judgement was: a quiet best move (a take's
         // worth is the take's, not the judgement's), and a bound only where it bounds on the side it was off.
@@ -3630,7 +3713,7 @@ impl<'a> Searcher<'a> {
         let mut undos = vec![self.b.make(self.g, first)];
         let mut seen = vec![self.b.hash];
         while line.len() < most {
-            let e = self.tt.get(self.tt_index(self.b.hash));
+            let e = self.tt.found(self.b.hash);
             if e.key != self.b.hash {
                 break;
             }
@@ -3891,6 +3974,7 @@ impl<'a> Searcher<'a> {
 impl<'a> Searcher<'a> {
     /// Iterative deepening at the root over ``legal``: the best move, its score, and the depth completed.
     fn best(&mut self, deepest: i32, legal: &[Move]) -> (Option<Move>, i32, i32) {
+        self.tt.another_look();
         self.best_from(1, deepest, legal)
     }
 
@@ -3935,7 +4019,7 @@ impl<'a> Searcher<'a> {
             if self.stop {
                 break;
             }
-            let e = self.tt.get(self.tt_index(self.b.hash));
+            let e = self.tt.found(self.b.hash);
             if e.key == self.b.hash {
                 if let Some(m) = e.best.and_then(|k| found_among(legal, k)) {
                     best = m;
@@ -4558,6 +4642,7 @@ fn search(
                 })
                 .collect();
             let spread = g.habits.helpers_spread > 0.0;
+            table.another_look();
             let (found, best_score, done) = std::thread::scope(|scope| {
                 let mut answers = Vec::new();
                 for (n, helper) in helpers.iter_mut().enumerate() {
@@ -4566,7 +4651,7 @@ fn search(
                         helper.best_from(if spread { 1 } else { 1 + (n as i32 % 2) }, deepest, legal)
                     }));
                 }
-                let mut answer = main.best(deepest, &legal);
+                let mut answer = main.best_from(1, deepest, &legal);
                 halt.store(true, Ordering::Relaxed);
                 for handle in answers {
                     if let Ok(theirs) = handle.join() {
@@ -4601,7 +4686,12 @@ fn search(
     let result = py.allow_threads(|| {
         // Searched by time, a search starts where the last one of this game left its table; searched by a count of
         // nodes, it starts from nothing, so that a count means the same thing every time.
-        let table = if nodes == 0 { kept_table(description, weights, entries) } else { Arc::new(Table::new(entries)) };
+        let table = if nodes == 0 {
+            kept_table(description, weights, entries)
+        } else {
+            // No more places than it will look at positions.
+            Arc::new(Table::new(entries.min(nodes.max(1024) as usize)))
+        };
         let mut s = Searcher::fresh(&g, b, &table, seconds, Instant::now(), nodes);
         s.soft = soft;
         let all = s.b.legal(&g);
@@ -5133,6 +5223,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
+    m.add_function(wrap_pyfunction!(let_go_of_the_table, m)?)?;
     m.add_function(wrap_pyfunction!(self_play, m)?)?;
     m.add_function(wrap_pyfunction!(habits_as_set, m)?)?;
     m.add_function(wrap_pyfunction!(hold_layer, m)?)?;
