@@ -57,8 +57,7 @@ def test_what_a_program_is_given_reaches_it(directly, tmp_path) -> None:
     finally:
         del os.environ["HERS_TOO"]
     assert _python("sys.stdin.read()[::-1]", input="abc") == "cba"
-    assert subprocess.run("echo $0; echo two >&2", shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True).stdout == "/bin/sh\ntwo\n"
+    assert subprocess.getoutput("echo $0; echo two >&2") == "/bin/sh\ntwo", "by the shell, which Popen names itself"
     assert subprocess.run(["sh", "-c", "exit 7"]).returncode == 7, "found where a shell would look for it"
     assert directly == {"directly": 6, "as before": 0}
 
