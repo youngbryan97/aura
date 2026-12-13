@@ -105,6 +105,7 @@ def test_same_axis_requests_retain_their_earlier_receipt_identity():
         change.pop("source")
     body["problem"].pop("result_symmetry")
     body["problem"].pop("result_observation")
+    body["problem"].pop("repeat")
     previous = sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert solve_floor_problem(request)["request_sha256"] == previous
     raw["problem"]["changes"]["position"]["source"] = "position"
@@ -514,3 +515,68 @@ async def test_owner_chat_keeps_the_exact_state_alongside_the_symmetry_result(mo
             "counting_method": "weighted_cyclic_divisors", "counting_terms": 3,
         }
         assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+
+
+
+async def test_repeated_affine_changes_advance_a_huge_support_before_checking_observations():
+    repetitions, extent = 10**60 + 1, 10**40
+    problem = {
+        "kind": "transition",
+        "repeat": repetitions,
+        "state_space": {"x": {"start": 0, "stop": extent}, "y": {"start": 0, "stop": extent}, "z": [4, 6]},
+        "changes": {
+            "x": {"coefficients": {"x": 1, "y": 1}, "offset": 2},
+            "z": {"scale": -1, "offset": 10},
+        },
+        "observations": {"y": 3},
+        "following": [{
+            "changes": {"x": {"scale": 1, "offset": 7}},
+            "observations": {"x": 5 * repetitions + 11, "z": 4},
+        }],
+    }
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 10_000, "problem": problem}
+    with recording_turn("repeated-affine-state", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["completed_steps"] == [
+        {"applications": repetitions, "transition_count": str(2 * extent**2), "retained_count": str(2 * extent)},
+        {"transition_count": str(2 * extent), "retained_count": "1"},
+    ]
+    assert receipt["support"]["coordinates"] == {
+        "x": {"coefficients": {"x": 1}, "offset": 5 * repetitions + 7},
+        "y": {"coefficients": {}, "offset": 3},
+        "z": {"coefficients": {"z": -1}, "offset": 10},
+    }
+    assert receipt["support"]["envelope"] == {"x": {"values": [4]}, "z": {"values": [6]}}
+    assert receipt["work"] < 4_000
+    assert not turn.model_generation
+
+    problem["following"][0]["observations"]["x"] = 5 * repetitions + 6
+    shifted = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert shifted["status"] == "refuted" and shifted["conflict_step"] == 2
+
+    raw["fuel"] = 50
+    limited = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert limited["status"] == "unresolved" and limited["work"] <= 50
+    assert "support" not in limited
+
+
+@pytest.mark.parametrize("repeat", [2, 3, 8, 15])
+def test_powered_maps_agree_with_successive_noncommuting_coordinate_updates(repeat):
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork, repeat_affine_map
+
+    changes = {
+        "a": AffineExpression((("b", 1),), 2),
+        "b": AffineExpression((("a", 1), ("c", -1)), -3),
+    }
+    powered = repeat_affine_map(changes, repeat, AffineWork(5_000, 100))
+    for a, b, c in ((0, 0, 0), (2, -4, 7), (-5, 2, -4), (9, 11, 13)):
+        point = {"a": a, "b": b, "c": c}
+        for _ in range(repeat):
+            a, b = b + 2, a - c - 3
+        assert {
+            axis: expression.offset + sum(point[name] * weight for name, weight in expression.terms)
+            for axis, expression in powered.items()
+        } == {"a": a, "b": b}

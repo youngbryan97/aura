@@ -100,6 +100,59 @@ class AffineExpression:
         return low, high
 
 
+def _identity_coordinate(name: str) -> AffineExpression:
+    return AffineExpression(((name, 1),), 0)
+
+
+def _substitute_affine(
+    expression: AffineExpression, prior: Mapping[str, AffineExpression], work: AffineWork,
+    fixed: Mapping[str, int] | None = None,
+) -> AffineExpression:
+    work.charge(1 + len(expression.terms))
+    offset = expression.offset
+    work.check(offset)
+    terms: dict[str, int] = {}
+    for source, scale in expression.terms:
+        coordinate = prior.get(source)
+        if coordinate is None:
+            coordinate = _identity_coordinate(source)
+        work.charge(1 + len(coordinate.terms))
+        offset += scale * coordinate.offset
+        work.check(offset)
+        for axis, weight in coordinate.terms:
+            if fixed is not None and axis in fixed:
+                offset += scale * weight * fixed[axis]
+                work.check(offset)
+            else:
+                terms[axis] = terms.get(axis, 0) + scale * weight
+                work.check(terms[axis])
+    return AffineExpression(tuple(sorted((axis, weight) for axis, weight in terms.items() if weight)), offset)
+
+
+def repeat_affine_map(
+    changes: Mapping[str, AffineExpression], applications: int, work: AffineWork,
+) -> dict[str, AffineExpression]:
+    """Power a total simultaneous affine map. Omitted coordinates stay fixed."""
+    if applications < 1:
+        raise ValueError("an affine step needs at least one application")
+    work.check(applications)
+    if not changes:
+        return {}
+    power = dict(changes)
+    result: dict[str, AffineExpression] = {}
+    while applications:
+        work.charge(1)
+        if applications & 1:
+            composed = {}
+            for name, expression in power.items():
+                composed[name] = _substitute_affine(expression, result, work)
+            result.update(composed)
+        applications >>= 1
+        if applications:
+            power = {name: _substitute_affine(expression, power, work) for name, expression in power.items()}
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class _RationalCoordinate:
     source: str
@@ -196,24 +249,8 @@ class LinearIntegerFrame:
         for name in self.coordinates:
             change = changes.get(name)
             if change is None:
-                change = AffineExpression(((name, 1),), 0)
-            work.charge(1 + len(change.terms))
-            work.check(change.offset)
-            terms: dict[str, int] = {}
-            offset = change.offset
-            for source, scale in change.terms:
-                prior = self.coordinates[source]
-                work.charge(1 + len(prior.terms))
-                offset += scale * prior.offset
-                work.check(offset)
-                for axis, weight in prior.terms:
-                    if axis in fixed:
-                        offset += scale * weight * fixed[axis]
-                        work.check(offset)
-                    else:
-                        terms[axis] = terms.get(axis, 0) + scale * weight
-                        work.check(terms[axis])
-            expression = AffineExpression(tuple(sorted((key, value) for key, value in terms.items() if value)), offset)
+                change = _identity_coordinate(name)
+            expression = _substitute_affine(change, self.coordinates, work, fixed)
             expression.bounds(self.worlds.unknowns, work)
             used.update(key for key, _ in expression.terms)
             composed[name] = expression

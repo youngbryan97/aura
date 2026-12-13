@@ -125,6 +125,9 @@ async def work_out_floor_problem(
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."
                    if count is not None else "The receipt contains the exact symbolic state after the transition.")
+        steps = receipt["completed_steps"]
+        if any("applications" in step for step in steps):
+            summary += " Repeated updates were composed before checking the endpoint observations."
         if (symmetry_status := dict(outcome.subproofs).get("symmetry")) is not None:
             if symmetry_status == "proved":
                 classes = receipt["symmetry"]["orbits"]

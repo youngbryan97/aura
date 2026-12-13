@@ -26,6 +26,7 @@ from core.cognition.floor_regime import (
 )
 from core.cognition.integer_affine_frame import (
     AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame, lift_integer_symmetry,
+    repeat_affine_map,
 )
 from core.cognition.integer_possibilities import (
     IntegerAffineCoordinate, IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
@@ -133,6 +134,7 @@ class FloorSourceExclusion(_Request):
 
 class FloorTransitionStep(_Request):
     changes: dict[_Name, FloorAffineChange | FloorAffineCombination] = Field(max_length=16)
+    repeat: int = Field(default=1, ge=1, le=(1 << _MAX_BITS) - 1)
     observations: dict[_Name, int] = Field(default_factory=dict, max_length=16)
 
 
@@ -809,8 +811,8 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
         if any(value.bit_length() > _MAX_BITS
                for value in (*coefficients, *step.observations.values(), *(value for pair in changes.values() for value in pair))):
             raise ValueError("transition values exceed the Floor integer budget")
-        coupled |= bool(combinations)
-        steps.append((changes, sources, combinations, step.observations))
+        coupled |= bool(combinations) or step.repeat > 1
+        steps.append((changes, sources, combinations, step.repeat, step.observations))
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work, "completed_steps": []}
@@ -827,7 +829,7 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
     retained = worlds
     frame = None
     linear = LinearIntegerFrame.from_worlds(worlds) if coupled else None
-    for index, (changes, sources, combinations, observed) in enumerate(steps):
+    for index, (changes, sources, combinations, repeat, observed) in enumerate(steps):
         if linear is not None:
             expressions = {
                 **{name: AffineExpression(((sources.get(name, name), scale),) if scale else (), offset)
@@ -838,6 +840,8 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
             }
             budget = AffineWork(request.fuel - work, _MAX_BITS)
             try:
+                if repeat > 1:
+                    expressions = repeat_affine_map(expressions, repeat, budget)
                 linear = linear.advance(expressions, budget)
                 advanced = linear.worlds
                 measured = linear.conditioned(observed, budget)
@@ -899,7 +903,8 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
             frame = replace(frame, worlds=retained)
         if linear is not None and measured is not None:
             linear = measured
-        trace.append({"transition_count": _population(after), "retained_count": _population(kept)})
+        trace.append({"transition_count": _population(after), "retained_count": _population(kept),
+                      **({"applications": repeat} if repeat > 1 else {})})
 
     domain, products = retained.retained_worlds_key()
     cost = retained.representation_work
@@ -1277,6 +1282,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
             body["problem"].pop("result_observation", None)
         # Same-axis transitions retain the established v1 receipt identity.
         for step in (body["problem"], *body["problem"]["following"]):
+            if step["repeat"] == 1:
+                step.pop("repeat")
             for name, change in step["changes"].items():
                 if "source" in change and change["source"] in (None, name):
                     change.pop("source")
