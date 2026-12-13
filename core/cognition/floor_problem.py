@@ -21,7 +21,7 @@ from core.cognition.floor_regime import (
 )
 from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork, LinearIntegerFrame
 from core.cognition.integer_possibilities import (
-    IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
+    IntegerAffineCoordinate, IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
     affine_predecessors, choices_size, integer_choices,
 )
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
@@ -139,6 +139,11 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
     following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
 
 
+class FloorSymmetryProblem(_FloorState):
+    kind: Literal["symmetry"]
+    generator: dict[_Name, FloorAffineChange] = Field(max_length=16)
+
+
 class FloorObservationProbe(_Request):
     measure: FloorTerm
     cost_in_bits: float = Field(ge=0, allow_inf_nan=False)
@@ -159,7 +164,7 @@ class FloorObservationProblem(_FloorState):
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
-        FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem,
+        FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -351,6 +356,34 @@ def _source_worlds(
         if cut.reason:
             return None, work, cut.reason
     return worlds, work, ""
+
+
+def _symmetry(request: FloorProblemRequest, problem: FloorSymmetryProblem) -> dict[str, Any]:
+    from core.cognition.integer_symmetry import count_integer_orbits
+
+    worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
+    if worlds is None:
+        return {"status": "unresolved", "reason": reason, "work": work}
+    coordinates = {
+        name: IntegerAffineCoordinate(change.source or name, change.scale, change.offset)
+        for name, change in problem.generator.items()
+    }
+    if any(axis.offset.bit_length() > _MAX_BITS for axis in coordinates.values()):
+        raise ValueError("symmetry translation exceeds the Floor integer budget")
+    result = count_integer_orbits(worlds, coordinates, max_work=request.fuel - work, max_powers=request.space)
+    def encoded_count(value: int | None) -> str | None:
+        return None if value is None else _population(value) or hex(value)
+
+    # Keep a bounded receipt even when each rotation fixes a large lattice.
+    fixed = (tuple(encoded_count(count) for count in result.fixed_counts)
+             if sum(3 + (count.bit_length() + 2) // 3 for count in result.fixed_counts) < 32_000 else None)
+    return {
+        "status": result.status, "reason": result.reason, "work": work + result.work,
+        "scope": "retained_state_space", "population": encoded_count(result.population),
+        "orbits": encoded_count(result.count),
+        "group_order": len(result.fixed_counts) if result.fixed_counts else None,
+        "fixed_counts": fixed,
+    }
 
 
 def _observations(
@@ -909,6 +942,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _minimax(request, problem, compiler)
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem)
+    elif isinstance(problem, FloorSymmetryProblem):
+        answer = _symmetry(request, problem)
     elif isinstance(problem, FloorObservationProblem):
         answer = _observations(request, problem, compiler)
     else:

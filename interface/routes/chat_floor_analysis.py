@@ -137,6 +137,15 @@ async def work_out_floor_problem(
     elif receipt["kind"] == "observation" and status == "refuted":
         reading = receipt["conflicting_reading"]
         summary = f"No state consistent with the preceding evidence gives {reading['value']} for {reading['probe']}."
+    elif receipt["kind"] == "symmetry" and status == "proved":
+        population, orbits = receipt["population"], receipt["orbits"]
+        if len(population) + len(orbits) <= 320:
+            summary = (f"The rotation groups {population} retained positions into {orbits} equivalence classes.")
+        else:
+            summary = "I proved the number of rotational equivalence classes. The exact counts are in the receipt."
+        summary += f" The rotation has order {receipt['group_order']}."
+    elif receipt["kind"] == "symmetry" and status == "refuted":
+        summary = "The proposed transformation changes which positions are retained."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

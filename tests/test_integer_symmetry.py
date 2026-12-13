@@ -1,0 +1,91 @@
+from itertools import product
+
+import pytest
+
+from core.cognition.floor_problem import (
+    FloorProblemRequest,
+    floor_receipt_matches,
+    solve_floor_problem,
+)
+from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities
+from core.cognition.integer_symmetry import count_integer_orbits
+
+
+@pytest.mark.parametrize("width", [2, 3, 4, 5])
+def test_quarter_turn_matches_enumeration_and_respects_retained_observations(width):
+    points = set(product(range(width), repeat=2))
+    worlds = IntegerPossibilities({"x": range(width), "y": range(width)})
+    corner = (0, 0)
+    for _ in range(4):
+        worlds.exclude_products([({"x": (corner[0],), "y": (corner[1],)}, "known unoccupied corner")])
+        points.discard(corner)
+        corner = (width - 1 - corner[1], corner[0])
+    motion = {"x": IntegerAffineCoordinate("y", -1, width - 1), "y": IntegerAffineCoordinate("x", 1, 0)}
+    count = count_integer_orbits(worlds, motion, max_work=50_000, max_powers=8)
+    expected = set()
+    for x, y in points:
+        expected.add(min(((x, y), (width - 1 - y, x), (width - 1 - x, width - 1 - y), (y, width - 1 - x))))
+    assert count.status == "proved" and count.population == len(points) and count.count == len(expected)
+    assert len(count.fixed_counts) == 4
+
+
+def test_a_measured_exclusion_can_break_the_geometric_symmetry():
+    worlds = IntegerPossibilities({"x": range(5), "y": range(5)})
+    worlds.exclude_products([({"x": (0,), "y": (0,)}, "wall only in this corner")])
+    result = count_integer_orbits(
+        worlds, {"x": IntegerAffineCoordinate("y", -1, 4), "y": IntegerAffineCoordinate("x", 1, 0)},
+        max_work=50_000, max_powers=8,
+    )
+    assert result.status == "refuted" and result.count is None and result.population == 24
+
+
+def test_integer_product_rotation_is_numeric_proof_in_the_floor_receipt():
+    edge = 10**32
+    width = edge + 1
+    request = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "symmetry",
+            "state_space": {axis: {"start": 0, "stop": width, "step": 1} for axis in ("x", "y")},
+            "generator": {
+                "x": {"source": "y", "scale": -1, "offset": edge},
+                "y": {"source": "x", "scale": 1, "offset": 0},
+            },
+        },
+    })
+    receipt = solve_floor_problem(request)
+    assert floor_receipt_matches(receipt, request)
+    assert receipt["status"] == "proved" and receipt["population"] == str(width**2)
+    assert receipt["orbits"] == str((width**2 + 3) // 4)
+    assert receipt["fixed_counts"] == (str(width**2), "1", "1", "1")
+    assert receipt["work"] < 1_000
+
+
+def test_symmetry_proof_can_leave_group_order_unresolved():
+    choices = range(1_000_000)
+    worlds = IntegerPossibilities({"x": choices, "y": choices, "z": choices})
+    motion = dict(zip("xyz", (IntegerAffineCoordinate(axis, 1, 0) for axis in "yzx"), strict=True))
+    result = count_integer_orbits(worlds, motion, max_work=1_000, max_powers=2)
+    assert result.status == "unresolved" and result.count is None
+    solved = count_integer_orbits(worlds, motion, max_work=1_000, max_powers=3)
+    assert solved.fixed_counts == (10**18, 10**6, 10**6)
+
+
+@pytest.mark.asyncio
+async def test_symmetry_receipt_reaches_the_regular_foreground_proof_path():
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    message = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "symmetry",
+            "state_space": {"x": [0, 1, 2], "y": [0, 1, 2]},
+            "generator": {
+                "x": {"source": "y", "scale": -1, "offset": 2},
+                "y": {"source": "x", "scale": 1, "offset": 0},
+            },
+        },
+    }).model_dump_json(by_alias=True)
+    text, status = await read_explicit_floor_problem(message)
+    assert status == "floor_proved"
+    assert "9 retained positions into 3 equivalence classes" in text

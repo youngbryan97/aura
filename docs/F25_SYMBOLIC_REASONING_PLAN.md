@@ -74,6 +74,60 @@ interpretations open. The execution gateway still checks scope and authority. Th
 isolated runtime catalogue at the chat dispatch boundary. The broader language binder still needs held-out
 measurement and a dispatch contract for actions with effects.
 
+### Exact reuse under a change of coordinates
+
+A rotation gives a family of equivalent positions when it preserves the state
+space and the conditions being proved. For a symmetric triangle, placing an
+identical circle against one side represents the three side positions. A
+fixed obstacle, a differently marked side, or a direction-dependent force can
+make those positions distinct. A scalar result can be shared as-is. A vector,
+contact normal, action, or policy witness has to be expressed back in the
+original position's frame.
+
+- [Factored minimax](../core/cognition/factored_floor_game.py) checks equal
+  coordinate domains, original Floor definedness, and all polynomial
+  coefficients before reusing a payoff. A directed three-coordinate cycle
+  took 119 evaluations for 343 terminal positions. An asymmetric cost
+  restored all 343. The original order of decisions and policy choices
+  survived both tests.
+- [Integer possibility spaces](../core/cognition/integer_symmetry.py)
+  preserve exact exclusions during a candidate rotation. Orbit counts come
+  from the fixed lattices of the rotation's powers. The proof works over
+  compressed products and never enumerates a huge domain. One test used
+  a square with `10**32 + 1` integer positions on each axis and a quarter turn.
+  Adding a single forbidden corner refuted that symmetry. The typed Floor
+  request with `kind: symmetry` returns a sealed count through the ordinary
+  proof path. The count establishes state equivalence under the supplied
+  transformation. Payoff and transition invariance are separate obligations.
+- [Polynomial bounds](../core/cognition/floor_polynomial.py) prove swaps by
+  matching coefficients. In a group of equally bounded exchangeable
+  coordinates, a corner is determined by the count of upper endpoints.
+  The 24-coordinate test reduced `2**24` corners to 25 counts. The same
+  bounds are used in class proofs, domain discovery, and monotonicity.
+- [Board search](../core/agency/playing_a_board.py) reuses values and bounds
+  for the supported line-placement rules. A gravity board preserves column
+  reflection. The non-gravity rules also preserve row reflection and, on a
+  square, transposition. The measured search visited 428 nodes instead of 780
+  at the same depth, with the same value and move. Actions remain in the
+  observed board frame.
+- [Walking geometry](../core/worlds/walking_geometry.py) shares the same
+  prepared box geometry across its translated and rotated instances.
+  Segments are evaluated in each obstacle's local frame. The surrounding
+  terrain and the body's gravity direction remain in the current world.
+
+Remaining uses need witnesses at the owning system. A regime quotient needs
+entry, exit, legality, transitions, and objectives to commute with the
+transformation. A derived policy must transport the action and check it in the
+new state. A proof retained for reuse must bind those obligations and the
+current domain so a changed constraint can invalidate it. The same method can
+collapse equivalent perception probes when their outcomes and costs match,
+and equivalent program or binder candidates when argument custody, types,
+effects, and execution contracts are preserved. A geographic, physical, or
+desktop transform must also account for frame, gravity, visibility, and
+control authority before it can reuse a result. Existing learned-program
+equivalence preserves input identities, so it does not identify distinct
+arguments merely because an operation is commutative.
+
 ### Sealed unified binding assessment, 7 December 2026
 
 **Gate failed.** An independent author prepared 50 requests across ten capability families. The
