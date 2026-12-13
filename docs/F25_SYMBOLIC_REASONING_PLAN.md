@@ -2490,3 +2490,9 @@ A broad cue over a synthetic million-statement transcript retrieved both
 without returning a passage. The focused cue returned both passages with
 either reader. [FTS5 ranking formula](https://www.sqlite.org/fts5.html#the_bm25_function),
 [SQLite implementation](https://github.com/sqlite/sqlite/blob/master/ext/fts5/fts5_aux.c#L627-L646).
+
+Both text indexes address their sources through stable integer identities.
+Deletion and compaction leave surviving references intact. An older index
+can be rebuilt from its canonical records. Tests delete a record, compact
+the database, reopen it, and check the original identity and wording of the
+remaining hit. [SQLite compaction behavior](https://www.sqlite.org/lang_vacuum.html#how_vacuum_works).

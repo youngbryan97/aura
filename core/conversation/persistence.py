@@ -369,7 +369,7 @@ class ConversationPersistence:
                     "TEXT NOT NULL DEFAULT '{}'"
                 )
             con.commit()
-            con.executescript("BEGIN IMMEDIATE;\n" + transcript_recall.SCHEMA + "\nCOMMIT;")
+            transcript_recall.initialize_index(con)
 
     def prior_statements(
         self, session_id: str, *, principal_id: str, principal_surface: str, before: float,

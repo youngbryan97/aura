@@ -99,6 +99,48 @@ def test_common_words_cannot_displace_certified_older_passages(monkeypatch, tmp_
     assert {row.turn_id for row in rows} == {older, other}
 
 
+def test_transcript_projection_survives_database_vacuum(tmp_path):
+    from core.conversation import persistence
+
+    path = tmp_path / "speech-vacuum.db"
+    store = persistence.ConversationPersistence(path)
+    binding = {"session_id": "mine", "principal_id": "owner", "principal_surface": "owner"}
+    removed, _ = store.record_exchange("The disposable memory", "A reply", **binding)
+    saved, _ = store.record_exchange("A violet lake", "A reply", **binding)
+    store.record_exchange("A granite ridge", "A reply", **binding)
+    with sqlite3.connect(path) as con:
+        con.execute("DELETE FROM turns WHERE id = ?", (removed,))
+        con.commit()
+        con.execute("VACUUM")
+    reopened = persistence.ConversationPersistence(path)
+    [kept] = reopened.prior_statements(**binding, before=time.time(), limit=3, cue="violet")
+    assert kept.turn_id == saved and kept.passage == "A violet lake"
+    assert reopened.prior_statements(**binding, before=time.time(), limit=3, cue="disposable") == []
+
+
+def test_transcript_rebuilds_legacy_index_from_turns(tmp_path):
+    from core.conversation import persistence
+
+    path = tmp_path / "legacy-index.db"
+    store = persistence.ConversationPersistence(path)
+    binding = {"session_id": "mine", "principal_id": "owner", "principal_surface": "owner"}
+    saved, _ = store.record_exchange("The violin case had brass corners", "A reply", **binding)
+    with sqlite3.connect(path) as con:
+        con.executescript(
+            "DROP TRIGGER speech_added; DROP TRIGGER speech_removed; DROP TRIGGER speech_changed;"
+            "DROP TABLE transcript_speech; DROP TABLE indexed_speech; DROP TABLE speech_index_progress;"
+            "CREATE TABLE indexed_speech(rowid INTEGER PRIMARY KEY);"
+            "CREATE TABLE speech_index_progress(id INTEGER PRIMARY KEY, indexed_through, backfill_through);"
+            "CREATE VIRTUAL TABLE transcript_speech USING fts5(content, content='turns', content_rowid='rowid');"
+            "INSERT INTO transcript_speech(rowid, content) VALUES (400, 'Violin from a stale index');"
+        )
+    migrated = persistence.ConversationPersistence(path)
+    while migrated._backfill_speech_page():
+        continue
+    [kept] = migrated.prior_statements(**binding, before=time.time(), limit=3, cue="violin")
+    assert kept.turn_id == saved and kept.passage == "The violin case had brass corners"
+
+
 @pytest.mark.asyncio
 async def test_dated_recall_recovers_the_path_after_inactivity_and_reopen(monkeypatch, tmp_path):
     from core.conversation import our_shared_past as past

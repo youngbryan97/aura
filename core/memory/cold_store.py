@@ -26,20 +26,41 @@ _MAX_METADATA_BYTES = 256 * 1024
 _QUERY_BUDGET_S = 0.15
 
 _INDEX_SCHEMA = (
+    "CREATE TABLE cold_memory_documents(id INTEGER PRIMARY KEY, record_id TEXT NOT NULL UNIQUE)",
+    """CREATE VIEW cold_memory_content AS
+        SELECT d.id, m.content FROM cold_memory_documents d JOIN cold_memories m ON m.id = d.record_id
+    """,
     """CREATE VIRTUAL TABLE cold_memory_text USING fts5(
-        content, content='cold_memories', content_rowid='rowid', tokenize='porter unicode61'
+        content, content='cold_memory_content', content_rowid='id', tokenize='porter unicode61'
     )""",
     """CREATE TRIGGER cold_memory_added AFTER INSERT ON cold_memories BEGIN
-        INSERT INTO cold_memory_text(rowid, content) VALUES (new.rowid, new.content);
+        INSERT INTO cold_memory_documents(record_id) VALUES (new.id);
+        INSERT INTO cold_memory_text(rowid, content)
+            SELECT id, new.content FROM cold_memory_documents WHERE record_id = new.id;
     END""",
     """CREATE TRIGGER cold_memory_removed AFTER DELETE ON cold_memories BEGIN
-        INSERT INTO cold_memory_text(cold_memory_text, rowid, content) VALUES ('delete', old.rowid, old.content);
+        INSERT INTO cold_memory_text(cold_memory_text, rowid, content)
+            SELECT 'delete', id, old.content FROM cold_memory_documents WHERE record_id = old.id;
+        DELETE FROM cold_memory_documents WHERE record_id = old.id;
     END""",
-    """CREATE TRIGGER cold_memory_changed AFTER UPDATE OF content ON cold_memories BEGIN
-        INSERT INTO cold_memory_text(cold_memory_text, rowid, content) VALUES ('delete', old.rowid, old.content);
-        INSERT INTO cold_memory_text(rowid, content) VALUES (new.rowid, new.content);
+    """CREATE TRIGGER cold_memory_changed AFTER UPDATE OF content, id ON cold_memories BEGIN
+        INSERT INTO cold_memory_text(cold_memory_text, rowid, content)
+            SELECT 'delete', id, old.content FROM cold_memory_documents WHERE record_id = old.id;
+        UPDATE cold_memory_documents SET record_id = new.id WHERE record_id = old.id;
+        INSERT INTO cold_memory_text(rowid, content)
+            SELECT id, new.content FROM cold_memory_documents WHERE record_id = new.id;
     END""",
+    "INSERT INTO cold_memory_documents(record_id) SELECT id FROM cold_memories",
     "INSERT INTO cold_memory_text(cold_memory_text) VALUES ('rebuild')",
+)
+
+_DROP_INDEX = (
+    "DROP TRIGGER IF EXISTS cold_memory_added",
+    "DROP TRIGGER IF EXISTS cold_memory_removed",
+    "DROP TRIGGER IF EXISTS cold_memory_changed",
+    "DROP TABLE IF EXISTS cold_memory_text",
+    "DROP VIEW IF EXISTS cold_memory_content",
+    "DROP TABLE IF EXISTS cold_memory_documents",
 )
 
 
@@ -103,11 +124,12 @@ class ColdMemoryStore:
             # cannot rebuild over one another or miss a new row.
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
-                exists = connection.execute(
-                    "SELECT 1 FROM sqlite_schema WHERE name='cold_memory_text' AND type='table'",
-                ).fetchone()
-                if exists is None:
-                    for statement in _INDEX_SCHEMA:
+                tables = connection.execute(
+                    "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' "
+                    "AND name IN ('cold_memory_documents', 'cold_memory_text')",
+                ).fetchone()[0]
+                if tables < 2:
+                    for statement in (*_DROP_INDEX, *_INDEX_SCHEMA):
                         connection.execute(statement)
             row = connection.execute(
                 "SELECT COUNT(*) AS total FROM cold_memories"
@@ -183,7 +205,9 @@ class ColdMemoryStore:
                 where += " AND memory_admitted(m.content, m.metadata_json)"
             if expression:
                 rows = connection.execute(
-                    "SELECT m.*, rank FROM cold_memory_text CROSS JOIN cold_memories m ON m.rowid = cold_memory_text.rowid "
+                    "SELECT m.*, rank FROM cold_memory_text "
+                    "CROSS JOIN cold_memory_documents d ON d.id = cold_memory_text.rowid "
+                    "CROSS JOIN cold_memories m ON m.id = d.record_id "
                     f"WHERE cold_memory_text MATCH ? AND {where} ORDER BY rank LIMIT ?",
                     (expression, *blocked, bounded_limit),
                 ).fetchall()

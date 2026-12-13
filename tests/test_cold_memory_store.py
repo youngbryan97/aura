@@ -66,6 +66,23 @@ def test_cold_store_search_preserves_unicode_tokens(tmp_path):
     assert store.search("Friedrichstraße")[0]["content"].startswith("I recorded")
 
 
+def test_cold_store_keeps_fts_pointed_to_the_original_record_after_vacuum(tmp_path):
+    path = tmp_path / "cold-vacuum.db"
+    store = ColdMemoryStore(path)
+    store.add_memory("Disposable message")
+    store.add_memory("A violet lake")
+    store.add_memory("A granite ridge")
+    original = store.search("violet")[0]["id"]
+    with sqlite3.connect(path) as con:
+        con.execute("DELETE FROM cold_memories WHERE content = 'Disposable message'")
+        con.commit()
+        con.execute("VACUUM")
+    reopened = ColdMemoryStore(path)
+    [kept] = reopened.search("violet")
+    assert kept["id"] == original and kept["content"] == "A violet lake"
+    assert reopened.search("disposable") == []
+
+
 @pytest.mark.asyncio
 async def test_facade_retrieves_older_archived_evidence_under_exact_custody(tmp_path, monkeypatch):
     from core.memory.memory_facade import MemoryFacade

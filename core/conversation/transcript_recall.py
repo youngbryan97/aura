@@ -12,33 +12,49 @@ from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
 # second copy of the speech. The ledger distinguishes indexed rows from turns
 # still awaiting backfill, including when an old turn is removed mid-migration.
 SCHEMA = """
-CREATE VIRTUAL TABLE IF NOT EXISTS transcript_speech USING fts5(
-    content, content='turns', content_rowid='rowid', tokenize='porter unicode61'
+CREATE TABLE IF NOT EXISTS indexed_speech (
+    id INTEGER PRIMARY KEY,
+    turn_id TEXT NOT NULL UNIQUE
 );
-CREATE TABLE IF NOT EXISTS indexed_speech (rowid INTEGER PRIMARY KEY);
+CREATE VIEW IF NOT EXISTS transcript_speech_content AS
+    SELECT i.id, t.content FROM indexed_speech i JOIN turns t ON t.id = i.turn_id;
+CREATE VIRTUAL TABLE IF NOT EXISTS transcript_speech USING fts5(
+    content, content='transcript_speech_content', content_rowid='id', tokenize='porter unicode61'
+);
 CREATE TABLE IF NOT EXISTS speech_index_progress (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    indexed_through INTEGER NOT NULL,
-    backfill_through INTEGER NOT NULL
+    after_turn_id TEXT NOT NULL,
+    pending INTEGER NOT NULL CHECK (pending IN (0, 1))
 );
 INSERT OR IGNORE INTO speech_index_progress
-    SELECT 1, 0, COALESCE(MAX(rowid), 0) FROM turns;
+    SELECT 1, '', EXISTS(SELECT 1 FROM turns);
 CREATE TRIGGER IF NOT EXISTS speech_added AFTER INSERT ON turns WHEN new.role = 'user' BEGIN
-    INSERT INTO transcript_speech(rowid, content) VALUES (new.rowid, new.content);
-    INSERT INTO indexed_speech(rowid) VALUES (new.rowid);
+    INSERT INTO indexed_speech(turn_id) VALUES (new.id);
+    INSERT INTO transcript_speech(rowid, content)
+        SELECT id, new.content FROM indexed_speech WHERE turn_id = new.id;
 END;
 CREATE TRIGGER IF NOT EXISTS speech_removed AFTER DELETE ON turns BEGIN
     INSERT INTO transcript_speech(transcript_speech, rowid, content)
-        SELECT 'delete', old.rowid, old.content FROM indexed_speech WHERE rowid = old.rowid;
-    DELETE FROM indexed_speech WHERE rowid = old.rowid;
+        SELECT 'delete', id, old.content FROM indexed_speech WHERE turn_id = old.id;
+    DELETE FROM indexed_speech WHERE turn_id = old.id;
 END;
-CREATE TRIGGER IF NOT EXISTS speech_changed AFTER UPDATE OF role, content ON turns BEGIN
+CREATE TRIGGER IF NOT EXISTS speech_changed AFTER UPDATE OF role, content, id ON turns BEGIN
     INSERT INTO transcript_speech(transcript_speech, rowid, content)
-        SELECT 'delete', old.rowid, old.content FROM indexed_speech WHERE rowid = old.rowid;
-    DELETE FROM indexed_speech WHERE rowid = old.rowid;
-    INSERT INTO transcript_speech(rowid, content) SELECT new.rowid, new.content WHERE new.role = 'user';
-    INSERT INTO indexed_speech(rowid) SELECT new.rowid WHERE new.role = 'user';
+        SELECT 'delete', id, old.content FROM indexed_speech WHERE turn_id = old.id;
+    DELETE FROM indexed_speech WHERE turn_id = old.id;
+    INSERT INTO indexed_speech(turn_id) SELECT new.id WHERE new.role = 'user';
+    INSERT INTO transcript_speech(rowid, content)
+        SELECT id, new.content FROM indexed_speech WHERE turn_id = new.id;
 END;
+"""
+
+_DROP_ROWID_INDEX = """
+DROP TRIGGER IF EXISTS speech_added;
+DROP TRIGGER IF EXISTS speech_removed;
+DROP TRIGGER IF EXISTS speech_changed;
+DROP TABLE IF EXISTS transcript_speech;
+DROP TABLE IF EXISTS indexed_speech;
+DROP TABLE IF EXISTS speech_index_progress;
 """
 
 BACKFILL_TURNS = 128
@@ -59,33 +75,48 @@ class PriorStatement:
 
 def needs_backfill(con: sqlite3.Connection) -> bool:
     return bool(con.execute(
-        "SELECT indexed_through < backfill_through FROM speech_index_progress WHERE id = 1",
+        "SELECT pending FROM speech_index_progress WHERE id = 1",
     ).fetchone()[0])
+
+
+def initialize_index(con: sqlite3.Connection) -> None:
+    """Replace any index whose pointers could change during SQLite VACUUM."""
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in con.execute("PRAGMA table_info(indexed_speech)")}
+        migration = _DROP_ROWID_INDEX if columns and "turn_id" not in columns else ""
+        statement = ""
+        for line in (migration + SCHEMA).splitlines(keepends=True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                con.execute(statement)
+                statement = ""
 
 
 def backfill(con: sqlite3.Connection) -> bool:
     """Index one bounded page of older speech in the caller's write transaction."""
-    start, target = con.execute(
-        "SELECT indexed_through, backfill_through FROM speech_index_progress WHERE id = 1",
+    start, remaining = con.execute(
+        "SELECT after_turn_id, pending FROM speech_index_progress WHERE id = 1",
     ).fetchone()
-    if start >= target:
+    if not remaining:
         return False
     page = con.execute(
-        "SELECT rowid FROM turns WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
-        (start, target, BACKFILL_TURNS),
+        "SELECT id FROM turns WHERE id > ? ORDER BY id LIMIT ?",
+        (start, BACKFILL_TURNS),
     ).fetchall()
-    end = page[-1][0] if len(page) == BACKFILL_TURNS else target
     unreadable, blocked = in_a_time_not_to_be_read("t.created_at")
-    # Bookkeeping changes after the insert, in the same transaction.
-    where = (" t.rowid > ? AND t.rowid <= ? AND t.role = 'user'"
-             f" AND NOT ({unreadable}) AND NOT EXISTS"
-             " (SELECT 1 FROM indexed_speech i WHERE i.rowid = t.rowid)")
-    params = (start, end, *blocked)
-    con.execute("INSERT INTO transcript_speech(rowid, content) SELECT t.rowid, t.content FROM turns t WHERE" + where,
-                params)
-    con.execute("INSERT INTO indexed_speech(rowid) SELECT t.rowid FROM turns t WHERE" + where, params)
-    con.execute("UPDATE speech_index_progress SET indexed_through = ? WHERE id = 1", (end,))
-    return end < target
+    end = page[-1][0] if page else start
+    matches = con.execute(
+        "SELECT t.id, t.content FROM turns t WHERE t.id > ? AND t.id <= ? AND t.role = 'user' "
+        f"AND NOT ({unreadable}) AND NOT EXISTS (SELECT 1 FROM indexed_speech i WHERE i.turn_id = t.id)",
+        (start, end, *blocked),
+    )
+    for turn_id, content in matches:
+        mapped = con.execute("INSERT INTO indexed_speech(turn_id) VALUES (?)", (turn_id,))
+        con.execute("INSERT INTO transcript_speech(rowid, content) VALUES (?, ?)", (mapped.lastrowid, content))
+    pending = len(page) == BACKFILL_TURNS
+    con.execute("UPDATE speech_index_progress SET after_turn_id = ?, pending = ? WHERE id = 1", (end, pending))
+    return pending
 
 
 def _separate_common_terms(con: sqlite3.Connection, terms: tuple[str, ...]) -> tuple[str, float] | None:
@@ -138,7 +169,8 @@ def read_statements(
             return []
         query = (
             "SELECT t.id, t.session_id, t.created_at, snippet(transcript_speech, 0, '', '', ' … ', 32), -rank "
-            "FROM transcript_speech CROSS JOIN turns t ON t.rowid = transcript_speech.rowid "
+            "FROM transcript_speech CROSS JOIN indexed_speech i ON i.id = transcript_speech.rowid "
+            "CROSS JOIN turns t ON t.id = i.turn_id "
             "CROSS JOIN sessions s ON s.id = t.session_id "
             f"WHERE transcript_speech MATCH ? AND rank MATCH 'bm25()' AND {where} ORDER BY rank LIMIT ?"
         )
