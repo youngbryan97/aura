@@ -67,6 +67,17 @@ def lattice_rays(origin: Cell, directions: tuple[Cell, ...], facing: int, shape:
     return (lattice_ray(origin, (dr * facing, dc * facing), shape, limit=limit) for dr, dc in directions)
 
 
+def lattice_window_offsets(point: Cell, direction: Cell, shape: Cell, length: int) -> range:
+    """Offsets of all bounded windows of this length that contain a changed point."""
+    if (length < 1 or not any(direction)
+            or not all(0 <= value < size for value, size in zip(point, shape, strict=True))):
+        return range(0)
+    end = length - 1
+    backward = tuple(-step for step in direction)
+    return range(max(0, end - _reachable(point, direction, shape, end)),
+                 min(end, _reachable(point, backward, shape, end)) + 1)
+
+
 def lattice_line_starts(direction: Cell, shape: Cell) -> Iterator[Cell]:
     """Start each maximal ray once, where its predecessor is off the grid."""
     dr, dc = direction

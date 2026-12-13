@@ -475,3 +475,49 @@ def test_lattice_line_starts_cover_strided_rectangles_once_per_direction():
         far = [point for origin in lattice_line_starts(direction, shape)
                for point in (origin, *lattice_ray(origin, direction, shape))]
         assert set(far) == expected and len(far) == len(expected)
+
+
+@pytest.mark.parametrize("shape,length", [((3, 3), 1), ((7, 8), 4), ((29, 37), 8)])
+def test_one_board_measurement_carries_through_each_local_placement(monkeypatch, shape, length):
+    from core.agency import rules_of_a_board as board
+
+    rows, columns = shape
+    rules = board.Placing(line=length)
+    rows_of_cells = [["" if (r + c) % 3 else ("a" if r % 2 else "b")
+                     for c in range(columns)] for r in range(rows)]
+    position = Position.from_rows(rows_of_cells, "a")
+    measured = rules.with_line_evidence(position)
+    plain = position
+    visited = []
+    for point in ((0, 0), (0, columns - 1), (rows - 1, 0), (rows // 2, columns // 2),
+                  (rows - 1, columns - 1), (0, 1), (1, 1), (2, 0)):
+        r, c = point
+        if plain.cells[r][c]:
+            continue
+        plain = rules.after(plain, (point,))
+        visited.append((point, plain, rules.winner(plain), rules.worth(plain, "a"), rules.worth(plain, "b")))
+    assert visited
+
+    def rescan(*args):
+        pytest.fail("only windows crossing the actual changed cell should be revisited")
+
+    monkeypatch.setattr(board, "_placing_lines", rescan)
+    monkeypatch.setattr(board, "_rolling_placing_counts", rescan)
+    for point, plain, winner, first, second in visited:
+        measured = rules.after(measured, (point,))
+        assert measured == plain
+        assert (rules.winner(measured), rules.worth(measured, "a"), rules.worth(measured, "b")) == (winner, first, second)
+
+
+def test_window_offsets_apply_to_signed_and_strided_motion():
+    from core.cognition.lattice_motion import lattice_window_offsets
+
+    shape = (8, 11)
+    for dr, dc in ((0, -2), (-2, -1), (3, 2), (0, 4), (-3, 0)):
+        for row, col in ((0, 0), (1, 4), (4, 7), (7, 10)):
+            for length in (1, 2, 4, 8):
+                expected = [offset for offset in range(length) if all(
+                    0 <= row + dr * (step - offset) < shape[0] and 0 <= col + dc * (step - offset) < shape[1]
+                    for step in range(length)
+                )]
+                assert list(lattice_window_offsets((row, col), (dr, dc), shape, length)) == expected

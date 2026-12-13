@@ -149,6 +149,8 @@ def search(
 ) -> Searched:
     """Choose from the legal moves using only completed search horizons."""
     ends_at = time.monotonic() + seconds
+    if type(rules) is Placing and seconds > 0 and (stop_requested is None or not stop_requested()):
+        position = rules.with_line_evidence(position)
     moves = tuple(move for move in rules.moves(position) if move not in refused)
     if not moves or seconds <= 0 or (stop_requested is not None and stop_requested()):
         return Searched(None, -math.inf, 0, 0)

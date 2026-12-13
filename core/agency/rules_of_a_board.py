@@ -26,12 +26,12 @@ the board; core/agency/playing_a_board.py plays it).
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import chain, islice
 
-from core.cognition.lattice_motion import lattice_line_starts, lattice_ray
+from core.cognition.lattice_motion import lattice_line_starts, lattice_ray, lattice_window_offsets
 
 __all__ = ["KING", "MAN", "SPECIAL", "Draughts", "Move", "Placing", "Position"]
 
@@ -43,6 +43,15 @@ Move = tuple[Square, ...]
 MAN, KING, SPECIAL = "", "K", "+"
 
 
+@dataclass(frozen=True, slots=True)
+class _PlacingEvidence:
+    cells: tuple[tuple[str, ...], ...]
+    rule: tuple[int, str, str]
+    empty: int
+    score: int
+    first_win: tuple[Square, int, str] | None
+
+
 @dataclass(frozen=True)
 class Position:
     """Who stands where (``cells[row][column]``: "" empty, else the side and its standing: "a", "aK", "a+"), and whose
@@ -50,6 +59,7 @@ class Position:
 
     cells: tuple[tuple[str, ...], ...]
     turn: str
+    _placing: _PlacingEvidence | None = field(default=None, compare=False, repr=False)
 
     @property
     def rows(self) -> int:
@@ -209,6 +219,26 @@ def _placing_lines_fit(rows: int, columns: int, length: int) -> bool:
     return windows * length <= _MAX_CACHED_LINE_CELLS
 
 
+def _rolling_counts(
+    cells: tuple[tuple[str, ...], ...], path: Iterable[Square], length: int,
+) -> Iterator[tuple[Square, Counter[str]]]:
+    path = iter(path)
+    window = deque(islice(path, length))
+    if len(window) < length:
+        return
+    counts = Counter(cells[row][column] for row, column in window)
+    yield window[0], counts
+    for row, column in path:
+        old_row, old_column = window.popleft()
+        old = cells[old_row][old_column]
+        counts[old] -= 1
+        if not counts[old]:
+            del counts[old]
+        counts[cells[row][column]] += 1
+        window.append((row, column))
+        yield window[0], counts
+
+
 def _rolling_placing_counts(
     cells: tuple[tuple[str, ...], ...], shape: Square, length: int,
 ) -> Iterator[tuple[Square, int, Counter[str]]]:
@@ -216,20 +246,29 @@ def _rolling_placing_counts(
     for index, direction in enumerate(_PLACING_DIRECTIONS):
         for origin in lattice_line_starts(direction, shape):
             path = chain((origin,), lattice_ray(origin, direction, shape))
-            window = deque(islice(path, length))
-            if len(window) < length:
-                continue
-            counts = Counter(cells[row][column] for row, column in window)
-            yield window[0], index, counts
-            for row, column in path:
-                old_row, old_column = window.popleft()
-                old = cells[old_row][old_column]
-                counts[old] -= 1
-                if not counts[old]:
-                    del counts[old]
-                counts[cells[row][column]] += 1
-                window.append((row, column))
-                yield window[0], index, counts
+            for start, counts in _rolling_counts(cells, path, length):
+                yield start, index, counts
+
+
+def _changed_placing_counts(position: Position, point: Square, length: int) -> Iterator[tuple[Square, int, Counter[str]]]:
+    shape = position.rows, position.columns
+    row, column = point
+    for index, direction in enumerate(_PLACING_DIRECTIONS):
+        offsets = lattice_window_offsets(point, direction, shape, length)
+        if offsets:
+            dr, dc = direction
+            path = ((row + dr * offset, column + dc * offset)
+                    for offset in range(-offsets[-1], length - offsets[0]))
+            for start, counts in _rolling_counts(position.cells, path, length):
+                yield start, index, counts
+
+
+def _open_line_worth(mine: int, theirs: int) -> int:
+    if mine and not theirs:
+        return 4 ** mine
+    if theirs and not mine:
+        return -(4 ** theirs)
+    return 0
 
 
 @dataclass(frozen=True)
@@ -278,17 +317,62 @@ class Placing:
         empty = [((r, c),) for r in range(position.rows) for c in range(position.columns) if position.cells[r][c] == ""]
         return sorted(empty, key=lambda move: abs(move[0][0] - middle[0]) + abs(move[0][1] - middle[1]))
 
+    def _evidence(self, position: Position) -> _PlacingEvidence | None:
+        held = position._placing
+        if held is not None and held.cells is position.cells and held.rule == (self.line, self.first, self.second):
+            return held
+        return None
+
+    def with_line_evidence(self, position: Position) -> Position:
+        """Measure one board once so its legal children can reuse everything they leave alone."""
+        if self._evidence(position) is not None:
+            return position
+        shape = position.rows, position.columns
+        score = 0
+        winner = None
+        for square, direction, counts in _rolling_placing_counts(position.cells, shape, self.line):
+            score += _open_line_worth(counts[self.first], counts[self.second])
+            if len(counts) == 1 and "" not in counts:
+                found = square, direction, next(iter(counts))
+                winner = found if winner is None else min(winner, found)
+        empty = sum(not cell for row in position.cells for cell in row)
+        return replace(position, _placing=_PlacingEvidence(
+            position.cells, (self.line, self.first, self.second), empty, score, winner,
+        ))
+
     def after(self, position: Position, move: Move) -> Position:
-        cells = [list(row) for row in position.cells]
         r, c = move[0]
-        cells[r][c] = position.turn
-        return Position(tuple(tuple(row) for row in cells), self.other(position.turn))
+        row = position.cells[r]
+        previous = row[c]
+        r, c = r % position.rows, c % len(row)
+        marked = row[:c] + (position.turn,) + row[c + 1:]
+        cells = position.cells[:r] + (marked,) + position.cells[r + 1:]
+        next_turn = self.other(position.turn)
+        held = self._evidence(position)
+        if held is None or previous or not position.turn:
+            return Position(cells, next_turn)
+        # All changed windows contain the mark before and after the move.
+        # Existing winning lines cannot contain the formerly empty square.
+        score = held.score
+        winner = held.first_win
+        first_marked = int(position.turn == self.first)
+        second_marked = int(position.turn == self.second)
+        for square, direction, before in _changed_placing_counts(position, (r, c), self.line):
+            first, second = before[self.first], before[self.second]
+            score += _open_line_worth(first + first_marked, second + second_marked) - _open_line_worth(first, second)
+            if before[position.turn] == self.line - 1:
+                found = square, direction, position.turn
+                winner = found if winner is None else min(winner, found)
+        return Position(cells, next_turn, _PlacingEvidence(cells, held.rule, held.empty - 1, score, winner))
 
     def _lines(self, position: Position) -> Iterator[list[str]]:
         for line in _placing_lines(position.rows, position.columns, self.line):
             yield [position.cells[row][column] for row, column in line]
 
     def winner(self, position: Position) -> str:
+        held = self._evidence(position)
+        if held is not None:
+            return held.first_win[2] if held.first_win is not None else "" if held.empty else "-"
         shape = position.rows, position.columns
         if _placing_lines_fit(*shape, self.line):
             for cells in self._lines(position):
@@ -310,16 +394,13 @@ class Placing:
 
     def worth(self, position: Position, side: str) -> float:
         """Open lines: each line holding pieces of one side only is worth more the more it holds."""
+        held = self._evidence(position)
+        if held is not None and side in (self.first, self.second):
+            return (held.score if side == self.first else -held.score) / (4 ** self.line)
         opponent = self.other(side)
         shape = position.rows, position.columns
         if _placing_lines_fit(*shape, self.line):
             counts = ((cells.count(side), cells.count(opponent)) for cells in self._lines(position))
         else:
             counts = ((held[side], held[opponent]) for _, _, held in _rolling_placing_counts(position.cells, shape, self.line))
-        total = 0
-        for mine, theirs in counts:
-            if mine and not theirs:
-                total += 4 ** mine
-            elif theirs and not mine:
-                total -= 4 ** theirs
-        return total / (4 ** self.line)
+        return sum(_open_line_worth(mine, theirs) for mine, theirs in counts) / (4 ** self.line)
