@@ -161,7 +161,6 @@ def test_a_run_under_way_is_kept_with_her_record_and_comes_back() -> None:
     import core.agency.what_a_kind_is_worth as worth
     import core.skills.screen_pursuit_board_of_pieces as pursuit
     from core.perception.pieces_by_their_look import Looks
-
     from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
     rehearsal = worth.a_first_rehearsal(CHESS)
@@ -210,3 +209,105 @@ def test_setting_how_she_looks_is_a_kind_of_practice_paid_by_what_its_test_comes
     assert practice._tests_decided(kind, under_way) == []
     for kept in (True, False):
         assert practice._tests_decided(kind, {"tried how she looks": {"kept": kept}}) == [(kind, kept)]
+
+
+def _a_player(chosen: list[int]):
+    """Another player that always answers with the last move her rules allow it, at whatever setting, and says which."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def player():
+        def choose(_place, offered, setting):
+            chosen.append(int(setting))
+            return len(offered) - 1
+
+        yield choose
+
+    return player
+
+
+@needs_the_compiled_search
+def test_two_ways_of_looking_are_told_apart_by_their_games_against_another_player() -> None:
+    weights, met = first_weights(NOBODYS_GAME), []
+    standing = trying.habits_as_set()
+    same = trying.paired_against(NOBODYS_GAME, weights, {"window": standing["window"]}, {"window": standing["window"]},
+                                 400, _a_player(met), 7.0, seed=3)
+    assert same == 0.5, "the same way of looking plays the same games"
+    assert met and set(met) == {7}
+    # A way of looking that is sure a position is past saving or past losing at a glance, against one that looks.
+    blind = trying.paired_against(NOBODYS_GAME, weights, {"past_margins": 1e-9, "margin_within": 64.0}, {}, 400,
+                                  _a_player([]), 7.0, seed=3)
+    assert blind is not None and 0.0 <= blind <= 1.0
+
+
+@needs_the_compiled_search
+def test_a_process_plays_its_pairs_against_the_player_it_was_told_of(monkeypatch) -> None:
+    import io
+    import json
+
+    import core.agency.lessons_in_processes_of_their_own as apart
+
+    met, closed = [], []
+    monkeypatch.setattr(apart, "judges_and_players_found",
+                        lambda asked: ({}, {asked["name"]: _a_player(met)}, lambda: closed.append(True)))
+    run = trying.Trying.begun(["window"], {"window": 50.0}, pairs_given=3, seed=1, by="a better one")
+    asked = {"rules": apart.rules_written(NOBODYS_GAME), "weights": json.loads(first_weights(NOBODYS_GAME).as_json()),
+             "nodes": 200, "run": {**run.as_dict(), "scores": [], "tested": []}, "first": 0, "until": 3, "processes": 1,
+             "seconds": 60.0, "another": {"name": "a better one", "setting": 12.0}}
+    out = io.BytesIO()
+    assert trying.a_share(asked, 0, out) == 3
+    scored = [json.loads(line) for line in out.getvalue().split(b"\n")[:-1]]
+    assert [pair for pair, _score in scored] == [0, 1, 2] and all(0.0 <= score <= 1.0 for _pair, score in scored)
+    assert set(met) == {12} and closed == [True]
+    # Where that player is not to be had, no pair is played: two ways of looking are not told apart another way instead.
+    out = io.BytesIO()
+    monkeypatch.setattr(apart, "judges_and_players_found", lambda asked: ({}, {}, lambda: closed.append(True)))
+    assert trying.a_share(asked, 0, out) == 0 and not out.getvalue()
+
+
+def test_a_run_is_judged_by_the_player_it_was_begun_against(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(trying, "habits_as_set", lambda: {"window": 50.0, "passed_turn": 2.0})
+    monkeypatch.setattr(trying, "felt_habits", lambda *_args: ["window", "passed_turn"])
+    rehearsal = SimpleNamespace(weights=first_weights(NOBODYS_GAME), rounds=4, trying_looks=None)
+    another = trying.AnotherPlayer("a better one", 9.0, SimpleNamespace())
+    level = _plays(lambda *_: 0.5)
+
+    def a_round(against):
+        return trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.01, play=level, another=against)
+
+    first = a_round(another)
+    assert (first["against"], first["setting"]) == ("a better one", 9.0) and first["moving"] > 0
+    assert rehearsal.trying_looks["by"] == "a better one"
+    assert a_round(another)["moving"] > first["moving"], "the same run goes on"
+    # What games with that player said of her habits is not added to what games against herself say.
+    alone = a_round(None)
+    assert "against" not in alone and alone["moving"] <= first["moving"]
+    assert rehearsal.trying_looks["by"] is None
+
+
+def test_her_practice_names_the_player_her_ways_of_looking_meet(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import core.agency.practising_between_games as practice
+
+    closed, asked = [], []
+
+    def shown(_name, _kept, _family, _rehearsal, copies=None, began_with=None):
+        asked.append((copies, began_with))
+        return (("a better one", None), lambda: closed.append(True))
+
+    monkeypatch.setattr(practice, "_the_examiner_her_record_shows", shown)
+    kept = {"app": "an app", "rules": SimpleNamespace(start=NOBODYS_GAME.start)}
+    rehearsal = SimpleNamespace(trying_looks={"by": "a better one"}, better_one=SimpleNamespace(against=[(4.0, 1.0)]))
+    # She has only ever won: a game at that setting comes out the same however she looks.
+    assert practice._another_to_try_against("a board", kept, NOBODYS_GAME, rehearsal) == (True, None)
+    rehearsal.better_one.against += [(4.0, 0.5), (16.0, 0.0), (16.0, 0.5)]
+    there, another = practice._another_to_try_against("a board", kept, NOBODYS_GAME, rehearsal)
+    assert there and another.name == "a better one" and 4.0 <= another.setting <= 16.0
+    assert another.found.app == "an app" and another.found.written()["royal"]
+    assert asked == [(1, "a better one")] * 2 and len(closed) == 2, "one copy is started, to name it, and closed"
+    # Where her world keeps no such player, her ways of looking still meet each other.
+    monkeypatch.setattr(practice, "_the_examiner_her_record_shows", lambda *_a, **_k: (None, lambda: None))
+    assert practice._another_to_try_against("a board", kept, NOBODYS_GAME, rehearsal) == (False, None)

@@ -40,7 +40,7 @@ from core.agency.searching_by_kind import Weights
 
 logger = logging.getLogger("Aura.LessonsInProcessesOfTheirOwn")
 
-__all__ = ["LessonsApart", "apart_until_done", "rules_from", "rules_written"]
+__all__ = ["LessonsApart", "apart_until_done", "judges_and_players_found", "rules_from", "rules_written"]
 
 #: How long a process is given, past the time its lesson has, to start, finish its last batch and end, in seconds.
 TO_FINISH_S = 90.0
@@ -85,6 +85,11 @@ class LessonsApart:
     looks: tuple[int, ...]
     forced_end: float
 
+    def written(self) -> dict[str, Any]:
+        """Where they are, as plain numbers and names, for a process to find them by (``judges_and_players_found``)."""
+        return {"app": self.app, "start": _start_written(self.start), "royal": list(self.royal),
+                "looks": list(self.looks), "forced_end": self.forced_end}
+
     def lessons(self, family: Family, weights: Weights, teacher: str, *, against: str | None, setting: float | None,
                 seed: int, batches: range, processes: int, seconds: float,
                 called_away: Callable[[], bool] | None = None) -> list[ALesson]:
@@ -93,9 +98,8 @@ class LessonsApart:
         practice games. Ended early where ``called_away`` says she is wanted elsewhere, with what was done by then.
         None of them where no process could be had."""
         asked = json.dumps({
-            "rules": rules_written(family), "weights": json.loads(weights.as_json()), "app": self.app,
-            "start": _start_written(self.start), "royal": list(self.royal), "looks": list(self.looks),
-            "forced_end": self.forced_end, "teacher": teacher, "against": against, "setting": setting,
+            **self.written(), "rules": rules_written(family), "weights": json.loads(weights.as_json()),
+            "teacher": teacher, "against": against, "setting": setting,
             "seed": int(seed), "batches": [batches.start, batches.stop], "processes": int(processes),
             "seconds": float(seconds)}).encode()
         return sorted(
@@ -196,23 +200,30 @@ def _read(result: IO[bytes]) -> Iterator[ALesson]:
                           glance=held["glance"], said=held["said"], games=held["games"])
 
 
+def judges_and_players_found(written: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any], Callable[[], None]]:
+    """The judges and the players ``LessonsApart.written`` says where to find, started for this process, by name, and
+    what closes them."""
+    from core.skills.a_judge_her_world_keeps import judges_that_also_play
+
+    return judges_that_also_play(written["app"], _start_from(written["start"]), first=FIRST,
+                                 royal=set(written["royal"]), nodes=tuple(int(n) for n in written["looks"]),
+                                 forced_end=float(written["forced_end"]))
+
+
 def a_share(asked: Mapping[str, Any], number: int, out: IO[bytes], *, wanted: Callable[[], bool] = lambda: True) -> int:
     """Process ``number``'s share of a lesson, each batch written to ``out`` as it is done, until its time is up, its
     batches run out or it is ``wanted`` no longer. How many batches it did."""
     from core.agency.what_a_kind_is_worth import _engine
-    from core.skills.a_judge_her_world_keeps import judges_that_also_play
 
     began = time.monotonic()
     engine = _engine()
     if engine is None:
         return 0
     family, weights = rules_from(asked["rules"]), Weights(**asked["weights"])
-    start, royal, against = _start_from(asked["start"]), set(asked["royal"]), asked["against"]
-    seconds, looks, done = float(asked["seconds"]), tuple(int(n) for n in asked["looks"]), 0
-    judges, players, close = judges_that_also_play(asked["app"], start, first=FIRST, royal=royal, nodes=looks,
-                                                   forced_end=float(asked["forced_end"]))
+    seconds, done = float(asked["seconds"]), 0
+    judges, players, close = judges_and_players_found(asked)
     try:
-        ask, player = judges.get(asked["teacher"]), players.get(against)
+        ask, player = judges.get(asked["teacher"]), players.get(asked["against"])
         for batch in range(asked["batches"][0] + number, asked["batches"][1], int(asked["processes"])):
             if ask is None or time.monotonic() - began >= seconds or not wanted():
                 break

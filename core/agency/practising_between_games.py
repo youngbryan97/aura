@@ -17,7 +17,10 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.agency.lessons_in_processes_of_their_own import LessonsApart
 
 logger = logging.getLogger("Aura.PractisingBetweenGames")
 
@@ -400,7 +403,6 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
         ABetterOne,
         a_round,
     )
-    from core.agency.lessons_in_processes_of_their_own import LessonsApart
     from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.agency.what_a_kind_is_worth import royal_kinds
     from core.skills.a_judge_her_world_keeps import judges_her_world_keeps, players_her_world_keeps
@@ -438,9 +440,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
         did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(rehearsal.better_one.rounds),
                       threads=cores, seconds=float(_HELD.get("round_s") or 120.0), players=players,
                       called_away=_called_away, lessons_s=float(_HELD.get("round_s") or 120.0),
-                      apart=LessonsApart(app=kept.get("app") or name, start=dict(rules.start),
-                                         royal=tuple(sorted(royal_kinds(family))), looks=tuple(JUDGES_LOOK_AT),
-                                         forced_end=A_FORCED_END))
+                      apart=_found_at(name, kept, family))
     finally:
         close()
         close_players()
@@ -456,10 +456,41 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     return did
 
 
+def _found_at(name: str, kept: dict[str, Any], family: Any) -> LessonsApart:
+    """Where a process of its own finds the judges and players kept beside the board ``name``."""
+    from core.agency.learning_from_a_better_one_at_a_board import A_FORCED_END, JUDGES_LOOK_AT
+    from core.agency.lessons_in_processes_of_their_own import LessonsApart
+    from core.agency.what_a_kind_is_worth import royal_kinds
+
+    return LessonsApart(app=kept.get("app") or name, start=dict(kept["rules"].start),
+                        royal=tuple(sorted(royal_kinds(family))), looks=tuple(JUDGES_LOOK_AT), forced_end=A_FORCED_END)
+
+
+def _another_to_try_against(name: str, kept: dict[str, Any], family: Any, rehearsal: Any) -> tuple[bool, Any]:
+    """Whether her world keeps another player her record shows to judge better than her first look, and that player at
+    the setting where her results against it vary (core/agency/where_her_results_vary.py); None for it until her
+    results have been seen on both sides of even, where a game against it says nothing of how she looks."""
+    from core.agency.how_she_looks_set_by_trying import AnotherPlayer
+    from core.agency.where_her_results_vary import LOWEST, Ladder
+
+    trying = getattr(rehearsal, "trying_looks", None) or {}
+    found, close = _the_examiner_her_record_shows(name, kept, family, rehearsal, copies=1, began_with=trying.get("by"))
+    close()
+    if found is None:
+        return False, None
+    ladder = Ladder()
+    for setting, points in rehearsal.better_one.against:
+        ladder.came(setting, points)
+    if not ladder.varies():
+        return True, None
+    return True, AnotherPlayer(found[0], ladder.next_setting(LOWEST), _found_at(name, kept, family))
+
+
 def _try_how_she_looks(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     """A round of setting how she looks at the board kept as ``name`` by trying it (core/agency/
-    how_she_looks_set_by_trying.py), for about as long as her last round of rehearsal took. What the round did; None
-    where there is nothing to set. Blocks; run it in a thread."""
+    how_she_looks_set_by_trying.py), for about as long as her last round of rehearsal took: in games against the other
+    player her world keeps there, where it keeps one. What the round did; None where there is nothing to set, or that
+    player's games cannot yet tell one way of looking from another. Blocks; run it in a thread."""
     from core.agency.how_she_looks_set_by_trying import a_round_of_trying, wants_a_round
     from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
@@ -473,9 +504,12 @@ def _try_how_she_looks(name: str, written: tuple[int, int]) -> dict[str, Any] | 
     rehearsal = _HELD["rehearsal"] = _Rehearsing(_HELD["rehearsal"]).fitted_to(family)
     if not wants_a_round(rehearsal):
         return None
+    kept_there, another = _another_to_try_against(name, kept, family, rehearsal)
+    if kept_there and another is None:
+        return None
     began = time.monotonic()
     did = a_round_of_trying(rehearsal, family, seconds=float(_HELD.get("round_s") or 120.0),
-                            processes=_cores_to_practise_with(), called_away=_called_away)
+                            processes=_cores_to_practise_with(), another=another, called_away=_called_away)
     if _PLAYING:
         logger.info("tried how she looks at %s between games, a round not kept: a game began while it ran", name)
         return did
@@ -661,12 +695,13 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
 
 
 def _the_examiner_her_record_shows(name: str, kept: dict[str, Any], family: Any, rehearsal: Any,
-                                   copies: int | None = None,
-                                   first: int | None = None) -> tuple[tuple[str, Any] | None, Any]:
+                                   copies: int | None = None, first: int | None = None,
+                                   began_with: str | None = None) -> tuple[tuple[str, Any] | None, Any]:
     """The examiner her record of learning from a better one shows (learning_from_a_better_one_at_a_board.
     _the_examiner) and a way to play it; and what closes the programs opened for it. None where her record shows no examiner the world she played in keeps as a player. Each program
     is started ``copies`` times, as many as practice thinks with where not given, and lined up with the side that
-    moves first at the board (``first``), hers in her model of the game where not given."""
+    moves first at the board (``first``), hers in her model of the game where not given. The one something under way
+    ``began_with`` is the examiner while her world still keeps it."""
     better = getattr(rehearsal, "better_one", None)
     if better is None:
         return None, lambda: None
@@ -683,6 +718,8 @@ def _the_examiner_her_record_shows(name: str, kept: dict[str, Any], family: Any,
     if examiner is None:
         close()
         return None, lambda: None
+    if began_with in players:
+        examiner = began_with
     return (examiner, players[examiner]), close
 
 
