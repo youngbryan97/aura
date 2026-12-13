@@ -1,8 +1,10 @@
+import asyncio
 from dataclasses import replace
 
 import pytest
 
 from core.environment.environment_kernel import EnvironmentKernel
+from core.environment.adapter import EnvironmentUnavailableError
 from core.environment.command import ActionIntent, CommandSpec, CommandStep
 from core.environment.parsed_state import ParsedState
 
@@ -25,7 +27,7 @@ class CommandCompilerRecorder:
     def compile(self, intent, *, trace_id="", receipt_id=None):
         self.calls.append({"intent": intent, "trace_id": trace_id, "receipt_id": receipt_id})
         return CommandSpec(
-            command_id="cmd_1",
+            command_id=f"cmd_{len(self.calls)}",
             environment_id=self.environment_id,
             intent=intent,
             preconditions=[],
@@ -118,3 +120,42 @@ async def test_unbound_post_action_reading_cannot_train_any_store(fake_adapter, 
     assert frame.receipt.observation_gap == reason
     assert kernel.blackbox.rows[-1].transition_receipt["observation_gap"] == reason
     assert kernel.run_manager.records[0].contaminated == (fault != "sequence")
+
+
+@pytest.mark.asyncio
+async def test_concurrent_steps_see_only_their_own_action_interval(fake_adapter, monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    execute = fake_adapter.execute
+
+    async def delayed(command):
+        if command.command_id == "cmd_1":
+            entered.set()
+            await release.wait()
+        return await execute(command)
+
+    monkeypatch.setattr(fake_adapter, "execute", delayed)
+    kernel = EnvironmentKernel(adapter=fake_adapter)
+    kernel.governance_bridge = ApprovingGovernanceBridge()
+    kernel.command_compiler = CommandCompilerRecorder(kernel.environment_id)
+    kernel.state_compiler = StateCompilerRecorder([
+        ParsedState(environment_id=kernel.environment_id, sequence_id=index,
+                    self_state={"local_coordinates": (index, 0)})
+        for index in (0, 1, 1, 2)
+    ])
+    await kernel.start(run_id="serialized-run")
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(kernel.step(ActionIntent(name="move_east", expected_effect="position_changed")))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        second = group.create_task(kernel.step(ActionIntent(name="move_west", expected_effect="position_changed")))
+        await asyncio.sleep(0)
+        assert len(kernel.frames) == 1
+        group.create_task(kernel.close())
+        release.set()
+
+    assert first.result().post_observation.sequence_id == second.result().observation.sequence_id
+    assert first.result().receipt.command_id == "cmd_1"
+    assert second.result().receipt.command_id == "cmd_2", second.result().execution_result
+    assert not fake_adapter.is_alive()
+    with pytest.raises(EnvironmentUnavailableError, match="active run"):
+        await kernel.step(ActionIntent(name="move_east"))

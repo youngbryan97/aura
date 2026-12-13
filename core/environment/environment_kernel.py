@@ -10,6 +10,7 @@ from typing import Any
 
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 
 from .action_gateway import EnvironmentActionGateway, GatewayDecision
 from .adapter import EnvironmentAdapter, EnvironmentUnavailableError, ExecutionResult
@@ -67,6 +68,7 @@ class EnvironmentKernel:
     ) -> None:
         self.adapter = adapter
         self.environment_id = adapter.environment_id
+        self._run_lock = checked_async_lock("environment_kernel.run")
         if state_compiler is None:
             from .registry import get_environment_registry
 
@@ -141,6 +143,12 @@ class EnvironmentKernel:
         self._bind_aura_services()
 
     async def start(self, *, run_id: str, seed: int | None = None) -> None:
+        async with self._run_lock:
+            if self.run_manager.current_record is not None:
+                raise EnvironmentUnavailableError("close the current environment run before opening another")
+            await self._start(run_id=run_id, seed=seed)
+
+    async def _start(self, *, run_id: str, seed: int | None) -> None:
         self.run_id = run_id
         self.episode = EpisodeManager(run_id, self.environment_id)
         
@@ -161,6 +169,10 @@ class EnvironmentKernel:
         )
 
     async def observe(self) -> EnvironmentFrame:
+        async with self._run_lock:
+            return await self._observe()
+
+    async def _observe(self) -> EnvironmentFrame:
         observation = await self.adapter.observe()
         if (observation.environment_id, observation.run_id) != (self.environment_id, self.run_id):
             raise EnvironmentUnavailableError("observation belongs to a different environment run")
@@ -189,8 +201,14 @@ class EnvironmentKernel:
         return frame
 
     async def step(self, intent: ActionIntent | None = None) -> EnvironmentFrame:
+        async with self._run_lock:
+            if self.run_manager.current_record is None:
+                raise EnvironmentUnavailableError("environment action requires an active run")
+            return await self._step(intent)
+
+    async def _step(self, intent: ActionIntent | None) -> EnvironmentFrame:
         started = time.time()
-        frame = await self.observe()
+        frame = await self._observe()
         parsed = frame.parsed_state
         if parsed.modal_state and parsed.modal_state.requires_resolution:
             safe_response = self.modal_manager.resolve(
@@ -595,6 +613,10 @@ class EnvironmentKernel:
             self._refresh_external_evidence()
 
     async def close(self) -> None:
+        async with self._run_lock:
+            await self._close()
+
+    async def _close(self) -> None:
         if self.run_manager.current_record is not None:
             self.run_manager.end_run(
                 terminal_reason="closed",
@@ -607,7 +629,7 @@ class EnvironmentKernel:
         if self.episode:
             self.episode.transition(terminal=True)
             self.episode.transition()
-        self.save_learning_stores()
+        await asyncio.to_thread(self.save_learning_stores)
         await self.adapter.close()
 
     def save_learning_stores(self) -> None:
