@@ -251,23 +251,65 @@ struct Habits {
     /// positions. Set from five, so that her trials of how she looks can move it, as they move only habits above nought.
     short_look_cuts_from: f64,
     short_look_cuts_margins: f64,
+    /// Where what is learned of a quiet move settles: each time it does well or badly its history moves a share of
+    /// the way toward this much, or this much the other way, so what it did lately counts and none grows without end.
+    /// Nought adds the depth squared each time, and halves them all when one grows past a million.
+    history_settles: f64,
+    /// How much a quiet move is put forward for having done well after the same side's own last move, beside what
+    /// `follow_up` counts for the other side's. Nought leaves it out.
+    own_follow_up: f64,
+    /// How many plies shorter a take that loses once its square is fought over is looked at, where a late quiet move
+    /// would be shortened too. Nought looks at it in full.
+    losing_takes_shortened: f64,
+    /// How many plies more a late move is shortened where the position is expected to be past the bound (it was come
+    /// to by a move thought to be poor). Nought shortens it alike.
+    expected_past_shortens: f64,
+    /// Within how many plies of a look's end a quiet move that has done badly (`history_fails_by` a ply) is not
+    /// looked at. Nought looks at it.
+    history_passes_within: f64,
+    history_fails_by: f64,
+    /// How many margins a ply a position must stand past the bound by for the plies left not to be looked at
+    /// (`margin_within`), and how many plies' worth of them are let off where the position is improving.
+    past_margins: f64,
+    past_margins_improving: f64,
+    /// Margins a quiet move is allowed beside `futile_margins` for each ply. The plies are those left: counted instead
+    /// as those the move would be looked at once shortened for coming late, MEASURED 12 December 2026 in her model of
+    /// chess, it scored 0.490 +- 0.018 a game against this.
+    futile_base: f64,
+    /// Whether the first ply past the horizon looks at the quiet moves that attack their royal piece: nought looks at
+    /// takes alone.
+    checks_at_the_horizon: f64,
+    /// Whether a side in check is looked at a ply further: nought counts the ply like any other.
+    check_goes_further: f64,
+    /// How many moves of a position are looked at in full before the ones after them are shortened for coming late.
+    in_full: f64,
+    /// How many plies less a late move is shortened along her best line, and how many more where the position is not
+    /// improving (`improving`).
+    best_line_lengthens: f64,
+    worsening_shortens: f64,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
+        // The margins below are in the most one quiet move has moved her judgement (``measure_the_margin``), some two of
+        // her commonest piece in her model of chess, and they were set when that was measured as something smaller: she
+        // passed over far too little. MEASURED 12 December 2026 in her model of chess, all of them together against
+        // all as they were, 0.618 +- 0.021 a game over 200 at 100,000 positions a move. The look a ply further in check
+        // scored 0.479 +- 0.018 against none, and every check tried at the horizon 0.500 +- 0.017 for a quarter of her
+        // pace.
         Habits {
             shorten_from: 0.75,
             shorten_by: 2.25,
             quiet_tried: 3.0,
-            quiet_tried_within: 4.0,
-            margin_within: 6.0,
-            futile_within: 2.0,
-            futile_margins: 2.0,
-            take_margins: 2.0,
+            quiet_tried_within: 6.0,
+            margin_within: 7.0,
+            futile_within: 4.0,
+            futile_margins: 0.7,
+            take_margins: 1.2,
             asked_takes_within: 2.0,
-            asked_takes_margins: 2.0,
-            passed_turn: 2.0,
-            passed_turn_by: 6.0,
+            asked_takes_margins: 1.5,
+            passed_turn: 2.7,
+            passed_turn_by: 4.0,
             window: 50.0,
             // Measured 23 November 2026 against Stockfish held to depth 5, 160 games each way at 0.2 s a move: kept
             // with the table and carried from move to move, 0.406 on against 0.394 off; kept per move, 0.422 both.
@@ -280,13 +322,13 @@ impl Default for Habits {
             // Measured 23 November 2026 in her model of chess, 300 games each: 0.702 against weighing a take by what
             // it takes at equal nodes, and 0.637 with her nodes cut by the 12 per cent the weighing costs.
             weighs_exchanges: 1.0,
-            exchange_within: 0.0,
+            exchange_within: 6.0,
             exchange_takes_margins: 1.0,
             exchange_quiet_margins: 0.25,
             // Measured 23 November 2026 in her model of chess at equal nodes, 300 games against the habits as they
             // were: keeping the horizon 0.507 +- 0.026; shortening an unhinted look from four plies 0.558 and, from
             // other openings, 0.493; looking more fully where improving 0.560 and 0.535 (pooled 0.548 +- 0.018).
-            keeps_the_horizon: 0.0,
+            keeps_the_horizon: 1.0,
             ends_past_the_horizon: 1.0,
             unhinted_from: 0.0,
             improving: 1.0,
@@ -299,8 +341,8 @@ impl Default for Habits {
             flip_fell: 0.0,
             flip_depth: 0.0,
             flip_share: 0.0,
-            history_lengthens_by: 0.0,
-            passed_turn_margins: 0.0,
+            history_lengthens_by: 8192.0,
+            passed_turn_margins: 1.0,
             singular_from: 0.0,
             singular_margins: 64.0,
             // Measured 23 November 2026 against Stockfish held to depth 6 on three threads, 0.2 s a move, 120 games
@@ -316,7 +358,21 @@ impl Default for Habits {
             // 0.528 +- 0.032 over 180 at 100,000; twice the weight 0.493. It costs 2.5 per cent of nodes a second.
             follow_up: 1.0,
             short_look_cuts_from: 5.0,
-            short_look_cuts_margins: 2.0,
+            short_look_cuts_margins: 1.5,
+            history_settles: 16384.0,
+            own_follow_up: 0.5,
+            losing_takes_shortened: 1.0,
+            expected_past_shortens: 0.5,
+            history_passes_within: 0.0,
+            history_fails_by: 4096.0,
+            past_margins: 0.5,
+            past_margins_improving: 0.5,
+            futile_base: 0.5,
+            checks_at_the_horizon: 0.0,
+            check_goes_further: 0.0,
+            in_full: 3.0,
+            best_line_lengthens: 1.0,
+            worsening_shortens: 1.0,
         }
     }
 }
@@ -354,6 +410,11 @@ struct LearnedD {
     /// square in any direction), four spans of rows. Empty where the judgement was learned without it.
     #[serde(default)]
     around: HashMap<String, Vec<Vec<f32>>>,
+    /// Whether it was learned on top of what each piece is worth where it stands, alone: her first look then leaves
+    /// out what asks for a walk of each side's reach (mobility, pressure on a royal piece, what is left exposed, what
+    /// lies beyond the horizon), which such a layer foretells by itself.
+    #[serde(default)]
+    by_pieces_alone: bool,
 }
 
 /// The learned judgement as the search reads it: weights by (kind, the mover's or not, square) into the hidden layer,
@@ -362,6 +423,7 @@ struct LearnedD {
 /// agree to the last unit.
 struct Learned {
     hidden: usize,
+    by_pieces_alone: bool,
     first: Vec<i32>,
     first_bias: Vec<i32>,
     out: Vec<f32>,
@@ -480,7 +542,8 @@ impl Learned {
         }
         Ok(Learned { hidden: l.hidden, first: in_weight_units(&first), first_bias: in_weight_units(&l.first_bias),
                      out: l.out.clone(), out_bias: l.out_bias, across: l.across.clone(),
-                     count: in_weight_units(&count), around: in_weight_units(&around) })
+                     count: in_weight_units(&count), around: in_weight_units(&around),
+                     by_pieces_alone: l.by_pieces_alone })
     }
 }
 
@@ -501,14 +564,48 @@ struct Changed {
     squares: [u16; 16],
     pieces: [u8; 16],
     signs: [i8; 16],
+    /// How the pieces stand once the move is made.
+    stands: Stands,
+}
+
+/// What each piece standing adds by itself, summed, so that a move changes it by the few pieces it moved and the whole
+/// board is not walked again for every position judged.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Stands {
+    /// Per side, what its pieces are worth where they stand, and what their squares add as the board empties.
+    worth: [i32; 2],
+    late: [i32; 2],
+    /// The arrangement of the commonest kind's pieces, as a key.
+    arranged: u64,
+}
+
+impl Stands {
+    fn nothing() -> Stands {
+        Stands { worth: [0; 2], late: [0; 2], arranged: 0 }
+    }
+
+    /// A piece that came to ``sq`` (``sign`` 1) or left it (-1), ``commonest`` the kind with most pieces on the board.
+    fn changed(&mut self, g: &Game, commonest: usize, sq: usize, piece: u8, sign: i32) {
+        let (kind, side) = (kind_of(piece), side_of(piece));
+        let k = &g.kinds[kind];
+        self.worth[side] += sign * (k.worth + k.squares[side][sq]);
+        if g.any_emptying {
+            self.late[side] += sign * k.emptying[side][sq];
+        }
+        if kind == commonest {
+            self.arranged ^= g.zob_piece[piece as usize * g.size + sq];
+        }
+    }
 }
 
 impl Changed {
     fn none() -> Changed {
-        Changed { worked_out: [false; 2], n: 0, squares: [0; 16], pieces: [0; 16], signs: [0; 16] }
+        Changed { worked_out: [false; 2], n: 0, squares: [0; 16], pieces: [0; 16], signs: [0; 16],
+                  stands: Stands::nothing() }
     }
 
-    fn add(&mut self, sq: usize, piece: u8, sign: i8) {
+    fn add(&mut self, g: &Game, commonest: usize, sq: usize, piece: u8, sign: i8) {
+        self.stands.changed(g, commonest, sq, piece, sign as i32);
         let n = self.n as usize;
         self.squares[n] = sq as u16;
         self.pieces[n] = piece;
@@ -520,7 +617,7 @@ impl Changed {
 /// What one view's hidden layer adds before the output's bias, in thousandths. Eight sums side by side and no branch, so
 /// that the compiler does them at once, and one division by the unit at the end (``learned_out``): a branch and a
 /// division for each unit cost more, measured 2 December 2026, than bringing the hidden layer forward.
-fn weighed(out: &[f32], h: &[i32; HIDDEN_AT_MOST]) -> f32 {
+fn weighed(out: &[f32], h: &[i32]) -> f32 {
     let mut sums = [0f32; 8];
     let whole = out.len() / 8 * 8;
     for (hs, ws) in h[..whole].chunks_exact(8).zip(out[..whole].chunks_exact(8)) {
@@ -531,6 +628,22 @@ fn weighed(out: &[f32], h: &[i32; HIDDEN_AT_MOST]) -> f32 {
     let mut sum: f32 = sums.iter().sum();
     for j in whole..out.len() {
         sum += out[j] * h[j].max(0) as f32;
+    }
+    sum
+}
+
+/// The same with another row added to the layer as it is read (``Learned::count``), and no copy made of either.
+fn weighed_with(out: &[f32], h: &[i32], more: &[i32]) -> f32 {
+    let mut sums = [0f32; 8];
+    let whole = out.len() / 8 * 8;
+    for ((hs, ms), ws) in h[..whole].chunks_exact(8).zip(more[..whole].chunks_exact(8)).zip(out[..whole].chunks_exact(8)) {
+        for k in 0..8 {
+            sums[k] += ws[k] * (hs[k] + ms[k]).max(0) as f32;
+        }
+    }
+    let mut sum: f32 = sums.iter().sum();
+    for j in whole..out.len() {
+        sum += out[j] * (h[j] + more[j]).max(0) as f32;
     }
     sum
 }
@@ -584,6 +697,10 @@ struct Kind {
     wins_arriving: bool,
     /// Two of its ways can reach the same square, so a move found twice must be listed once.
     overlapping: bool,
+    /// Per side, where it only goes along lines, taking the first piece of the other side in its way, and no rule asks
+    /// anything more of it: each line's step and how many of them it goes, in the order its steps are listed. Listing
+    /// its moves is then a walk out along each line and nothing else to ask.
+    goes_plainly: Option<[Vec<(i32, i32)>; 2]>,
     worth: i32,
     mobility: i32,
     squares: [Vec<i32>; 2],
@@ -853,9 +970,17 @@ impl Game {
             };
             let runner = !becomes.is_empty() && !k.steps.is_empty()
                 && k.steps.iter().all(|s| s.offsets.iter().all(|(fw, _rt)| *fw > 0));
+            let asks_nothing = |s: &Step| s.may == 0 && s.sure && !s.only_unmoved && !s.takes_in_passing;
+            let goes_plainly = (becomes.is_empty() && !overlapping && steps.iter().all(asks_nothing)).then(|| {
+                [0, 1].map(|side: usize| {
+                    let far = |s: &Step| if s.rides == 0 { i32::MAX } else { s.rides };
+                    steps.iter().flat_map(|s| s.deltas[side].iter().map(move |&d| (d, far(s)))).collect()
+                })
+            });
             kinds.push(Kind {
                 letter: k.letter.clone(),
                 steps,
+                goes_plainly,
                 royal: k.royal,
                 becomes,
                 cannot_go_back: k.cannot_go_back,
@@ -1204,6 +1329,8 @@ struct Board {
     /// has been worked out.
     kept_layer: Vec<i32>,
     keeping: bool,
+    /// Which kind had most pieces on the board where the keeping began (``Stands::arranged``).
+    commonest: usize,
     /// How many of ``history`` were met before the position the look began from: a position met again after it is
     /// one either side could have gone round, and one met only before it is not.
     root: usize,
@@ -1224,13 +1351,46 @@ enum Repeating {
 
 impl Board {
     /// From here, what each move changes is kept for bringing a learned layer forward, and the layer kept so far is
-    /// let go: a search keeps it for the line it is on.
-    fn keep_from_here(&mut self) {
+    /// let go: a search keeps it for the line it is on. How the pieces stand is kept with it, in her game's weights.
+    fn keep_from_here(&mut self, g: &Game) {
         self.keeping = true;
+        self.commonest = self.commonest_kind(g);
         self.line.clear();
-        self.line.push(Changed::none());
+        self.line.push(Changed { stands: self.stands_afresh(g), ..Changed::none() });
         self.root = self.history.len();
         self.root_turn = self.turn;
+    }
+
+    /// The kind with most pieces on the board.
+    fn commonest_kind(&self, g: &Game) -> usize {
+        let mut counts = vec![0usize; g.kinds.len()];
+        for &sq in &g.on_board {
+            if self.cells[sq] != EMPTY {
+                counts[kind_of(self.cells[sq])] += 1;
+            }
+        }
+        (0..counts.len()).max_by_key(|&k| counts[k]).unwrap_or(0)
+    }
+
+    /// How the pieces stand: as kept along the line, or, where none is kept, every piece added afresh.
+    fn stands(&self, g: &Game) -> Stands {
+        match self.line.last() {
+            Some(at) if self.keeping => {
+                debug_assert_eq!(at.stands, self.stands_afresh(g), "pieces' worth kept move by move and added afresh");
+                at.stands
+            }
+            _ => self.stands_afresh(g),
+        }
+    }
+
+    fn stands_afresh(&self, g: &Game) -> Stands {
+        let mut stands = Stands::nothing();
+        for &sq in &g.on_board {
+            if self.cells[sq] != EMPTY {
+                stands.changed(g, self.commonest, sq, self.cells[sq], 1);
+            }
+        }
+        stands
     }
 
     fn from(g: &Game, p: &PosD) -> Result<Board, String> {
@@ -1252,9 +1412,10 @@ impl Board {
                             wary, at_root: false, royal: [Vec::new(), Vec::new()],
                             expected: p.expected.iter()
                                 .map(|&(a, b, c, d, w)| (g.sq(a, b) as u16, g.sq(c, d) as u16, w)).collect(),
-                            standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false, root: 0,
+                            standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false, commonest: 0, root: 0,
                             root_turn: p.turn as usize };
         b.standing = g.on_board.iter().filter(|&&sq| b.cells[sq] != EMPTY).count();
+        b.commonest = b.commonest_kind(g);
         b.hash = b.full_hash(g);
         b.find_royals(g);
         for h in &p.history {
@@ -1357,6 +1518,19 @@ impl Board {
             }
         }
         false
+    }
+
+    /// Whether ``m``, not yet made, changes a square on any line that could attack a royal piece of ``side``: where it
+    /// does not, and none stood attacked before it, none stands attacked after.
+    fn could_attack(&self, g: &Game, side: usize, m: &Move) -> bool {
+        let through = &g.through[1 - side];
+        if through.is_empty() || !g.taking_over.is_empty() || m.n_more > 0 {
+            return true;
+        }
+        self.royal[side].iter().any(|&r| {
+            [m.from, m.to, m.taken_at, m.partner_from, m.partner_to].iter()
+                .any(|&v| v != NONE && (r == v || through[(r as i64 - v as i64 + g.size as i64) as usize] != 0))
+        })
     }
 
     /// Whether a piece ``want`` of ``by`` could take over the piece on ``sq``: from a square behind it on a line of one
@@ -1595,15 +1769,64 @@ impl Board {
     }
 
     fn possible(&self, g: &Game, out: &mut Vec<Move>, only_takes: bool) {
+        let begin = out.len();
+        self.possible_from(g, &g.on_board, out, only_takes);
+        if g.takes_first && out[begin..].iter().any(|m| m.taken_at != NONE) {
+            let takes: Vec<Move> = out.drain(begin..).filter(|m| m.taken_at != NONE).collect();
+            out.extend(takes);
+        }
+    }
+
+    /// The move kept as ``key`` (``packed``), where the side to move could make it here. None where a take must be
+    /// made if there is one: whether the move may be made then rests on all the others.
+    fn the_move(&self, g: &Game, key: u32, out: &mut Vec<Move>) -> Option<Move> {
+        let from = (key & 1023) as usize;
+        if g.takes_first || from >= self.cells.len() || self.cells[from] == OFF {
+            return None;
+        }
+        out.clear();
+        self.possible_from(g, &[from], out, false);
+        let found = found_among(out, key);
+        out.clear();
+        found
+    }
+
+    /// The moves of the side to move's pieces on ``squares``, in their order.
+    fn possible_from(&self, g: &Game, squares: &[usize], out: &mut Vec<Move>, only_takes: bool) {
         let side = self.turn;
         let far = g.far_row(side);
-        let begin = out.len();
-        for &sq in &g.on_board {
+        for &sq in squares {
             let c = self.cells[sq];
             if c == EMPTY || side_of(c) != side {
                 continue;
             }
             let k = &g.kinds[kind_of(c)];
+            if let Some(lines) = &k.goes_plainly {
+                for &(d, far) in &lines[side] {
+                    let mut t = sq as i32 + d;
+                    for n in 1.. {
+                        let there = self.cells[t as usize];
+                        if there == EMPTY {
+                            if !only_takes {
+                                out.push(Move { from: sq as u16, to: t as u16, ..Move::null() });
+                            }
+                        } else {
+                            if there != OFF && side_of(there) != side {
+                                out.push(Move { from: sq as u16, to: t as u16, taken_at: t as u16, ..Move::null() });
+                            }
+                            break;
+                        }
+                        if n >= far {
+                            break;
+                        }
+                        t += d;
+                    }
+                }
+                if let (false, Some(partner), true) = (only_takes, k.crosses_with, self.unmoved[sq]) {
+                    self.crossings(g, sq, partner as usize, out);
+                }
+                continue;
+            }
             let start = out.len();
             for s in &k.steps {
                 if (s.only_unmoved && !self.unmoved[sq]) || s.may == 3 || (!s.sure && side == self.wary && !self.at_root) {
@@ -1704,10 +1927,6 @@ impl Board {
                 let from_here = out.len();
                 self.take_over_from(g, sq, sq, side, k, far, &mut taken, out, from_here);
             }
-        }
-        if g.takes_first && out[begin..].iter().any(|m| m.taken_at != NONE) {
-            let takes: Vec<Move> = out.drain(begin..).filter(|m| m.taken_at != NONE).collect();
-            out.extend(takes);
         }
     }
 
@@ -1963,21 +2182,23 @@ impl Board {
             }
         }
         if self.keeping {
-            let mut changed = Changed::none();
-            changed.add(from, moved, -1);
+            let kind = self.commonest;
+            let before = self.line.last().map_or(Stands::nothing(), |at| at.stands);
+            let mut changed = Changed { stands: before, ..Changed::none() };
+            changed.add(g, kind, from, moved, -1);
             if undo.captured != EMPTY {
-                changed.add(m.taken_at as usize, undo.captured, -1);
+                changed.add(g, kind, m.taken_at as usize, undo.captured, -1);
             }
             for i in 0..m.n_more as usize {
                 if undo.captured_more[i] != EMPTY {
-                    changed.add(m.more[i] as usize, undo.captured_more[i], -1);
+                    changed.add(g, kind, m.more[i] as usize, undo.captured_more[i], -1);
                 }
             }
             if partner != EMPTY {
-                changed.add(m.partner_from as usize, partner, -1);
-                changed.add(m.partner_to as usize, partner, 1);
+                changed.add(g, kind, m.partner_from as usize, partner, -1);
+                changed.add(g, kind, m.partner_to as usize, partner, 1);
             }
-            changed.add(to, placed, 1);
+            changed.add(g, kind, to, placed, 1);
             self.line.push(changed);
         }
         undo
@@ -2473,7 +2694,10 @@ struct Searcher<'a> {
     /// what may be taken in passing, whose turn), and the search's own setting (who is wary) does not change within it.
     judgements: Vec<(u64, i32)>,
     /// Kept for ordering moves, so a node's ordering allocates nothing.
-    keyed: Vec<(std::cmp::Reverse<i64>, u32)>,
+    keyed: Vec<u64>,
+    /// Per ply, a position (its key) and whether the side to move stands attacked in it, as the move that made it
+    /// already found.
+    checks_told: Vec<(u64, bool)>,
     listed: Vec<Move>,
     /// A board's cells, copied to play an exchange out on.
     scratch: Vec<u8>,
@@ -2514,8 +2738,6 @@ struct Searcher<'a> {
     /// The move made at each ply of the line being searched, and per move the answer that last refuted it.
     played: Vec<Move>,
     counter: Vec<Move>,
-    /// Which kind has most pieces on the board, whose arrangement her corrections are kept by.
-    commonest: usize,
     /// The time a search means to take, where its hard limit (`seconds`) is longer: it stops between depths by how
     /// likely another depth is to change its answer (`Habits`). Nought: it searches until the hard limit.
     soft: f64,
@@ -2528,27 +2750,10 @@ const CORRECTIONS: usize = 1 << 14;
 impl<'a> Searcher<'a> {
     /// Where the corrections for this position are kept: by the side to move, and by how the pieces of the kind with
     /// most pieces on the board stand (the kind that changes slowest in most games of pieces, and whose arrangement
-    /// decides much of what a quick judgement misses).
-    fn correction_at(&mut self) -> usize {
-        let g = self.g;
-        if self.commonest == usize::MAX {
-            let mut counts = vec![0usize; g.kinds.len()];
-            for &sq in &g.on_board {
-                let c = self.b.cells[sq];
-                if c != EMPTY {
-                    counts[kind_of(c)] += 1;
-                }
-            }
-            self.commonest = (0..counts.len()).max_by_key(|&k| counts[k]).unwrap_or(0);
-        }
-        let mut key = 0u64;
-        for &sq in &g.on_board {
-            let c = self.b.cells[sq];
-            if c != EMPTY && kind_of(c) == self.commonest {
-                key ^= g.zob_piece[c as usize * g.size + sq];
-            }
-        }
-        self.b.turn * CORRECTIONS + (key as usize & (CORRECTIONS - 1))
+    /// decides much of what a quick judgement misses). Kept also by how each side's other pieces stand, MEASURED 12
+    /// December 2026 in her model of chess, they scored 0.480 +- 0.015 a game against this.
+    fn correction_at(&self) -> usize {
+        self.b.turn * CORRECTIONS + (self.b.stands(self.g).arranged as usize & (CORRECTIONS - 1))
     }
 
     /// Her quick judgement, with what it has been found off by in positions whose commonest pieces stand as these do.
@@ -2559,7 +2764,7 @@ impl<'a> Searcher<'a> {
         }
         let at = self.correction_at();
         let kept = self.tt.corrections[at].load(Ordering::Relaxed);
-        (raw + ((kept as f64 / 16.0) * self.g.habits.corrected) as i32, at)
+        (raw + (kept as f64 / 16.0 * self.g.habits.corrected) as i32, at)
     }
 
     /// What looking further found against what the quick judgement said, kept: weighed by how far it looked.
@@ -2635,36 +2840,24 @@ impl<'a> Searcher<'a> {
 
     fn evaluate_afresh(&mut self) -> i32 {
         let g = self.g;
-        let mut score = [0i32; 2];
-        let mut late = [0i32; 2];
-        let mut standing = 0;
-        for &sq in &g.on_board {
-            let c = self.b.cells[sq];
-            if c == EMPTY {
-                continue;
-            }
-            let k = &g.kinds[kind_of(c)];
-            let s = side_of(c);
-            score[s] += k.worth + k.squares[s][sq];
-            if g.any_emptying {
-                late[s] += k.emptying[s][sq];
-                standing += 1;
-            }
-        }
+        let stands = self.b.stands(g);
+        let mut score = stands.worth;
         if g.any_emptying {
-            let gone = emptied(g, standing);
+            let gone = emptied(g, self.b.standing as i32);
             for side in 0..2 {
-                score[side] += (late[side] as f32 * gone).round() as i32;
+                score[side] += (stands.late[side] as f32 * gone).round() as i32;
             }
         }
-        let any_mobility = g.kinds.iter().any(|k| k.mobility != 0);
-        let any_exposed = g.kinds.iter().any(|k| k.exposed != 0);
-        let any_beyond = g.beyond.iter().any(|w| *w != 0.0);
+        let walks = !g.learned.as_ref().is_some_and(|l| l.by_pieces_alone);
+        let any_mobility = walks && g.kinds.iter().any(|k| k.mobility != 0);
+        let any_exposed = walks && g.kinds.iter().any(|k| k.exposed != 0);
+        let any_beyond = walks && g.beyond.iter().any(|w| *w != 0.0);
+        let royal_pressed = if walks { g.royal_pressed } else { 0 };
         let threats = g.habits.double_threats > 0.0 && g.taking_over.is_empty();
         let me = self.b.turn;
         let mut threatened = [NONE; 16];
         let mut n_threatened = 0;
-        if any_mobility || any_exposed || any_beyond || g.royal_pressed != 0 || threats {
+        if any_mobility || any_exposed || any_beyond || royal_pressed != 0 || threats {
             // One walk of each side's reach answers mobility, pressure on a royal piece and what is left exposed: it
             // used to be a whole move generation per side and a ray scan for every square asked about.
             let b = &self.b;
@@ -2672,18 +2865,18 @@ impl<'a> Searcher<'a> {
                 let mut reach = cell.borrow_mut();
                 reach.walked(g, b);
                 for side in 0..2 {
-                    for (ki, k) in g.kinds.iter().enumerate() {
+                    for (ki, k) in g.kinds.iter().enumerate().filter(|_| any_mobility) {
                         score[side] += reach.mobility[side][ki] * k.mobility;
                     }
                 }
-                if g.royal_pressed != 0 {
+                if royal_pressed != 0 {
                     for side in 0..2 {
                         for r in b.royals(g, side) {
                             for dr in -1..=1 {
                                 for dc in -1..=1 {
                                     let t = (r as i32 + dr * g.stride + dc) as usize;
                                     if b.cells[t] != OFF && reach.reaches(g, 1 - side, t) {
-                                        score[side] -= g.royal_pressed;
+                                        score[side] -= royal_pressed;
                                     }
                                 }
                             }
@@ -2788,20 +2981,17 @@ impl<'a> Searcher<'a> {
         }
         let me = self.b.turn;
         let counted = self.b.standing * l.hidden;
-        let view = |side: usize| {
+        let view = |out: &[f32], side: usize| {
             let at = top * both + side * l.hidden;
-            let mut h = [0i32; HIDDEN_AT_MOST];
-            h[..l.hidden].copy_from_slice(&self.b.kept_layer[at..at + l.hidden]);
-            if counted + l.hidden <= l.count.len() {
-                for j in 0..l.hidden {
-                    h[j] += l.count[counted + j];
-                }
+            let h = &self.b.kept_layer[at..at + l.hidden];
+            match l.count.get(counted..counted + l.hidden) {
+                Some(more) => weighed_with(out, h, more),
+                None => weighed(out, h),
             }
-            h
         };
-        let mut sum = weighed(&l.out, &view(me));
+        let mut sum = view(&l.out, me);
         if !l.across.is_empty() {
-            sum += weighed(&l.across, &view(1 - me));
+            sum += view(&l.across, 1 - me);
         }
         let kept = learned_out(l, sum);
         debug_assert_eq!(kept, self.learned_judgement_afresh(), "a learned layer brought forward and one afresh");
@@ -2837,18 +3027,29 @@ impl<'a> Searcher<'a> {
             return;
         }
         for i in from + 1..=top {
-            self.b.kept_layer.copy_within(of(i - 1), of(i).start);
             let changed = self.b.line[i];
-            let layer = &mut self.b.kept_layer[of(i)];
-            for n in 0..changed.n as usize {
-                let row = row_of(g, l, p, changed.squares[n] as usize, changed.pieces[n]);
-                if changed.signs[n] > 0 {
-                    for (h, w) in layer.iter_mut().zip(row) {
-                        *h += w;
+            let (before, after) = self.b.kept_layer.split_at_mut(i * both);
+            let (before, layer) = (&before[of(i - 1)], &mut after[p * l.hidden..(p + 1) * l.hidden]);
+            let row = |n: usize| row_of(g, l, p, changed.squares[n] as usize, changed.pieces[n]);
+            // A plain move and a plain take, one pass over the layer each: they are nearly all there are.
+            match (changed.n, changed.signs[0], changed.signs[1], changed.signs[2]) {
+                (2, -1, 1, _) => {
+                    for (((h, b), gone), come) in layer.iter_mut().zip(before).zip(row(0)).zip(row(1)) {
+                        *h = b - gone + come;
                     }
-                } else {
-                    for (h, w) in layer.iter_mut().zip(row) {
-                        *h -= w;
+                }
+                (3, -1, -1, 1) => {
+                    for ((((h, b), gone), taken), come) in layer.iter_mut().zip(before).zip(row(0)).zip(row(1)).zip(row(2)) {
+                        *h = b - gone - taken + come;
+                    }
+                }
+                _ => {
+                    layer.copy_from_slice(before);
+                    for n in 0..changed.n as usize {
+                        let sign = changed.signs[n] as i32;
+                        for (h, w) in layer.iter_mut().zip(row(n)) {
+                            *h += sign * w;
+                        }
                     }
                 }
             }
@@ -3064,10 +3265,15 @@ impl<'a> Searcher<'a> {
     /// Where in `follow` the answer ``m`` to the move made at the ply before stands; None where there is no such move
     /// or no history of answers.
     fn follow_at(&self, m: &Move, ply: usize) -> Option<usize> {
-        if self.follow.is_empty() || ply == 0 || ply > MAX_PLY {
+        self.follow_after(m, ply, 1)
+    }
+
+    /// The same for the move made ``back`` plies before: two is the side's own last move.
+    fn follow_after(&self, m: &Move, ply: usize, back: usize) -> Option<usize> {
+        if self.follow.is_empty() || ply < back || ply > MAX_PLY {
             return None;
         }
-        let p = self.played[ply - 1];
+        let p = self.played[ply - back];
         if p == Move::null() {
             return None;
         }
@@ -3081,6 +3287,27 @@ impl<'a> Searcher<'a> {
         let arrived = self.b.cells[p.to as usize] as usize * squares + before as usize;
         let answer = self.b.cells[m.from as usize] as usize * squares + after as usize;
         Some(arrived * span + answer)
+    }
+
+    /// What is known of how a quiet move does: in itself, as an answer to the other side's last move, and after the
+    /// side's own.
+    fn does_well(&self, m: &Move, ply: usize) -> f64 {
+        let h = &self.g.habits;
+        let after = |back: usize, weight: f64| {
+            if weight > 0.0 { self.follow_after(m, ply, back).map_or(0.0, |at| self.follow[at] as f64 * weight) } else { 0.0 }
+        };
+        self.history[m.from as usize * self.g.size + m.to as usize] as f64 + after(1, h.follow_up) + after(2, h.own_follow_up)
+    }
+
+    /// One history moved by what a move just did, ``well`` or not, at ``depth``.
+    fn learned(kept: i32, well: bool, depth: i32, settles: f64) -> i32 {
+        let by = depth * depth;
+        if settles <= 0.0 {
+            return if well { (kept + by).min(1 << 20) } else { (kept - by).max(-(1 << 20)) };
+        }
+        let most = settles as i64;
+        let by = (16 * by as i64).min(most / 8) * if well { 1 } else { -1 };
+        (kept as i64 + by - kept as i64 * by.abs() / most) as i32
     }
 
     /// Whether taking with ``m`` loses once both sides have taken back on its square. A take of a piece worth as
@@ -3130,27 +3357,27 @@ impl<'a> Searcher<'a> {
                 } {
                     (1 << 29) - 2
                 } else {
-                    let follows = self.follow_at(&m, ply).map_or(0.0, |at| self.follow[at] as f64 * self.g.habits.follow_up);
-                    self.history[m.from as usize * self.g.size + m.to as usize] as i64 + follows as i64
+                    self.does_well(&m, ply) as i64
                 };
-                (std::cmp::Reverse(key), i as u32)
+                (((1i64 << 41) - key) as u64) << 16 | i as u64
             }));
-        // Highest key first, and among equal keys the order they were listed in: a stable sort's order, sorted as
-        // small pairs in a buffer the searcher keeps, not as whole moves in a new one.
+        // Highest key first, and among equal keys the order they were listed in: a stable sort's order, sorted as one
+        // word a move, how far its key falls short of any there can be and then its place, in a buffer the searcher
+        // keeps.
         keyed.sort_unstable();
         let mut listed = std::mem::take(&mut self.listed);
         listed.clear();
         listed.extend_from_slice(moves);
-        for (i, &(_, at)) in keyed.iter().enumerate() {
-            moves[i] = listed[at as usize];
+        for (i, &at) in keyed.iter().enumerate() {
+            moves[i] = listed[(at & 0xFFFF) as usize];
         }
         // Which of the moves, in the order they are now in, are takes that lose: asked once, here.
         if ply < self.losing.len() {
             let mut flags = std::mem::take(&mut self.losing[ply]);
             flags.clear();
             flags.resize(moves.len(), false);
-            for (i, &(_, at)) in keyed.iter().enumerate() {
-                flags[i] = losing[at as usize];
+            for (i, &at) in keyed.iter().enumerate() {
+                flags[i] = losing[(at & 0xFFFF) as usize];
             }
             self.losing[ply] = flags;
         }
@@ -3177,6 +3404,16 @@ impl<'a> Searcher<'a> {
     /// how the position looks: a look that stops before them misses what it forces.
     /// Measured 23 November 2026 against Stockfish held to depth 5 at 0.2 s a move, 40 games on each of four seeds:
     /// 0.438, 0.525, 0.425 and 0.450 with these followed, 0.388, 0.463, 0.412 and 0.412 without.
+    /// Whether the side to move stands attacked, from the move that made the position where it was found then.
+    fn stands_checked(&self, ply: usize) -> bool {
+        let (position, checked) = self.checks_told[ply];
+        if position != self.b.hash || position == 0 {
+            return self.b.in_check(self.g, self.b.turn);
+        }
+        debug_assert_eq!(checked, self.b.in_check(self.g, self.b.turn), "check as the move before found it");
+        checked
+    }
+
     fn quiesce_from(&mut self, alpha: i32, beta: i32, ply: usize, at_the_horizon: bool) -> i32 {
         self.quiesce_inner(alpha, beta, ply, at_the_horizon)
     }
@@ -3256,7 +3493,7 @@ impl<'a> Searcher<'a> {
             }
         }
         let side = self.b.turn;
-        let checked = self.b.in_check(self.g, side);
+        let checked = self.stands_checked(ply);
         let mut stand = -INF;
         if !checked {
             stand = self.judged().0;
@@ -3272,7 +3509,8 @@ impl<'a> Searcher<'a> {
         }
         let mut moves = Vec::with_capacity(32);
         // At the horizon, every move is generated so that the quiet ones that attack their royal piece can be found.
-        let checks_too = with_checks && !checked && self.g.kinds.iter().any(|k| k.royal);
+        let checks_too = with_checks && !checked && self.g.habits.checks_at_the_horizon > 0.0
+            && self.g.kinds.iter().any(|k| k.royal);
         // Whether their royal piece already stands attacked: only where the search began, for a position reached by a
         // move she let stand never has it (a turn is passed only out of check). Each move then asks only about the
         // lines it changed.
@@ -3363,7 +3601,8 @@ impl<'a> Searcher<'a> {
         })
     }
 
-    fn search(&mut self, mut depth: i32, mut alpha: i32, beta: i32, ply: usize, null_ok: bool) -> i32 {
+    /// ``past`` says the position is expected to come out past the bound: it was come to by a move thought poor.
+    fn search(&mut self, mut depth: i32, mut alpha: i32, beta: i32, ply: usize, null_ok: bool, past: bool) -> i32 {
         self.nodes += 1;
         self.acc.seldepth = self.acc.seldepth.max(ply);
         if self.time_up() {
@@ -3377,7 +3616,7 @@ impl<'a> Searcher<'a> {
             match self.repeating_here(ply) {
                 Repeating::Drawn => return self.drawn(),
                 Repeating::Could => {
-                    return self.as_the_other_side_would(alpha, beta, ply, |s, a, b| s.search(depth, a, b, ply, null_ok));
+                    return self.as_the_other_side_would(alpha, beta, ply, |s, a, b| s.search(depth, a, b, ply, null_ok, past));
                 }
                 Repeating::No => {}
             }
@@ -3392,8 +3631,9 @@ impl<'a> Searcher<'a> {
             return self.evaluate();
         }
         let side = self.b.turn;
-        let checked = self.b.in_check(g, side);
-        if checked {
+        let checked = self.stands_checked(ply);
+        // In check at the horizon a look goes on whatever the habit: past it a side in check has no quick judgement.
+        if checked && (g.habits.check_goes_further > 0.0 || depth <= 0) {
             depth += 1;
         }
         self.extended[ply] = false;
@@ -3456,10 +3696,12 @@ impl<'a> Searcher<'a> {
         // far her judgement had missed what her looks found at each depth, by pieces standing (98 in 100 of 300 positions
         // from her games), scored 0.435 and 0.417 against these; at 99.5 in 100, 0.415; at 90, 0.338. Ranges read where a
         // look begins understate how far her judgement misses deeper in it, where these cuts are made.
-        if !checked && !pv_node && unit > 0 && (depth as f64) <= habits.margin_within && beta.abs() < MATE - 1000
-            && stand - unit * depth >= beta
-        {
-            return stand - unit * depth;
+        if !checked && !pv_node && unit > 0 && (depth as f64) <= habits.margin_within && beta.abs() < MATE - 1000 {
+            let plies = depth as f64 - if improving { habits.past_margins_improving } else { 0.0 };
+            let over = (unit as f64 * habits.past_margins * plies.max(0.0)) as i32;
+            if stand - over >= beta {
+                return stand - over;
+            }
         }
         // Near the end of a look, a position short of the bound by more than two margins a ply is asked only what its
         // takes, and the moves that force, can win back.
@@ -3486,7 +3728,7 @@ impl<'a> Searcher<'a> {
                     self.played[ply] = Move::null();
                 }
                 let saved = self.b.make_null(g);
-                let score = -self.search(depth - 1 - r, -beta, -beta + 1, ply + 1, false);
+                let score = -self.search(depth - 1 - r, -beta, -beta + 1, ply + 1, false, !past);
                 self.b.unmake_null(saved);
                 if self.stop {
                     return 0;
@@ -3529,7 +3771,7 @@ impl<'a> Searcher<'a> {
                     }
                     let mut score = -self.quiesce_from(-above, -above + 1, ply + 1, true);
                     if score >= above && !self.stop {
-                        score = -self.search(depth - 4, -above, -above + 1, ply + 1, true);
+                        score = -self.search(depth - 4, -above, -above + 1, ply + 1, true, !past);
                     }
                     self.b.unmake(self.g, u);
                     if self.stop {
@@ -3545,11 +3787,15 @@ impl<'a> Searcher<'a> {
                 self.scratch = scratch;
             }
         }
-        let mut moves = Vec::with_capacity(48);
-        self.b.at_root = ply == 0;
-        self.b.possible(g, &mut moves, false);
-        self.b.at_root = false;
-        self.order(&mut moves, tt_move, ply);
+        let mut moves: Vec<Move> = Vec::with_capacity(48);
+        let mut losing: Vec<bool> = vec![];
+        // The table's move is looked at before any other is listed: where it already passes the bound, none need be.
+        let hinted = match tt_move {
+            Some(hint) if ply > 0 && leaving_out.is_none() => self.b.the_move(g, hint, &mut moves),
+            _ => None,
+        };
+        let mut all_listed = false;
+        let mut next = 0;
         let original_alpha = alpha;
         let mut best_score = -INF;
         let mut best_move = None;
@@ -3565,7 +3811,7 @@ impl<'a> Searcher<'a> {
         {
             let short_of = entry.score - (habits.singular_margins * (unit * depth) as f64 / 64.0) as i32;
             self.left_out[ply] = tt_move;
-            let others = self.search((depth - 1) / 2, short_of - 1, short_of, ply, false);
+            let others = self.search((depth - 1) / 2, short_of - 1, short_of, ply, false, past);
             self.left_out[ply] = None;
             if self.stop {
                 return 0;
@@ -3574,7 +3820,31 @@ impl<'a> Searcher<'a> {
                 singular = tt_move;
             }
         }
-        for m in moves {
+        loop {
+            if next == moves.len() {
+                if all_listed {
+                    break;
+                }
+                if let (0, Some(hint)) = (next, hinted) {
+                    moves.push(hint);
+                } else {
+                    all_listed = true;
+                    moves.clear();
+                    self.b.at_root = ply == 0;
+                    self.b.possible(g, &mut moves, false);
+                    self.b.at_root = false;
+                    // The table's move comes first of them all, and has been looked at.
+                    self.order(&mut moves, tt_move, ply);
+                    if habits.losing_takes_shortened > 0.0 && ply < self.losing.len() {
+                        losing.clone_from(&self.losing[ply]);
+                    }
+                    if next == moves.len() {
+                        break;
+                    }
+                }
+            }
+            let (listed, m) = (next, moves[next]);
+            next += 1;
             if ply == 0 && self.excluded.contains(&m) {
                 continue;
             }
@@ -3583,7 +3853,51 @@ impl<'a> Searcher<'a> {
             }
             let further = (singular.is_some() && packed(&m) == singular) as i32;
             let quiet = m.taken_at == NONE && m.becomes == 0;
-            let mut u = self.b.make(g, m);
+            // Asked before the move is made: what is known of it is kept by the pieces as they stand.
+            let does_well = if quiet && (habits.history_lengthens_by > 0.0 || habits.history_passes_within > 0.0) {
+                self.does_well(&m, ply)
+            } else {
+                0.0
+            };
+            // Near the end of a look, a move that could not lift her to the bound, or that comes late and forces
+            // nothing, is not looked at: asked before it is made wherever it can be seen then that it forces nothing.
+            let may_force = theirs_checked || self.b.could_attack(g, 1 - side, &m);
+            let passed_over = |s: &mut Self, legal: i32| {
+                if pv_node || checked || best_score <= -MATE + 1000 {
+                    return false;
+                }
+                if quiet {
+                    let tried = habits.quiet_tried + (depth * depth) as f64;
+                    let late = (depth as f64) <= habits.quiet_tried_within
+                        && legal as f64 > if improving { tried } else { tried / 2.0 };
+                    let futile = unit > 0 && (depth as f64) <= habits.futile_within
+                        && stand + (((habits.futile_base + habits.futile_margins * depth as f64) * unit as f64) as i32) <= alpha;
+                    let fails = (depth as f64) <= habits.history_passes_within
+                        && does_well < -habits.history_fails_by * depth as f64;
+                    if late || futile || fails {
+                        return true;
+                    }
+                }
+                if unit > 0 && (depth as f64) <= habits.exchange_within && m.becomes == 0 {
+                    let most = if quiet {
+                        habits.exchange_quiet_margins * (unit * depth * depth) as f64
+                    } else {
+                        habits.exchange_takes_margins * (unit * depth) as f64
+                    };
+                    let mut scratch = std::mem::take(&mut s.scratch);
+                    let comes_to = s.exchange(&m, &mut scratch);
+                    s.scratch = scratch;
+                    return (comes_to as f64) < -most;
+                }
+                false
+            };
+            // A move passed over unmade counts among those tried, as one made and found legal does.
+            let over = legal > 0 && passed_over(self, legal + 1);
+            if over && !may_force {
+                legal += 1;
+                continue;
+            }
+            let u = self.b.make(g, m);
             if self.b.attacked_after(g, side, &m, checked, u.royal) {
                 self.b.unmake(self.g, u);
                 continue;
@@ -3592,58 +3906,48 @@ impl<'a> Searcher<'a> {
             if ply < MAX_PLY {
                 self.played[ply] = m;
             }
-            let gives_check = self.b.attacked_after(g, 1 - side, &m, theirs_checked, u.royal);
-            if legal > 1 && !pv_node && !checked && quiet && !gives_check && best_score > -MATE + 1000 {
-                // Near the end of a look, a quiet move late in the order, or one that even with a margin cannot lift
-                // her to the bound, is not looked at.
-                let tried = habits.quiet_tried + (depth * depth) as f64;
-                let late = (depth as f64) <= habits.quiet_tried_within
-                    && legal as f64 > if improving { tried } else { tried / 2.0 };
-                let futile = unit > 0 && (depth as f64) <= habits.futile_within
-                    && stand + ((habits.futile_margins * (unit * depth) as f64) as i32) <= alpha;
-                if late || futile {
-                    self.b.unmake(self.g, u);
-                    continue;
-                }
-            }
-            if legal > 1 && !pv_node && !checked && !gives_check && unit > 0 && (depth as f64) <= habits.exchange_within
-                && best_score > -MATE + 1000 && m.becomes == 0
-            {
-                let most = if quiet {
-                    habits.exchange_quiet_margins * (unit * depth * depth) as f64
-                } else {
-                    habits.exchange_takes_margins * (unit * depth) as f64
-                };
+            let gives_check = may_force && self.b.attacked_after(g, 1 - side, &m, theirs_checked, u.royal);
+            if over && !gives_check {
                 self.b.unmake(self.g, u);
-                let mut scratch = std::mem::take(&mut self.scratch);
-                let comes_to = self.exchange(&m, &mut scratch);
-                self.scratch = scratch;
-                if (comes_to as f64) < -most {
-                    continue;
-                }
-                u = self.b.make(g, m);
+                continue;
             }
+            self.checks_told[ply + 1] = (self.b.hash, gives_check);
             let looked_before = self.nodes;
             let mut score;
             if legal == 1 {
-                score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true);
+                score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true, !pv_node && !past);
             } else {
                 let mut reduction = 0;
-                if depth >= 3 && legal > 3 && quiet && !checked && !gives_check {
+                let loses = losing.get(listed).copied().unwrap_or(false);
+                if loses && depth >= 3 && legal as f64 > habits.in_full && !checked && !gives_check {
+                    reduction = (habits.losing_takes_shortened as i32 + (past && habits.expected_past_shortens > 0.0) as i32)
+                        .clamp(0, depth - 2);
+                }
+                if depth >= 3 && legal as f64 > habits.in_full && quiet && !checked && !gives_check {
                     // The later a move comes in the order and the deeper the look, the less it is likely to be the
                     // one: reduced by both, in proportion to their logarithms.
                     let mut r = habits.shorten_from + (depth as f64).ln() * (legal as f64).ln() / habits.shorten_by.max(0.1);
                     if habits.history_lengthens_by > 0.0 {
-                        r -= self.history[m.from as usize * g.size + m.to as usize] as f64 / habits.history_lengthens_by;
+                        r -= does_well / habits.history_lengthens_by;
                     }
-                    reduction = (r as i32 - pv_node as i32 + !improving as i32).clamp(1, depth - 2);
+                    if past {
+                        r += habits.expected_past_shortens;
+                    }
+                    let least = (habits.history_lengthens_by <= 0.0) as i32;
+                    if pv_node {
+                        r -= habits.best_line_lengthens;
+                    }
+                    if !improving {
+                        r += habits.worsening_shortens;
+                    }
+                    reduction = (r as i32).clamp(least, depth - 2);
                 }
-                score = -self.search(depth - 1 + further - reduction, -alpha - 1, -alpha, ply + 1, true);
+                score = -self.search(depth - 1 + further - reduction, -alpha - 1, -alpha, ply + 1, true, reduction > 0 || !past);
                 if score > alpha && reduction > 0 {
-                    score = -self.search(depth - 1 + further, -alpha - 1, -alpha, ply + 1, true);
+                    score = -self.search(depth - 1 + further, -alpha - 1, -alpha, ply + 1, true, !past);
                 }
                 if score > alpha && score < beta {
-                    score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true);
+                    score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true, false);
                 }
             }
             self.b.unmake(self.g, u);
@@ -3669,8 +3973,9 @@ impl<'a> Searcher<'a> {
                             self.killers[ply][1] = self.killers[ply][0];
                             self.killers[ply][0] = m;
                         }
+                        let settles = habits.history_settles;
                         let h = &mut self.history[m.from as usize * g.size + m.to as usize];
-                        *h += depth * depth;
+                        *h = if settles > 0.0 { Self::learned(*h, true, depth, settles) } else { *h + depth * depth };
                         if *h > 1 << 20 {
                             for v in self.history.iter_mut() {
                                 *v /= 2;
@@ -3686,16 +3991,18 @@ impl<'a> Searcher<'a> {
                         // The quiet moves tried before it and found wanting are tried later next time.
                         for q in &quiets_tried {
                             let h = &mut self.history[q.from as usize * g.size + q.to as usize];
-                            *h = (*h - depth * depth).max(-(1 << 20));
+                            *h = Self::learned(*h, false, depth, settles);
                         }
                         // And as answers to the move just made, by its piece arriving where it did.
                         if !self.follow.is_empty() {
-                            if let Some(at) = self.follow_at(&m, ply) {
-                                self.follow[at] = (self.follow[at] + depth * depth).min(1 << 20);
-                            }
-                            for q in &quiets_tried {
-                                if let Some(at) = self.follow_at(q, ply) {
-                                    self.follow[at] = (self.follow[at] - depth * depth).max(-(1 << 20));
+                            for back in 1..=(1 + (habits.own_follow_up > 0.0) as usize) {
+                                if let Some(at) = self.follow_after(&m, ply, back) {
+                                    self.follow[at] = Self::learned(self.follow[at], true, depth, settles);
+                                }
+                                for q in &quiets_tried {
+                                    if let Some(at) = self.follow_after(q, ply, back) {
+                                        self.follow[at] = Self::learned(self.follow[at], false, depth, settles);
+                                    }
                                 }
                             }
                         }
@@ -3983,11 +4290,11 @@ impl<'a> Searcher<'a> {
             unsteady: 0,
             played: vec![Move::null(); MAX_PLY],
             counter: vec![Move::null(); g.size * g.size],
-            commonest: usize::MAX,
             soft: 0.0,
             acc: Accounting::default(),
             judgements: vec![(0, 0); JUDGEMENTS_KEPT],
             keyed: Vec::new(),
+            checks_told: vec![(0, false); MAX_PLY + 2],
             listed: Vec::new(),
             scratch: Vec::new(),
             follow: {
@@ -4019,7 +4326,7 @@ impl<'a> Searcher<'a> {
         if legal.is_empty() {
             return (None, 0, 0);
         }
-        self.b.keep_from_here();
+        self.b.keep_from_here(self.g);
         let mut best = legal[0];
         let mut best_score = 0;
         let mut done = 0;
@@ -4039,7 +4346,7 @@ impl<'a> Searcher<'a> {
                     continue;
                 }
             }
-            let mut score = self.search(depth, window.0, window.1, 0, false);
+            let mut score = self.search(depth, window.0, window.1, 0, false, false);
             // Outside the window, it is widened on that side, twice as far each time, until the score is inside.
             let mut widen = self.g.habits.window.max(1.0) as i32;
             while !self.stop && (score <= window.0 || score >= window.1) {
@@ -4049,7 +4356,7 @@ impl<'a> Searcher<'a> {
                 } else {
                     window.1 = if widen > 1600 { INF } else { (score + widen).min(INF) };
                 }
-                score = self.search(depth, window.0, window.1, 0, false);
+                score = self.search(depth, window.0, window.1, 0, false, false);
             }
             if self.stop {
                 break;

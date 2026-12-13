@@ -22,7 +22,8 @@ QUIET = from_fen("r2q1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2Q1RK1 w - -")
 def _looked(follow_up: float):
     weights = replace(first_weights(CHESS), habits={"follow_up": follow_up})
     found = search(CHESS, QUIET, seconds=60.0, nodes=200_000, weights=weights)
-    return found.nodes, found.score, [(m.start, m.end) for m in found.line]
+    # How many positions its table settled too: two orders of looking can come to the same line in the same count.
+    return found.nodes, found.score, found.accounting["tt_hits"], [(m.start, m.end) for m in found.line]
 
 
 def test_what_answered_an_arrival_before_changes_the_order_she_looks_in() -> None:

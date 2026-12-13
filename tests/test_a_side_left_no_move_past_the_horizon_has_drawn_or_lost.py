@@ -30,6 +30,8 @@ def _scored(family, *, ends: float) -> int:
     weights["habits"] = {**(weights.get("habits") or {}), "ends_past_the_horizon": ends}
     others = [(m.start[0], m.start[1], m.end[0], m.end[1], m.becomes) for m in moves(family, BOXED_IN)
               if (m.start, m.end) != TO_G6]
+    # Her search keeps its table while her judgement is the same, and what one way of looking found would settle the other.
+    engine.let_go_of_the_table()
     found = engine.search(described(family), placed(BOXED_IN), json.dumps(weights), 5.0, 1, 16, 0, others)
     assert tuple(found["move"][:4]) == (*TO_G6[0], *TO_G6[1])
     return int(found["score"])

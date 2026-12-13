@@ -154,6 +154,20 @@ def test_her_clock_is_read_on_their_time(monkeypatch) -> None:
 
     monkeypatch.setattr(playing, "_read_her_clock_while_it_stands", watched)
 
+    # A move of theirs she could not yet have known has her ask the clock whose turn it is, two readings a second apart,
+    # and after it her count may be off by more than a turn's share, with no wait of theirs gone by to read it in.
+    # Whether this game holds one is up to what she plays.
+    asked_whose_turn = []
+    real_whose = playing._whose_turn_by_the_clock
+
+    async def whose(clock):
+        before = app.reads_on_her_time
+        turn = await real_whose(clock)
+        asked_whose_turn.append(app.reads_on_her_time - before)
+        return turn
+
+    monkeypatch.setattr(playing, "_whose_turn_by_the_clock", whose)
+
     async def run() -> dict:
         seat = playing.a_board_of_two_sides_at_its_start(app.draw())
         assert seat is not None
@@ -170,7 +184,8 @@ def test_her_clock_is_read_on_their_time(monkeypatch) -> None:
     hers = came["moves"]
     assert hers >= 6, came
     # Read on her own time once, where she had no count to begin from.
-    assert app.reads_on_her_time <= 1, (app.reads_on_her_time, app.reads_on_theirs)
+    assert app.reads_on_her_time - sum(asked_whose_turn) <= 1 + len(asked_whose_turn), (
+        app.reads_on_her_time, app.reads_on_theirs, asked_whose_turn)
     # At most once while each answer of theirs is awaited.
     assert app.reads_on_theirs <= hers
     # Her count is where the clock stood when it last stopped or began again, within a look's lag.
