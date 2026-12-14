@@ -22,31 +22,6 @@
       "start"
     ],
     [
-      "core/agency/autonomous_task_engine.py",
-      "_execute_plan",
-      "_persist_plan_state"
-    ],
-    [
-      "core/agency/autonomous_task_engine.py",
-      "_execute_step_with_retry",
-      "_persist_plan_state"
-    ],
-    [
-      "core/agency/autonomous_task_engine.py",
-      "_fail_plan",
-      "_persist_plan_state"
-    ],
-    [
-      "core/agency/autonomous_task_engine.py",
-      "execute_goal",
-      "_persist_active_plans"
-    ],
-    [
-      "core/agency/autonomous_task_engine.py",
-      "execute_goal",
-      "_persist_plan_state"
-    ],
-    [
       "core/agency/sandboxed_modifier.py",
       "modify",
       "_apply_direct"
