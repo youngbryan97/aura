@@ -2800,3 +2800,18 @@ returned by a mutation remains an unconfirmed result. The fluid step stops
 after that single request. Regression tests use local transport doubles to
 exercise admission, the final address, and the retained source record.
 [OWASP guidance on allowlists and redirects](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html#available-protections).
+
+Verification admits source adapters that report the material they read.
+An excerpt-only adapter supplies no corroboration. Verification no longer
+constructs a publication identity by hashing its selected passage.
+
+### Foreground grammar preparation
+
+The installed dependency parsers now load in the foreground dependency
+warmup. Parser recovery shares the same prepared instances as the normal
+reader. A cold v15 regression timed out on a request that left the
+distribution name unspecified. A second cold run returned the typed gap
+in 10.448 seconds. With the same warmup used at boot, the open result took
+0.695 seconds after 5.781 seconds of preparation. All 32 specified stages
+and 10 typed gaps passed in that warmed regression. No generation or
+external effects ran. The original sealed first-run receipt is unchanged.

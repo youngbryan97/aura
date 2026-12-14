@@ -764,8 +764,10 @@ class _CorroboratingReference:
     def is_permitted(self, _policy):
         return True
 
-    async def lookup(self, _gateway, _terms):
-        return (
+    async def lookup_material(self, _gateway, _terms, *, claim):
+        from core.epistemics.what_she_has_verified import SourceReading
+
+        return SourceReading.from_material(
             "Paris welcomed the opening of the Eiffel Tower in 1889. The wrought-iron tower was built for the fair.",
             "https://www.culture.gouv.fr/eiffel",
         )

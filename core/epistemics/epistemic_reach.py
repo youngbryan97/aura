@@ -380,35 +380,21 @@ def _keep_what_a_source_said(verdict: ReachVerdict, reading: SourceReading) -> N
 
 
 async def _what_it_says(source: Any, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[SourceReading]:
-    """Collect a source's readings through its declared adapter."""
-    import inspect
-
+    """Collect readings from adapters that can identify the retrieved material."""
     try:
         if callable(getattr(source, "material_readings", None)):
             async for reading in source.material_readings(gateway, terms, claim=claim):
-                if reading.excerpt:
+                if isinstance(reading, SourceReading) and reading.excerpt and reading.material_digest:
                     yield reading
-            return
-        if callable(getattr(source, "lookup_material", None)):
+        elif callable(getattr(source, "lookup_material", None)):
             reading = await source.lookup_material(gateway, terms, claim=claim)
-            if reading is not None and reading.excerpt:
+            if isinstance(reading, SourceReading) and reading.excerpt and reading.material_digest:
                 yield reading
-            return
-        if callable(getattr(source, "readings", None)):
-            async for evidence, url in source.readings(gateway, terms, claim=claim):
-                if evidence:
-                    yield SourceReading.from_material(evidence, url)
-            return
-        asks_for_it = "claim" in inspect.signature(source.lookup).parameters
-        evidence, url = await (source.lookup(gateway, terms, claim=claim) if asks_for_it else source.lookup(gateway, terms))
     except _RECOVERABLE as exc:
         record_degradation(
             "epistemic_reach", exc, severity="warning",
             action=f"continued past {getattr(source, 'NAME', 'source')} lookup failure",
         )
-        return
-    if evidence:
-        yield SourceReading.from_material(evidence, url)
 
 
 def _settled_verdict(claim: str, fingerprint: str, *, retained: bool) -> ReachVerdict | None:
@@ -519,7 +505,11 @@ class EpistemicReachEngine:
 
             # What the article cites, read where it is published, before engines that turn a program away (L10).
             candidates += cited_sources(policy) + searched_sources(policy)
-        return [s for s in candidates if s.is_permitted(policy)]
+        return [
+            source for source in candidates
+            if (callable(getattr(source, "material_readings", None)) or callable(getattr(source, "lookup_material", None)))
+            and source.is_permitted(policy)
+        ]
 
     def dormant_reason(self) -> str:
         """Why the organ would not act right now ('' means it can act)."""

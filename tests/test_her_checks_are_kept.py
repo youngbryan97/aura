@@ -20,9 +20,30 @@ class _Source:
     def is_permitted(self, _policy) -> bool:
         return True
 
-    async def lookup(self, _gateway, _terms):
+    async def lookup_material(self, _gateway, _terms, *, claim):
+        from core.epistemics.what_she_has_verified import SourceReading
+
         self.asked += 1
-        return self.evidence, self.url
+        return SourceReading.from_material(self.evidence, self.url)
+
+
+def test_an_excerpt_only_adapter_cannot_supply_corroboration():
+    from core.epistemics.epistemic_reach import EpistemicReachEngine, check_asked
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, her_verified_facts
+
+    class ExcerptOnly:
+        def is_permitted(self, _policy):
+            return True
+
+        async def lookup(self, *_args):
+            pytest.fail("A passage without its retrieved material cannot enter verification.")
+
+    original = _Source("reference", "https://en.wikipedia.org/wiki/Eiffel_Tower", CLAIM)
+    engine = EpistemicReachEngine(
+        gateway=SimpleNamespace(policy=None), sources=[original, ExcerptOnly()],
+    )
+    assert len(check_asked(CLAIM, timeout_s=5, reach=engine)) == 1
+    assert her_verified_facts().get(CLAIM).status == SINGLE_SOURCE
 
 
 def test_two_independent_sources_verify_a_claim_and_it_is_not_fetched_again():
