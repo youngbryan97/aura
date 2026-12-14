@@ -38,7 +38,12 @@ from core.runtime.skill_task_bridge import (
     looks_like_multi_step_skill_request,
     normalize_matched_skills,
 )
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import (
+    tool_execution_outcome,
+    tool_receipt_is_unconfirmed,
+    tool_requires_reconciliation,
+    undispatched_tool_deferral,
+)
 from core.runtime.what_runs_before_what import AStep, TheOrder
 from core.skills.action_scope import within_scope
 
@@ -555,7 +560,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     def _tool_result_deferral_reason(result: Any) -> str:
         if not isinstance(result, dict):
             return ""
-        if str(result.get("status", "") or "").strip().lower() != "deferred":
+        if result.get("deferred") is not True and result.get("status") not in ("deferred", "deferred_by_executive"):
             return ""
         return str(
             result.get("reason")
@@ -1944,10 +1949,14 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     timeout=step_timeout,
                 )
 
-                requires_reconciliation = tool_requires_reconciliation(raw_result)
+                requires_reconciliation = tool_requires_reconciliation(raw_result) or (
+                    may_have_applied and isinstance(raw_result, Mapping) and tool_receipt_is_unconfirmed(raw_result)
+                )
                 deferred_reason = self._tool_result_deferral_reason(raw_result) if not requires_reconciliation else ""
-                if deferred_reason:
+                if deferred_reason and (not may_have_applied or undispatched_tool_deferral(raw_result)):
                     raise TaskExecutionDeferred(deferred_reason)
+                if deferred_reason:
+                    requires_reconciliation = True
 
                 step.raw_result = self._compact_tool_result(raw_result)
                 summary = raw_result.get("summary") if isinstance(raw_result, Mapping) else None
@@ -2192,6 +2201,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         # however trivial. This closes the gap where non-empty failure text
         # passed the "non-empty" / "any result" criteria.
         if self._tool_result_is_failure(result):
+            return False
+        if isinstance(result, Mapping) and (
+            tool_receipt_is_unconfirmed(result)
+            or ("status" in result or "deferred" in result) and tool_execution_outcome(result) != "ok"
+        ):
             return False
 
         result_str = str(result)[:1000] if result else ""

@@ -1198,6 +1198,18 @@ async def test_task_engine_accepts_only_a_verified_action_expectation(passed, st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("disposition", [
+    {"status": "partial_success"},
+    {"verification": "unconfirmed"},
+    {"status": "deferred_by_executive"},
+])
+async def test_task_engine_rejects_conflicting_success_and_outcome(disposition):
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    step = TaskStep("change", "Make the change", "write_file", {}, "step completes")
+    assert not await engine._verify_step(step, {"ok": True, "verified": True, **disposition})
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("recorded_hash", "effect_verified", "pending", "verified"), [
     ("same", True, False, True),
     ("other", True, False, False),
@@ -1344,7 +1356,7 @@ async def test_task_engine_stops_when_dispatch_outcome_is_unknown():
 async def test_task_engine_preserves_tool_deferral_without_spending_retry_budget():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine._invoke_tool = AsyncCallRecorder(
-        return_value={"ok": False, "status": "deferred", "reason": "boot_grace_17s"}
+        return_value={"ok": False, "input_dispatched": False, "status": "deferred_by_executive", "reason": "boot_grace_17s"}
     )
     engine._verify_step = AsyncCallRecorder(return_value=False)
     engine._persist_plan_state = lambda plan: True
@@ -1379,7 +1391,7 @@ async def test_task_engine_scheduler_retains_deferred_plan_for_resume():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     engine._invoke_tool = AsyncCallRecorder(
-        return_value={"ok": False, "status": "deferred", "reason": "boot_grace_17s"}
+        return_value={"ok": False, "input_dispatched": False, "status": "deferred", "reason": "boot_grace_17s"}
     )
     engine._verify_step = AsyncCallRecorder(return_value=False)
     engine._persist_plan_state = lambda plan: True
@@ -1406,6 +1418,21 @@ async def test_task_engine_scheduler_retains_deferred_plan_for_resume():
     assert step.status == StepStatus.PENDING
     assert step.attempts == 0
     assert plan.any_failed is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dispatch_observation", [{}, {"input_dispatched": True}, {"input_dispatched": False, "effect_verified": True}])
+async def test_task_engine_retains_an_effect_of_uncertain_dispatch_for_reconciliation(dispatch_observation):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": False, "status": "deferred", **dispatch_observation})
+    step = TaskStep("apply", "Apply the change", "write_file", {"path": "proof.txt", "content": "result"}, "step completes")
+    plan = TaskPlan("plan", "Apply a checked change", [step], "trace")
+
+    await engine._execute_step_with_retry(step, plan)
+
+    assert step.status == StepStatus.RECONCILIATION_REQUIRED and plan.status == "interrupted"
+    assert step.attempts == engine._invoke_tool.await_count == 1
 
 
 @pytest.mark.asyncio

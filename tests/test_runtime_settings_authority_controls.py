@@ -423,6 +423,7 @@ def test_capability_boundary_preserves_deferred_as_retryable_state():
 
     assert payload == {
         "ok": False,
+        "input_dispatched": False,
         "deferred": True,
         "retryable": True,
         "error": (

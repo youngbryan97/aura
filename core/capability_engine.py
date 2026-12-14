@@ -4900,6 +4900,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         if outcome == "deferred":
             payload: dict[str, Any] = {
                 "ok": False,
+                "input_dispatched": False,
                 "deferred": True,
                 "retryable": True,
                 "error": f"Execution deferred: {reason}",
