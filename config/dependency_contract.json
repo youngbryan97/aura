@@ -55,6 +55,19 @@
         ".github/workflows/ratchets.yml"
       ]
     },
+    "english-parser": {
+      "purpose": "the model her English grammar parses with, where her reader runs",
+      "requirements": "requirements/english.txt",
+      "lockfile": null,
+      "lock_status": "unlocked",
+      "require_hashes": false,
+      "unlocked_reason": "one wheel pinned to an exact release by URL; it is not on PyPI, so pip-audit --strict cannot audit it and the security gates leave it out",
+      "platform": "macos-latest and developer hosts, cpython-3.12",
+      "installed_by": [
+        ".github/workflows/reliability-gate.yml",
+        "Makefile"
+      ]
+    },
     "developer": {
       "purpose": "make setup / make setup-dev on a workstation",
       "requirements": "requirements/dev.txt",
@@ -70,7 +83,7 @@
   },
   "source_digests": {
     "requirements.txt": "b7408141fabcab191b7d35e7aae81243c5a584b7946bee84e01040c3e897b890",
-    "requirements/core.txt": "0197da4a846b01e27a346c2efcc46275f8166ff75e44760413fa60c03bba2b08",
+    "requirements/core.txt": "0ee659e6799f9463570f0166b186d683c319e8cfad194b1dd9d8070b472eecb8",
     "requirements/dev.txt": "908be975e30bf4ce74f81ae592d39f7de28f0fff29f191a736c946b70cf27c2d",
     "requirements/sandbox.txt": "8d1b4cd7227cc0f545dcbcad0beb87f6e924d9b7b3c063300125348df5f67ba6"
   }

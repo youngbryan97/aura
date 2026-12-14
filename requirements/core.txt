@@ -30,6 +30,12 @@ PyYAML>=6.0
 # orjson is not listed: no code of Aura's imports it. It comes with chromadb and stanza (requirements/ml.txt), and its
 # releases up to 3.13.0 carry PYSEC-2026-4403 to -4406; third_party/orjson/ builds it with those fixed.
 
+# Her English grammar (core/language/english_grammar.py). What a request asks of her is read from its parse, and
+# without the parser no request asks anything: 14 December 2026 the reliability gate, which installs this file and
+# not requirements.txt, failed test_explicit_searched_source_retains_the_bound_capability_with_unrelated_evidence.
+# Its English model is not on PyPI, which pip-audit --strict refuses, so it is installed apart: requirements/english.txt.
+spacy==3.8.18
+
 # Local AI inference
 ollama>=0.3
 

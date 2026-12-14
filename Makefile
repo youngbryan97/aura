@@ -41,6 +41,7 @@ setup:
 	@# twice — once with 2>/dev/null and once by ending in `echo` — so a
 	@# broken environment reported "Setup complete".
 	@. .venv/bin/activate; pip install -r requirements/core.txt
+	@. .venv/bin/activate; pip install -r requirements/english.txt
 	@. .venv/bin/activate; if [ -f requirements/dev.txt ]; then pip install -r requirements/dev.txt; else pip install -e ".[dev]"; fi
 	@echo "Setup complete"
 

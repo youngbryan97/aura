@@ -1,0 +1,5 @@
+# requirements/english.txt
+# The model her English grammar parses with (core/language/english_grammar.py); spaCy itself is in core.txt.
+# It is published as a wheel on GitHub and not on PyPI, so the security gates, whose pip-audit --strict audits
+# every installed package against PyPI, do not install it. The gates that run her reader do.
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
