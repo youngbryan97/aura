@@ -128,7 +128,11 @@ Floor proof. The handoff retains the proof digest with the result and keeps
 its applicability conditional on the written assumptions and domain.
 An isolated operational self-report test uses the same handoff for observed
 architecture while leaving a second question open. A whole arithmetic request
-still returns its computed answer directly.
+still returns its computed answer directly. An owner question can carry
+a named project's recorded design and check results into a broader
+discussion. A question about how Aura would use the project supplies
+no authority to operate it. If generation is unavailable, those checked
+observations can still form a delivered partial reply.
 
 ## Irony, amusement, and play
 

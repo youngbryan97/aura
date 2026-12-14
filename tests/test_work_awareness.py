@@ -261,7 +261,7 @@ async def test_named_desktop_project_takes_precedence_over_another_conversations
         return [{"user": "How did Watchlist turn out?", "work_subject_id": other.id}]
 
     monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
-    monkeypatch.setattr(work_awareness, "asks_for_the_work_record", lambda *args, **kwargs: True)
+    monkeypatch.setattr(work_awareness, "recorded_work_question_coverage", lambda *args, **kwargs: (True, True))
     message = "What is Dinner Planner for, and what was the last result you recorded for it?"
     with (
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", desktop_continuity=True)),
@@ -393,6 +393,43 @@ async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkey
             message + " Open the project.",
         ):
             assert await chat_carrying_out.read_named_work_record(unrelated, session_id=SESSION) == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("surface", "expected"), [("owner", True), ("paired_device", False)])
+async def test_named_work_contributes_to_a_mixed_question_without_completing_it(catalogue, monkeypatch, surface, expected):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_grounding_evidence
+    from core.runtime.begun_early import in_a_turn
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    def measure(questions, descriptions):
+        return [[SimpleNamespace(measured=True, relevant="built" in question and "built" in description, score=0.95)
+                 for description in descriptions] for question in questions]
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", measure)
+    message = "What was Little Virtual Computer built to do, and how would you use it to teach microprocessors?"
+    turn = TurnOutcome(origin="test")
+    with (
+        bind_turn(turn),
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", surface)),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id=turn.turn_id) as custody,
+        in_a_turn(),
+    ):
+        assert await chat_carrying_out.run_bound_work_read(message) is None
+        assert custody.complete_answer(message) is None
+        support = supporting_reply_evidence(message, producer="work_record")
+        if expected:
+            assert "An offline simulator with a step debugger." in support
+            assert "3 of 4 passing" in support
+            assert "other questions need their own evidence" in support
+            assert support in turn_grounding_evidence()
+        else:
+            assert not support
+        assert not supporting_reply_evidence("How would you use it to teach microprocessors?")
 
 
 @pytest.mark.parametrize(("rows", "columns"), [(0, 4), (1, 4), (2, 3), (2, 5)])

@@ -151,6 +151,12 @@ _RECORDED_WORK_QUESTIONS = (
 
 def asks_for_the_work_record(message: str, *, observed_name: str = "") -> bool:
     """Recognize questions the saved design and check record can answer on their own."""
+    coverage = recorded_work_question_coverage(message, observed_name=observed_name)
+    return bool(coverage) and all(coverage)
+
+
+def recorded_work_question_coverage(message: str, *, observed_name: str) -> tuple[bool, ...]:
+    """Measure each question against the kinds of facts the saved record contains."""
     from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_cohort
     from core.language.what_she_is_asked_to_do import (
         question_operator,
@@ -159,18 +165,21 @@ def asks_for_the_work_record(message: str, *, observed_name: str = "") -> bool:
     )
 
     if the_acts_asked_of_her(message) != []:
-        return False
+        return ()
     questions = the_questions_put_to_her(message, separate_clauses=True)
     if not questions:
-        return False
+        return ()
     operators = [question_operator(question) for question in questions]
     record_operators = [question_operator(question) for question in _RECORDED_WORK_QUESTIONS]
-    if any(operator is None or operator not in record_operators for operator in operators):
-        return False
+    if not any(operator is not None and operator in record_operators for operator in operators):
+        return ()
     scoped = [name_by_role(question, name=observed_name, role="project") for question in questions]
     measurements = assess_evidence_cohort(scoped, _RECORDED_WORK_QUESTIONS)
-    return len(measurements) == len(operators) and all(
-        len(row) == len(record_operators) and any(asked == recorded and verdict.measured and verdict.relevant
+    if (len(measurements) != len(operators)
+            or any(len(row) != len(record_operators) for row in measurements)):
+        return ()
+    return tuple(
+        asked is not None and any(asked == recorded and verdict.measured and verdict.relevant
             and verdict.score is not None and verdict.score >= EVIDENCE_MATCHED_FLOOR
             for recorded, verdict in zip(record_operators, row, strict=True))
         for asked, row in zip(operators, measurements, strict=True)

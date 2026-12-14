@@ -109,9 +109,14 @@ def _asks_her(verb: Any, *, include_denied: bool = False) -> bool:
         # 13 December 2026 those words asked her for nothing.
         return True
     if _the_addressee(subject):
-        # A modal put to her: "can you", "would you", "you should". "Do you think ..." is a question about her mind,
-        # and has "do" for its auxiliary, not a modal.
-        return any(a.tag_ == "MD" for a in auxiliaries)
+        # A modal with an open question operand asks for information about
+        # the act. Modal inversion by itself can instead direct the listener.
+        modal = next((aux for aux in auxiliaries if aux.tag_ == "MD"), None)
+        return modal is not None and not any(
+            token.i < modal.i and token.tag_ in _QUESTION_WORD_TAGS
+            for argument in verb.children if argument.dep_ not in (*_HANGING, "conj")
+            for token in argument.subtree
+        )
     return _requested_complement(verb) is not None
 
 

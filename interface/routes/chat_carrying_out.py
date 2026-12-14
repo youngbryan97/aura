@@ -206,20 +206,28 @@ async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness |
     return current
 
 
-async def read_named_work_record(said: str, *, session_id: str) -> str:
-    """Answer a bounded question from the same saved project the turn has resolved."""
-    from core.conversation.turn_evidence_custody import (
-        record_turn_work_status,
-        turn_work_status_summary,
-    )
-    from core.understanding.work_awareness import asks_for_the_work_record
+async def read_named_work_record(said: str, *, session_id: str, keep_support: bool = False) -> str:
+    """Read the saved project and retain evidence for the part of the request it covers."""
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import record_turn_work_status, turn_work_status_summary
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.understanding.work_awareness import recorded_work_question_coverage
 
     work = await owner_work_awareness(said, session_id=session_id)
-    if work is None or len(work.named) != 1 or not await asyncio.to_thread(
-        asks_for_the_work_record, said, observed_name=work.named[0].name,
-    ):
+    if work is None or len(work.named) != 1:
         return ""
     observation = work.named[0]
+    coverage = await asyncio.to_thread(recorded_work_question_coverage, said, observed_name=observation.name)
+    if not any(coverage):
+        return ""
+    if not all(coverage):
+        if keep_support and not work.previous_exchange:
+            record_supporting_reply_evidence(
+                said, producer="work_record", source=observation.name, observed=observation.runtime_summary(),
+                scope="These are saved design and check records. The other questions need their own evidence.",
+                evidence_roots=(canonical_request_hash(observation.evidence(details=True)),),
+            )
+        return ""
     request = observation.request
     record_turn_work_status(request.id, said, observation.runtime_summary())
     summary = turn_work_status_summary(said)
@@ -246,7 +254,7 @@ async def run_bound_work_read(said: str) -> JSONResponse | None:
 
     if not await asyncio.to_thread(asks_a_question):
         return None
-    answer = await read_named_work_record(said, session_id=scope.session_id)
+    answer = await read_named_work_record(said, session_id=scope.session_id, keep_support=True)
     if not answer or len(subjects := turn_work_subjects()) != 1:
         return None
     status = "verified_named_work_record"
