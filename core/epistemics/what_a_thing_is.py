@@ -126,13 +126,12 @@ def _class_of(predicate: Any) -> Any | None:
 def definitions_in(text: str, head: Any, words: Sequence[Any], qualifier: Sequence[Any] = ()) -> list[tuple[str, str]]:
     """Each sentence of a page that says what the thing is, with the class it puts it in: (class, sentence), in the
     page's order."""
-    from core.language.english_grammar import parse
+    from core.epistemics.checked_answer import publication_assertions
 
     # A page is read a line at a time, as her page reader keeps it: a title or a table's cell has no full stop, and
     # read on into the next line it became the subject of the first sentence ("Medical condition Pain Pain is ...").
-    lines = (" ".join(line.split()) for line in normalize("NFC", str(text or "")[:_READ]).splitlines())
     found = []
-    for sentence in (s for line in lines if line for page in [parse(line)] if page is not None for s in page.sents):
+    for sentence in publication_assertions(text):
         root = sentence.root
         if root.lemma_ != "be" or sentence.text.rstrip().endswith("?") or "Pres" not in root.morph.get("Tense"):
             continue
@@ -144,7 +143,7 @@ def definitions_in(text: str, head: Any, words: Sequence[Any], qualifier: Sequen
         for predicate in (c for c in root.children if c.dep_ == "attr"):
             class_ = _class_of(predicate)
             if class_ is not None and not _keys(class_) & _keys(head):
-                found.append((class_.vocab[class_.lemma_.lower()].norm_, sentence.text.strip()))
+                found.append((class_.vocab[class_.lemma_.lower()].norm_, " ".join(sentence.text.split())))
                 break
     return found
 

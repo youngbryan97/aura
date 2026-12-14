@@ -67,6 +67,30 @@ def test_a_title_line_is_not_read_into_the_first_sentence():
     assert classes(page, "Pain") == ["experience"]
 
 
+@pytest.mark.parametrize("open_quote, close_quote", [('"', '"'), ("“", "”"), ("‘", "’")])
+def test_a_quoted_definition_spanning_lines_supplies_no_publication_claim(open_quote, close_quote):
+    page = (
+        f"The example in the old textbook was {open_quote}\nSubtraction is an addition.\n"
+        f"That is the claim under discussion.{close_quote}\nSubtraction is an operation."
+    )
+    assert classes(page, "Subtraction") == ["operation"]
+    misleading = (reading(page, REFERENCE), reading(
+        f"A misconception follows. {open_quote}\nSubtraction is an addition.\n{close_quote}", OTHER_REFERENCE,
+    ))
+    assert what_it_is("Subtraction", misleading) is None
+    assert checked_passage_answer("Subtraction is an addition.", misleading) is None
+
+
+def test_a_checked_assertion_can_span_a_line_wrap():
+    claim = "Subtraction is an operation."
+    reads = (
+        reading("Subtraction is an\noperation.", REFERENCE),
+        reading(f"{claim} This lesson includes practice.", OTHER_REFERENCE),
+    )
+    answer = checked_passage_answer(claim, reads)
+    assert answer is not None and answer.claim_value == "holds"
+
+
 def test_two_independent_sources_that_agree_answer_what_it_is():
     answer = what_it_is("Subtraction", (
         reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE),

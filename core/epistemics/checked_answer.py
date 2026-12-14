@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
@@ -16,6 +16,40 @@ if TYPE_CHECKING:
     from core.epistemics.what_she_has_verified import SourceReading
 
 _FLOOR_ADDRESS = "program:floor/"
+_PASSAGE_LIMIT = 9_000
+
+
+def publication_assertions(text: str, *, exact: str = "") -> Iterator[Any]:
+    """Read source assertions while preserving quotation boundaries."""
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+
+    material = normalize("NFC", text)
+    quotations = quotation_spans(material)
+    start = 0
+    passage = material[:_PASSAGE_LIMIT]
+    # A specific sentence may be wrapped across lines in the source.
+    blocks = (passage,) if exact else passage.splitlines(keepends=True)
+    for block in blocks:
+        offset, start = start, start + len(block)
+        if not block.strip() or (exact and exact not in " ".join(block.split())):
+            continue
+        document = parse(block)
+        if document is None:
+            continue
+        truncated_end = (
+            offset + len(block.rstrip())
+            if start == _PASSAGE_LIMIT and len(material) > start and not block.endswith(("\n", "\r")) else None
+        )
+        for sentence in document.sents:
+            begins, ends = offset + sentence.start_char, offset + sentence.end_char
+            if truncated_end is not None and ends >= truncated_end:
+                continue
+            if any(low < ends and begins < high for low, high in quotations):
+                continue
+            if exact and " ".join(sentence.text.split()) != exact:
+                continue
+            yield sentence
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,9 +254,6 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
         _web_identity,
         her_verified_facts,
     )
-    from core.language.english_grammar import parse
-    from core.language.typography import quotation_spans
-
     if len(readings) < 2:
         return None
     if not (claim := _asserted_proposition(question)):
@@ -241,17 +272,9 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
                 or not isinstance(reading.url, str) or not _web_identity(reading.url)):
             continue
         applicable = reading.scope == "timeless" or reading.read_at == today
-        excerpt = " ".join(normalize("NFC", reading.excerpt[:9_000]).split())
         quote = ""
-        if applicable and assertion in excerpt and (document := parse(excerpt)) is not None:
-            quotations = quotation_spans(excerpt)
-            for sentence in document.sents:
-                if sentence.text != assertion:
-                    continue
-                if any(start < sentence.end_char and sentence.start_char < end for start, end in quotations):
-                    continue
-                quote = sentence.text
-                break
+        if applicable and next(publication_assertions(reading.excerpt, exact=assertion), None) is not None:
+            quote = assertion
         row = Attestation(
             reading.url, SUPPORTED if quote else INCONCLUSIVE, quote, reading.read_at,
             reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls,
