@@ -9,7 +9,11 @@ from core.phases.dialogue_policy import (
     repair_dialogue_surface,
     validate_dialogue_response,
 )
-from core.phases.response_contract import build_response_contract, has_tool_evidence
+from core.phases.response_contract import (
+    build_response_contract,
+    derive_required_skill,
+    has_tool_evidence,
+)
 from core.runtime.turn_analysis import analyze_turn
 from core.state.aura_state import AuraState
 from core.synthesis import (
@@ -29,7 +33,7 @@ def test_response_contract_requires_search_for_specific_lookup():
     )
 
     assert contract.requires_search is True
-    assert contract.required_skill == "web_search"
+    assert contract.required_skill is None
     assert contract.reason == "specific_fact_lookup"
 
 
@@ -57,8 +61,42 @@ def test_response_contract_requires_search_for_named_live_tool_request():
     )
 
     assert contract.requires_search is True
-    assert contract.required_skill == "web_search"
+    assert contract.required_skill is None
     assert contract.search_query == "tardigrades"
+
+
+def test_explicit_searched_source_retains_the_bound_capability_with_unrelated_evidence(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.container import ServiceContainer
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.capability_turn import objective_fingerprint
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    meta = SimpleNamespace(name="web_search", input_model=WebSearchInput, skill_class=EnhancedWebSearchSkill,
+                           schema_def=WebSearchInput.model_json_schema(), effect_scope="read_only", enabled=True)
+    service = SimpleNamespace(skills={"web_search": meta})
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
+        lambda name, default=None: service if name == "capability_engine" else default,
+    ))
+    state = AuraState.default()
+    state.response_modifiers["evidence_turn_marker"] = "turn"
+    record = {"type": "skill_result", "skill": "file_operation", "ok": True, "turn_marker": "turn"}
+    state.cognition.working_memory.append({"role": "system", "content": "Observed data.", "metadata": record})
+    question = "Search the web for auroras."
+
+    with (bind_turn_evidence_custody(session_id="session", turn_id="turn"),
+          bind_shared_past_scope(SharedPastScope("session", "owner", "owner"))):
+        contract = build_response_contract(state, question, is_user_facing=True)
+        assert has_tool_evidence(state)
+        assert contract.required_skill == "web_search"
+        assert not contract.tool_evidence_available
+        assert derive_required_skill("Look up the cause of auroras.") is None
+        record.update(skill="web_search", objective_hash=objective_fingerprint("Search the web for tides."))
+        assert not has_tool_evidence(state, required_skill="web_search", objective=question)
+        record["objective_hash"] = objective_fingerprint(question)
+        assert has_tool_evidence(state, required_skill="web_search", objective=question)
 
 
 def test_response_contract_does_not_search_for_search_capability_question():
@@ -158,7 +196,7 @@ def test_response_contract_searches_when_capability_question_has_target():
     )
 
     assert contract.requires_search is True
-    assert contract.required_skill == "web_search"
+    assert contract.required_skill is None
 
 
 def test_response_contract_requires_search_for_research_about_queries():
@@ -171,7 +209,7 @@ def test_response_contract_requires_search_for_research_about_queries():
     )
 
     assert contract.requires_search is True
-    assert contract.required_skill == "web_search"
+    assert contract.required_skill is None
     assert "explicit_search_request" in contract.reason
 
 

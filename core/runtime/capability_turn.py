@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from uuid import uuid4
+
+
+def objective_fingerprint(objective: object) -> str:
+    """Identify a turn's requested operation without retaining its text."""
+    text = " ".join(str(objective or "").split())
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
 
 
 def begin_capability_turn(modifiers: dict) -> None:

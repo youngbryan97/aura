@@ -191,7 +191,7 @@ async def test_reader_diagnostics_leave_conversation_available(monkeypatch, numb
     monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda **_: registrations)
     monkeypatch.setattr(
         "core.cognition.invoking_herself.observe_read_arguments",
-        lambda *_: (None, "The read contract does not cover this clause."),
+        lambda *_, **_kwargs: (None, "The read contract does not cover this clause."),
     )
     prepare = Mock()
     monkeypatch.setattr("core.phases.response_contract.requested_effect_ceiling", prepare)

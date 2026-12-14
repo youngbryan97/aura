@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import hashlib
 import logging
 import re
 import time
@@ -49,6 +48,7 @@ from core.phases.response_contract import (
 from core.runtime import background_policy, response_policy
 from core.runtime.capability_turn import (
     current_task_result,
+    objective_fingerprint,
     skill_result_is_current,
     task_result_is_current,
 )
@@ -442,10 +442,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
 
     @staticmethod
     def _objective_fingerprint(objective: Any) -> str:
-        text = " ".join(str(objective or "").split()).strip()
-        if not text:
-            return ""
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return objective_fingerprint(objective)
 
     @staticmethod
     def _response_contract_attr(contract: Any, key: str, default: Any = None) -> Any:

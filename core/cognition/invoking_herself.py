@@ -407,7 +407,7 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
 
 
 def foreground_readings(
-    request: str, *, required_skill: str = "",
+    request: str, *, required_skill: str = "", allow_default_source: bool = True,
 ) -> Iterator[tuple[str, Any, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]]:
     """Read all admitted declarations before narrowing an unresolved request."""
     from core.cognition.what_each_input_is import share_held_observations
@@ -418,7 +418,7 @@ def foreground_readings(
         for name, registration in registrations.items():
             if name in NOT_OFFERED_TO_A_TURN or (required_skill and name != required_skill):
                 continue
-            bound, gap = observe_read_arguments(registration, request)
+            bound, gap = observe_read_arguments(registration, request, allow_default_source=allow_default_source)
             if bound is not None or gap:
                 yield name, registration, bound, gap
 

@@ -247,14 +247,12 @@ def _commitment(value: Any) -> str:
 def _unmet_evidence_contract(
     contract: dict[str, Any], ledger: list[dict[str, Any]]
 ) -> str:
-    """Why this answer does not meet its declared evidence contract, if it does not.
-
-    ``requires_search`` added a line to the prompt telling her not to guess and
-    then never checked. A plain model answer came back at the same confidence
-    as one built on a real search, so the contract was a request rather than a
-    condition, and the caller had no way to tell which it had received.
-    """
+    """Report the absence of a source explicitly required by this caller."""
     if not contract.get("requires_search"):
+        return ""
+    # Current response contracts identify the bound operation. Older callers
+    # can still expressly require a search with the original flag alone.
+    if "required_skill" in contract and contract["required_skill"] != "web_search":
         return ""
     searched = [
         call
@@ -631,7 +629,7 @@ class LocalAgentClient(LocalBrain):
         ]
         if contract.get("requires_search"):
             runtime_rules.append(
-                "This request requires grounded evidence. If you have not actually searched, do not guess."
+                "Answer from available evidence and state what you could not verify."
             )
         if contract.get("requires_exact_dates"):
             runtime_rules.append(

@@ -151,6 +151,23 @@ def test_a_failed_search_does_not_satisfy_the_contract():
     )
 
 
+def test_optional_web_evidence_preserves_a_local_answer():
+    result = _run(
+        _Client(["My local record shows it rained."]),
+        max_turns=1,
+        context={"response_contract": {"requires_search": True, "required_skill": None}},
+    )
+    assert result["ok"] is True
+    assert result["confidence"] == _CONFIDENCE_MODEL_ONLY
+
+
+def test_explicit_web_capability_still_requires_a_successful_observation():
+    assert _unmet_evidence_contract(
+        {"requires_search": True, "required_skill": "web_search"},
+        [{"tool": "file_operation", "ok": True}, {"tool": "web_search", "ok": False}],
+    )
+
+
 def test_no_contract_means_nothing_to_fail():
     assert _unmet_evidence_contract({}, []) == ""
 

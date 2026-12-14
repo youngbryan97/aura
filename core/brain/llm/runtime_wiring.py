@@ -595,10 +595,11 @@ async def prepare_runtime_payload(
                 logger.debug("Runtime memory hydration skipped: %s", _exc)
 
         try:
+            user_facing = not is_background and is_user_facing_origin(origin)
+            contract_objective = (_objective_from_messages(messages) or objective) if user_facing else objective
             contract = await asyncio.to_thread(
-                build_response_contract, payload_state,
-                objective,
-                is_user_facing=not is_background and is_user_facing_origin(origin),
+                build_response_contract, payload_state, contract_objective,
+                is_user_facing=user_facing,
             )
         except _SOFT_RUNTIME_FAILURES as exc:
             _record_runtime_wiring_degradation(
@@ -821,29 +822,14 @@ def _env_flag_enabled(name: str) -> bool:
 
 
 def should_force_tool_handoff(contract: ResponseContract | None, *, is_background: bool) -> bool:
-    """Whether a turn requiring search must hand off to tools before answering.
-
-    CP126 8eda805e. The embodied-challenge escape tested only that the
-    environment variable was PRESENT and non-empty, so exporting it as "0",
-    "false", "no" or "disabled" — every conventional way to turn a flag OFF
-    — silently switched off a mandatory handoff and let the model answer a
-    search-requiring question with no tool evidence. A flag whose "off"
-    values mean "on" is worse than no flag.
-    """
+    """Reserve a forced handoff for a required, bound capability."""
     if _env_flag_enabled("AURA_EMBODIED_CHALLENGE"):
         return False
     if contract and getattr(contract, "requires_capability_inventory", False):
         return False
-    # `required_skill` was a general field holding one value: web_search. So
-    # this whole handoff — and the tool-calling loop behind it, which parses a
-    # call, binds it to the tool's advertised schema, executes it and feeds the
-    # result back — was reachable for search and for nothing else. Asked to run
-    # Python with code_repl READY, the model was handed no tool at all, wrote
-    # an answer instead, and stated an invented "Output:". Sixty-odd other
-    # capabilities sat behind the same gate.
     return bool(
         contract
-        and (contract.requires_search or contract.required_skill)
+        and contract.required_skill
         and not contract.tool_evidence_available
         and not is_background
     )
@@ -900,6 +886,7 @@ async def prepare_capability_handoff(
     evidence = [{
         "capability": call.get("tool"),
         "returned_success": call.get("ok") is True,
+        "outcome": str(call.get("outcome") or call.get("verification") or "").partition(":")[0],
         "effect_observed": call.get("effect_observed") is True,
         "result": str(call.get("observed_content") or call.get("result") or "")[:2000],
     } for call in calls]

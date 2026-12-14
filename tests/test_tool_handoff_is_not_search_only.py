@@ -32,6 +32,11 @@ def test_a_search_turn_still_hands_off():
     assert should_force_tool_handoff(contract, is_background=False)
 
 
+def test_search_advice_cannot_make_a_source_a_required_capability():
+    contract = ResponseContract(requires_search=True)
+    assert not should_force_tool_handoff(contract, is_background=False)
+
+
 def test_a_non_search_capability_now_hands_off_too():
     """The live miss: executing code could never reach the tool loop."""
     contract = ResponseContract(requires_search=False, required_skill="code_repl")
@@ -109,10 +114,10 @@ def test_a_reader_diagnostic_cannot_create_a_required_handoff(monkeypatch):
     registration = object()
     request = "Check the result."
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda **_: {"check": registration})
-    monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_: (None, "Coverage incomplete"))
+    monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_, **_kwargs: (None, "Coverage incomplete"))
     assert response_contract.derive_required_skill(request) is None
     pending = PendingArguments("check", {}, frozenset({"target"}), "Which result should Aura check?")
-    monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_: (None, pending))
+    monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_, **_kwargs: (None, pending))
     assert response_contract.derive_required_skill(request) == "check"
 
 
@@ -126,7 +131,8 @@ def test_required_handoff_considers_every_declared_read_before_claiming_a_capabi
     request = "Read the sample."
     pending = PendingArguments("inspect", {}, frozenset({"run"}), "Which run should Aura inspect?")
 
-    def read(registration, incoming):
+    def read(registration, incoming, *, allow_default_source):
+        assert not allow_default_source
         assert incoming == request
         return ({"sample": 4}, "") if registration is resolved else (None, pending)
 
@@ -149,7 +155,8 @@ def test_required_handoff_leaves_catalog_reads_off_the_event_loop(monkeypatch):
 
     read_count = 0
 
-    def read(_request):
+    def read(_request, *, allow_default_source):
+        assert not allow_default_source
         nonlocal read_count
         read_count += 1
         return (("inspect_sample", object(), {"sample": 4}, ""),)

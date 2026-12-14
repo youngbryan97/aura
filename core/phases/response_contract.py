@@ -7,7 +7,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
-from core.runtime.capability_turn import current_task_result, skill_result_is_current
+from core.runtime.capability_turn import (
+    current_task_result,
+    objective_fingerprint,
+    skill_result_is_current,
+)
 from core.runtime.desktop_objective_intent import looks_like_desktop_objective
 from core.runtime.self_state_intent import asks_about_own_runtime
 from core.runtime.structured_input import (
@@ -562,8 +566,7 @@ class ResponseContract:
 
         if self.requires_search:
             directives.append(
-                "- Grounding is mandatory. If tool evidence is present, answer from it. "
-                "If tool evidence is absent, do not pretend you know."
+                "- Use available evidence for factual claims. State what remains unverified."
             )
             directives.append(
                 f"- Tool evidence available right now: {'yes' if self.tool_evidence_available else 'no'}."
@@ -860,15 +863,23 @@ def looks_like_capability_inventory_request(text: str) -> bool:
     return bool(_CAPABILITY_INVENTORY_RE.search(raw))
 
 
-def has_tool_evidence(state: AuraState) -> bool:
+def has_tool_evidence(
+    state: AuraState, *, required_skill: str | None = None, objective: str = "",
+) -> bool:
+    """Require an exact request and current-turn result for a bound capability."""
+    objective_hash = objective_fingerprint(objective) if required_skill else ""
+    if required_skill and not objective_hash:
+        return False
     modifiers = getattr(state, "response_modifiers", {}) or {}
     if (
-        modifiers.get("last_skill_ok") is True
+        (required_skill is None or (modifiers.get("last_skill_run") == required_skill
+                                    and modifiers.get("last_skill_objective_hash") == objective_hash))
+        and modifiers.get("last_skill_ok") is True
         and skill_result_is_current(modifiers)
         and isinstance(modifiers.get("last_skill_result_payload"), dict)
     ):
         return True
-    if current_task_result(modifiers):
+    if required_skill is None and current_task_result(modifiers):
         return True
 
     marker = modifiers.get("evidence_turn_marker")
@@ -878,7 +889,9 @@ def has_tool_evidence(state: AuraState) -> bool:
         if not isinstance(msg, dict) or msg.get("role") != "system":
             continue
         meta = msg.get("metadata") or {}
-        if meta.get("type") == "skill_result" and meta.get("ok") is True and meta.get("turn_marker") == marker:
+        if (meta.get("type") == "skill_result" and meta.get("ok") is True and meta.get("turn_marker") == marker
+                and (required_skill is None or (meta.get("skill") == required_skill
+                                               and meta.get("objective_hash") == objective_hash))):
             return True
     return False
 
@@ -1303,7 +1316,7 @@ def derive_required_skill(objective: str) -> str | None:
     instruction = foreground_instruction(str(objective or "")).strip()
     if not (instruction and the_acts_asked_of_her(instruction)):
         return None
-    readings = tuple(foreground_readings(objective))
+    readings = tuple(foreground_readings(objective, allow_default_source=False))
     if len(readings) != 1:
         return None
     (name, _, bound, gap), = readings
@@ -1640,7 +1653,8 @@ def build_response_contract(
     requires_exact_dates = bool(requires_exact_dates and not requires_aura_stance)
     requires_aura_question = bool(is_user_facing and _matches_any(lower, _AURA_QUESTION_INVITATION_PATTERNS))
 
-    tool_evidence = has_tool_evidence(state)
+    required_skill = derive_required_skill(text) if is_user_facing else None
+    tool_evidence = has_tool_evidence(state, required_skill=required_skill, objective=text)
     memory_evidence = has_memory_evidence(state)
     if biographical_grounding:
         memory_evidence = has_biographical_evidence(state)
@@ -1710,7 +1724,9 @@ def build_response_contract(
     return ResponseContract(
         is_user_facing=is_user_facing,
         requires_search=requires_search,
-        required_skill=("web_search" if requires_search else derive_required_skill(text)),
+        # Evidence can be sought across sources. A mandatory invocation
+        # needs a uniquely bound capability from the request itself.
+        required_skill=required_skill,
         requires_exact_dates=requires_exact_dates,
         requires_exact_format=requires_exact_format,
         format_instruction=exact_format_instruction,

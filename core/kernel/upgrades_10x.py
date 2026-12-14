@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import os
@@ -38,6 +37,7 @@ from .bridge import Phase
 if TYPE_CHECKING:
     from core.kernel.aura_kernel import AuraKernel
 
+from core.runtime.capability_turn import objective_fingerprint as _objective_fingerprint
 from core.state.percepts import emit_percept
 
 logger = logging.getLogger("Aura.10x")
@@ -86,13 +86,6 @@ def _looks_like_simple_dialogue_request(text: str) -> bool:
 
 def _compact_skill_result_payload(result: object) -> dict[str, object]:
     return compact_result_payload(result)
-
-
-def _objective_fingerprint(objective: object) -> str:
-    text = " ".join(str(objective or "").split()).strip()
-    if not text:
-        return ""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 # ──────────────────────────────────────────────────────────────
