@@ -265,11 +265,32 @@ class TestRepositoryQuestionsAreNotCachedAsCode:
 
 
 class TestAVacuousPassDoesNotStopTheSearch:
-    def test_escalation_requires_both_ok_and_checked(self):
-        """An unevaluated answer is not evidence that a stronger tier is
-        unnecessary — it is the case with the least information."""
-        from core.brain import reasoning_amplifier_v2 as mod
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("checked", [False, True])
+    async def test_only_an_answer_check_can_stop_escalation(self, monkeypatch, checked):
+        from core.brain.reasoning_amplifier_v2 import AmplificationRequest, ReasoningAmplifierV2
+        from core.brain.verifiers.base import VerificationResult
 
-        source = inspect.getsource(mod)
-        assert "not (verifier_ok and verifier_checked)" in source
-        assert "            not verifier_ok\n" not in source
+        async def provisional(*args):
+            verdict = VerificationResult(domain="generic", ok=True, checked=checked)
+            return "A draft.", 0.0, verdict, 1, "provisional_candidate"
+
+        async def propose(prompt, temperature):
+            return "A checked answer."
+
+        class Verifier:
+            async def verify(self, candidate, **kwargs):
+                exact = candidate == "A checked answer."
+                return VerificationResult(
+                    domain="generic", ok=exact, checked=True, reaches_the_answer=exact,
+                )
+
+        amp = ReasoningAmplifierV2(propose, verifier=Verifier(), escalate_generate=propose)
+        monkeypatch.setattr(amp, "_deep_path", provisional)
+        result = await amp.amplify(AmplificationRequest(
+            objective="Give an answer", task_type="generic", mode=ReasoningMode.DEEP,
+            context={"read_only_evaluation": True, "sealed_evaluation": True},
+        ))
+        assert result.answer == "A checked answer."
+        assert result.verified
+        assert "tier_escalated" in result.receipt.fallbacks_used

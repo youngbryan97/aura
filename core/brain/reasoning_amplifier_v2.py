@@ -932,10 +932,8 @@ class ReasoningAmplifierV2:
             required_evidence=request.required_evidence,
         )
 
-        # 1b. solved-cache — a verifier-clean derivation of this exact problem is an
-        # O(1) lookup instead of a full amplifier run. The lawful free lunch: amortize
-        # search cost across re-encounters. Only source-independent task types are
-        # cached, so a stale answer can never be served as current truth.
+        # A retained candidate can save the search. The current verifier
+        # still has to establish it under this request's inputs.
         if (
             _flag_on("AURA_REASONING_CACHE")
             and not request.context.get("skip_cache")
@@ -944,17 +942,14 @@ class ReasoningAmplifierV2:
             try:
                 from core.brain.reasoning_solved_cache import get_reasoning_solved_cache
 
-                cached = get_reasoning_solved_cache().get(problem.objective, problem.task_type)
+                def recall():
+                    return get_reasoning_solved_cache().get(problem.objective, problem.task_type)
+
+                cached = await asyncio.to_thread(recall)
             except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("amplifier_v2_cache_get", exc)
                 cached = None
-            # CP126 236526e0. The lookup sits ahead of mode selection, risk
-            # handling, evidence gathering, verification and calibration, so
-            # ANY nonempty entry was returned as verified with agreement
-            # 1.0 — including for a PROOF or high-stakes request carrying
-            # new required evidence that no cached derivation ever saw. A
-            # cache may only answer a question at least as weak as the one
-            # it answered before; anything stronger has to be re-derived.
+            cached_verdict = None
             if cached is not None and cached.answer:
                 _cache_refusal = _cache_hit_is_insufficient(
                     cached, request=request, problem=problem,
@@ -966,6 +961,11 @@ class ReasoningAmplifierV2:
                     )
                     fallbacks.append(f"solved_cache_refused:{_cache_refusal}")
                     cached = None
+                else:
+                    cached_verdict = await self._verify(cached.answer, problem, request.context)
+                    if not self._executable_verdict_is_authoritative(cached_verdict):
+                        fallbacks.append("solved_cache_refused:current_check_did_not_establish_answer")
+                        cached = None
             if cached is not None and cached.answer:
                 logger.info(
                     "[AmplifyV2] solved-cache HIT task=%s conf=%.2f (hits=%d)",
@@ -976,7 +976,7 @@ class ReasoningAmplifierV2:
                     strategy_used="solved_cache",
                     task_type=problem.task_type,
                     num_candidates=0,
-                    verifiers_run=list(cached.verifiers_run),
+                    verifiers_run=[name for name in (getattr(cached_verdict, "engine", "") or "").split("+") if name],
                     valid_candidates=1,
                     winning_candidate_id=None,
                     confidence=cached.confidence,
@@ -985,8 +985,7 @@ class ReasoningAmplifierV2:
                     # manufactured unanimity out of a single stored string.
                     agreement=0.0,
                     epistemic_status="verified_cached",
-                    # The cache refuses anything with verified=False (see the
-                    # note on _cache_refusal), so a hit is a stored verified.
+                    promotion_authority="checked_verifier",
                     verification_outcome="verified",
                     budget_used={"samples": 0, "time_s": round(time.monotonic() - start, 3), "cache": True},
                     fallbacks_used=["solved_cache_hit"],
@@ -1653,9 +1652,9 @@ class ReasoningAmplifierV2:
             # Pass the objective so domain engines can derive a canonical exact answer
             # from the QUESTION (e.g. math: compute "123456 mod 7" and check it).
             ctx = {
+                **(context or {}),
                 "required_evidence": problem.required_evidence,
                 "objective": problem.objective,
-                **(context or {}),
             }
             return await self._ensure_verifier().verify(candidate, task_type=problem.task_type, context=ctx)
         # TimeoutError and OSError reached the turn itself before; the caller

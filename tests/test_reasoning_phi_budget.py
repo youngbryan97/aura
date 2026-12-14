@@ -125,6 +125,28 @@ def test_amplify_cache_hit_bypasses_generation(tmp_path, monkeypatch):
     assert calls["n"] == 0  # generation was fully bypassed
 
 
+def test_amplify_rechecks_retained_answers_against_the_admitted_objective(tmp_path, monkeypatch):
+    from core.brain import reasoning_solved_cache as rsc
+    from core.brain.reasoning_amplifier_v2 import AmplificationRequest
+
+    objective = "what is 6 times 7"
+    cache = rsc.ReasoningSolvedCache(tmp_path / "c.json")
+    cache.put(objective, "math", answer="48", confidence=0.97, mode="deep", verified=True)
+    monkeypatch.setattr(rsc, "get_reasoning_solved_cache", lambda: cache)
+
+    async def _generate(prompt, temperature):
+        pytest.fail("The retained seed can be checked without another generation.")
+
+    result = asyncio.run(R(_generate).amplify(AmplificationRequest(
+        objective=objective, task_type="math",
+        context={"objective": "what is 6 times 8", "seed_candidates": ["42"], "skip_evidence": True},
+    )))
+    assert result.answer == "42"
+    assert result.verified is True
+    assert result.receipt.strategy_used == "verified_incumbent"
+    assert "solved_cache_refused:current_check_did_not_establish_answer" in result.receipt.fallbacks_used
+
+
 def _run_amplify_with_verifier(tmp_path, monkeypatch, *, ok: bool, checked: bool, reaches: bool | None = None):
     """Run amplify() with an injected verifier verdict; return (result, temp cache)."""
     from core.brain import reasoning_amplifier_v2 as rav
