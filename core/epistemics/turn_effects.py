@@ -36,7 +36,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
 from core.runtime.turn_outcome import VerificationGrade, current_turn
 
 __all__ = [
@@ -55,13 +55,14 @@ def receipt_verifies_effect(receipt: Mapping[str, Any], *, adapter_output: bool 
     """Check a verified step receipt or an adapter's explicit observation."""
     if receipt.get("ok") is not True or (adapter_output and receipt.get("effect_verified") is not True):
         return False
-    if tool_requires_reconciliation(receipt):
+    if tool_receipt_is_unconfirmed(receipt):
         return False
     layer: Any = receipt
     seen: set[int] = set()
     while isinstance(layer, Mapping):
         if (id(layer) in seen or layer.get("ok") is False or layer.get("effect_verified") is False
-                or layer.get("input_dispatched") is False or layer.get("simulated") is True
+                or layer.get("effect_observed") is False or layer.get("input_dispatched") is False
+                or layer.get("simulated") is True
                 or layer.get("dry_run") is True or layer.get("already_true_at_the_start")):
             return False
         seen.add(id(layer))
@@ -73,7 +74,7 @@ def step_effect_custody(receipt: Mapping[str, Any]) -> dict[str, Any]:
     """Project the checked action, object and disposition out of a step receipt."""
     action = str(receipt.get("action") or "").strip()
     evidence = str(receipt.get("effect_evidence") or "").strip()
-    unsettled = tool_requires_reconciliation(receipt)
+    unsettled = tool_receipt_is_unconfirmed(receipt)
     verified = receipt_verifies_effect(receipt)
     result = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
     try:
@@ -104,7 +105,7 @@ def step_effect_custody(receipt: Mapping[str, Any]) -> dict[str, Any]:
         or result.get("error")
         or receipt.get("effect_evidence")
         or result.get("status")
-        or "step did not verify"
+        or ("step outcome unconfirmed" if unsettled else "step did not verify")
     ).strip()
     dispatched = receipt.get("input_dispatched", result.get("input_dispatched"))
     return {

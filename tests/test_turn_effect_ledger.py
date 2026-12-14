@@ -177,3 +177,17 @@ def test_reply_guard_reads_the_turns_record_not_a_lane_local_list() -> None:
     assert "_through_the_record" in inspect.getsource(chat._stabilize_user_facing_reply)
     assert "_correct_unevidenced_action_claims" in inspect.getsource(chat_reply_repair._through_the_record)
     assert "sentences_her_record_refutes" in inspect.getsource(chat_reply_repair._through_the_record_off_the_loop)
+
+
+
+def test_nested_uncertainty_cannot_be_projected_as_a_verified_desktop_effect():
+    from core.epistemics.turn_effects import receipt_verifies_effect, step_effect_custody
+    from interface.routes.chat_desktop_objective import _verified_desktop_task_result
+
+    step = {"action": "create_folder", "ok": True, "effect_verified": True, "effect_evidence": "folder seen",
+            "result": {"verification": "unknown:effect_requires_reconciliation", "input_dispatched": True}}
+    assert not receipt_verifies_effect(step, adapter_output=True)
+    projected = step_effect_custody(step)
+    assert projected["verification"] == "unconfirmed" and not projected["effect_observed"]
+    result = {"ok": True, "steps_requested": 1, "steps_completed": 1, "receipts": [step]}
+    assert _verified_desktop_task_result(result) == (False, "effect_requires_reconciliation")

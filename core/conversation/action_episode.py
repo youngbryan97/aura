@@ -15,7 +15,11 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from core.language.action_outcome import action_outcome_question, episode_nominals
-from core.runtime.tool_result_contracts import tool_execution_outcome, tool_requires_reconciliation
+from core.runtime.tool_result_contracts import (
+    tool_execution_outcome,
+    tool_receipt_is_unconfirmed,
+    tool_requires_reconciliation,
+)
 
 __all__ = [
     "ActionEpisode",
@@ -211,8 +215,10 @@ def action_episode_from_execution(
     elif type(outcome) is not bool:
         authority_proven = False
         authority_reason = "missing_explicit_outcome"
-    elif any(tool_execution_outcome(envelope).partition(":")[0] == "unknown"
-             for envelope in (outer, {**result, "ok": outcome})):
+    elif tool_receipt_is_unconfirmed(outer) or any(
+        tool_execution_outcome(envelope).partition(":")[0] == "unknown"
+        for envelope in (outer, {**result, "ok": outcome})
+    ):
         authority_proven = False
         authority_reason = "action_outcome_unconfirmed"
     status = _text(

@@ -345,11 +345,12 @@ def _blocks_consequential_desktop_execution(user_message: str) -> bool:
 
 
 def _desktop_action_needs_reconciliation(result: dict[str, Any]) -> bool:
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+    from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
 
     receipts = result.get("receipts")
-    return tool_requires_reconciliation(result) or (
-        isinstance(receipts, list) and any(tool_requires_reconciliation(receipt) for receipt in receipts)
+    return tool_receipt_is_unconfirmed(result) or (
+        isinstance(receipts, list)
+        and any(isinstance(receipt, dict) and tool_receipt_is_unconfirmed(receipt) for receipt in receipts)
     )
 
 
@@ -361,6 +362,8 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     or future OS actions, but the invariant is the same: every requested step
     needs a verified receipt with observable effect evidence.
     """
+    from core.epistemics.turn_effects import receipt_verifies_effect
+
     if _desktop_action_needs_reconciliation(result):
         return False, "effect_requires_reconciliation"
     if result.get("ok") is not True:
@@ -407,7 +410,7 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
             if receipt.get("critical") is not False:
                 return False, f"step_{index}_not_ok"
             continue
-        if receipt.get("effect_verified") is not True:
+        if not receipt_verifies_effect(receipt, adapter_output=True):
             return False, f"step_{index}_effect_unverified"
         evidence = str(receipt.get("effect_evidence") or "").strip()
         if not evidence:

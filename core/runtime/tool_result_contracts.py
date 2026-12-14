@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 
@@ -13,25 +13,27 @@ def literal_tool_output(text: str) -> str:
     return f"{delimiter}text\n{text}\n{delimiter}"
 
 
-def tool_requires_reconciliation(result: object) -> bool:
-    """Read the executor's explicit uncertainty about an already attempted effect."""
+def _result_layers(result: object) -> Iterator[Mapping[str, Any]]:
     visited: set[int] = set()
     while isinstance(result, Mapping) and id(result) not in visited:
-        if result.get("manual_reconciliation_required") is True:
-            return True
+        yield result
         visited.add(id(result))
         result = result.get("result")
-    return False
+
+
+def tool_requires_reconciliation(result: object) -> bool:
+    """Read the executor's explicit uncertainty about an already attempted effect."""
+    return any(layer.get("manual_reconciliation_required") is True for layer in _result_layers(result))
 
 
 def tool_receipt_is_unconfirmed(receipt: Mapping[str, Any]) -> bool:
     """Read uncertainty from either a raw effect receipt or its custody projection."""
-    status = str(receipt.get("verification") or "")
-    return (
-        tool_requires_reconciliation(receipt)
-        or status in {"unconfirmed", "unknown"}
-        or status.startswith("unknown:")
-    )
+    for layer in _result_layers(receipt):
+        status = str(layer.get("verification") or "")
+        if (layer.get("manual_reconciliation_required") is True
+                or status in {"unconfirmed", "unknown"} or status.startswith("unknown:")):
+            return True
+    return False
 
 
 def tool_effect_can_be_retried(result: object) -> bool:
