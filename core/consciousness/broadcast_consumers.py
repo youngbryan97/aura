@@ -120,10 +120,14 @@ def _recurrent_stimulus_content(winner: Any) -> str | None:
                 return f"Source inquiry {coverage}. Observed {observed} of {requested} requested entries."
         if winner.source == _INVOCATION_SOURCE and payload.get("schema") == _INVOCATION_SCHEMA:
             digest = payload.get("receipt_sha256")
-            if (payload.get("verified") is True and payload.get("outcome") in ("proved", "refuted")
+            if (payload.get("verified") is True
                     and isinstance(digest, str) and len(digest) == 64
                     and all(character in "0123456789abcdef" for character in digest)):
-                return f"The checked specialist result {payload['outcome']} the claim."
+                outcome = payload.get("outcome")
+                if outcome == "checked":
+                    return "A specialist computation completed and its checks passed."
+                if outcome in ("proved", "refuted"):
+                    return f"The checked specialist result {outcome} the claim."
     if getattr(winner, "source", None) in {FILE_OBSERVATION_SOURCE, INQUIRY_OBSERVATION_SOURCE, _INVOCATION_SOURCE}:
         return None
     return str(winner.content)[:512]

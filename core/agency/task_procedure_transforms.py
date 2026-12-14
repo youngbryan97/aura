@@ -11,6 +11,7 @@ from core.cognition.worked_apart import DeferredWork, worked_apart
 
 
 async def _work(source: ObservedFileText, *, apply: bool) -> dict[str, Any]:
+    from core.cognition.invoking_herself import Concern, publish_closed_invocation
     from core.learning.observed_procedure import observed_receipt_matches
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -26,6 +27,11 @@ async def _work(source: ObservedFileText, *, apply: bool) -> dict[str, Any]:
         return {"ok": False, "error": outcome.how}
     if not observed_receipt_matches(outcome.evidence, canonical_request_hash(observation), apply=apply):
         return {"ok": False, "error": "The procedure receipt could not be matched to this observation."}
+    way = apply_procedure.__name__ if apply else derive_procedure.__name__
+    publish_closed_invocation(
+        Concern("", "checked procedure computation", task="procedure", private=True),
+        way, {"status": "checked", "receipt_sha256": outcome.evidence["receipt_sha256"]}, verified=True,
+    )
     return {"ok": True, "verified": True, "summary": outcome.how, "procedure_evidence": outcome.evidence}
 
 

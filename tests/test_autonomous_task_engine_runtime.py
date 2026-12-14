@@ -56,6 +56,7 @@ class AsyncCallRecorder:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("check_refutes", [False, True])
 async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(monkeypatch, tmp_path, check_refutes):
+    from core.cognition import a_decision_asked_of_her_mind as decisions
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import (
         APPLICATION_SCHEMA,
@@ -64,6 +65,13 @@ async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(mo
     )
     from core.skills.file_operation import FileOperationSkill
 
+    checked = []
+
+    def publish(source, payload, _reason):
+        if source == "invoking_herself" and payload.get("outcome") == "checked":
+            checked.append(payload)
+
+    monkeypatch.setattr(decisions, "_publish", publish)
     file_skill = FileOperationSkill()
     file_skill.root_dir = str(tmp_path)
     form = file_skill.input_model
@@ -106,6 +114,7 @@ async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(mo
     if check_refutes:
         assert "refutes the frozen procedure" in acquired.summary
         assert not procedure.exists()
+        assert not checked
         return
     assert "Derived " in acquired.summary
     artifact = json.loads(procedure.read_text(encoding="utf-8"))
@@ -117,6 +126,10 @@ async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(mo
     executed = await engine().execute_goal(f"Read {inputs} and apply it.")
     assert executed.succeeded, executed.summary
     assert "computed -795" in executed.summary
+    assert [payload["way"] for payload in checked] == ["derive_procedure", "apply_procedure"]
+    assert checked[0]["receipt_sha256"] == artifact["receipt_sha256"]
+    assert len(checked[1]["receipt_sha256"]) == 64
+    assert all("what" not in payload and "found" not in payload for payload in checked)
 
     artifact["examples"]["checks"][0]["output"] = 10
     inputs.write_text(json.dumps(application), encoding="utf-8")

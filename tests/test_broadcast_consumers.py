@@ -206,7 +206,7 @@ async def test_checked_specialist_output_changes_recurrent_state_only_through_th
     monkeypatch.setattr(invoking, "came_of", lambda *args, **kwargs: None)
     problem = invoking.Concern("private input", "integer decision proof", "conversation", private=True)
     states = []
-    for outcome in ("proved", "refuted"):
+    for outcome in ("proved", "refuted", "checked"):
         substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / f"{outcome}.npz"))
         initial = substrate.x.copy()
         workspace = _Workspace()
@@ -223,8 +223,8 @@ async def test_checked_specialist_output_changes_recurrent_state_only_through_th
             ))
         assert (not np.array_equal(initial, substrate.x)) == broadcast
         states.append(substrate.x.copy())
-    assert len(bids) == 2 and bids[0][2] == bids[1][2]
-    assert (not np.array_equal(*states)) == broadcast
+    assert len(bids) == 3 and len({bid[2] for bid in bids}) == 1
+    assert len({state.tobytes() for state in states}) == (3 if broadcast else 1)
 
 
 @pytest.mark.asyncio

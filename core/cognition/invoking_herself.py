@@ -1162,10 +1162,15 @@ def came_of(invocation: Invoked | None, good: bool) -> None:
 async def record_closed_invocation(concern: Concern, way: str, found: Any, elapsed: float, *, verified: bool) -> None:
     """Record a complete input's native execution in the shared activity and outcome channels."""
     # Publish from the resident loop even when the historical ledger is slow.
-    _publish(concern, way, found, verified=verified)
+    publish_closed_invocation(concern, way, found, verified=verified)
     await asyncio.to_thread(_note_took, way, elapsed, done=True)
     if verified:
         await asyncio.to_thread(came_of, Invoked(concern, way, found, elapsed, heard=None), True)
+
+
+def publish_closed_invocation(concern: Concern, way: str, receipt: Mapping[str, Any], *, verified: bool) -> None:
+    """Offer an observed disposition to the workspace on the resident loop."""
+    _publish(concern, way, receipt, verified=verified)
 
 
 #: Where what each of her ways came to is kept, by the task she turned to it in.
