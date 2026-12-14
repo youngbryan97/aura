@@ -362,7 +362,8 @@ class _ItsWords:
         self._begun, self._lines = b"", []
 
     def until(self, first_word: str, within: float) -> list[str] | None:
-        """Lines until one beginning with ``first_word``, that one last; None where it does not come in time."""
+        """Lines until one beginning with ``first_word``, that one last; None where it does not come in time, and the
+        lines read meanwhile are there for the next ask."""
         deadline, word, said = time.monotonic() + within, first_word.encode(), []
         while True:
             for at, line in enumerate(self._lines):
@@ -374,9 +375,11 @@ class _ItsWords:
             self._lines = []
             left = deadline - time.monotonic()
             if left <= 0 or not self._there.poll(1000 * left):
+                self._lines = said
                 return None
             read = os.read(self._pipe, 1 << 16)
             if not read:
+                self._lines = said
                 return None
             *whole, self._begun = (self._begun + read).split(b"\n")
             self._lines = [line.rstrip(b"\r") for line in whole]
@@ -464,15 +467,19 @@ class AJudge:
         return None
 
     def asked(self, written: str, nodes: int) -> Said:
-        """What the program makes of a position written in its notation, looking at about ``nodes`` positions."""
+        """What the program makes of a position written in its notation, looking at about ``nodes`` positions. Where it
+        has not answered when its time is up, it is stopped, and what its search held then is what it makes of it, as
+        a choice cut short is its choice (``chose``). LIVE 14 December 2026 a look sized to fifteen seconds at the
+        program's last pace ran past thirty, and her preparation, finding nothing said, weighed nothing."""
         if not self._there():
             return Said()
         self._say(f"position fen {written}\ngo nodes {int(nodes)}")
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
             self._say("stop")
-            self._until("bestmove", GREETED_WITHIN_S)
-            return Said()
+            said = self._until("bestmove", GREETED_WITHIN_S)
+            if said is None:
+                return Said()
         last = said[-1].split()
         best = last[1] if len(last) > 1 and last[1] != "(none)" else None
         for line in reversed(said):

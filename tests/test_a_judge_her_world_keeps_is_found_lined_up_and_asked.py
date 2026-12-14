@@ -283,3 +283,43 @@ def test_one_copy_of_a_program_is_asked_and_played_in_turn(program: Path, monkey
     finally:
         close()
     assert copies[0]._process.poll() is not None
+
+
+#: A program that says how its look is going, and answers only once it is told to stop.
+_SAYS_AS_IT_GOES = textwrap.dedent("""\
+    #!{python}
+    import sys
+    for line in sys.stdin:
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "uci":
+            print("id name one that says as it goes", flush=True); print("uciok", flush=True)
+        elif words[0] == "isready":
+            print("readyok", flush=True)
+        elif words[0] == "go":
+            print("info depth 7 score cp 35 nodes 9000 pv a1a2", flush=True)
+        elif words[0] == "stop":
+            print("bestmove a1a2", flush=True)
+        elif words[0] == "quit":
+            break
+    """)
+
+
+def test_a_program_asked_what_it_makes_of_a_position_says_what_its_search_held_when_its_time_ran_out(
+        tmp_path: Path, monkeypatch):
+    """LIVE 14 December 2026 a look sized to fifteen seconds ran past thirty, and what it had found was thrown away."""
+    import core.skills.a_judge_her_world_keeps as module
+
+    talker = tmp_path / "talker"
+    talker.write_text(_SAYS_AS_IT_GOES.format(python=sys.executable))
+    talker.chmod(talker.stat().st_mode | stat.S_IXUSR)
+    judge = AJudge.started(talker)
+    assert judge is not None
+    monkeypatch.setattr(module, "ANSWERED_WITHIN_S", 0.3)
+    try:
+        said = judge.asked("3k/4/4/R2K w - - 0 1", 10 ** 9)
+        assert said == Said(score=35.0) and said.best == "a1a2"
+    finally:
+        judge.close()
+
