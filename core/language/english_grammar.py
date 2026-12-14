@@ -19,7 +19,7 @@ from core.runtime.lockdep import checked_lock
 logger = logging.getLogger("Aura.EnglishGrammar")
 
 __all__ = ["LARGE", "PARSER", "held", "indefinite_article", "parse", "plural", "prepositional_complements",
-           "prepositions_left_without_object", "prewarm_english_grammar", "whole"]
+           "prepositions_left_without_object", "prewarm_binding_grammars", "prewarm_english_grammar", "whole"]
 
 #: The parse that reads it. The small English model read "Beat Stockfish at chess for me" as a name ("Beat
 #: Stockfish"); the medium one reads it as an imperative, and got all 39 sentences of the asked-or-talk test set right.
@@ -242,3 +242,18 @@ def prepositions_left_without_object(text: str, gaps: tuple[int, ...]) -> list[t
 def prewarm_english_grammar() -> bool:
     """Load the parser now, off the event loop, so the first turn read for its grammar does not pay for it."""
     return _parser() is not None
+
+
+def prewarm_binding_grammars() -> tuple[str, ...]:
+    """Load the same shared parsers used by registered binding and report what loaded."""
+    from core.language.universal_dependencies import is_worker_thread, prewarm
+
+    if not is_worker_thread() or not prewarm_english_grammar():
+        return ()
+    ready = [PARSER]
+    alternate = whole()
+    if alternate is not None and alternate is not _parser():
+        ready.append(LARGE)
+    if prewarm():
+        ready.append(UNIVERSAL)
+    return tuple(ready)

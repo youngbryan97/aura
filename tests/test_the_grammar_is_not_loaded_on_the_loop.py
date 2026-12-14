@@ -53,6 +53,24 @@ def test_asked_off_the_loop_the_parser_loads_there_and_parses(a_parser_not_yet_l
     assert a_parser_not_yet_loaded == [threading.get_ident()]
 
 
+def test_binding_warmup_loads_each_configured_parser_off_loop(a_parser_not_yet_loaded, monkeypatch):
+    from core.language import universal_dependencies
+
+    loaded = []
+    monkeypatch.setattr(universal_dependencies, "_HELD", {})
+    monkeypatch.setattr(universal_dependencies, "_load_pipeline", lambda: loaded.append(threading.get_ident()) or object())
+
+    async def warm():
+        assert grammar.prewarm_binding_grammars() == ()
+        assert not loaded
+        assert await asyncio.to_thread(grammar.prewarm_binding_grammars) == (grammar.PARSER, grammar.LARGE, grammar.UNIVERSAL)
+        assert loaded and threading.get_ident() not in loaded + a_parser_not_yet_loaded
+        assert await asyncio.to_thread(grammar.prewarm_binding_grammars) == (grammar.PARSER, grammar.LARGE, grammar.UNIVERSAL)
+
+    asyncio.run(warm())
+    assert len(loaded) == 1 and len(a_parser_not_yet_loaded) == 2
+
+
 def test_loading_an_alternate_keeps_the_ready_parser_available(a_parser_not_yet_loaded, monkeypatch):
     assert grammar.prewarm_english_grammar()
     started = threading.Event()

@@ -185,6 +185,7 @@ def test_evidence_anchor_batch_cardinality_failure_never_misbinds_vectors(monkey
 def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
     import core.cognition.evidence_relevance as evidence_relevance_module
     import core.consciousness.unified_self as unified_self_module
+    import core.language.english_grammar as grammar_module
     import core.memory.embedding_runtime as embedding_runtime
     import core.memory.profile_manager as profile_manager_module
     import core.self.self_condition as self_condition_module
@@ -213,6 +214,7 @@ def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(server, "is_shutdown_requested", lambda: False)
+    monkeypatch.setattr(grammar_module, "prewarm_binding_grammars", lambda: calls.append("grammar") or (grammar_module.PARSER,))
     monkeypatch.setattr(
         embedding_runtime,
         "prewarm_shared_embedding_runtime",
@@ -262,6 +264,7 @@ def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
         "unified_self",
         "foreground_services",
         "evidence_routing",
+        "grammar",
     }
     assert gate.ready_events == [
         (False, "chat_dependencies_warming"),

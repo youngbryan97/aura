@@ -27,7 +27,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.UniversalDependencies")
 
-__all__ = ["as_spacy", "held", "models_at", "parse"]
+__all__ = ["as_spacy", "held", "models_at", "parse", "prewarm"]
 
 #: What is run: words and sentences, their parts of speech and forms, their lemmas, and the parse.
 _RUN = "tokenize,mwt,pos,lemma,depparse"
@@ -84,6 +84,11 @@ def _load_pipeline() -> Any | None:
 def held() -> bool:
     """Whether the parser is loaded already, loading nothing."""
     return _HELD.get("parser") is not None
+
+
+def prewarm() -> bool:
+    """Load the installed parser from an off-loop dependency warmup."""
+    return is_worker_thread() and _loaded() is not None
 
 
 @lru_cache(maxsize=256)
