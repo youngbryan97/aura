@@ -14,6 +14,7 @@ from core.agency.in_the_middle_of_something import return_to_the_undertaking
 from core.agency.pieces_by_their_kind import SECOND, moves
 from core.cognition import how_she_goes_about_it
 from core.resilience.cognitive_governor import CognitiveGovernor
+from core.skills import a_game_of_hers_under_way as under_way
 from core.skills import retained_board_session as checkpoints
 from core.skills import screen_pursuit as pursuit
 from core.skills import screen_pursuit_board_of_pieces as boards
@@ -184,13 +185,13 @@ def test_a_game_asked_for_carries_on_her_practice_game_and_her_practice_leaves_a
     begun in the same window against it at full strength, five moves in, and asked for a person."""
     held = SimpleNamespace(owner=(1, 2), kept_for={"target_app": "a-board", "practice": begun_in_practice},
                            session=SimpleNamespace(in_progress=True, pending=None, game=SimpleNamespace(made=5)))
-    assert boards._taken_up(held, (1, 2), practising, "a-board") is carried_on
+    assert under_way.taken_up(held, (1, 2), practising, "a-board") is carried_on
     assert held.kept_for["practice"] is (begun_in_practice and practising)
     assert held.kept_for["target_app"] == "a-board"
-    assert boards._taken_up(held, (1, 3), practising, "a-board") is False
+    assert under_way.taken_up(held, (1, 3), practising, "a-board") is False
     held.session.in_progress = False
-    assert boards._taken_up(held, (1, 2), practising, "a-board") is False
-    assert boards._taken_up(None, (1, 2), practising, "a-board") is False
+    assert under_way.taken_up(held, (1, 2), practising, "a-board") is False
+    assert under_way.taken_up(None, (1, 2), practising, "a-board") is False
 
 
 @pytest.mark.asyncio
