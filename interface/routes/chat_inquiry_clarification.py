@@ -26,7 +26,7 @@ from core.cognition.what_each_input_is import InquiryScopeGap
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.runtime.pending_arguments import PendingArguments
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import tool_execution_outcome, undispatched_tool_deferral
 from core.search.inquiry_evidence import InquiryEntry, observed_inquiry_entries
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 from interface.routes.chat_http_shapes import OperationOutput
@@ -546,7 +546,7 @@ async def execute_bound_inquiry(
         "evidence_only": True, "supporting_evidence_read": True, "required_inquiry_source": identity,
         "a_person_is_waiting": True, "read_result_pages": require_pages,
     })
-    if tool_requires_reconciliation(result):
+    if not undispatched_tool_deferral(result) and tool_execution_outcome(result).startswith("unknown:"):
         return OperationOutput("The requested source could not confirm its result.", status="delivery_ambiguous")
     if result.get("ok", result.get("success")) is not True:
         return OperationOutput(str(result.get("error") or result.get("message") or "The source could not be read."),

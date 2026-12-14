@@ -76,6 +76,7 @@ def tool_execution_outcome(raw_result: object) -> str:
     if status in {"denied", "refused", "blocked", "forbidden", "unauthorized", SkillStatus.BLOCKED_BY_POLICY}:
         return f"denied:{status}"
     if raw_result.get("deferred") is True or status in {
+        "deferred", "deferred_by_executive",
         WorkflowStatus.PENDING.value, WorkflowStatus.RUNNING.value, WorkflowStatus.PAUSED_FOR_APPROVAL.value,
         SkillStatus.NEEDS_HUMAN_APPROVAL, SkillStatus.SUCCESS_UNVERIFIED, SkillStatus.PARTIAL_SUCCESS,
     }:

@@ -358,7 +358,7 @@ async def test_carried_inquiry_checks_its_named_local_source_and_does_not_use_we
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["partial", "offline", "deferred", "unowned", "attached", "registration_changed"])
+@pytest.mark.parametrize("state", ["partial", "offline", "deferred", "unconfirmed", "unowned", "attached", "registration_changed"])
 async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(monkeypatch, state):
     from unittest.mock import AsyncMock
 
@@ -377,6 +377,8 @@ async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(mo
     })
     if state == "deferred":
         execute.return_value = {"ok": False, "status": "deferred", "input_dispatched": False, "retry_after_s": 10}
+    if state == "unconfirmed":
+        execute.return_value["result"] = {"verification": "unconfirmed"}
     engine = SimpleNamespace(skills={source: registration}, execute=execute)
     monkeypatch.setattr(invoking_herself, "_engine", lambda: engine)
 
@@ -394,7 +396,7 @@ async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(mo
     result = await find(request, lambda _: None, ask=unreachable)
     assert not result.again
     unreachable.assert_not_awaited()
-    if state in {"partial", "offline", "deferred"}:
+    if state in {"partial", "offline", "deferred", "unconfirmed"}:
         execute.assert_awaited_once()
         tool, args, context = execute.await_args.args
         assert tool == source and args == {"query": "tidal energy storage", "num_results": 2}
@@ -410,6 +412,9 @@ async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(mo
     elif state == "deferred":
         assert [part.stands for part in result.parts] == ["unknown"]
         assert result.retry_after_s == 10
+    elif state == "unconfirmed":
+        assert [part.stands for part in result.parts] == ["unknown"]
+        assert result.made["links"] == [] and result.retry_after_s is None
     else:
         assert [part.stands for part in result.parts] == ["unmet"] and result.made["links"] == []
 

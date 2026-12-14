@@ -391,8 +391,8 @@ def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
     return _source_outcome(entries, args.get("limit"), failure=str(result.get("message") or ""))
 
 
-def _source_unmet(why: str) -> CameTo:
-    return CameTo("read the requested source", [Part("Read the requested source", "unmet", why)],
+def _source_unmet(why: str, *, unconfirmed: bool = False) -> CameTo:
+    return CameTo("read the requested source", [Part("Read the requested source", "unknown" if unconfirmed else "unmet", why)],
                   came_to=why, again=False, made={"told": why, "links": []})
 
 
@@ -415,11 +415,7 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     from core.cognition.invoking_herself import discoverable_skills, execute_work_inquiry
     from core.cognition.registered_inquiries import inquiry_requested_count, read_registered_inquiries
     from core.conversation.our_shared_past import SharedPastScope
-    from core.runtime.tool_result_contracts import (
-        admission_retry_delay,
-        tool_requires_reconciliation,
-        undispatched_tool_deferral,
-    )
+    from core.runtime.tool_result_contracts import admission_retry_delay, tool_execution_outcome, undispatched_tool_deferral
 
     conversation = request.conversation if request.his else ""
     catalog = discoverable_skills()
@@ -442,8 +438,8 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     if isinstance(result, Mapping) and undispatched_tool_deferral(result):
         return CameTo("read the requested source", [Part("Read the requested source", "unknown", "The runtime deferred this read.")],
                       came_to="The runtime deferred this read.", again=False, retry_after_s=admission_retry_delay(result))
-    if not isinstance(result, Mapping) or tool_requires_reconciliation(result):
-        return _source_unmet("The requested source could not confirm its result.")
+    if not isinstance(result, Mapping) or tool_execution_outcome(result).startswith("unknown:"):
+        return _source_unmet("The requested source could not confirm its result.", unconfirmed=True)
     if result.get("ok", result.get("success")) is not True:
         return _source_unmet(str(result.get("error") or result.get("message") or "The source could not be read."))
     wanted = inquiry_requested_count(registration, args)

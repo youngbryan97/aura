@@ -107,6 +107,9 @@ def _owned_turn(turn_id="original", *, custody_session="session", surface="owner
     ({"ok": True, "results": [{"title": "Tidal channels", "url": "https://example.org/channels"}]},
      None, "bound_inquiry_retention_unverified"),
     ({"ok": True, "results": []}, None, "bound_inquiry_retention_unverified"),
+    ({"ok": True, "status": "running", "results": [{"title": "Tidal channels", "url": "https://example.org/channels",
+                                                   "snippet": "Tidal channels convey water as the tide changes."}]},
+     None, "delivery_ambiguous"),
 ))
 async def test_registered_inquiry_remembers_only_observed_entries(monkeypatch, result, record, expected_status):
     from core.container import ServiceContainer
@@ -127,10 +130,15 @@ async def test_registered_inquiry_remembers_only_observed_entries(monkeypatch, r
         response = await chat_registered_binding.run_registered_binding(said)
         payload = json.loads(response.body)
         assert payload["status"] == expected_status, payload
-        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is bool(record)
-        assert payload["live_turn_contract"]["model_generation_used"] is False
         assert dispatch.await_args.args[1]["query"] == "tidal channels"
         assert dispatch.await_count == 1
+        if expected_status == "delivery_ambiguous":
+            assert "could not confirm its result" in payload["notice"]
+            assert not any(item["kind"] == "inquiry_result_observed" for item in outcome.receipts())
+            memory.commit_interaction.assert_not_awaited()
+            return
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is bool(record)
+        assert payload["live_turn_contract"]["model_generation_used"] is False
         if result["results"]:
             memory.commit_interaction.assert_awaited_once()
             write = memory.commit_interaction.await_args.kwargs
