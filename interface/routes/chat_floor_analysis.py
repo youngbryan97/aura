@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 from core.cognition.floor_execution import FLOOR_INPUT_DEFERRED, FLOOR_TASK_TOOL, FloorAnswer, FloorInputDeferred
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class FileComputationRequest:
+class SourceComputationRequest:
     source_clause: str
     source: OperationReading
     procedure: Callable[[ObservedFileText], Awaitable[dict[str, Any]]] | None = None
@@ -59,10 +59,10 @@ def _render_floor_answer(answer: FloorAnswer, admitted: FloorTurnInput) -> str:
     return answer.text
 
 
-async def run_bound_file_computation(
-    said: str, request: FileComputationRequest, *, budget_s: float,
+async def run_bound_source_computation(
+    said: str, request: SourceComputationRequest, *, budget_s: float,
 ) -> JSONResponse | None:
-    """Bind a governed observation to a pure computation on the entire file."""
+    """Bind a governed text observation to a pure computation on the entire input."""
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -70,8 +70,10 @@ async def run_bound_file_computation(
     from core.runtime.errors import record_degradation
     from core.runtime.the_turn_clock import time_for_supporting_read
     from core.runtime.turn_outcome import current_turn
+    from core.skills.http_request import HttpRequestSkill
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_preflight
+    from interface.routes.chat_bound_operation import execute_bound_operation
     from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
     from interface.routes.chat_file_binding import execute_bound_file_operation
     from interface.routes.chat_http_shapes import OperationOutput, observed_capability_response
@@ -83,30 +85,44 @@ async def run_bound_file_computation(
         return None
     procedure = request.procedure
     compute = procedure.__name__ if procedure is not None else FLOOR_TASK_TOOL
-    source_open = "file_proof_source_open" if procedure is None else "file_procedure_source_open"
+    is_http = source.name == HttpRequestSkill.name
+    medium = "http" if is_http else "file"
+    source_open = f"{medium}_proof_source_open" if procedure is None else "file_procedure_source_open"
 
     async def execute() -> OperationOutput:
         args = source.arguments
         if args is None or source.pending is not None:
-            reason = source.pending.question if source.pending else "Which file should I use?"
+            reason = source.pending.question if source.pending else (
+                "Which address should I read?" if is_http else "Which file should I use?"
+            )
             return OperationOutput(reason, status=source_open)
         if discoverable_skills().get(source.name) is not source.registration:
-            return OperationOutput("The file reader changed before it could run. Please send the request again.",
+            return OperationOutput("The reader changed before it could run. Please send the request again.",
                                    status="operation_registration_changed")
         if not custody.claim_capability_dispatches(frozenset({source.name, compute}),
-                                                     f"{turn.turn_id}:bound-file-computation"):
-            return OperationOutput("This turn already attempted the file read or computation.",
+                                                     f"{turn.turn_id}:bound-source-computation"):
+            return OperationOutput("This turn already attempted the read or computation.",
                                    status="operation_attempt_exists")
-        output = await execute_bound_file_operation(request.source_clause, source.name, args,
-                                                  effect_scope="read_only", observe_text=True)
-        if output.status != "bound_file_observed":
-            return output
-        if (observation := output.file_text) is None:
-            return OperationOutput("The file reader could not supply the whole text for the computation.",
-                                   status=source_open)
-        digest = canonical_request_hash(observation.model_dump())
+        if is_http:
+            output = await execute_bound_operation(request.source_clause, source, observe_http_text=True)
+            if (reading := output.http_text) is None:
+                return output
+            digest = canonical_request_hash({"arguments": args, "response": asdict(reading)})
+            message = reading.text
+        else:
+            output = await execute_bound_file_operation(request.source_clause, source.name, args,
+                                                        effect_scope="read_only", observe_text=True)
+            if output.status != "bound_file_observed":
+                return output
+            if output.file_text is None:
+                return OperationOutput("The file reader could not supply the whole text for the computation.",
+                                       status=source_open)
+            digest = canonical_request_hash(output.file_text.model_dump())
+            message = output.file_text.text
         if procedure is not None:
-            result = await procedure(observation)
+            if output.file_text is None:
+                raise ValueError("procedure learning requires a file observation")
+            result = await procedure(output.file_text)
             if result.get("ok") is not True or result.get("verified") is not True:
                 reason = result.get("reason") or result["error"]
                 status = "procedure_deferred" if result.get("status") == "deferred" else "procedure_open"
@@ -117,17 +133,18 @@ async def run_bound_file_computation(
                 "procedure_receipt_sha256": artifact["receipt_sha256"],
             }, once=True)
             return OperationOutput(result["summary"], True, status="procedure_checked")
-        message = observation.text
         admitted = await read_floor_input(message)
         if admitted is None:
-            return OperationOutput("I read the file. I couldn't establish a complete integer problem from its contents.",
-                                   status="file_proof_problem_open")
-        answer = await work_out_floor_problem(message, admitted, task="conversation", origin="operator-floor-file",
-                                              source_roots=frozenset({"file-reading:" + digest}))
+            return OperationOutput("The text was read. It did not supply a complete integer problem.",
+                                   status=f"{medium}_proof_problem_open")
+        answer = await work_out_floor_problem(
+            message, admitted, task="conversation", origin=f"operator-floor-{medium}",
+            source_roots=frozenset({f"{medium}-reading:{digest}"}),
+        )
         if answer is None:
             return OperationOutput("The proof worker did not return a checked result.", status="floor_unresolved")
-        turn.record_receipt("file_floor_proof", {
-            "file_observation_sha256": digest, "problem_sha256": admitted.source_sha256,
+        turn.record_receipt(f"{medium}_floor_proof", {
+            f"{medium}_observation_sha256": digest, "problem_sha256": admitted.source_sha256,
             "proof_sha256": answer.receipt["receipt_sha256"] if answer.receipt else None,
             "complete": answer.complete,
         }, once=True)
@@ -139,10 +156,10 @@ async def run_bound_file_computation(
     except FloorInputDeferred as exc:
         output = OperationOutput(str(exc), status=FLOOR_INPUT_DEFERRED)
     except TimeoutError:
-        output = OperationOutput("The file read and computation exceeded this turn's time budget.", status="timeout")
+        output = OperationOutput("The read and computation exceeded this turn's time budget.", status="timeout")
     except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat.bound_file_computation", exc, enforce_failure_policy=False)
-        output = OperationOutput("The file read or computation did not return checked evidence.",
+        record_degradation("chat.bound_source_computation", exc, enforce_failure_policy=False)
+        output = OperationOutput("The read or computation did not return checked evidence.",
                                  status="floor_unresolved" if procedure is None else "procedure_open")
     record_response_path(output.status, model_generation=False)
     await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)

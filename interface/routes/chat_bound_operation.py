@@ -108,20 +108,27 @@ def _observed_property_output(
     return OperationOutput(rendered, True)
 
 
-async def execute_bound_operation(said: str, reading: _OperationReading, *, body_limit: int = 12_000) -> OperationOutput:
+async def execute_bound_operation(
+    said: str, reading: _OperationReading, *, body_limit: int = 12_000, observe_http_text: bool = False,
+) -> OperationOutput:
     """Execute and serialize one already admitted member, without closing the turn."""
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
     from core.skills.catalog_policy import DESK_COMPANY_TOOLS
     from core.skills.email_adapter import EmailAdapterSkill
     from core.skills.file_operation import FileOperationSkill
-    from core.skills.http_request import HttpRequestSkill, observed_http_response
+    from core.skills.http_request import HttpRequestSkill, observed_http_response, observed_http_text
     from core.skills.sovereign_terminal import SovereignTerminalSkill
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
     name, operation, effect_scope, arguments = reading.name, reading.operation, reading.effect_scope, reading.arguments
     if effect_scope is None or arguments is None:
         raise ValueError("the operation has no complete execution contract")
+    if observe_http_text and (
+        (name, operation, effect_scope) != (HttpRequestSkill.name, "get", "read_only")
+        or reading.observation is not None or not isinstance(arguments.get("url"), str)
+    ):
+        raise ValueError("a complete HTTP body requires a bound GET")
     if reading.inquiry_source:
         from interface.routes.chat_inquiry_clarification import execute_bound_inquiry
 
@@ -144,6 +151,12 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
             "The capability could not confirm the effect. Check its current state before retrying.",
             status="delivery_ambiguous",
         )
+    if observe_http_text:
+        body = observed_http_text(result, requested_url=arguments["url"])
+        if body is None:
+            return OperationOutput("The HTTP read did not return a complete text body for the computation.",
+                                   status="http_proof_source_open")
+        return OperationOutput("", True, status="bound_http_text_observed", http_text=body)
     http = observed_http_response(result) if name == HttpRequestSkill.name else None
     if result.get("ok") is not True and http is None:
         reason = str(result.get("error") or "The request did not return a confirmed result.")

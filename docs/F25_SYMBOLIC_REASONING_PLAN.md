@@ -710,6 +710,15 @@ proof through a separate port. The isolated recovery test calculated a
 maximum of 90 and captured the resulting write request without rereading
 the file. A file without a complete formal problem produced no write.
 
+Owner chat can also pass a governed HTTP read to the same proof worker
+when the request names the source and directs Aura to solve its result.
+The proof links the exact request arguments, redirected response URL,
+and complete UTF-8 body to the computed result. In an isolated ingress
+test, a supplied HTTP response yielded a checked maximum of 121. Partial
+responses, invalid UTF-8, and bodies without a complete problem yielded
+no proof. Replaying the turn reused its recorded reply. The test
+intercepted transport and used the actual HTTP adapter and proof worker.
+
 Recovered Work steps and native task plans recheck their prerequisites
 transitively. Task commitments close from verified execution evidence.
 Offered drafts, source landings, and completed investigations can establish

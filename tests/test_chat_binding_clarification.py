@@ -4515,6 +4515,72 @@ async def test_owner_chat_computes_only_from_complete_observations(
         assert not procedures
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "contents", "truncated", "expected"), [
+    (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved"),
+    (206, b"max x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open"),
+    (200, b"max x in [0, 22]: x*(22-x)\n", True, "http_proof_source_open"),
+    (200, b"\xffmax x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open"),
+    (200, b"Source note.\nmax x in [0, 22]: x*(22-x)\n", False, "http_proof_problem_open"),
+])
+async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, contents, truncated, expected):
+    from dataclasses import asdict
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import current_turn
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills import http_request
+    from interface.routes import chat, chat_capability_inventory
+
+    url, final_url = "https://example.org/problem", "https://example.org/official-problem"
+    _registry(monkeypatch, _registration(http_request.HttpRequestSkill, "external_io"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    seen = []
+
+    async def transport(method, address, **_kwargs):
+        assert (method, address) == ("GET", url)
+        return {"status_code": status, "url": final_url, "content": contents, "ok": True,
+                "response_body_limit_exceeded": truncated}
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == "http_request" and arguments["url"] == url
+        assert extra_context["authorised_effect_scope"] == "read_only"
+        result = await http_request.HttpRequestSkill().execute(arguments)
+        seen.append((current_turn(), arguments, result))
+        return result
+
+    monkeypatch.setattr(http_request, "request_public_http", transport)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("reached inference")))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"http-proof-{uuid4().hex}"},
+                              client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message=f"Fetch {url} and solve it.")
+    first = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert first["status"] == expected, first
+    assert first["live_turn_contract"]["model_generation_used"] is False
+    assert first["live_turn_contract"]["semantic_completion_satisfied"] is (expected == "floor_proved")
+    replay = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert replay["response"] == first["response"] and replay["turn_id"] == first["turn_id"]
+    (turn, arguments, result), = seen
+    proofs = [row["payload"] for row in turn.receipts() if row["kind"] == "http_floor_proof"]
+    if expected == "floor_proved":
+        proof, = proofs
+        observation = http_request.observed_http_text(result, requested_url=url)
+        assert observation is not None and observation.response_url == final_url
+        assert proof["http_observation_sha256"] == canonical_request_hash(
+            {"arguments": arguments, "response": asdict(observation)},
+        )
+        assert "exact maximum is 121" in first["response"]
+    else:
+        assert not proofs
+        assert "max x" not in first["response"]
+
+
 def test_unconditional_arguments_bind_using_the_registered_action_selector():
     from typing import Annotated, Literal
 

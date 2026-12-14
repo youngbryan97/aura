@@ -103,6 +103,40 @@ class HttpResponseEvidence:
         return "\n".join(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class ObservedHttpText:
+    """A complete, strictly decoded HTTP body bound to its original request."""
+
+    requested_url: str
+    response_url: str
+    status: int
+    content_sha256: str
+    text: str
+
+
+def observed_http_text(result: Mapping[str, Any], *, requested_url: str) -> ObservedHttpText | None:
+    from hashlib import sha256
+
+    from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
+
+    response = observed_http_response(result)
+    response_url = result.get("url")
+    if (response is None or not response.succeeded or response.status != 200
+            or result.get("effect_verified") is not True or tool_receipt_is_unconfirmed(result)
+            or result.get("requested_url") != requested_url or result.get("request_method") != "GET"
+            or result.get("truncated") is not False or result.get("utf8_valid") is not True
+            or not isinstance(response_url, str) or _parse_web_address(response_url)[1]
+            or not isinstance(result.get("text"), str) or type(result.get("bytes")) is not int):
+        return None
+    try:
+        content = response.body.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    if len(content) != result["bytes"]:
+        return None
+    return ObservedHttpText(requested_url, response_url, response.status, sha256(content).hexdigest(), response.body)
+
+
 def observed_http_response(result: object) -> HttpResponseEvidence | None:
     """Project a transport observation independently of effect success."""
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
@@ -390,7 +424,12 @@ class HttpRequestSkill(BaseSkill):
             for key, value in dict(response.get("headers") or {}).items()
         }
         content_type = response_headers.get("content-type", "").casefold()
-        text = body.decode("utf-8", errors="replace")
+        try:
+            text = body.decode("utf-8")
+            utf8_valid = True
+        except UnicodeDecodeError:
+            text = body.decode("utf-8", errors="replace")
+            utf8_valid = False
         status_code = response.get("status_code")
         status = status_code if type(status_code) is int and 100 <= status_code <= 599 else 0
         final_url = str(response.get("url") or url)
@@ -398,11 +437,14 @@ class HttpRequestSkill(BaseSkill):
         result: dict[str, Any] = {
             "ok": bool(response.get("ok")) and 100 <= status < 400 and not bounded,
             "url": final_url,
+            "requested_url": params.url,
+            "request_method": method,
             "status": status,
             "response_received": status != 0,
             "content_type": content_type,
             "bytes": len(body),
             "truncated": bounded,
+            "utf8_valid": utf8_valid,
             "text": text,
         }
         if method == "HEAD":

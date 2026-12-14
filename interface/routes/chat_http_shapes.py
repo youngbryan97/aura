@@ -27,6 +27,7 @@ from interface.routes.chat_common import (
 
 if TYPE_CHECKING:
     from core.agency.task_result_bindings import ObservedFileText
+    from core.skills.http_request import ObservedHttpText
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -39,6 +40,7 @@ class OperationOutput:
     terminal_view: dict[str, Any] | None = None
     approval: dict[str, Any] | None = None
     file_text: ObservedFileText | None = None
+    http_text: ObservedHttpText | None = None
 
 
 def observed_capability_response(
