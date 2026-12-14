@@ -360,14 +360,15 @@ async def test_web_search_skill_initializes_and_accepts_input():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("bypass", "adapter_output", "expected"), [
-    (False, {"ok": True}, True),
-    (True, {"ok": True}, None),
-    (False, {"status": "completed"}, None),
-    (False, {"ok": False, "retryable": False, "error": "fixture failed"}, False),
+@pytest.mark.parametrize(("governor_outcome", "adapter_output", "expected"), [
+    ("resolved", {"ok": True}, True),
+    ("bypassed", {"ok": True}, None),
+    ("timeout", {"ok": True}, None),
+    ("resolved", {"status": "completed"}, None),
+    ("resolved", {"ok": False, "retryable": False, "error": "fixture failed"}, False),
 ])
 async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governor(
-    monkeypatch, tmp_path, bypass, adapter_output, expected
+    monkeypatch, tmp_path, governor_outcome, adapter_output, expected
 ):
     captured = {}
     from core.cognition import semantic_runtime
@@ -388,9 +389,12 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
         async def execute_safely(self, task_name, coroutine, *args, timeout_seconds=30.0, **kwargs):
             captured["task_name"] = task_name
             captured["timeout_seconds"] = timeout_seconds
-            if bypass:
+            if governor_outcome == "bypassed":
                 return {"status": "bypassed", "reason": "circuit_open"}
-            return await coroutine(*args, **kwargs)
+            result = await coroutine(*args, **kwargs)
+            if governor_outcome == "timeout":
+                return {"status": "timeout", "error": "Operation took too long"}
+            return result
 
     # Same stale-assumption as the token-issuance tests (see
     # approval_overlay_off in tests/test_forensic_audit_regressions.py): these
@@ -427,9 +431,14 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     result = await engine.execute("slow_skill", {}, {"origin": "desktop"})
 
     assert captured == {"task_name": "slow_skill", "timeout_seconds": 57.0}
-    if bypass:
+    if governor_outcome == "bypassed":
         assert result["status"] == "bypassed"
         assert result["input_dispatched"] is False
+    elif governor_outcome == "timeout":
+        assert result["status"] == "timeout"
+        assert result["ok"] is False
+        assert result["manual_reconciliation_required"] is True
+        assert result["retryable"] is False
     else:
         assert result["ok"] is adapter_output.get("ok", True)
         assert result.get("input_dispatched") is not False

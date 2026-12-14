@@ -6302,7 +6302,14 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 outcome = await _execute_wrapped()
                 if not isinstance(outcome, dict):
                     outcome = {"ok": False, "error": "Capability error boundary returned a non-object result"}
-                result = outcome if invocation_entered else {**outcome, "input_dispatched": False}
+                if not invocation_entered:
+                    result = {**outcome, "input_dispatched": False}
+                elif effect_entered and outcome.get("ok") is not True and not tool_effect_can_be_retried(outcome):
+                    # An outer error boundary can outlive an adapter's result.
+                    # Preserve uncertainty at the same boundary that owns replay.
+                    result = {**outcome, "ok": False, "retryable": False, "manual_reconciliation_required": True}
+                else:
+                    result = outcome
                 return result
             finally:
                 # The caller owning the key closes authority before the replay
