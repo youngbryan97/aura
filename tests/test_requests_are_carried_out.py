@@ -358,6 +358,34 @@ async def test_carried_inquiry_checks_its_named_local_source_and_does_not_use_we
 
 
 @pytest.mark.asyncio
+async def test_a_cold_work_catalog_preserves_material_scope_and_stays_off_the_loop(monkeypatch):
+    from threading import get_ident
+
+    from core.cognition import invoking_herself
+    from core.cognition import inquiry_sources
+    from core.skills.local_reference import LocalReferenceSearchSkill
+
+    event_loop_thread = get_ident()
+
+    def cold_catalog():
+        assert get_ident() != event_loop_thread
+        return {}
+
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", cold_catalog)
+    monkeypatch.setattr(inquiry_sources, "bind_registered_inquiry_arguments",
+                        lambda *args, **kwargs: ({"query": "glaciers"}, ""))
+    monkeypatch.setattr(LocalReferenceSearchSkill, "_lookup",
+                        lambda *args: pytest.fail("An attachment with unresolved scope admitted a read."))
+    request = _request("In the Landscape Survey, find glaciers.", his=True)
+    request.materials.append("0123456789abcdef")
+
+    result = await find(request, lambda _words: None)
+
+    assert result.parts and all(part.stands == "unmet" for part in result.parts)
+    assert result.made["links"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["partial", "offline", "deferred", "unconfirmed", "unowned", "attached", "registration_changed"])
 async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(monkeypatch, state):
     from unittest.mock import AsyncMock

@@ -39,6 +39,7 @@ MATERIAL_ROOM, PAGE_ROOM = 7000, 9000
 WITHIN_S, ENOUGH = 25 * 60.0, 8
 #: How many results of a query are looked at, and how many links of a list.
 PER_QUERY, PER_LIST = 8, 6
+_MATERIAL_SCOPE_QUESTION = "Which parts of the accompanying material should the inquiry use?"
 
 
 class Need(BaseModel):
@@ -362,7 +363,7 @@ def told(fits: Sequence[Found], wanted: Wanted) -> str:
     return "\n".join(lines)
 
 
-def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
+def _local_reference_work(request: Request, owner_conversation: str) -> CameTo | None:
     """Read a registered local source under the saved request's owner admission."""
     from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
     from core.cognition.what_each_input_is import InquiryScopeGap
@@ -374,7 +375,7 @@ def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
     # no authority to run another capability or substitute another source.
     scope = SharedPastScope(owner_conversation, "authenticated-local-owner", "owner") if owner_conversation else None
     args, gap = bind_registered_inquiry_arguments(
-        LocalReferenceSearchSkill, LocalReferenceInput, said, scope=scope, allow_default_source=False,
+        LocalReferenceSearchSkill, LocalReferenceInput, request.whole, scope=scope, allow_default_source=False,
     )
     if args is None and not gap:
         return None
@@ -382,6 +383,8 @@ def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
         why = gap.question if isinstance(gap, (InquiryScopeGap, PendingArguments)) else str(gap)
         why = why or "This saved request has no owner admission for the local reference source."
         return _source_unmet(why)
+    if request.materials or request.theirs:
+        return _source_unmet(_MATERIAL_SCOPE_QUESTION)
 
     inputs = LocalReferenceInput.model_validate(args, strict=True, extra="forbid")
     result = LocalReferenceSearchSkill._lookup(inputs)
@@ -418,9 +421,9 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     from core.runtime.tool_result_contracts import admission_retry_delay, tool_execution_outcome, undispatched_tool_deferral
 
     conversation = request.conversation if request.his else ""
-    catalog = discoverable_skills()
+    catalog = await asyncio.to_thread(discoverable_skills)
     if not catalog:
-        return await asyncio.to_thread(_local_reference_work, request.whole, conversation)
+        return await asyncio.to_thread(_local_reference_work, request, conversation)
     scope = SharedPastScope(conversation, "authenticated-local-owner", "owner") if conversation else None
     readings = await asyncio.to_thread(read_registered_inquiries, request.whole, catalog,
                                        include_default_source=False, scope=scope)
@@ -433,7 +436,7 @@ async def _registered_source_work(request: Request) -> CameTo | None:
         why = gap if isinstance(gap, str) else gap.question
         return _source_unmet(why or "This saved request has no owner admission for the source.")
     if request.materials or request.theirs:
-        return _source_unmet("Which parts of the accompanying material should the inquiry use?")
+        return _source_unmet(_MATERIAL_SCOPE_QUESTION)
     result = await execute_work_inquiry(capability, registration, source, args, objective=request.whole)
     if isinstance(result, Mapping) and undispatched_tool_deferral(result):
         return CameTo("read the requested source", [Part("Read the requested source", "unknown", "The runtime deferred this read.")],
