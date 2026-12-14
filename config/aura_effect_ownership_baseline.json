@@ -2497,7 +2497,7 @@
       "scope": "<module>.PostActionReceiptStore.clear"
     },
     {
-      "callee": "core.runtime.atomic_writer.atomic_append_text",
+      "callee": "core.runtime.atomic_writer.atomic_append_line",
       "canonical_owner": true,
       "category": "direct_atomic_file_write",
       "count": 1,
@@ -17658,6 +17658,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "765afe383322eb5c613325d4fc30c9e7df56bf8fef493bf233db8ca27ac27a5e",
+  "inventory_sha256": "99a3cb20132c7d7ef1d51a2c1bb00a02f7521c68de8dcc93201077e74584df20",
   "schema_version": 1
 }

@@ -822,7 +822,7 @@ def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_
     second = replace(first, receipt_id="second", welfare_transaction_id="second-tx")
     store.record(first)
     began, release = Event(), Event()
-    append = receipts.atomic_append_text
+    append = receipts.atomic_append_line
 
     def stalled_append(*args):
         assert assert_no_locks_held("receipt append", strict=True) == []
@@ -830,7 +830,7 @@ def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_
         assert release.wait(10)
         append(*args)
 
-    monkeypatch.setattr(receipts, "atomic_append_text", stalled_append)
+    monkeypatch.setattr(receipts, "atomic_append_line", stalled_append)
     with ThreadPoolExecutor(max_workers=3) as pool:
         writer = pool.submit(store.record, second)
         try:
@@ -846,6 +846,29 @@ def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_
 
     assert store.list_receipts() == [first, second]
     assert receipts.PostActionReceiptStore(path).list_receipts() == [first, second]
+
+
+def test_post_action_receipt_requires_a_confirmed_sync(monkeypatch, tmp_path):
+    from core.runtime import atomic_writer
+    from core.runtime.post_action_receipt import PostActionReceipt, PostActionReceiptStore
+
+    store = PostActionReceiptStore(tmp_path / "post_action.jsonl")
+    receipt = PostActionReceipt(
+        receipt_id="pending", will_receipt_id="will", executor_name="test",
+        actual_outcome="success", output_hash="sha256:" + "0" * 64, error_status="",
+        welfare_transaction_id="tx",
+    )
+
+    def interrupted_sync(_fd, *, require_sync=False, **_kwargs):
+        if require_sync:
+            raise atomic_writer.FileDurabilityError("injected file sync failure")
+
+    monkeypatch.setattr(atomic_writer, "_fsync_file", interrupted_sync)
+    with pytest.raises(atomic_writer.AppendOutcomeUnknownError):
+        store.record(receipt)
+
+    assert store.get_receipt(receipt.receipt_id) is None
+    assert store.list_receipts() == []
 
 
 def test_post_action_store_rejects_oversized_receipt(

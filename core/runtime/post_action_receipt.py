@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.atomic_writer import (
-    atomic_append_text,
+    AtomicWriteError,
+    atomic_append_line,
     durable_unlink,
     ensure_private_directory,
 )
@@ -174,26 +175,26 @@ class PostActionReceiptStore:
             sort_keys=True,
             separators=(",", ":"),
             default=str,
-        ) + "\n"
-        encoded = line.encode("utf-8")
-        if len(encoded) > self.max_receipt_bytes:
+        )
+        byte_count = len(line.encode("utf-8")) + 1
+        if byte_count > self.max_receipt_bytes:
             raise ValueError(
                 "post-action receipt exceeds maximum serialized size: "
-                f"{len(encoded)} > {self.max_receipt_bytes}"
+                f"{byte_count} > {self.max_receipt_bytes}"
             )
-        with self._journal_write():
-            with self._lock:
-                if stored.receipt_id in self._receipts:
-                    raise ValueError(f"duplicate post-action receipt_id: {stored.receipt_id}")
-            try:
-                atomic_append_text(self.persist_path, line)
-            except OSError as exc:
-                record_degradation("post_action_receipt", exc)
-                logger.warning("Failed to write post-action receipt: %s", exc)
-                raise
-            with self._lock:
-                self._receipts[stored.receipt_id] = stored
-                self._prune_locked()
+        try:
+            with self._journal_write():
+                with self._lock:
+                    if stored.receipt_id in self._receipts:
+                        raise ValueError(f"duplicate post-action receipt_id: {stored.receipt_id}")
+                atomic_append_line(self.persist_path, line)
+                with self._lock:
+                    self._receipts[stored.receipt_id] = stored
+                    self._prune_locked()
+        except (AtomicWriteError, OSError) as exc:
+            record_degradation("post_action_receipt", exc)
+            logger.warning("Failed to confirm post-action receipt: %s", exc)
+            raise
 
     async def record_async(self, receipt: PostActionReceipt) -> None:
         await asyncio.to_thread(self.record, receipt)
