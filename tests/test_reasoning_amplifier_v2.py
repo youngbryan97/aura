@@ -409,14 +409,63 @@ async def test_deep_mode_math_uses_answer_preserving_path(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_deep_mode_prose_uses_courtroom(tmp_path):
-    # A prose/architecture DEEP turn does engage the courtroom.
-    amp = _amp(_gen("Answer: the gateway routes through effect governance."), tmp_path)
-    req = AmplificationRequest(objective="explain how the subsystem coordinates governance",
-                               task_type="architecture", mode=ReasoningMode.DEEP, time_budget_s=20.0)
+@pytest.mark.parametrize("mode", [ReasoningMode.DEEP, ReasoningMode.EXTREME, ReasoningMode.PROOF])
+async def test_deep_prose_checks_each_draft_without_a_model_judge(tmp_path, mode):
+    from core.brain.verifiers.base import VerificationResult
+
+    drafts = ["The gateway bypasses governance.", "The gateway applies effect governance."]
+    proposed = iter(drafts)
+    checked = []
+
+    async def generate(prompt, temperature):
+        return next(proposed)
+
+    class Verifier:
+        async def verify(self, candidate, **kwargs):
+            checked.append(str(candidate))
+            matches = candidate == drafts[1]
+            return VerificationResult(domain="architecture", ok=matches, checked=True, reaches_the_answer=matches)
+
+    amp = _amp_with_verifier(generate, Verifier(), tmp_path)
+    req = AmplificationRequest(
+        objective="Explain how the subsystem coordinates governance",
+        task_type="architecture", mode=mode, time_budget_s=20.0, sample_budget=2,
+        context={"disable_batched_candidates": True, "read_only_evaluation": True},
+    )
     out = await amp.amplify(req)
-    assert out.receipt.mode == "deep"
-    assert out.receipt.strategy_used in {"courtroom", "verified_candidate", "provisional_candidate", "direct"}
+    assert out.receipt.mode == mode.value
+    assert out.receipt.strategy_used == "verified_candidate"
+    assert out.answer == drafts[1]
+    assert out.verified and out.receipt.agreement == 0.0
+    assert checked == drafts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair_verified", [False, True])
+async def test_deep_sandbox_repair_cannot_replace_a_draft_without_an_answer_check(tmp_path, monkeypatch, repair_verified):
+    from unittest.mock import AsyncMock
+
+    from core.brain.verifiers.base import VerificationResult
+
+    provisional = "One possible implementation."
+    repaired = "A proposed repair."
+
+    class Verifier:
+        async def verify(self, candidate, **kwargs):
+            return VerificationResult(
+                domain="code", ok=True, checked=True,
+                reaches_the_answer=candidate == repaired and repair_verified,
+            )
+
+    amp = _amp_with_verifier(_gen(provisional), Verifier(), tmp_path)
+    monkeypatch.setattr(amp, "_derive_executable_candidate", AsyncMock(return_value=None))
+    monkeypatch.setattr(amp, "_sandbox_repair", AsyncMock(return_value=repaired))
+    out = await amp.amplify(AmplificationRequest(
+        objective="Give an implementation", task_type="code", mode=ReasoningMode.DEEP,
+        sample_budget=1, context={"read_only_evaluation": True},
+    ))
+    assert out.answer == (repaired if repair_verified else provisional)
+    assert out.verified is repair_verified
 
 
 @pytest.mark.asyncio

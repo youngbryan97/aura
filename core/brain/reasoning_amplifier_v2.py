@@ -2,7 +2,7 @@
 
 For hard tasks Aura should almost never do ``prompt → one generation → answer``. She
 should do ``prompt → problem model → N attempts → verification → search/repair →
-judge → calibrated answer → receipt``. That is how a local cortex is made to feel
+calibrated answer → receipt``. That is how a local cortex is made to feel
 dramatically smarter: not more parameters, but more *time, search and verification*,
 and a system that refuses to accept first drafts, unverifiable claims, untested code
 or ungrounded plans.
@@ -11,10 +11,8 @@ This module is the orchestrator that ties together the organs built around it:
 
 * :mod:`core.brain.verifiers`        — domain truth engines (the hard gate)
 * :mod:`core.brain.symbolic_sandbox` — run-and-self-correct code/math
-* :mod:`core.brain.courtroom`        — adversarial Solver/Skeptic/Judge (deep modes)
 * :mod:`core.brain.calibration_gate` — only assert what survived a check
 * :mod:`core.brain.reasoning_memory` — pull failure modes from past episodes
-* :func:`core.brain.reasoning_amplifier.amplify` — verifier-filtered self-consistency
 
 The pipeline is budgeted, cancellable and foreground-aware (a wall-clock deadline and
 a sample cap), and every answer carries a :class:`ReasoningReceipt`. It is wired into
@@ -56,9 +54,9 @@ def _enforce_request_wall_clock_budget(method: Callable[..., Awaitable[Any]]):
 
 class ReasoningMode(StrEnum):
     FAST = "fast"        # 1 candidate + calibration (casual / low-stakes)
-    NORMAL = "normal"    # 3 candidates + verifier + self-consistency
-    DEEP = "deep"        # up to 9 candidates + verifier + courtroom judge
-    EXTREME = "extreme"  # courtroom + sandbox repair + memory (high stakes)
+    NORMAL = "normal"    # 3 candidates + independent verification
+    DEEP = "deep"        # up to 9 candidates and executable attempts
+    EXTREME = "extreme"  # deeper search with additional time where available
     PROOF = "proof"      # refuse to answer unless verifier-clean
 
 
@@ -349,7 +347,7 @@ def _admit_sample_budget(requested: Any, mode: ReasoningMode) -> int:
     an explicit ``sample_budget`` was accepted unchanged and handed to the
     batch lane or expanded into that many concurrent serial tasks. Zero fell
     back to the mode default while negatives were coerced to one in some
-    paths and passed to courtroom sizing in others, so a malformed or
+    paths, so a malformed or
     hostile request could open an unbounded candidate batch.
 
     One admission point, one rule: a usable positive request is honoured up
@@ -480,7 +478,6 @@ class ReasoningAmplifierV2:
         memory: Any | None = None,
         evidence_provider: Any | None = None,
         substrate: Any | None = None,
-        courtroom_factory: Callable[[GenerateFn, Any], Any] | None = None,
         escalate_generate: GenerateFn | None = None,
     ) -> None:
         self._generate = generate
@@ -490,7 +487,6 @@ class ReasoningAmplifierV2:
         self._memory = memory
         self._evidence_provider = evidence_provider
         self._substrate = substrate
-        self._courtroom_factory = courtroom_factory
         # Optional stronger-tier generator (72B / api_deep). When set, a turn that
         # finishes verifier-dirty with time left gets one escalation pass. Off by
         # default (None) so the local/bench lane stays honest and surprise cloud
@@ -532,13 +528,6 @@ class ReasoningAmplifierV2:
 
             self._evidence_provider = get_evidence_provider()
         return self._evidence_provider
-
-    def _make_courtroom(self) -> Any:
-        if self._courtroom_factory is not None:
-            return self._courtroom_factory(self._generate, self._ensure_verifier())
-        from core.brain.courtroom import Courtroom
-
-        return Courtroom(self._generate, verifier=self._ensure_verifier())
 
     def _read_substrate(self) -> dict[str, float]:
         """Best-effort live read of valence/arousal/uncertainty from the substrate.
@@ -1365,7 +1354,7 @@ class ReasoningAmplifierV2:
                 verdict = await self._verify(incumbent, problem, context)
                 return (
                     incumbent,
-                    1.0,
+                    0.0,
                     verdict,
                     executable_attempts,
                     "executable_reasoning_retained_incumbent",
@@ -1383,7 +1372,7 @@ class ReasoningAmplifierV2:
         if mode is ReasoningMode.FAST or len(candidates) == 1:
             answer = candidates[0]
             verdict = await self._verify(answer, problem, context)
-            return answer, 1.0, verdict, len(candidates), "direct"
+            return answer, 0.0, verdict, len(candidates), "direct"
         distinct = tuple(dict.fromkeys(candidates))
         verdicts = await asyncio.gather(*(self._verify(candidate, problem, context) for candidate in distinct))
         checked = tuple(zip(distinct, verdicts, strict=True))
@@ -1455,14 +1444,9 @@ class ReasoningAmplifierV2:
             return None
         resolved_mode = str(context.get("_resolved_reasoning_mode") or "")
         explicitly_enabled = bool(context.get("enable_executable_reasoning"))
-        if (
-            resolved_mode
-            not in {
-                ReasoningMode.DEEP.value,
-                ReasoningMode.EXTREME.value,
-                ReasoningMode.PROOF.value,
-            }
-            and not explicitly_enabled
+        if not explicitly_enabled and (
+            problem.task_type not in {"code", "math"}
+            or resolved_mode not in {ReasoningMode.DEEP.value, ReasoningMode.EXTREME.value, ReasoningMode.PROOF.value}
         ):
             return None
         kept_steps = None
@@ -1520,47 +1504,23 @@ class ReasoningAmplifierV2:
         return bool(getattr(verdict, "reaches_the_answer", False))
 
     async def _deep_path(self, problem, guard_text, sample_budget, deadline, mode, context, fallbacks):
-        """DEEP/EXTREME/PROOF: adversarial courtroom, then optional sandbox repair.
-
-        Code/math answers are *structured* (multi-line code, worked arithmetic), which
-        the courtroom's single-line judge/simplifier extraction would mangle — and for
-        these domains the real verifier is execution, not debate. So they take the
-        answer-preserving self-consistency path plus sandbox repair instead.
-        """
-        if problem.task_type in {"code", "math"}:
-            answer, agreement, verdict, n_cand, strategy = await self._shallow_path(
-                problem, guard_text, max(3, sample_budget), deadline, ReasoningMode.NORMAL, context, fallbacks
-            )
-            if strategy == "executable_reasoning":
-                return answer, agreement, verdict, n_cand, strategy
-            if answer and time.monotonic() < deadline:
-                repaired = await self._sandbox_repair(answer, problem)
-                if repaired:
-                    answer = repaired
+        """Search within the admitted budget and verify any proposed repair."""
+        answer, agreement, verdict, n_cand, strategy = await self._shallow_path(
+            problem, guard_text, sample_budget, deadline, mode, context, fallbacks,
+        )
+        if (
+            answer and problem.task_type in {"code", "math"}
+            and not self._executable_verdict_is_authoritative(verdict)
+            and time.monotonic() < deadline
+        ):
+            repaired = await self._sandbox_repair(answer, problem)
+            if repaired:
+                repair_verdict = await self._verify(repaired, problem, context)
+                if self._executable_verdict_is_authoritative(repair_verdict):
                     fallbacks.append("sandbox_repaired")
-                    verdict = await self._verify(answer, problem, context)
-            return answer, agreement, verdict, n_cand, f"{strategy}+sandbox"
-
-        evidence = list(problem.required_evidence) + list(context.get("evidence", []) or [])
-        try:
-            court = self._make_courtroom()
-            n_cand = 3 if mode is ReasoningMode.DEEP else min(4, sample_budget)
-            verdict_court = await self._with_deadline(
-                court.deliberate(problem.objective, evidence=evidence, task_type=problem.task_type, n_candidates=n_cand),
-                deadline,
-            )
-        except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as exc:
-            record_degradation("amplifier_v2_courtroom", exc)
-            verdict_court = None
-
-        if verdict_court is None or not getattr(verdict_court, "answer", ""):
-            fallbacks.append("courtroom_fallback_to_candidate_verification")
-            return await self._shallow_path(problem, guard_text, max(3, sample_budget), deadline, ReasoningMode.NORMAL, context, fallbacks)
-
-        answer = verdict_court.answer
-        verdict = await self._verify(answer, problem, context)
-        agreement = float(getattr(verdict_court, "confidence", 0.7))
-        return answer, agreement, verdict, len(getattr(verdict_court, "candidates", []) or [1]), "courtroom"
+                    return repaired, 0.0, repair_verdict, n_cand, f"{strategy}+sandbox"
+                fallbacks.append("sandbox_repair_not_verified")
+        return answer, agreement, verdict, n_cand, strategy
 
     # ----------------------------------------------------------- primitives
     async def _generate_candidates(
