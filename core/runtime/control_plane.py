@@ -475,15 +475,43 @@ class ResourceAdmissionController:
             return "pressure_provider_unavailable", False
         return None
 
+    @staticmethod
+    def _lease_has_ended(lease: _LeaseRecord, now: float) -> bool:
+        # A worker that still owns its lease can outlast its estimate.
+        return lease.holder_task.done() if lease.holder_task is not None else lease.expires_at <= now
+
+    def retry_ready(self, requirement: Mapping[str, Any], *, observe: bool = False) -> bool:
+        """Read whether a deferred resource request can compete again.
+
+        The preview issues no admission, effect permission, or receipt.
+        Scheduling a preview is safe after recovery. The actual worker
+        still has to acquire a fresh lease.
+        """
+        try:
+            request = AdmissionRequest(
+                owner=requirement["owner"],
+                work_class=WorkClass(requirement["work_class"]),
+                lane=requirement["lane"],
+                priority=AdmissionPriority.BACKGROUND,
+                timeout_s=0.0,
+            )
+        except (KeyError, TypeError, ValueError):
+            return False
+        if observe:
+            self.pressure_snapshot()
+        with self._lock:
+            if self._last_pressure is None or self._pressure_block_reason(request, self._last_pressure) is not None:
+                return False
+            now = time.monotonic()
+            return not (
+                any(not self._lease_has_ended(lease, now) for lease in self._blocking_leases_locked(request))
+                or any(self._work_conflicts(request, waiter.request) for waiter in self._waiters.values())
+            )
+
     def _expire_leases_locked(self, now: float) -> list[_LeaseRecord]:
         expired: list[_LeaseRecord] = []
         for lease_id, lease in list(self._leases.items()):
-            # A held resource does not become available because its estimated
-            # duration elapsed. The task's cancellation/fault policy owns work;
-            # admission owns mutual exclusion until release or owner exit.
-            if lease.holder_task is not None and not lease.holder_task.done():
-                continue
-            if lease.holder_task is None and lease.expires_at > now:
+            if not self._lease_has_ended(lease, now):
                 continue
             expired.append(lease)
             self._leases.pop(lease_id, None)

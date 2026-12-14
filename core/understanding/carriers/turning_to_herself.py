@@ -187,7 +187,13 @@ async def _take(request: Request, step: Step) -> Mapping[str, Any] | None:
     await ledger.changed(request)
     if measured is not None:
         came_of(turned, measured)
-    return deferral if done is not None else None
+    if done is None or deferral is None:
+        return None
+    if returned is not None and "capacity" in deferral:
+        # A tool result can supply a cooldown. Only the specialist's
+        # undispatched admission can supply a control-plane requirement.
+        return {key: value for key, value in deferral.items() if key != "capacity"}
+    return deferral
 
 
 async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
@@ -199,6 +205,7 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     taken: list[Step] = []
     retry_after = None
     deferred = None
+    capacity = None
     # What waits for his word has the rest wait with it, so that an act he is asked about is never done another way.
     while not waits and (step := next((one for one in can_be_taken(request.steps) if one not in taken), None)) is not None:
         if (work := this_work()) is not None:
@@ -212,6 +219,8 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
         if deferral is not None:
             deferred = step
             retry_after = admission_retry_delay(deferral)
+            requirement = deferral.get("capacity")
+            capacity = requirement if isinstance(requirement, dict) else None
             break
         waits = step.stands == WAITS
     parts = as_parts(request.steps, deferred=deferred)
@@ -222,4 +231,5 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     # What came back can hold somebody's words, so it is kept with the request. What a try came to is logged.
     return CameTo(how=f"{TURNED_TO}{', then '.join(ways)}" if ways else "she turned to nothing", again=again, parts=parts,
                   came_to="; ".join(dict.fromkeys(part.shown_by for part in parts if part.stands != "met")),
-                  made={"what came back": made[:SAYS]}, private=True, retry_after_s=retry_after)
+                  made={"what came back": made[:SAYS]}, private=True,
+                  retry_after_s=retry_after, deferred_capacity=capacity)

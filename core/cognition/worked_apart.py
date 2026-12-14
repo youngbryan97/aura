@@ -451,7 +451,8 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
         async with asyncio.timeout(within_s):
             decision = await admission.acquire(request, holder_task=owner, on_preempt=yield_worker)
     except TimeoutError:
-        held = {"request_id": request.request_id, "outcome": "timed_out", "reason": "admission_budget_exhausted"}
+        held = {"request_id": request.request_id, "outcome": "timed_out", "reason": "admission_budget_exhausted",
+                "capacity": request.to_dict()}
         if turn is not None:
             turn.record_receipt("specialist_resource_admission", {"backend": engine, **held})
         return DeferredWork(held)
@@ -462,10 +463,11 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
         if turn is not None:
             turn.record_receipt("specialist_resource_admission", {"backend": engine, **held})
         if not decision.admitted:
-            return DeferredWork(held)
+            return DeferredWork({**held, "capacity": request.to_dict()})
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return None
+            return DeferredWork({**held, "outcome": "timed_out", "reason": "admission_budget_exhausted",
+                                 "capacity": request.to_dict()})
         if not preempted:
             worker = asyncio.create_task(_run_worker(engine, given, within_s=remaining))
             try:
@@ -484,7 +486,7 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
                     raise
                 if not preempted:
                     raise
-        return DeferredWork({**held, "outcome": "preempted", "reason": preempted})
+        return DeferredWork({**held, "outcome": "preempted", "reason": preempted, "capacity": request.to_dict()})
     finally:
         if decision.admitted:
             await admission.release(decision.lease_id, reason=preempted or "specialist_cpu_released",

@@ -2795,6 +2795,20 @@ field before ranking and keeps legacy stamps on records whose context
 field was reserved for that data. Legacy interaction text supplies only
 its recorded words.
 
+### Deferred specialist work follows resource availability
+
+Work keeps the resource requirement when an exact computation has
+not started. Own time can offer the saved work after the control plane
+observes pressure below the relevant limit and the conflicting lease
+has ended. The offer creates no lease. The specialist must acquire
+capacity again immediately before starting. A tool cooldown still
+uses its recorded deadline. An uncertain external effect still waits
+for reconciliation.
+
+The restart regression preserves an earlier completed step, keeps the
+calculation deferred during a conflicting lease and high memory
+pressure, and runs only the missing step when both constraints clear.
+
 ### Publisher identity follows the observed response
 
 Search results and encyclopedia citations use the same publication reader.

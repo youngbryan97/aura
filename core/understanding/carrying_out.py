@@ -75,6 +75,7 @@ class CameTo:
     sandbox_progress: MatchedProgress | None = None
     #: Seconds offered by the admission controller, or zero when it gave no retry time.
     retry_after_s: float | None = None
+    deferred_capacity: dict[str, Any] | None = None
 
 
 Tell = Callable[[str], Any]
@@ -226,6 +227,7 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         logger.info("Request %s (%s): %s; %d of %d parts are so.%s", request.id, request.effect, stands,
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
         request.deferred_until = None
+        request.deferred_capacity = came.deferred_capacity
         if came.retry_after_s is not None:
             request.deferred_until = time.time() + came.retry_after_s if came.retry_after_s > 0 else 0.0
             request.exhausted_basis = ""

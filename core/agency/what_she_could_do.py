@@ -107,8 +107,7 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
     for request in reversed(get_requests_of_her().all()):
         if (request.removed_at or request.stands == SET_ASIDE or request.conversation == HERSELF
                 or request.effect not in carrying_out.carriers() or carrying_out.is_under_way(request)
-                or not request.can_resume_admission()
-                or carrying_out.is_held(request)):
+                or carrying_out.is_held(request) or not request.can_resume_admission(observe=True)):
             continue
         holds = _how_much_holds(request)
         short = holds is not None and holds < 1.0
@@ -135,7 +134,7 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
             basis = await asyncio.to_thread(carrying_out.retry_basis, request)
             if carrying_out.is_held(request):
                 return CameOf(put_down=True, what="The person paused this work.")
-            if not request.can_resume_admission():
+            if not await asyncio.to_thread(request.can_resume_admission, observe=True):
                 return CameOf(put_down=True, what="The runtime deferred this work.")
             if request.exhausted_basis == basis:
                 return CameOf(put_down=True, what="The saved checks already settled these inputs.")

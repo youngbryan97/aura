@@ -13,7 +13,7 @@ import pytest
 from pydantic import BaseModel
 
 from core.cognition import invoking_herself as invoking
-from core.cognition.worked_apart import Worked
+from core.cognition.worked_apart import DeferredWork, Worked
 from core.cognition.invoking_herself import AWay, Concern, Invoked
 from core.rebuilding.her_model import HerModelIsAwayError
 from core.skills.where_it_goes import Place
@@ -148,7 +148,10 @@ def her(monkeypatch, tmp_path):
         way, does = next(((way, does) for way, does in made.does.get(step, made.does.get("", [])) if way not in leaving_out), (None, None))
         if way is None:
             return None
-        return Invoked(concern, way, await does(concern) if callable(does) else does, 0.1, None)
+        result = await does(concern) if callable(does) else does
+        if isinstance(result, DeferredWork):
+            return Invoked(concern, way, None, 0.1, None, deferral=result.admission)
+        return Invoked(concern, way, result, 0.1, None)
 
     def read(_said, *, hers=False):
         made.read += 1
@@ -276,6 +279,57 @@ def test_admission_deferral_survives_restart_without_undoing_progress(her, monke
     assert _carry(her, restored).stands == MET
     assert restored.deferred_until is None
     assert her.came == [("search", True), ("reminder", True)]
+
+
+def test_deferred_exact_step_resumes_when_its_resource_is_released(her, monkeypatch):
+    from core.agency import what_she_could_do
+    from core.cognition import worked_apart as worker
+    from core.runtime.control_plane import AdmissionRequest, PressureSnapshot, ResourceAdmissionController, WorkClass
+    from core.understanding import requests_of_her
+
+    pressure = PressureSnapshot(memory_percent=20.0)
+    controller = ResourceAdmissionController(pressure_provider=lambda: pressure)
+    monkeypatch.setattr(controller, "_pressure_cache_s", 0.0)
+    monkeypatch.setattr("core.runtime.service_access.optional_service", lambda _name: controller)
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: her.ledger)
+
+    async def run_engine(_engine, _given, *, within_s):
+        assert within_s > 0
+        return WHEN_TO_LEAVE
+
+    monkeypatch.setattr(worker, "_run_worker", run_engine)
+
+    async def compute(_concern):
+        return await worker.worked_apart("mathematics", {}, within_s=2.0)
+
+    async def carry_on(request):
+        await carrying_out.carry_out(request, word.do_what_she_said, tell=lambda _line: None, ledger=her.ledger)
+
+    her.steps = _read(("Find the time",), ("Work out when to leave", 1))
+    her.does = {"Find the time": [("search", OK)], "Work out when to leave": [("sums", compute)]}
+    occupying = asyncio.run(controller.acquire(AdmissionRequest(
+        owner="another calculation", work_class=WorkClass.EXACT_COMPUTE, lane="specialist_cpu",
+        timeout_s=0.0, lease_ttl_s=60.0,
+    )))
+    assert occupying.admitted
+    waiting = _carry(her, _request(her))
+    assert waiting.stands == PARTLY and waiting.waiting_for_admission
+    assert not waiting.steps[1].tried
+
+    her.ledger = RequestsOfHer(her.path)
+    restored = her.ledger.get(waiting.id)
+    assert restored.deferred_capacity == waiting.deferred_capacity
+    assert what_she_could_do.left_unmet(carry_on) == []
+
+    asyncio.run(controller.release(occupying.lease_id))
+    pressure = PressureSnapshot(memory_percent=94.0)
+    assert what_she_could_do.left_unmet(carry_on) == []
+    pressure = PressureSnapshot(memory_percent=20.0)
+    (resumption,) = what_she_could_do.left_unmet(carry_on)
+    assert controller.status()["active_leases"] == []
+    asyncio.run(resumption.does())
+    assert restored.stands == MET and restored.deferred_capacity is None
+    assert her.came == [("search", True), ("sums", True)]
 
 
 def test_it_is_tried_again_only_where_there_may_be_another_way(her):

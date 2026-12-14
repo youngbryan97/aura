@@ -198,8 +198,9 @@ class Request:
     user_held: bool | None = None
     #: Basis of a settled attempt that its carrier says cannot gain by repetition.
     exhausted_basis: str = ""
-    #: A deferred admission may name a retry time. Zero awaits an explicit resumption.
+    #: A deferred admission may name a retry time or a resource requirement.
     deferred_until: float | None = None
+    deferred_capacity: dict[str, Any] | None = None
     sandbox_progress_frontier: dict[str, CheckRun] = field(default_factory=dict)
     now: str = ""
     opened_at: float = 0.0
@@ -215,12 +216,19 @@ class Request:
         basis = (self.effect, self.said, self.added, self.materials, self.theirs)
         return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode()).hexdigest()
 
-    def can_resume_admission(self, *, explicit: bool = False) -> bool:
+    def can_resume_admission(self, *, explicit: bool = False, observe: bool = False) -> bool:
         if self.deferred_until is None:
             return True
-        if self.deferred_until == 0:
-            return explicit
-        return time.time() >= self.deferred_until
+        if self.deferred_until > 0:
+            return time.time() >= self.deferred_until
+        if explicit:
+            return True
+        if not isinstance(self.deferred_capacity, dict):
+            return False
+        from core.runtime.service_access import optional_service
+
+        controller = optional_service("resource_admission")
+        return controller is not None and controller.retry_ready(self.deferred_capacity, observe=observe)
 
     @property
     def waiting_for_admission(self) -> bool:
