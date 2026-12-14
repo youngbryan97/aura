@@ -18,9 +18,12 @@ on:
   pull_request:
     branches: [main]
 
+# A run on main is never cancelled once it starts: the next push waits for it, and a newer push replaces only
+# the one waiting. Main takes pushes minutes apart: on 14 December 2026 the reliability gate's 29 runs on main
+# from 11:11 to 14:19 ended with no verdict, 27 cancelled by the next push. Other branches still cancel.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   ratchets:
