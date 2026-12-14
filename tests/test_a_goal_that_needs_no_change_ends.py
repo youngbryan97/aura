@@ -41,7 +41,7 @@ def test_a_goal_whose_workspace_holds_a_change_cannot_end_without_it(her_source)
     assert refused and "holds a change" in refused[0]["result"]
 
 
-def test_her_task_engine_counts_a_goal_ended_without_a_change_as_done(her_source, monkeypatch):
+def test_the_task_reports_the_ended_investigation_without_claiming_the_goal(her_source, monkeypatch):
     monkeypatch.setattr(work, "_done_otherwise", lambda goal: asyncio.sleep(0, result=None))
     _pass(her_source, [("read_source", {"path": "core/notes.py"})])
 
@@ -53,7 +53,38 @@ def test_her_task_engine_counts_a_goal_ended_without_a_change_as_done(her_source
 
     monkeypatch.setattr(work, "work_a_while", ended)
     result = asyncio.run(work.work_as_task(SCAN, "plan", "trace"))
-    assert result.succeeded and "What came of it: Clean." in result.summary
+    assert not result.succeeded and "What came of it: Clean." in result.summary
+
+
+@pytest.mark.parametrize(("withdrawn", "proved"), [
+    ({}, True),
+    ({"on_probation": True}, False),
+    ({"on_probation": True, "probation_over": 1.0}, True),
+    ({"gates_commit": "b" * 40}, False),
+    ({"on_disk": False}, False),
+    ({"undone": {"at": 1.0}}, False),
+    ({"gates": {"test": {"passed": False}}}, False),
+])
+def test_source_milestones_need_a_settled_checked_landing(withdrawn, proved):
+    commit = "a" * 40
+    offer = {"commit": commit, "gates_commit": commit, "on_disk": True, "gates": {"test": {"passed": True}}, **withdrawn}
+    record = work.GoalRecord(goal=SCAN, slug=work.slug_of(SCAN), status=work.MERGED, offer=offer)
+    assert record.checked_source_landing() == (commit if proved else "")
+
+
+@pytest.mark.parametrize(("complete", "put_down", "succeeded"), [(None, False, False), (False, False, False),
+                                                                  (True, False, True), (True, True, False)])
+def test_a_positive_gain_does_not_determine_goal_completion(monkeypatch, complete, put_down, succeeded):
+    from core.agency.what_she_does_next import CameOf
+    from core.runtime.skill_contract import SkillStatus
+
+    async def observed(_goal):
+        return CameOf(got=0.7, what="The observation was checked.", checked_complete=complete, put_down=put_down)
+
+    monkeypatch.setattr(work, "_done_otherwise", observed)
+    result = asyncio.run(work.work_as_task(SCAN, "plan", "trace"))
+    assert result.succeeded is succeeded
+    assert result.completion_status == (SkillStatus.SUCCESS_VERIFIED if succeeded else SkillStatus.PARTIAL_SUCCESS)
 
 
 def test_once_a_step_that_ends_her_way_came_back_done_no_step_is_left():

@@ -157,6 +157,19 @@ class GoalRecord:
         observations = (step.get("observed") for step in self.steps[steps:])
         return sum(isinstance(observed, dict) and observed.get("ok") is True for observed in observations)
 
+    def checked_source_landing(self) -> str:
+        """Return a settled revision proved on the checked source, for source milestones."""
+        offer = self.offer
+        commit, gates = offer.get("commit"), offer.get("gates")
+        if (self.status != MERGED or not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit)
+                or offer.get("gates_commit") != commit or not isinstance(gates, dict) or not gates
+                or not all(isinstance(gate, dict) and gate.get("passed") is True for gate in gates.values())
+                or not (offer.get("on_origin") is True or offer.get("on_disk") is True)
+                or offer.get("undone") or offer.get("reverted")
+                or (offer.get("on_probation") and not offer.get("probation_over"))):
+            return ""
+        return commit
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GoalRecord:
         known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
@@ -634,11 +647,9 @@ async def _done_otherwise(goal: str) -> Any:
 
 
 async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
-    """A pass of hers at ``goal`` through her own tools, reported as what it did: never as the goal done unless a
-    draft of hers was offered or taken. LIVE 8 November 2026: her goal "Implement persistent cold-store memory for
-    user-specific context", held since 25 August, had been given an empty plan on every one of hundreds of selections
-    since dda8ab337."""
+    """Report checked goal completion and source investigation progress separately."""
     from core.agency.autonomous_task_engine import TaskResult
+    from core.runtime.skill_contract import SkillStatus
 
     looked = await _done_otherwise(goal)
     if looked is NOTHING_OF_HERS_DOES_IT:
@@ -646,11 +657,9 @@ async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
                           steps_total=0, summary="Nothing of hers brings about what this goal asks, and a change to her "
                                                  "own source does not; it was not worked there.")
     if looked is not None:
-        from core.runtime.skill_contract import SkillStatus
-
-        succeeded = (looked.got > 0.0 if looked.checked_complete is None else looked.checked_complete) and not looked.put_down
+        succeeded = looked.checked_complete is True and not looked.put_down
         completion = None
-        if looked.checked_complete is not None:
+        if looked.checked_complete is not None or looked.got > 0.0:
             completion = SkillStatus.SUCCESS_VERIFIED if succeeded else SkillStatus.PARTIAL_SUCCESS
         return TaskResult(plan_id=plan_id, goal=goal, succeeded=succeeded, summary=looked.what, trace_id=trace_id,
                           steps_completed=int(succeeded), steps_total=1, evidence=list(looked.evidence),
@@ -668,11 +677,15 @@ async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
             and record.passes == (before.passes if before is not None else 0)):
         return TaskResult(plan_id=plan_id, goal=goal, succeeded=False, summary="Not now: her model is held.",
                           trace_id=trace_id, steps_completed=0, steps_total=0, deferred_reason="her_model_held")
+    observed = record.observed_progress_since(steps_before)
     came = f" What came of it: {str(record.came_of_it.get('words') or '')[:400]}" if record.status == DONE else ""
-    return TaskResult(plan_id=plan_id, goal=goal, succeeded=record.status in (OFFERED, MERGED, DONE),
+    landed = record.checked_source_landing()
+    return TaskResult(plan_id=plan_id, goal=goal, succeeded=False,
                       summary=f"{calls} call(s) of hers this pass, {len(record.steps)} in all; the goal is "
-                              f"{record.status}.{came}",
-                      trace_id=trace_id, steps_completed=calls, steps_total=calls)
+                              f"{record.status}.{came} The goal's requested outcome is still unverified.",
+                      trace_id=trace_id, steps_completed=observed, steps_total=calls,
+                      evidence=[f"source commit {landed}"] if landed else [],
+                      completion_status=SkillStatus.PARTIAL_SUCCESS if observed or landed or record.status == OFFERED else None)
 
 
 #: Paths whose change waits for Bryan however well it checks: what she may do, how she is checked, and these rules.

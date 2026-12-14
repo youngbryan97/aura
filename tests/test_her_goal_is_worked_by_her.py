@@ -271,7 +271,7 @@ def test_an_unchanged_goal_is_reported_by_its_actual_status(her_source, monkeypa
     her = _AWorker([])
     monkeypatch.setattr(by_evidence_now, "by_evidence", her)
     result = asyncio.run(_worked_by_her(GOAL, "plan", "trace"))
-    assert result.succeeded == (status in (work.OFFERED, work.MERGED))
+    assert not result.succeeded
     assert result.deferred_reason == ("her_model_held" if status == work.WORKING else "")
     assert result.steps_completed == result.steps_total == 0
     if status != work.WORKING:

@@ -937,15 +937,10 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         record = goals.load(key)
         if record is None:
             return objectives.GOING, ""
-        if record.status == goals.MERGED:
-            commit = record.offer.get("commit")
-            if commit and not (record.offer.get("undone") or record.offer.get("reverted")):
-                return objectives.DONE, f"commit {commit}"
-            return objectives.WAITS, ""
-        if record.status == goals.DONE:
-            return objectives.DONE, str(record.came_of_it.get("words") or "ended with nothing to change")
-        # An offered draft waits on her own yes and its gates, or on Bryan's word.
-        return (objectives.WAITS, "") if record.status == goals.OFFERED else (objectives.GOING, "")
+        if commit := record.checked_source_landing():
+            return objectives.DONE, f"commit {commit}"
+        # A finished investigation can provide findings without establishing a source change.
+        return (objectives.WAITS, "") if record.status in (goals.OFFERED, goals.DONE, goals.MERGED) else (objectives.GOING, "")
 
     def observe_step(kind: str, step: objectives.ObjectiveStep) -> tuple[str, str]:
         if kind == "act":
