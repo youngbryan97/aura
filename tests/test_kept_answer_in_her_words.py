@@ -6,7 +6,8 @@ import types
 
 import pytest
 
-from core.phases.response_generation import ResponseGenerationPhase, _states_the_answer
+from core.phases.kept_procedures_in_a_turn import after_the_draft
+from core.phases.response_generation import ResponseGenerationPhase
 from core.state.aura_state import AuraState
 
 
@@ -22,13 +23,12 @@ def _kept(answer: str):
                            generation_metadata={"response_path": "kept_procedure"})
 
 
-def test_her_closing_words_state_the_answer_or_they_do_not() -> None:
-    assert _states_the_answer("Walking the stack through, it closes at step 18.\n\nThe answer is: 18", "18")
-    assert _states_the_answer("I make it option B.", "(B)")
-    assert _states_the_answer("So the answer is: (b)", "(B)")
-    assert not _states_the_answer("I think it is a trick, and the answer is (C).", "(B)")
-    assert not _states_the_answer("It closes at 18.\n\nBut on reflection the answer is 17.", "18")
-    assert not _states_the_answer("", "18")
+@pytest.mark.asyncio
+async def test_a_draft_preserves_the_answer_only_when_it_passes_an_independent_check() -> None:
+    planted = {"objective": "What is 12 plus 6?", "answer": "18"}
+    assert await after_the_draft("The answer is 18.", planted) == (True, "her_reply_states_it")
+    assert await after_the_draft("The answer is 118.", planted) == (False, "computed_answer_served")
+    assert await after_the_draft("", planted) == (False, "computed_answer_served")
 
 
 @pytest.mark.asyncio
@@ -36,12 +36,13 @@ async def test_the_kept_answer_reaches_her_working_memory_as_a_skill_result(monk
     from core.utils.injected_blocks import is_stamped_grounding
 
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.answer_from_kept_procedures",
-                        lambda objective, *a, **k: _kept("18") if "Dyck" in objective else None)
+                        lambda objective, *a, **k: _kept("18") if "plus" in objective else None)
     phase, state = ResponseGenerationPhase(types.SimpleNamespace()), AuraState.default()
     before = len(state.cognition.working_memory)
     assert not await phase._consult_kept_procedures(state=state, objective="What's a good name for a cat?")
     assert len(state.cognition.working_memory) == before and "kept_procedure" not in state.response_modifiers
-    assert await phase._consult_kept_procedures(state=state, objective="A Dyck sequence ...")
+    assert not await phase._consult_kept_procedures(state=state, objective="What is 12 plus 7?")
+    assert await phase._consult_kept_procedures(state=state, objective="What is 12 plus 6?")
     block = state.cognition.working_memory[-1]
     assert is_stamped_grounding(block) and block["metadata"]["skill"] == "kept_procedure"
     assert "Answer: 18" in block["content"] and "all 180 answers" in block["content"]
@@ -55,18 +56,20 @@ async def test_her_reply_stands_when_it_states_the_kept_answer_and_the_answer_is
         raise AssertionError("a kept answer was in front of her; no search runs")
 
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.amplify_turn", no_search)
-    common = {"objective": "A Dyck sequence ...", "router": None, "request_timeout": 20.0, "origin": "desktop",
+    common = {"objective": "What is 12 plus 6?", "router": None, "request_timeout": 20.0, "origin": "desktop",
               "tier": "primary", "runtime_context": {}, "is_user_facing": True, "is_background": False,
               "proof_or_benchmark": False}
     phase = ResponseGenerationPhase(types.SimpleNamespace())
     for draft, served, voice in (
-        ("I traced every bracket; it closes at step 18.\n\nThe answer is: 18", None, "her_reply_states_it"),
-        ("I traced it and it closes at 17.\n\nThe answer is: 17", "18", "computed_answer_served"),
+        ("The answer is 18.", None, "her_reply_states_it"),
+        ("The answer is 118.", "18", "computed_answer_served"),
     ):
         state = AuraState.default()
         state.response_modifiers["kept_procedure"] = {"objective": common["objective"], "answer": "18",
                                                       "confidence": 0.99,
-                                                      "receipt": {"strategy_used": "kept_procedure"},
+                                                      "receipt": {"strategy_used": "kept_procedure",
+                                                                  "verification_outcome": "verified",
+                                                                  "promotion_authority": "checked_verifier"},
                                                       "generation_metadata": {"response_path": "kept_procedure"}}
         out = await phase._maybe_amplify_response(draft=draft, state=state, **common)
         assert str(out) == (served or draft)
@@ -81,10 +84,10 @@ async def test_the_kept_answer_survives_to_what_her_model_is_given(monkeypatch) 
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.answer_from_kept_procedures",
                         lambda objective, *a, **k: _kept("18"))
     phase, state = ResponseGenerationPhase(types.SimpleNamespace()), AuraState.default()
-    assert await phase._consult_kept_procedures(state=state, objective="A Dyck sequence ...")
+    assert await phase._consult_kept_procedures(state=state, objective="What is 12 plus 6?")
     block = state.cognition.working_memory[-1]
     turn = [{"role": "system", "content": "You are someone."}, block,
-            {"role": "user", "content": "A Dyck sequence ..."}]
+            {"role": "user", "content": "What is 12 plus 6?"}]
     given, system_prompt = what_she_is_given(turn, "", markers=())
     evidence = [m for m in given if m.get("role") == RUNTIME_EVIDENCE_ROLE]
     assert system_prompt == "" and len(evidence) == 1 and "Answer: 18" in evidence[0]["content"]

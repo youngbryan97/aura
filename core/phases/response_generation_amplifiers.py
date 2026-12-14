@@ -73,19 +73,16 @@ class _AmplifiesTheDraft:
         try:
             from core.brain.reasoning_amplifier_v2 import (
                 amplify_turn,
-                answer_from_kept_procedures,
                 is_amplifiable,
             )
         except ImportError:
             return draft
-        # A kept procedure found before the draft put its answer in front of her: her reply stands in her own
-        # words when it states the direct result. A checked restatement remains evidence for drafting.
-        # The direct result can be served under its existing contract.
-        from core.phases.kept_procedures_in_a_turn import after_the_draft, planted_for
+        # The checked result can ground her own words or stand on its own.
+        from core.phases.kept_procedures_in_a_turn import after_the_draft, checked_direct_kept_answer, planted_for
 
         planted = planted_for(state, objective)
         if planted is not None:
-            stated, voice = after_the_draft(draft, planted)
+            stated, voice = await after_the_draft(draft, planted)
             receipt = dict(planted.get("receipt") or {})
             self._last_reasoning_receipt = receipt
             if hasattr(state, "metadata") and isinstance(state.metadata, dict):
@@ -94,7 +91,7 @@ class _AmplifiesTheDraft:
                         planted.get("family"), voice, planted.get("agreed_known"))
             return draft if stated else str(planted["answer"])
         # Otherwise a kept procedure answers before any search when the request is worded like its kind.
-        kept = await asyncio.to_thread(answer_from_kept_procedures, objective)
+        kept = await checked_direct_kept_answer(objective)
         if kept is not None:
             receipt = kept.receipt.to_dict()
             self._last_reasoning_receipt = receipt

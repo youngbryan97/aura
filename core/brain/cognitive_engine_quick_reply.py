@@ -1505,22 +1505,26 @@ class _AnswersTheDesktopDirectly:
                 enforce_failure_policy=False,
             )
             logger.warning("Desktop quick CognitiveEngine generation failed: %s", exc)
-            if bool(
-                context.get("desktop_cognitive_engine_required", False)
-                or context.get("cognitive_engine_required", False)
-            ):
-                return self._desktop_cognitive_failure_thought(
-                    mode,
-                    f"compact_desktop_generation_failed:{type(exc).__name__}",
-                )
-            return None
+            if kept_planted is None:
+                if bool(
+                    context.get("desktop_cognitive_engine_required", False)
+                    or context.get("cognitive_engine_required", False)
+                ):
+                    return self._desktop_cognitive_failure_thought(
+                        mode,
+                        f"compact_desktop_generation_failed:{type(exc).__name__}",
+                    )
+                return None
+            content = ""
 
         from core.conversation.runtime_notice import is_the_runtimes_notice
 
         notice = is_the_runtimes_notice(content)
         text = str(content or "").strip()
         if not text or text == "…" or text.startswith("background_thought_suppressed"):
-            if bool(
+            if kept_planted is not None:
+                text = ""
+            elif bool(
                 context.get("desktop_cognitive_engine_required", False)
                 or context.get("cognitive_engine_required", False)
             ):
@@ -1548,22 +1552,26 @@ class _AnswersTheDesktopDirectly:
                     generation_failure_class or "compact_desktop_generation_empty",
                     generation_metadata=router_generation_metadata,
                 )
-            return None
+            else:
+                return None
         # What a person says, and not what they would do: a gesture is not said, in a reply as in a remark.
         from core.skills.watching_along import without_gestures
 
         if not notice:
             text = without_gestures(said_once(_restore_sentence_spacing(text))) or text
+        served_kept_result = False
         if kept_planted is not None:
             from core.phases.kept_procedures_in_a_turn import after_the_draft
 
-            stated, voice = after_the_draft("" if notice else text, kept_planted)
+            stated, voice = await after_the_draft("" if notice else text, kept_planted)
             logger.info(
                 "CognitiveEngine: kept answer for %s, %s (known answers agreed: %s).",
                 kept_planted.get("family"), voice, kept_planted.get("agreed_known"),
             )
             if not stated:
                 text = str(kept_planted["answer"])
+                router_generation_metadata = dict(kept_planted.get("generation_metadata") or {})
+                served_kept_result = True
         elif not (continuation_contract or obligation_contract):
             await self._direct_desktop_quick_reply_queue_for_programs(user_prompt)
             amplified = await self._direct_desktop_quick_reply_amplify(
@@ -1617,7 +1625,11 @@ class _AnswersTheDesktopDirectly:
             mode=mode,
             confidence=0.72,
             reasoning=[
-                "Desktop quick reply used the governed primary router through CognitiveEngine.",
+                (
+                    "Desktop quick reply used the independently checked procedure result."
+                    if served_kept_result
+                    else "Desktop quick reply used the governed primary router through CognitiveEngine."
+                ),
                 (
                     "The compact path disabled deep handoff and prompt-cache reuse; "
                     "live mind context was embedded without duplicating the heavyweight runtime payload."
@@ -1668,7 +1680,8 @@ class _AnswersTheDesktopDirectly:
                     or ""
                 ),
                 "response_path": (
-                    "cognitive_engine_self_condition"
+                    "kept_procedure" if served_kept_result
+                    else "cognitive_engine_self_condition"
                     if self_condition_contract
                     else ""
                 ),

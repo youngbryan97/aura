@@ -37,9 +37,6 @@ from core.phases.dialogue_policy import (
     validate_dialogue_response,
 )
 from core.phases.executive_guard import get_executive_guard
-from core.phases.kept_procedures_in_a_turn import (  # noqa: F401  (re-exported: shared with the unitary phase)
-    states_the_answer as _states_the_answer,
-)
 from core.phases.response_contract import build_response_contract
 from core.runtime import background_policy, response_policy
 from core.runtime.connectivity import render_connectivity_prompt_block
@@ -952,10 +949,9 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
         request worded like the kind's problems is answered as it stands. One
         that means the kind but is worded otherwise is found by her embedding
         (core/learning/kinds_by_meaning.py), restated in the kind's form by her
-        model, and answered from the restatement. Its result must pass an
-        independent check on the original request. Either way it goes into her
-        working memory as a stamped skill result, so she drafts her reply in
-        her own words with the computed answer as the fact she builds on.
+        model, and answered from the restatement. Either route earns a
+        stamped skill result only after an independent check on the original
+        request. She can then draft in her own words using the checked result.
         """
         from core.conversation.session_scope import stamp_working_evidence
         from core.phases.kept_procedures_in_a_turn import kept_answer_for
@@ -1017,16 +1013,15 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
 
         planted = planted_for(state, objective)
         if planted is not None:
-
-            stated, voice = after_the_draft(draft, planted)
+            stated, voice = await after_the_draft(draft, planted)
             receipt = dict(planted.get("receipt") or {})
             self._last_reasoning_receipt = receipt
             state.response_modifiers["reasoning_receipt"] = receipt
             state.response_modifiers["reasoning_amplifier_v2_active_phase"] = {
                 "task_type": "kept_procedure",
-                "verified": False,
+                "verified": not stated or voice == "her_reply_states_it",
                 "confidence": float(planted.get("confidence") or 0.0),
-                "promotion_authority": "kept_procedure",
+                "promotion_authority": receipt.get("promotion_authority", "none"),
                 "adopted": not stated,
                 "voice": voice,
             }
@@ -1042,7 +1037,6 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
         try:
             from core.brain.reasoning_amplifier_v2 import (
                 amplify_turn,
-                answer_from_kept_procedures,
                 is_amplifiable,
             )
         except ImportError as exc:
@@ -1054,16 +1048,18 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
 
         # A procedure she wrote for this kind of problem, kept because it
         # agreed with every known answer of the kind, answers before any search.
-        kept = await asyncio.to_thread(answer_from_kept_procedures, objective)
+        from core.phases.kept_procedures_in_a_turn import checked_direct_kept_answer
+
+        kept = await checked_direct_kept_answer(objective)
         if kept is not None:
             receipt = kept.receipt.to_dict()
             self._last_reasoning_receipt = receipt
             state.response_modifiers["reasoning_receipt"] = receipt
             state.response_modifiers["reasoning_amplifier_v2_active_phase"] = {
                 "task_type": "kept_procedure",
-                "verified": False,
+                "verified": kept.verified,
                 "confidence": float(kept.confidence),
-                "promotion_authority": "kept_procedure",
+                "promotion_authority": kept.receipt.promotion_authority,
                 "adopted": True,
             }
             return attributed_text(kept.answer, kept.generation_metadata)

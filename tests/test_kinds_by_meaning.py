@@ -109,8 +109,8 @@ async def test_her_turn_finds_the_kind_by_meaning_restates_it_and_keeps_her_word
         objective="What is 0.15 × 340?", draft=draft, router=None, state=state, request_timeout=20.0,
         origin="desktop", tier="primary", runtime_context={}, is_user_facing=True, is_background=False,
         proof_or_benchmark=False)
-    assert str(out) == draft
-    assert state.response_modifiers["reasoning_amplifier_v2_active_phase"]["voice"] == "evidence_for_a_restated_request"
+    assert str(out) == "51"
+    assert state.response_modifiers["reasoning_amplifier_v2_active_phase"]["voice"] == "computed_answer_served"
 
 
 @pytest.mark.asyncio
@@ -167,17 +167,21 @@ async def test_in_the_phase_her_kernel_runs_her_words_stand_when_they_state_the_
 
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.amplify_turn", no_search)
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.answer_from_kept_procedures", lambda *a, **k: None)
-    asked = "A Dyck sequence closes at which step?"
+    asked = "What is 12 plus 6?"
     common = {"objective": asked, "llm": None, "request_timeout": 20.0, "is_user_facing": True,
               "is_background": False, "proof_or_benchmark": False}
     for draft, form, served in (
-        ("I traced every bracket.\n\nIt closes at step 18.", "words", None),
-        ("I traced it.\n\nIt closes at step 17.", "words", "18"),
-        ("I traced it.\n\nIt closes at step 17.", "restated", None),
+        ("The answer is 18.", "words", None),
+        ("The answer is 118.", "words", "18"),
+        ("The answer is 118.", "restated", "18"),
     ):
         state = AuraState.default()
         state.response_modifiers["kept_procedure"] = {"objective": asked, "answer": "18", "form": form,
-                                                      "receipt": {"strategy_used": "kept_procedure"}}
+                                                      "receipt": {
+                                                          "strategy_used": "kept_procedure",
+                                                          "verification_outcome": "verified",
+                                                          "promotion_authority": "checked_verifier",
+                                                      }}
         holder = types.SimpleNamespace(_last_reasoning_receipt=None)
         out = await UnitaryResponsePhase._maybe_amplify_response(holder, draft=draft, state=state, **common)
         assert out == (served or draft)
@@ -220,7 +224,6 @@ class _Book:
 def _route(monkeypatch, written: str):
     import asyncio
 
-    from core.brain import reasoning_amplifier_v2
     from core.learning import procedures_from_solved_examples
     from core.phases import kept_procedures_in_a_turn
 
@@ -234,10 +237,9 @@ def _route(monkeypatch, written: str):
 
     monkeypatch.setattr(procedures_from_solved_examples, "kept_procedure_book", lambda: book)
     monkeypatch.setattr(kept_procedures_in_a_turn, "her_query_vector", lambda _text, _task: [1.0])
-    monkeypatch.setattr(reasoning_amplifier_v2, "amplified_from_kept_receipt", lambda receipt: receipt)
     out = asyncio.run(kept_procedures_in_a_turn.kept_answer_by_meaning(
         "What's the greatest common divisor of 4862 and 7854?", router=Router(), origin="user", tier="primary"))
-    return out, book, asked
+    return out.receipt.cognitive_operations[0] if out else None, book, asked
 
 
 def test_a_restatement_brings_no_string_the_request_did_not_give() -> None:
@@ -348,7 +350,6 @@ def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_the_one_it_res
     # her model chose by number until 2 December 2026.
     from types import SimpleNamespace
 
-    import core.brain.reasoning_amplifier_v2 as amplifier
     import core.learning.kinds_by_meaning as by_meaning
     import core.learning.procedures_from_solved_examples as procedures
 
@@ -361,7 +362,6 @@ def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_the_one_it_res
     monkeypatch.setattr(procedures, "kept_procedure_book", lambda: book)
     monkeypatch.setattr(phase, "her_query_vector", lambda text, task: between)
     monkeypatch.setattr(by_meaning, "kinds_near_by_meaning", lambda vector, kept: list(near))
-    monkeypatch.setattr(amplifier, "amplified_from_kept_receipt", lambda receipt: receipt)
     restates_as = {"kind3", "kind7"}
 
     from core.brain.verifiers.base import VerificationResult
@@ -376,7 +376,9 @@ def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_the_one_it_res
         return f"{kind} problem, restated" if kind in restates_as else ""
 
     monkeypatch.setattr(phase, "_restated_as", restated)
-    got = asyncio.run(phase.kept_answer_by_meaning("a request of either kind", router=object(), origin="t", tier=None))
+    kept = asyncio.run(phase.kept_answer_by_meaning("a request of either kind", router=object(), origin="t", tier=None))
+    assert kept is not None and kept.verified
+    got = kept.receipt.cognitive_operations[0]
     assert got["family"] == "kind7" and got["written"] == "kind7 problem, restated"
     assert got["original_request_verification"]["reaches_the_answer"] is True
     restates_as = {"kind3"}

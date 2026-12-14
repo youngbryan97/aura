@@ -18,7 +18,7 @@ def _planted(form: str) -> dict:
         "form": form,
         "agreed_known": 5000,
         "confidence": 1.0,
-        "receipt": {},
+        "receipt": {"promotion_authority": "checked_verifier", "verification_outcome": "verified"},
         "generation_metadata": {},
         "summary": "computed by the procedure she keeps for problems of the kind 'dm_numbers__gcd'",
     }
@@ -72,10 +72,18 @@ async def test_the_kept_answer_is_in_front_of_her_before_she_drafts(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_a_restated_answer_is_evidence_and_her_words_stand(monkeypatch):
+async def test_a_restated_answer_serves_the_result_when_the_draft_fails_its_check(monkeypatch):
     thought, _shown = await _turn(monkeypatch, planted=_planted("restated"), draft="I make it 22.")
 
-    assert thought.content == "I make it 22."
+    assert thought.content == "374"
+    assert thought.metadata["response_path"] == "kept_procedure"
+
+
+@pytest.mark.asyncio
+async def test_a_checked_procedure_still_answers_when_generation_returns_no_text(monkeypatch):
+    thought, _shown = await _turn(monkeypatch, planted=_planted("restated"), draft="")
+    assert thought.content == "374"
+    assert thought.metadata["response_path"] == "kept_procedure"
 
 
 @pytest.mark.asyncio

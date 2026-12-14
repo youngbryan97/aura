@@ -171,21 +171,22 @@ async def test_both_live_phases_take_a_kept_answer_before_any_search(monkeypatch
         raise AssertionError("a kept procedure answered; no search runs")
 
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.amplify_turn", search_must_not_run)
+    objective = "What is 2 times 3?"
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.answer_from_kept_procedures",
-                        lambda objective, *a, **k: _kept_answer("three two one") if "Reverse" in objective else None)
+                        lambda asked, *a, **k: _kept_answer("6") if asked == objective else None)
     common = {"draft": "DRAFT", "request_timeout": 20.0, "is_user_facing": True, "is_background": False,
               "proof_or_benchmark": False}
     state = AuraState.default()
     out = await ResponseGenerationPhase(types.SimpleNamespace())._maybe_amplify_response(
-        objective="Reverse the order of these words: one two three", router=None, state=state,
+        objective=objective, router=None, state=state,
         origin="desktop", tier="primary", runtime_context={}, **common)
-    assert str(out) == "three two one"
-    assert state.response_modifiers["reasoning_amplifier_v2_active_phase"]["promotion_authority"] == "kept_procedure"
+    assert str(out) == "6"
+    assert state.response_modifiers["reasoning_amplifier_v2_active_phase"]["promotion_authority"] == "checked_verifier"
     holder = types.SimpleNamespace(_last_reasoning_receipt=None)
     out = await UnitaryResponsePhase._maybe_amplify_response(
-        holder, objective="Reverse the order of these words: one two three", llm=None,
+        holder, objective=objective, llm=None,
         state=types.SimpleNamespace(metadata={}), **common)
-    assert out == "three two one" and holder._last_reasoning_receipt["strategy_used"] == "kept_procedure"
+    assert out == "6" and holder._last_reasoning_receipt["strategy_used"] == "kept_procedure"
     # With nothing kept for it, a casual turn is still left alone.
     out = await UnitaryResponsePhase._maybe_amplify_response(
         holder, objective="hey how are you doing today", llm=None, state=types.SimpleNamespace(metadata={}), **common)

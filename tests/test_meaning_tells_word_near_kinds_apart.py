@@ -70,5 +70,7 @@ def test_no_embedder_held_no_choice(monkeypatch):
 
 
 def test_a_served_form_is_not_evidence_only():
-    stands, how = turn.after_the_draft("I think it is 3 and 7.", {"form": "words_then_meaning", "answer": "3, 7, 1000003"})
+    stands, how = asyncio.run(turn.after_the_draft(
+        "The answer is 63.", {"form": "words_then_meaning", "answer": "6", "objective": "What is 2 times 3?"},
+    ))
     assert not stands and how == "computed_answer_served"

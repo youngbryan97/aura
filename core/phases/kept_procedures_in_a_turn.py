@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
+from dataclasses import replace
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -60,32 +60,60 @@ def her_query_vector(text: str, task: str) -> Any:
         return None
 
 
-def states_the_answer(draft: str, answer: str) -> bool:
-    """Whether her reply's closing paragraph states the answer a kept procedure computed.
+async def _check_kept_answer(objective: str, candidate: str) -> Any:
+    """Run the ordinary verifier on the original question and this exact text."""
+    from core.brain.reasoning_task_kinds import classify_task_type
+    from core.brain.verifiers.registry import verify_candidate
+    from core.conversation.computable_math import complete_integer_arithmetic
 
-    A lettered option counts when it is named as one ("(b)", "b)", "option b",
-    "answer is b"); a bare letter would match an article.
-    """
-    paragraphs = [part for part in re.split(r"\n\s*\n", str(draft or "")) if part.strip()]
-    if not paragraphs:
-        return False
-    closing = " ".join(paragraphs[-1].split()).casefold()
-    wanted = " ".join(str(answer or "").split()).casefold()
-    if wanted and wanted in closing:
-        return True
-    lettered = re.fullmatch(r"\(([a-z])\)", wanted)
-    return bool(lettered) and re.search(
-        rf"(?:\(|\boption\s+|\banswer\s+is:?\s+){lettered.group(1)}\b|\b{lettered.group(1)}\)", closing
-    ) is not None
+    def task_type() -> str:
+        if complete_integer_arithmetic(objective) is not None:
+            return "math"
+        return classify_task_type(objective)
+
+    try:
+        return await verify_candidate(
+            candidate, task_type=await asyncio.to_thread(task_type),
+            context={"objective": objective, "read_only_evaluation": True},
+        )
+    except (OSError, RuntimeError, AttributeError, ValueError, TypeError) as exc:
+        record_degradation("kept_procedure_verification", exc)
+        return None
+
+
+def _with_answer_verification(kept: Any, verdict: Any) -> Any:
+    operations = [dict(item) for item in kept.receipt.cognitive_operations]
+    if operations:
+        operations[0]["original_request_verification"] = verdict.to_dict()
+    receipt = replace(
+        kept.receipt, verifiers_run=[name for name in verdict.engine.split("+") if name],
+        valid_candidates=1, promotion_authority="checked_verifier", verification_outcome="verified",
+        cognitive_operations=operations,
+    )
+    return replace(kept, verified=True, receipt=receipt)
+
+
+async def _admit_kept_candidate(objective: str, kept: Any) -> Any:
+    from core.brain.verifiers.base import verifies_answer
+
+    if kept is None:
+        return None
+    verdict = await _check_kept_answer(objective, kept.answer)
+    return _with_answer_verification(kept, verdict) if verifies_answer(verdict) else None
+
+
+async def checked_direct_kept_answer(objective: str) -> Any:
+    """Check the live result of a learned procedure before it can be delivered."""
+    from core.brain.reasoning_amplifier_v2 import answer_from_kept_procedures
+
+    candidate = await asyncio.to_thread(answer_from_kept_procedures, objective)
+    return await _admit_kept_candidate(objective, candidate)
 
 
 async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, tier: str | None) -> Any:
     """Use restatements as proposals and check results against the original request."""
     from core.brain.reasoning_amplifier_v2 import amplified_from_kept_receipt
-    from core.brain.reasoning_task_kinds import classify_task_type
     from core.brain.verifiers.base import verifies_answer
-    from core.brain.verifiers.registry import verify_candidate
-    from core.conversation.computable_math import complete_integer_arithmetic
     from core.learning.kinds_by_meaning import TASK, kinds_near_by_meaning
     from core.learning.procedures_from_solved_examples import kept_procedure_book
 
@@ -100,8 +128,6 @@ async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, ti
     kind, similarity, why = book.route_by_meaning(vector)
     tried = [kind] if kind is not None else [k for k in kinds_near_by_meaning(vector, book.meanings)
                                              if book.procedures.get(k) and book.examples.get(k)]
-    whole_expression = await asyncio.to_thread(complete_integer_arithmetic, objective)
-    task_type = "math" if whole_expression is not None else await asyncio.to_thread(classify_task_type, objective)
     checked = {}
     for one in tried:
         if not book.procedures.get(one) or not book.examples.get(one):
@@ -113,22 +139,19 @@ async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, ti
         candidate = receipt.get("answer")
         if not isinstance(candidate, str) or not candidate.strip():
             continue
-        verdict = await verify_candidate(
-            candidate, task_type=task_type,
-            context={"objective": objective, "read_only_evaluation": True},
-        )
+        verdict = await _check_kept_answer(objective, candidate)
         if verifies_answer(verdict):
-            receipt["original_request_verification"] = verdict.to_dict()
-            checked.setdefault(candidate.strip(), []).append(receipt)
+            checked.setdefault(candidate.strip(), []).append((receipt, verdict))
     if len(checked) != 1:
         logger.debug("no unique restated answer passed the original request (%s, %.3f; %d of %d)",
                      why, similarity, len(checked), len(tried))
         return None
     witnesses, = checked.values()
-    receipt = witnesses[0]
-    receipt["verified_proposals"] = [witness.get("family") for witness in witnesses]
+    receipt, verdict = witnesses[0]
+    receipt["verified_proposals"] = [witness.get("family") for witness, _ in witnesses]
     receipt["similarity"] = round(similarity, 4)
-    return amplified_from_kept_receipt(receipt)
+    kept = amplified_from_kept_receipt(receipt)
+    return _with_answer_verification(kept, verdict) if kept is not None else None
 
 
 async def _restated_as(objective: str, kind: str, examples: Any, *, router: Any, origin: str, tier: str | None) -> str:
@@ -216,16 +239,11 @@ async def kept_answer_for(objective: str, *, router: Any, origin: str, tier: str
     and puts in front of her: the answer, the kind, how the request reached it,
     and a one-line summary of where the answer came from.
     """
-    try:
-        from core.brain.reasoning_amplifier_v2 import answer_from_kept_procedures
-    except ImportError as exc:
-        record_degradation("kept_procedure_consult", exc, severity="warning",
-                           action="drafted without consulting her kept procedures")
-        return None
-    kept = await asyncio.to_thread(answer_from_kept_procedures, objective)
+    kept = await checked_direct_kept_answer(objective)
     form = "words"
     if kept is None:
-        kept = await kept_answer_among_the_word_near(objective)
+        candidate = await kept_answer_among_the_word_near(objective)
+        kept = await _admit_kept_candidate(objective, candidate)
         form = "words_then_meaning"
     if kept is None:
         kept = await kept_answer_by_meaning(objective, router=router, origin=origin, tier=tier)
@@ -237,11 +255,11 @@ async def kept_answer_for(objective: str, *, router: Any, origin: str, tier: str
     family = str(operation.get("family") or "")
     summary = (
         f"computed by the procedure she keeps for problems of the kind {family!r}, "
-        f"which agreed with all {known} answers she knows for that kind"
+        f"which agreed with all {known} answers she knows for that kind. "
+        "An independent check also reached this answer on the original request."
     )
     if form == "restated":
-        summary += (f"; the request was first written in that kind's form, as: {operation.get('restated', '')}. "
-                    "An independent check also reached this answer on the original request.")
+        summary += f" The request was first written in that kind's form as {operation.get('restated', '')}."
     return {
         "objective": objective,
         "answer": kept.answer,
@@ -263,19 +281,31 @@ def kept_answer_evidence(planted: dict[str, Any]) -> str:
 def planted_for(state: Any, objective: str) -> dict[str, Any] | None:
     """The kept answer found before this turn's draft, only if it was found for this very request."""
     planted = (getattr(state, "response_modifiers", None) or {}).get("kept_procedure")
-    if isinstance(planted, dict) and planted.get("answer") and planted.get("objective") == objective:
-        return planted
-    return None
+    if not isinstance(planted, dict) or not planted.get("answer") or planted.get("objective") != objective:
+        return None
+    receipt = planted.get("receipt")
+    if (
+        not isinstance(receipt, dict) or receipt.get("verification_outcome") != "verified"
+        or receipt.get("promotion_authority") != "checked_verifier"
+    ):
+        return None
+    return planted
 
 
-def after_the_draft(draft: str, planted: dict[str, Any]) -> tuple[bool, str]:
-    """Keep restated solutions as evidence for drafting. Direct procedures keep their delivery contract."""
-    if planted.get("form") == "restated":
-        return True, "evidence_for_a_restated_request"
-    if states_the_answer(draft, str(planted.get("answer") or "")):
+async def after_the_draft(draft: str, planted: dict[str, Any]) -> tuple[bool, str]:
+    """Use the checked result when the draft cannot establish the same answer."""
+    objective = str(planted.get("objective") or "")
+    if not objective:
+        return True, "kept_result_has_no_request"
+    if draft.strip() == str(planted.get("answer") or "").strip():
         return True, "her_reply_states_it"
+    if draft.strip():
+        from core.brain.verifiers.base import verifies_answer
+
+        if verifies_answer(await _check_kept_answer(objective, draft)):
+            return True, "her_reply_states_it"
     return False, "computed_answer_served"
 
 
-__all__ = ["after_the_draft", "her_query_vector", "kept_answer_among_the_word_near", "kept_answer_by_meaning",
-           "kept_answer_evidence", "kept_answer_for", "planted_for", "states_the_answer"]
+__all__ = ["after_the_draft", "checked_direct_kept_answer", "her_query_vector", "kept_answer_among_the_word_near", "kept_answer_by_meaning",
+           "kept_answer_evidence", "kept_answer_for", "planted_for"]
