@@ -50,6 +50,7 @@ _TOLD_ID_PREFIX = "told-claim:"
 #: digest her knowledge graph files the same question under (KnowledgeGraph.ask_question).
 _WONDERED_ID_PREFIX = "wondered:"
 BELIEF_REVIEW_DOMAIN = "belief_review"
+GOAL_INQUIRY_DOMAIN = "goal_inquiry"
 #: The unknown an open question's possible answers are held under (core/cognition/what_could_still_be.py): every
 #: answer a source told, held at once and weighed by the sources that told it, until a checked answer rules the rest out.
 THE_ANSWER = "the answer"
@@ -442,21 +443,43 @@ class InquiryEngine:
 
     async def review_claim_async(self, claim: str) -> OpenQuestion | None:
         """Review one exact claim using checked evidence or schedule a local inquiry."""
-        claim = " ".join(claim.split())
-        if not claim or len(claim) > 500:
+        return await self._review_exact_async(claim, BELIEF_REVIEW_DOMAIN, proposition=True)
+
+    async def investigate_goal_async(self, goal: str) -> OpenQuestion | None:
+        """Hold a goal for local investigation, subject to the inquiry budget."""
+        return await self._review_exact_async(goal, GOAL_INQUIRY_DOMAIN)
+
+    async def _review_exact_async(
+        self, question: str, domain: str, *, proposition: bool = False,
+    ) -> OpenQuestion | None:
+        question = " ".join(question.split())
+        if not question or len(question) > 500:
             return None
-        evidence = await off_the_loop(checked_answer, claim)
-        held = next((q for q in self._questions if (q.question, q.domain) == (claim, BELIEF_REVIEW_DOMAIN)), None)
+        evidence = await off_the_loop(checked_answer, question)
         settled = next((q for q in reversed(self._settled)
-                        if (q.question, q.domain) == (claim, BELIEF_REVIEW_DOMAIN)), None)
-        if evidence is not None and evidence.claim_value is not None and evidence.matches(claim):
+                        if (q.question, q.domain) == (question, domain)), None)
+        if evidence is None and settled is not None:
+            witnesses = tuple(settled.local_publication_witnesses)
+
+            def recheck() -> AnswerEvidence | None:
+                readings = _held_publications(question) + _local_publications(witnesses)
+                return checked_passage_answer(question, readings)
+
+            evidence = await off_the_loop(recheck)
+            # Research may have replaced the settled row during the reread.
+            if not any(q is settled for q in self._settled):
+                return None
+        held = next((q for q in self._questions if (q.question, q.domain) == (question, domain)), None)
+        if evidence is not None and evidence.matches(question) and (not proposition or evidence.claim_value is not None):
             if held is None and settled is not None and settled.answer_evidence == evidence:
                 # A caller may be retrying after an earlier persistence failure.
                 await off_the_loop(self._save, require_durable=True)
                 return settled
             if held is None:
                 now = time.time()
-                held = OpenQuestion(uuid.uuid4().hex, claim, BELIEF_REVIEW_DOMAIN, 0.5, now, now)
+                held = OpenQuestion(uuid.uuid4().hex, question, domain, 0.5, now, now)
+                if settled is not None:
+                    held.local_publication_witnesses = list(settled.local_publication_witnesses)
                 self._questions.append(held)
             if settled is not None:
                 self._settled.remove(settled)
@@ -468,7 +491,7 @@ class InquiryEngine:
             return held
         if len(self._questions) >= self.MAX_ACTIVE:
             return None
-        held, _ = self._open_question(claim, BELIEF_REVIEW_DOMAIN, 0.5)
+        held, _ = self._open_question(question, domain, 0.5)
         await off_the_loop(self._save, require_durable=True)
         return held
 

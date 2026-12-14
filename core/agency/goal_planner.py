@@ -1,30 +1,10 @@
-"""Goal planner — turn an open-ended goal into an executable, verified plan.
-
-The proactive arm could pursue a *plan* but had no way to make one from a plain goal.
-This library is that missing piece: it classifies a goal and routes it to the right
-sub-planner, producing :class:`~core.skills.fluid_executor.Step` objects the
-``GoalPursuitEngine`` can run:
-
-  * **computational** ("calculate 47*89", "solve x²-5x+6=0") → one step that returns the
-    EXACT answer from the prover/CAS (no guessing);
-  * **reach** ("fetch the status from <allowlisted host>") → a governed reach step
-    (deny-by-default; only fires for operator-allowlisted hosts);
-  * **general / open-ended** ("figure out the best approach to X", a mission step) → one
-    step that runs the inference-time amplifier (sample → verify → vote → escalate),
-    i.e. she *reasons it through* — a safe, side-effect-free action that always applies.
-
-Every planned step emits its result (insight) so the autonomy layer can record what it
-learned. ``generate`` / ``reach`` / ``on_result`` are injected, so it is deterministically
-testable and wires to the live model + reach gate in production. Registered as
-``ProactiveAgency``'s default planner, so the autonomy loop can now act on open-ended
-goals end-to-end, gated by background policy + timing.
-"""
+"""Plan known goals and hold unresolved goals for independent investigation."""
 from __future__ import annotations
 
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
@@ -37,7 +17,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.GoalPlanner")
 
-GenerateFn = Callable[[str, float], Awaitable[str]]
 ResultSink = Callable[[str, str, str], None]   # (goal, kind, answer)
 
 
@@ -67,15 +46,11 @@ class GoalPlanner:
     def __init__(
         self,
         *,
-        generate: GenerateFn | None = None,
         reach: Any | None = None,
         on_result: ResultSink | None = None,
-        deliberate_samples: int = 3,
     ) -> None:
-        self._generate = generate
         self._reach = reach
         self._on_result = on_result
-        self._deliberate_samples = max(1, int(deliberate_samples))
         self.last = PlannedStep(kind="none")
 
     async def __call__(self, goal: str, *, avoid: Sequence[str] = ()) -> list[Step]:
@@ -120,10 +95,7 @@ class GoalPlanner:
                 type(exc).__name__,
                 exc,
             )
-        # Reasoning is the universal fallback: side-effect-free and always
-        # applicable. If even that has been tried and failed, there is no
-        # different attempt left to make, and saying so is better than handing
-        # back the plan that just failed.
+        # An unbound goal can be investigated through the local inquiry service.
         return ("reasoning" if "reasoning" not in blocked else "none"), None
 
     @staticmethod
@@ -169,10 +141,10 @@ class GoalPlanner:
                 record_degradation("goal_planner", exc)
             if "reasoning" in {str(k).strip().lower() for k in avoid or ()}:
                 return []
-            return _tagged([self._reason_step(goal)], "reasoning")   # fall back if unparseable
+            return _tagged([self._investigate_step(goal)], "reasoning")
         if request is not None:
             return _tagged([self._reach_step(goal, request)], kind)
-        return _tagged([self._reason_step(goal)], kind)
+        return _tagged([self._investigate_step(goal)], kind)
 
     # ── sub-planners ──────────────────────────────────────────────────────
 
@@ -217,51 +189,30 @@ class GoalPlanner:
                 return StepActionResult(False, str(exc))
         return Step(name="compute", action=_act, verify="always_true")
 
-    async def _default_generate(self, prompt: str, temperature: float) -> str:
-        try:
-            gate = get_runtime_service("inference_gate", default=None)
-            if gate is None or not hasattr(gate, "generate_response"):
-                return ""
-            # Background proactive thinking runs on the cheap background lane, NOT the
-            # foreground Cortex — so it never competes with the user's live conversation
-            # or saturate the 32B worker.
-            return await gate.generate_response(
-                prompt,
-                origin="proactive_reasoning",
-                temperature=temperature,
-                max_tokens=384,
-                is_background=True,
-            )
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation("goal_planner", exc)
-            return ""
-
-    def _reason_step(self, goal: str) -> Step:
+    def _investigate_step(self, goal: str) -> Step:
         async def _act() -> StepActionResult:
             try:
-                from core.brain.reasoning_amplifier import DeliberationEngine, VerifierOutcome
                 from core.capabilities.post_action_verifier import VerificationResult
 
-                gen = self._generate or self._default_generate
-                eng = DeliberationEngine(n_samples=self._deliberate_samples)
-                result = await eng.adaptive_deliberate(
-                    goal, gen, min_samples=self._deliberate_samples, max_samples=self._deliberate_samples + 2
-                )
-                self._emit(goal, "reasoning", result.answer)
-                if result.verified:
-                    assessment = VerificationResult("reasoning_answer", {}, True,
-                                                    evidence="reasoning amplifier verified the selected answer")
-                elif result.answer_verdict == VerifierOutcome.FAIL:
-                    assessment = VerificationResult("reasoning_answer", {}, False,
-                                                    evidence="reasoning amplifier rejected the selected answer")
-                else:
-                    assessment = VerificationResult.unavailable("reasoning_answer", {},
-                                                               "selected answer has no conclusive assessment")
-                return StepActionResult(bool(result.answer.strip()), assessment=assessment)
-            except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                record_degradation("goal_planner", exc)
-                return StepActionResult(False, str(exc))
-        return Step(name="reason", action=_act, verify="always_true")
+                inquiry = get_runtime_service("inquiry_engine", default=None)
+                if inquiry is None:
+                    return StepActionResult(False, "The local inquiry service was unavailable.", deferred=True)
+                held = await inquiry.investigate_goal_async(goal)
+                if held is None:
+                    return StepActionResult(False, "The exact goal could not be held for local investigation.", deferred=True)
+                if held.status == "suspended":
+                    return StepActionResult(False, f"Inquiry {held.id} paused. {held.suspension_reason}", deferred=True)
+                evidence = held.answer_evidence if held.status == "settled" else None
+                if evidence is None:
+                    return StepActionResult(False, f"Inquiry {held.id} is waiting for independently checked evidence.", deferred=True)
+                self._emit(goal, "reasoning", evidence.answer)
+                return StepActionResult(True, assessment=VerificationResult(
+                    "checked_inquiry_answer", {"inquiry_id": held.id}, True, evidence=evidence.answer,
+                ))
+            except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation("goal_planner", exc, action="kept the goal open after local inquiry failed")
+                return StepActionResult(False, "The local inquiry could not be recorded.", deferred=True)
+        return Step(name="investigate", action=_act, max_retries=0)
 
     def _reach_step(self, goal: str, request: HttpRequestInput) -> Step:
         async def _act() -> StepActionResult:

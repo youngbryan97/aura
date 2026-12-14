@@ -39,28 +39,20 @@ async def test_no_planner_with_default_disabled_is_safe_noop():
 
 
 @pytest.mark.asyncio
-async def test_default_planner_pursues_open_ended_goal():
-    """No explicit planner → the GoalPlanner default makes it plannable.
+async def test_default_pursuit_defers_while_local_investigation_is_open(monkeypatch, tmp_path):
+    from core.epistemics import inquiry_engine
 
-    Given something to reason WITH. The default planner's reasoning step
-    deliberates over a generator, and with none supplied it falls back to
-    `inference_gate` out of the container — absent here, so the step
-    produced an empty answer and failed three times as "action did not
-    complete". What this test is about is the default planner turning an
-    open-ended goal into a pursuable plan, not about where the words come
-    from.
-    """
-    from core.agency.goal_planner import GoalPlanner
+    monkeypatch.setattr(inquiry_engine, "_default_db_path", lambda: tmp_path / "inquiries.json")
+    inquiries = inquiry_engine.InquiryEngine()
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", lambda *args, **kwargs: inquiries)
 
-    async def _reasons(prompt: str, temperature: float) -> str:
-        return "Start by listing where notes already live, then pick one place."
+    pa = ProactiveAgency(pursuit=_engine(), default_planner_enabled=True)
+    goal = "Figure out the best approach to organizing notes"
+    out = await pa.pursue_goal(goal)
 
-    pa = ProactiveAgency(
-        pursuit=_engine(),
-        planner=GoalPlanner(generate=_reasons, deliberate_samples=1).plan,
-    )
-    out = await pa.pursue_goal("figure out the best approach to organizing notes")
-    assert out is not None and out.completed
+    assert out is not None and out.deferred and not out.completed and out.attempts == 1
+    assert inquiries.get_active_question().question == goal
+    assert pa.status()["completed"] == 0
 
 
 @pytest.mark.asyncio

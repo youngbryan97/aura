@@ -2200,7 +2200,8 @@ def test_runtime_registry_batch_six_large_scc_service_seams(monkeypatch, tmp_pat
         assert black.encrypt(b"probe") != b"probe"
 
         assert goal_planner.GoalPlanner().classify("explain this") == "reasoning"
-        assert asyncio.run(goal_planner.GoalPlanner()._default_generate("question", 0.2)).startswith("generated:")
+        pending_inquiry = asyncio.run(goal_planner.GoalPlanner()._investigate_step("question").action())
+        assert pending_inquiry.deferred and not pending_inquiry.completed
 
         assert outcome_simulator.register_outcome_simulator().get_status()["healthy"] is True
         assert bottling.register_knowledge_bottling().get_status()["healthy"] is True

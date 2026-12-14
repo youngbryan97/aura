@@ -69,9 +69,7 @@ class ProactiveAgency:
             try:
                 from core.agency.goal_planner import GoalPlanner
 
-                # Cheap background planner: a single deliberation sample (not 3-5) so
-                # proactive autonomous thinking is light on the background lane.
-                self._planner = GoalPlanner(deliberate_samples=1)
+                self._planner = GoalPlanner()
                 return self._planner
             except (ImportError, AttributeError, RuntimeError) as exc:
                 record_degradation("proactive_agency", exc)
@@ -145,7 +143,7 @@ class ProactiveAgency:
                 self._completed += 1
                 logger.info("[Proactive] autonomously completed goal: %s", goal[:60])
             elif getattr(outcome, "deferred", False):
-                logger.debug("[Proactive] goal deferred (timing): %s", goal[:50])
+                logger.debug("[Proactive] goal deferred: %s", goal[:50])
             return outcome
         finally:
             self._running = False

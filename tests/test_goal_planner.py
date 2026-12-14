@@ -46,21 +46,28 @@ async def test_computational_plan_solves_exactly():
     assert results and results[0][0] == "computational" and "4183" in results[0][1]
 
 
-# ── reasoning plan: deliberates via injected model ────────────────────────
-
 @pytest.mark.asyncio
-async def test_reasoning_plan_deliberates():
-    async def _gen(prompt, temp):
-        return "Answer: organize by topic"
+async def test_reasoning_plan_retains_the_goal_without_claiming_resolution(monkeypatch, tmp_path):
+    from core.epistemics import inquiry_engine
+
+    monkeypatch.setattr(inquiry_engine, "_default_db_path", lambda: tmp_path / "inquiries.json")
+    inquiry = inquiry_engine.InquiryEngine()
+
+    def get_service(name, default=None):
+        assert name == "inquiry_engine"
+        return inquiry
+
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", get_service)
 
     captured = []
-    planner = GoalPlanner(generate=_gen, on_result=lambda g, k, a: captured.append((k, a)))
-    steps = await planner.plan("how should I organize my notes?")
-    assert steps[0].name == "reason"
+    planner = GoalPlanner(on_result=lambda g, k, a: captured.append((k, a)))
+    goal = "How should I organize my notes?"
+    steps = await planner.plan(goal)
+    assert steps[0].name == "investigate"
     receipt = await _executor().run("reason", steps)
-    assert receipt.completed
-    assert captured and captured[0][0] == "reasoning"
-    assert "organize by topic" in captured[0][1]
+    assert not receipt.completed and not captured and receipt.steps[0].deferred
+    held = inquiry_engine.InquiryEngine().get_active_question()
+    assert held is not None and held.question == goal and held.id in receipt.steps[0].detail
 
 
 # ── reach plan: governed ──────────────────────────────────────────────────

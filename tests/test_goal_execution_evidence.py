@@ -6,7 +6,7 @@ import pytest
 
 from core.agency.goal_planner import GoalPlanner
 from core.agency.goal_pursuit import GoalPursuitEngine
-from core.brain.reasoning_amplifier import AmplifiedResult, VerifierOutcome, amplify
+from core.brain.reasoning_amplifier import VerifierOutcome, amplify
 from core.capabilities.post_action_verifier import VerificationResult
 from core.skills.fluid_executor import ExecutionReceipt, FluidExecutor, Step, StepActionResult, StepResult
 
@@ -153,14 +153,15 @@ async def test_real_exact_computation_completes_without_invented_assessment():
 
 
 @pytest.mark.asyncio
-async def test_goal_pursuit_uses_checked_floor_proofs_for_complete_native_problems():
+async def test_goal_pursuit_uses_checked_floor_proofs_for_complete_native_problems(monkeypatch):
     from core.agency.goal_pursuit import GoalPursuitEngine
 
-    async def forbidden(*args, **kwargs):
-        pytest.fail("An exact Floor goal reached generation.")
+    def forbidden(*args, **kwargs):
+        pytest.fail("An exact Floor goal reached the inquiry service.")
 
     goal = "Solve max x in [0, 19]: x*(19-x)"
-    planner = GoalPlanner(generate=forbidden)
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", forbidden)
+    planner = GoalPlanner()
     prepared = await planner.plan(goal)
     outcome = await GoalPursuitEngine(executor=executor()).pursue(goal, prepared)
 
@@ -220,26 +221,21 @@ async def test_admission_deferral_does_not_retry_or_replan_a_floor_goal(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("verdict,expected_ok,expected_verified", [
-    (VerifierOutcome.PASS, True, True),
-    (VerifierOutcome.UNKNOWN, True, False),
-    (VerifierOutcome.FAIL, False, False),
-])
-async def test_reasoning_assessment_survives_planning(monkeypatch, verdict, expected_ok, expected_verified):
-    from core.brain.reasoning_amplifier import DeliberationEngine
+async def test_investigation_carries_a_checked_refutation_after_restart(monkeypatch, tmp_path):
+    from core.epistemics import inquiry_engine
 
-    async def deliberate(*args, **kwargs):
-        return AmplifiedResult("produced answer", 0.8, 1, int(verdict == VerifierOutcome.PASS), 1.0,
-            verified=verdict == VerifierOutcome.PASS, answer_verdict=verdict)
+    monkeypatch.setattr(inquiry_engine, "_default_db_path", lambda: tmp_path / "inquiries.json")
+    goal = "17 * 23 + 4 = 396"
+    original = await inquiry_engine.InquiryEngine().investigate_goal_async(goal)
+    restored = inquiry_engine.InquiryEngine()
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", lambda *args, **kwargs: restored)
 
-    monkeypatch.setattr(DeliberationEngine, "adaptive_deliberate", deliberate)
     planner = GoalPlanner()
-    step = planner._reason_step("reason")
-    step.max_retries = 0
-    receipt = await executor().run("reason", [step])
-    assert receipt.completed is expected_ok
-    assert receipt.verification_complete is expected_verified
-    assert planner.last.answer == "produced answer"
+    receipt = await executor().run(goal, [planner._investigate_step(goal)])
+    assert receipt.completed and receipt.verification_complete
+    reread = await restored.investigate_goal_async(goal)
+    assert reread.id == original.id and reread.answer_evidence.claim_value == "refuted"
+    assert "395" in planner.last.answer
 
 
 @pytest.mark.asyncio
