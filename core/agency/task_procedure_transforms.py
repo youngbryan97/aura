@@ -11,8 +11,12 @@ from core.cognition.worked_apart import DeferredWork, worked_apart
 
 
 async def _work(source: ObservedFileText, *, apply: bool) -> dict[str, Any]:
+    from core.learning.observed_procedure import observed_receipt_matches
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    observation = source.model_dump()
     outcome = await worked_apart(
-        "observed_procedure", {**source.model_dump(), "apply": apply}, within_s=12.0,
+        "observed_procedure", {**observation, "apply": apply}, within_s=12.0,
     )
     if isinstance(outcome, DeferredWork):
         return {"ok": False, "status": "deferred", "reason": "Procedure computation is waiting for resources."}
@@ -20,6 +24,8 @@ async def _work(source: ObservedFileText, *, apply: bool) -> dict[str, Any]:
         return {"ok": False, "error": "Procedure computation ended without a checked result."}
     if not outcome.established:
         return {"ok": False, "error": outcome.how}
+    if not observed_receipt_matches(outcome.evidence, canonical_request_hash(observation), apply=apply):
+        return {"ok": False, "error": "The procedure receipt could not be matched to this observation."}
     return {"ok": True, "verified": True, "summary": outcome.how, "procedure_evidence": outcome.evidence}
 
 

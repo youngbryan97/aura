@@ -92,29 +92,31 @@ async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(mo
         result._persist_plan_state = AsyncCallRecorder(return_value=True)
         return result
 
-    examples = tmp_path / "examples.json"
+    examples = tmp_path / "données.json"
     examples.write_text(json.dumps({
         "schema": EXAMPLES_SCHEMA,
-        "support": [{"inputs": [4, 5], "output": 9}, {"inputs": [3, -2], "output": 1}],
-        "checks": [{"inputs": [2, 17], "output": 20 if check_refutes else 19},
-                   {"inputs": [-7, 3], "output": -4}],
+        "support": [{"inputs": [4, 5, 3], "output": 23}, {"inputs": [3, -2, 2], "output": -4},
+                    {"inputs": [-2, 11, 6], "output": -16}, {"inputs": [5, 3, -2], "output": 13}],
+        "checks": [{"inputs": [2, 17, 4], "output": 39 if check_refutes else 38},
+                   {"inputs": [-7, 3, 6], "output": -15}],
     }), encoding="utf-8")
-    acquired = await engine().execute_goal(f"Read {examples} and derive it and then save the result to procedure.json.")
+    acquired = await engine().execute_goal(f"Read `{examples}` and derive it and then save the result to procedure.json.")
     procedure = tmp_path / "procedure.json"
     assert acquired.succeeded is not check_refutes, acquired.summary
     if check_refutes:
         assert "refutes the frozen procedure" in acquired.summary
         assert not procedure.exists()
         return
-    assert "Derived add(in0, in1)" in acquired.summary
+    assert "Derived " in acquired.summary
     artifact = json.loads(procedure.read_text(encoding="utf-8"))
     assert artifact["schema"] == ARTIFACT_SCHEMA
+    assert {row[0] for row in artifact["program"]["instructions"]} == {"add", "mul"}
     inputs = tmp_path / "apply.json"
-    application = {"schema": APPLICATION_SCHEMA, "artifact": artifact, "inputs": [73, -11]}
+    application = {"schema": APPLICATION_SCHEMA, "artifact": artifact, "inputs": [73, -11, 8]}
     inputs.write_text(json.dumps(application), encoding="utf-8")
     executed = await engine().execute_goal(f"Read {inputs} and apply it.")
     assert executed.succeeded, executed.summary
-    assert "computed 62" in executed.summary
+    assert "computed -795" in executed.summary
 
     artifact["examples"]["checks"][0]["output"] = 10
     inputs.write_text(json.dumps(application), encoding="utf-8")

@@ -25,6 +25,7 @@ from core.learning.semantic_program_ir import (
     normalize_semantic_value,
     semantic_value_to_json,
 )
+from core.runtime.chat_delivery_journal import canonical_request_hash
 
 EXAMPLES_SCHEMA = "aura.procedure_examples.v1"
 ARTIFACT_SCHEMA = "aura.observed_procedure.v1"
@@ -38,6 +39,19 @@ MAX_DEPTH = 4
 def _digest(body: Any) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"),
                                      allow_nan=False).encode()).hexdigest()
+
+
+def observed_receipt_matches(receipt: Any, source_sha256: str, *, apply: bool) -> bool:
+    """Bind the worker's closed result to the actual observation and operation."""
+    schema = APPLICATION_SCHEMA if apply else ARTIFACT_SCHEMA
+    if (not isinstance(receipt, dict) or receipt.get("schema") != schema
+            or receipt.get("source_sha256") != source_sha256):
+        return False
+    body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
+    try:
+        return receipt.get("receipt_sha256") == _digest(body)
+    except (RecursionError, TypeError, ValueError):
+        return False
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -89,10 +103,13 @@ def _check(program: Program, inputs: tuple[SemanticValue, ...], source_sha: str)
 
 def _check_rows(program: Program, rows: tuple[TaskInstance, ...], source_sha: str) -> list[str]:
     receipts = []
-    for row in rows:
+    for index, row in enumerate(rows, start=1):
         actual, receipt = _check(program, row.inputs, source_sha)
         if actual != row.output:
-            raise ValueError("A distinct observed example refutes the frozen procedure.")
+            raise ValueError(
+                f"Observed example {index} refutes the frozen procedure. "
+                f"It returned {actual!r} where the recorded output was {row.output!r}."
+            )
         receipts.append(receipt)
     return receipts
 
@@ -175,7 +192,7 @@ def work_observed_procedure(
     text: str, path: str, *, apply: bool,
 ) -> tuple[str, str, dict[str, Any]]:
     """Return a typed disposition, a scoped report and any checked artifact."""
-    source_sha = _digest({"path": path, "text": text})
+    source_sha = canonical_request_hash({"path": path, "text": text})
     try:
         budget = MAX_SOURCE_BYTES if apply else MAX_EXAMPLES_BYTES
         if len(text.encode()) > budget:
