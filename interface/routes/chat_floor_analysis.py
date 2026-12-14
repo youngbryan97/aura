@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 from typing import TYPE_CHECKING
 
 from core.cognition.floor_execution import FLOOR_INPUT_DEFERRED, FLOOR_TASK_TOOL, FloorAnswer, FloorInputDeferred
@@ -109,6 +110,7 @@ async def run_bound_source_computation(
                 return output
             digest = canonical_request_hash({"arguments": args, "response": asdict(reading)})
             message = reading.text
+            content_digest = reading.content_sha256
         else:
             output = await execute_bound_file_operation(request.source_clause, source.name, args,
                                                         effect_scope="read_only", observe_text=True)
@@ -119,6 +121,11 @@ async def run_bound_source_computation(
                                        status=source_open)
             digest = canonical_request_hash(output.file_text.model_dump())
             message = output.file_text.text
+            content_digest = sha256(message.encode()).hexdigest()
+        turn.record_receipt("computation_source_observed", {
+            "capability": source.name, "observation_sha256": digest,
+            "content_sha256": content_digest, "computation": compute,
+        }, once=True)
         if procedure is not None:
             if output.file_text is None:
                 raise ValueError("procedure learning requires a file observation")

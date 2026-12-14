@@ -714,10 +714,21 @@ Owner chat can also pass a governed HTTP read to the same proof worker
 when the request names the source and directs Aura to solve its result.
 The proof links the exact request arguments, redirected response URL,
 and complete UTF-8 body to the computed result. In an isolated ingress
-test, a supplied HTTP response yielded a checked maximum of 121. Partial
-responses, invalid UTF-8, and bodies without a complete problem yielded
-no proof. Replaying the turn reused its recorded reply. The test
-intercepted transport and used the actual HTTP adapter and proof worker.
+test, changing the body returned from the same address changed the
+checked maximum from 121 to 81. The turn records the complete source
+observation before it attempts a proof. A complete body without a formal
+problem carries the observation receipt alone. Partial responses and
+invalid UTF-8 cannot supply a complete observation. Replaying the turn
+reused its recorded reply. The test intercepted transport and used the
+actual HTTP adapter and proof worker.
+
+Task recovery uses the effect scope of the admitted invocation. A saved
+HTTP GET can return to pending when its registration still matches. A
+saved DELETE with an unresolved effect requires reconciliation. The
+recovery test captures the actual persisted attempt and changes the
+registration before loading it in one run. A separate paired test
+replaces an upstream observation during the durable write. The dependent
+write stops before dispatch when its saved input receipt has changed.
 
 Recovered Work steps and native task plans recheck their prerequisites
 transitively. Task commitments close from verified execution evidence.

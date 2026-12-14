@@ -4516,15 +4516,17 @@ async def test_owner_chat_computes_only_from_complete_observations(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("status", "contents", "truncated", "expected"), [
-    (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved"),
-    (206, b"max x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open"),
-    (200, b"max x in [0, 22]: x*(22-x)\n", True, "http_proof_source_open"),
-    (200, b"\xffmax x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open"),
-    (200, b"Source note.\nmax x in [0, 22]: x*(22-x)\n", False, "http_proof_problem_open"),
+@pytest.mark.parametrize(("status", "contents", "truncated", "expected", "maximum"), [
+    (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved", 121),
+    (200, b"max x in [0, 22]: x*(18-x)\n", False, "floor_proved", 81),
+    (206, b"max x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open", None),
+    (200, b"max x in [0, 22]: x*(22-x)\n", True, "http_proof_source_open", None),
+    (200, b"\xffmax x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open", None),
+    (200, b"Source note.\nmax x in [0, 22]: x*(22-x)\n", False, "http_proof_problem_open", None),
 ])
-async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, contents, truncated, expected):
+async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, contents, truncated, expected, maximum):
     from dataclasses import asdict
+    from hashlib import sha256
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
@@ -4567,15 +4569,23 @@ async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, 
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert replay["response"] == first["response"] and replay["turn_id"] == first["turn_id"]
     (turn, arguments, result), = seen
+    observations = [row["payload"] for row in turn.receipts() if row["kind"] == "computation_source_observed"]
     proofs = [row["payload"] for row in turn.receipts() if row["kind"] == "http_floor_proof"]
-    if expected == "floor_proved":
-        proof, = proofs
+    if expected == "http_proof_source_open":
+        assert not observations
+    else:
+        observed, = observations
         observation = http_request.observed_http_text(result, requested_url=url)
         assert observation is not None and observation.response_url == final_url
-        assert proof["http_observation_sha256"] == canonical_request_hash(
+        assert observed["observation_sha256"] == canonical_request_hash(
             {"arguments": arguments, "response": asdict(observation)},
         )
-        assert "exact maximum is 121" in first["response"]
+        assert observed["content_sha256"] == sha256(contents).hexdigest()
+    if expected == "floor_proved":
+        proof, = proofs
+        assert proof["http_observation_sha256"] == observed["observation_sha256"]
+        assert proof["problem_sha256"] == observed["content_sha256"]
+        assert f"exact maximum is {maximum}" in first["response"]
     else:
         assert not proofs
         assert "max x" not in first["response"]
