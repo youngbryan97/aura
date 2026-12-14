@@ -739,26 +739,40 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
     if not refuted:
         return reply_text
     from core.brain.her_turn_as_asked import the_record_says
+    from core.conversation.request_coverage import protected_reply_material
     from core.utils.text_after_removal import closed_up
 
     text = str(reply_text or "")
+    protected = protected_reply_material(text)
+    removed: list[tuple[int, int]] = []
     said: list[str] = []
     for claim in refuted:
         sentence = str(getattr(claim, "sentence", "") or "")
-        if sentence and sentence in text:
-            # With the space that joined it to the next sentence or the last one: what is left of the line starts
-            # where a sentence of hers starts.
-            joined = next(form for form in (f"{sentence} ", f" {sentence}", sentence) if form in text)
-            text = text.replace(joined, "")
-            record = claim.said() if callable(getattr(claim, "said", None)) else ""
-            logging.getLogger("Aura.WhatHerRecordRefutes").info(
-                "took out of her reply: %r, which her record refutes: %s", sentence[:200], record[:300])
-            if record and record not in said:
-                said.append(record)
+        if not sentence:
+            continue
+        matches = [(match.start(), match.end() + text.startswith(" ", match.end()))
+                   for match in re.finditer(re.escape(sentence), text)
+                   if not protected(match.start(), match.end())]
+        if not matches:
+            continue
+        removed.extend(matches)
+        record = claim.said() if callable(getattr(claim, "said", None)) else ""
+        logging.getLogger("Aura.WhatHerRecordRefutes").info(
+            "took out of her reply: %r, which her record refutes: %s", sentence[:200], record[:300])
+        if record and record not in said:
+            said.append(record)
+    if not removed:
+        return reply_text
+    cursor = 0
+    sections = []
+    for start, end in sorted(removed):
+        if start >= cursor:
+            sections.append(text[cursor:start])
+        cursor = max(cursor, end)
+    sections.append(text[cursor:])
     for record in said:
         the_record_says(record)
-    # A sentence that was a paragraph of its own leaves a blank line; her indentation and her code stay as written.
-    return closed_up(text)
+    return closed_up("".join(sections))
 
 
 def _serve_built_artifact(reply: object) -> object:

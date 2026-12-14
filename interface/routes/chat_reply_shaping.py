@@ -1321,7 +1321,7 @@ def _correct_unfulfilled_write_claims(reply_text: object, user_message: object =
 
     text = str(reply_text or "")
     for claim in missing:
-        the_record_says(f"{claim.path} is not on disk, and no write to it ran this turn.")
+        the_record_says(f"{claim.path} was not on disk when the reply was checked.")
         text = text.replace(claim.sentence, "") if claim.sentence else text
     return " ".join(text.split(" ")).strip()
 

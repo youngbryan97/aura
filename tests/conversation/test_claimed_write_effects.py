@@ -120,7 +120,8 @@ def test_the_reply_path_applies_the_check() -> None:
         record = what_the_record_says()
     assert corrected.startswith("There are 3 .py files")
     assert "Correction" not in corrected, "nothing is written into her reply in her voice"
-    assert any("not on disk" in fact for fact in record)
+    assert any("not on disk when the reply was checked" in fact for fact in record)
+    assert not any("no write" in fact for fact in record)
 
 
 # ── A success claim that names no path is still a claim about their file ───

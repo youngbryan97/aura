@@ -9,6 +9,7 @@ reply.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -733,6 +734,23 @@ def markdown_fences(text: Any) -> tuple[MarkdownFence, ...]:
             )
         )
     return tuple(fences)
+
+
+def protected_reply_material(text: str) -> Callable[[int, int], bool]:
+    """Return a span check for supplied code or complete quotations."""
+    from core.language.typography import quotation_spans
+
+    fences = markdown_fences(text)
+    visible = text
+    for fence in reversed(fences):
+        visible = visible[:fence.start] + " " * (fence.end - fence.start) + visible[fence.end:]
+    quotes = quotation_spans(visible)
+
+    def protected(start: int, end: int) -> bool:
+        return (any(fence.start < end and start < fence.end for fence in fences)
+                or any(low <= start and end <= high for low, high in quotes))
+
+    return protected
 
 
 def _markdown_fence_spans(text: str) -> tuple[tuple[int, int], ...]:

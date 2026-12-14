@@ -492,6 +492,17 @@ def test_a_refuted_sentence_leaves_her_reply_and_the_record_goes_to_her_turn_ask
                                               refuted[:1]) == "Just say the word.\n\nWant me to?"
 
 
+def test_only_the_asserted_occurrence_is_removed_from_the_delivered_text():
+    from interface.routes.chat_turn_evidence import _correct_unevidenced_action_claims
+
+    excerpt = f'The example says “{SENT}”'
+    fenced = f"````text\n{SENT}\n````"
+    draft = f"{SENT}\n\n{excerpt}\n\n{fenced}\n\nThe example is illustrative."
+    refuted = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
+    corrected = _correct_unevidenced_action_claims(draft, NOTIFY, refuted)
+    assert corrected == f"{excerpt}\n\n{fenced}\n\nThe example is illustrative."
+
+
 def test_her_reply_and_her_request_are_read_off_her_event_loop(monkeypatch):
     import threading
 

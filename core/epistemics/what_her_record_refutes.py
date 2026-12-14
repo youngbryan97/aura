@@ -547,12 +547,15 @@ def what_her_record_refutes(
 
 
 def _sentences_of(reply: str) -> list[str]:
+    from core.conversation.request_coverage import protected_reply_material
     from core.epistemics.acts_she_claims import _parser
 
     parse = _parser()
     if parse is None:
         return []
-    return [sentence.text.strip() for sentence in parse(str(reply)).sents if sentence.text.strip()]
+    protected = protected_reply_material(reply)
+    return [sentence.text.strip() for sentence in parse(reply).sents
+            if sentence.text.strip() and not protected(sentence.start_char, sentence.end_char)]
 
 
 def _declared_description() -> Callable[[str], str] | None:
