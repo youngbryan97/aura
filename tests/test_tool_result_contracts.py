@@ -29,7 +29,10 @@ def test_adapter_outcome_requires_an_explicit_terminal_return(output, expected):
 
 
 def test_a_timeout_is_unresolved_even_with_a_conflicting_success_bit():
-    assert tool_execution_outcome({"ok": True, "status": "timeout"}) == "unknown:timeout"
+    raw = {"ok": True, "status": "timeout"}
+    assert tool_execution_outcome(raw) == "unknown:timeout"
+    assert compact_result_payload(raw) == {"ok": False, "status": "timeout"}
+    assert raw["ok"] is True
 
 
 def test_compact_result_payload_preserves_task_tracking_fields():

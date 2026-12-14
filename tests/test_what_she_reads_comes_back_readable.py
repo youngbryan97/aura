@@ -116,3 +116,10 @@ def test_a_call_authority_refused_still_says_so():
     shown = json.loads(_serialize_tool_result_for_model(
         "read_source", {**_RECEIPT, "ok": False, "status": "authority_closure_failed", "error": "token not revoked"}))
     assert shown["status"] == "authority_closure_failed" and shown["error"] == "token not revoked"
+
+
+def test_a_tool_deadline_cannot_be_expressed_as_success():
+    shown = json.loads(_serialize_tool_result_for_model(
+        "read_source", {**_RECEIPT, "ok": True, "status": "timeout"},
+    ))
+    assert shown["ok"] is False and shown["status"] == "timeout"

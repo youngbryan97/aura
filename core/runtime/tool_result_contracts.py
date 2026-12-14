@@ -50,8 +50,12 @@ def tool_result_for_expression(result: Any) -> Any:
     """Preserve the recorded transport outcome while exposing unresolved effect status."""
     if tool_requires_reconciliation(result):
         return {**result, "ok": False, "manual_reconciliation_required": True}
-    if isinstance(result, Mapping) and tool_receipt_is_unconfirmed(result):
+    if not isinstance(result, Mapping):
+        return result
+    if tool_receipt_is_unconfirmed(result):
         return {**result, "ok": False, "verification": "unconfirmed"}
+    if result.get("ok") is True and tool_execution_outcome(result) != "ok":
+        return {**result, "ok": False}
     return result
 
 
