@@ -536,7 +536,7 @@ class AutonomousSelfModificationEngine:
         test_results: dict[str, Any] | None = None,
         safe_autonomous: bool = False,
     ) -> bool:
-        """Apply a fix proposal with Swarm Review and Safe Modification (Phase 31)."""
+        """Submit a proposed repair to the independent source promotion gates."""
         # Level 3 Check
         from core.container import ServiceContainer
 
@@ -588,11 +588,6 @@ class AutonomousSelfModificationEngine:
 
         fix = fix_proposal["fix"]
 
-        # Phase 15: Swarm Review (Sovereign Decision)
-        if not await self._swarm_review(fix_proposal, force=force):
-            logger.error("Fix Rejected by Swarm Critic. Aborting modification.")
-            return False
-
         # [Phase 30] Circuit Breaker Check (Metabolic Quarantine)
         immunity = None
         try:
@@ -626,12 +621,9 @@ class AutonomousSelfModificationEngine:
         # Use provided test results, or those inside the proposal
         final_test_results = test_results or fix_proposal.get("test_results")
 
-        if not final_test_results:
-            logger.error("Refusing to apply fix: No sandboxed test results provided.")
-            return False
-
-        if not final_test_results.get("success", False):
-            logger.error("Refusing to apply fix: Sandboxed tests failed.")
+        evidence_ok, reason = SafeSelfModification.validate_test_evidence(final_test_results)
+        if not evidence_ok:
+            logger.error("Refusing to apply fix for %s: %s", fix.target_file, reason)
             return False
 
         logger.info("[NEURO] Initiating permanent fix application for %s", fix.target_file)
@@ -668,53 +660,8 @@ class AutonomousSelfModificationEngine:
                     self.session_stats["fixes_successful"] += 1
                     logger.info("[NEURO] Permanent fix applied: %s", message)
 
-                    # Resolve related incident and mark subsystem as healthy
-                    try:
-                        bug = fix_proposal.get("bug")
-                        if bug and isinstance(bug, dict):
-                            pattern = bug.get("pattern")
-                            if pattern and hasattr(pattern, "events") and pattern.events:
-                                first_event = pattern.events[0]
-                                if hasattr(first_event, "context") and isinstance(
-                                    first_event.context, dict
-                                ):
-                                    subsystem = first_event.context.get("subsystem")
-                                    if subsystem:
-                                        # 1. Mark subsystem status as healthy in SubsystemRegistry
-                                        from core.runtime.errors import get_subsystem_registry
-
-                                        subsystem_reg = get_subsystem_registry()
-                                        health = subsystem_reg.get(subsystem)
-                                        if health:
-                                            health.mark_ok()
-                                            logger.info(
-                                                "Subsystem %s marked as healthy after successful self-modification repair.",
-                                                subsystem,
-                                            )
-
-                                        # 2. Resolve the associated incident in IncidentManager
-                                        from core.resilience.incident_manager import (
-                                            get_incident_manager,
-                                        )
-
-                                        category = f"degradation:{subsystem}"
-                                        incident_mgr = get_incident_manager()
-                                        incident_mgr.resolve(
-                                            category=category,
-                                            resolution=f"Successfully applied self-modification repair: {fix.explanation}",
-                                        )
-                    except SELF_MOD_RECOVERABLE_ERRORS as resolve_err:
-                        _record_self_modification_degradation(
-                            resolve_err,
-                            action="Kept applied fix but left incident resolution for the next health reconciliation",
-                            extra={"target_file": getattr(fix, "target_file", "unknown")},
-                        )
-                        logger.debug(
-                            "Failed to automatically resolve incident/subsystem status after fix: %s",
-                            resolve_err,
-                        )
-
-                    # UPGRADE NOTIFICATION
+                    # Health still depends on an observation from the running subsystem.
+                    # The source promotion receipt only proves that the patch was installed.
                     try:
                         from ..thought_stream import get_emitter
 
@@ -791,67 +738,6 @@ class AutonomousSelfModificationEngine:
                 return False
 
         return False  # Fallback
-
-    async def _swarm_review(self, proposal: dict[str, Any], *, force: bool = False) -> bool:
-        """Recursive check: spawn a swarm debate to review the proposed fix."""
-        from core.container import ServiceContainer
-
-        swarm = ServiceContainer.get("agent_delegator", default=None)
-        if not swarm:
-            _record_self_modification_degradation(
-                RuntimeError("agent_delegator unavailable for self-modification review"),
-                action=(
-                    "Rejected fix because required swarm review was unavailable; "
-                    "force=True does not bypass independent review"
-                ),
-                severity="degraded",
-                receipt_required=True,
-                extra={"review": "swarm", "force": bool(force)},
-            )
-            logger.error("Swarm Delegator unavailable. Rejecting self-modification.")
-            return False
-
-        fix = proposal["fix"]
-        proposed_change = getattr(fix, "fixed_code", None)
-        if proposed_change is None and hasattr(fix, "chunks"):
-            proposed_change = "\n\n".join(
-                chunk.get("fixed", "") for chunk in getattr(fix, "chunks", [])
-            )
-        if proposed_change is None:
-            proposed_change = getattr(fix, "explanation", "No patch text provided")
-        topic = (
-            f"Review this proposed code fix for file {fix.target_file}.\n"
-            f"Diagnosis: {proposal.get('bug', {}).get('diagnosis', 'Optimization')}\n"
-            f"Proposed Change:\n{proposed_change}"
-        )
-
-        logger.info("Initiating Sovereign Swarm Review for fix...")
-        try:
-            # Short timeout for internal swarm reviews to prevent stalls
-            result = await swarm.delegate_debate(topic, roles=["architect", "critic"])
-
-            # Simple heuristic: If the critic's last words are negative, reject
-            # (In a real scenario, we'd use a parser, but for this bridge, we trust the consensus synthesis)
-            if (
-                "REJECT" in result.upper()
-                or "UNSAFE" in result.upper()
-                or "ROLLBACK" in result.upper()
-            ):
-                logger.warning("Sovereign Swarm Critic flagged this fix as UNSAFE.")
-                return False
-
-            logger.info("Sovereign Swarm Consensus: Fix is safe to apply.")
-            return True
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            _record_self_modification_degradation(
-                e,
-                action="Rejected fix because active swarm review failed before consensus",
-                severity="degraded",
-                receipt_required=True,
-                extra={"target_file": getattr(fix, "target_file", "unknown")},
-            )
-            logger.error("Swarm review failed: %s. Rejecting fix.", e)
-            return False
 
     async def report_optimization(self, issue: dict[str, Any]) -> bool:
         """Manually report an optimization opportunity (Async).

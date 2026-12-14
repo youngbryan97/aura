@@ -17,10 +17,6 @@ class CognitiveEngineDouble:
         return FixedThought()
 
 
-async def approve_review(*_args, **_kwargs):
-    return True
-
-
 class TestFixPersistence(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self._old_supervised_selfmod = os.environ.get("AURA_ALLOW_SUPERVISED_SELF_MODIFICATION")
@@ -82,9 +78,7 @@ class TestFixPersistence(unittest.IsolatedAsyncioTestCase):
                 "tests_run": ["test_permanent_fix_application"],
             }
         }
-        
-        self.engine._swarm_review = approve_review
-        
+
         # Apply fix
         success = await self.engine.apply_fix(proposal, force=True)
         
@@ -95,7 +89,7 @@ class TestFixPersistence(unittest.IsolatedAsyncioTestCase):
         self.assertIn("def new_function()", content)
         self.assertNotIn("def old_function()", content)
 
-    async def test_apply_fix_resolves_subsystem_and_incident(self):
+    async def test_source_promotion_leaves_runtime_health_unresolved(self):
         from core.resilience.incident_manager import (
             IncidentSeverity,
             IncidentStatus,
@@ -118,7 +112,7 @@ class TestFixPersistence(unittest.IsolatedAsyncioTestCase):
             severity=IncidentSeverity.DEGRADED
         )
         
-        # Use a full ErrorPattern / ErrorEvent proposal so recovery state is updated.
+        # Bind the proposed change to the degraded subsystem's recorded fault.
         event = ErrorEvent(
             timestamp=123.45,
             error_type="ValueError",
@@ -151,17 +145,15 @@ class TestFixPersistence(unittest.IsolatedAsyncioTestCase):
             "test_results": {
                 "success": True,
                 "validation": "safe_modification_harness",
-                "tests_run": ["test_apply_fix_resolves_subsystem_and_incident"],
+                "tests_run": ["test_source_promotion_leaves_runtime_health_unresolved"],
             }
         }
         
-        self.engine._swarm_review = approve_review
         success = await self.engine.apply_fix(proposal, force=True)
         self.assertTrue(success)
         
-        # Subsystem should now be healthy and incident resolved!
-        self.assertEqual(health.status, "healthy")
-        self.assertEqual(incident.status, IncidentStatus.RECOVERED)
+        self.assertEqual(health.status, "degraded")
+        self.assertNotEqual(incident.status, IncidentStatus.RECOVERED)
 
 
 if __name__ == "__main__":

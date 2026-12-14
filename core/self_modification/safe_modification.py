@@ -793,7 +793,7 @@ class SafeSelfModification:
         return True, "Proposal approved"
 
     @staticmethod
-    def _validate_test_evidence(test_results: dict[str, Any]) -> tuple[bool, str]:
+    def validate_test_evidence(test_results: dict[str, Any]) -> tuple[bool, str]:
         """Require concrete validation evidence before any real source promotion.
 
         A bare ``{"success": true}`` is not enough for self-modification. The
@@ -947,7 +947,7 @@ class SafeSelfModification:
             self._emit_proposal_event(fix, "BLOCKED", reason)
             return False, f"Blocked: {reason}"
 
-        evidence_ok, evidence_reason = self._validate_test_evidence(test_results)
+        evidence_ok, evidence_reason = self.validate_test_evidence(test_results)
         if not evidence_ok:
             self.stats["blocked_by_policy"] += 1
             logger.warning(

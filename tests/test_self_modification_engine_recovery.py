@@ -7,7 +7,7 @@ import pytest
 
 from core.container import ServiceContainer
 from core.self_modification import self_modification_engine as sm_mod
-from core.self_modification.safe_modification import LogicTransplant, SafeSelfModification
+from core.self_modification.safe_modification import SafeSelfModification
 from core.self_modification.shadow_ast_healer import ShadowASTHealer
 
 
@@ -133,19 +133,12 @@ async def test_apply_fix_refuses_unsupervised_promotion_without_opt_in(monkeypat
     ServiceContainer.clear()
     ServiceContainer.register_instance("aura_kernel", SimpleNamespace(volition_level=3))
 
-    review_calls = []
-
-    async def review(_proposal):
-        review_calls.append(_proposal)
-        raise AssertionError("policy should block before swarm review")
-
     engine = sm_mod.AutonomousSelfModificationEngine.__new__(
         sm_mod.AutonomousSelfModificationEngine
     )
     engine.auto_fix_enabled = True
     engine._auto_fix_requested = True
     engine.code_base = tmp_path
-    engine._swarm_review = review
 
     proposal = {
         "fix": SimpleNamespace(target_file="core/example.py"),
@@ -153,7 +146,6 @@ async def test_apply_fix_refuses_unsupervised_promotion_without_opt_in(monkeypat
     }
 
     assert await engine.apply_fix(proposal, force=False) is False
-    assert review_calls == []
     ServiceContainer.clear()
 
 
@@ -166,9 +158,6 @@ async def test_apply_fix_allows_safe_autonomous_repair_for_safe_tier(monkeypatch
     )
     ServiceContainer.clear()
     ServiceContainer.register_instance("aura_kernel", SimpleNamespace(volition_level=3))
-
-    async def review(_proposal, **_kwargs):
-        return True
 
     class _SafeApply:
         def __init__(self):
@@ -199,7 +188,6 @@ async def test_apply_fix_allows_safe_autonomous_repair_for_safe_tier(monkeypatch
     engine._auto_fix_requested = True
     engine.code_base = tmp_path
     engine._fix_lock = asyncio.Lock()
-    engine._swarm_review = review
     engine.safe_modification = _SafeApply()
     engine.learning_system = _Learning()
     engine.session_stats = {"fixes_successful": 0, "fixes_attempted": 0}
@@ -234,16 +222,9 @@ async def test_apply_fix_force_requires_supervised_operator_override(monkeypatch
     ServiceContainer.clear()
     ServiceContainer.register_instance("aura_kernel", SimpleNamespace(volition_level=3))
 
-    review_calls = []
-
-    async def review(_proposal, **_kwargs):
-        review_calls.append(_proposal)
-        return True
-
     engine = sm_mod.AutonomousSelfModificationEngine.__new__(
         sm_mod.AutonomousSelfModificationEngine
     )
-    engine._swarm_review = review
     engine.code_base = tmp_path
 
     proposal = {
@@ -252,7 +233,6 @@ async def test_apply_fix_force_requires_supervised_operator_override(monkeypatch
     }
 
     assert await engine.apply_fix(proposal, force=True) is False
-    assert review_calls == []
     ServiceContainer.clear()
 
 
@@ -343,73 +323,6 @@ async def test_report_optimization_preserves_sandbox_results_for_safe_apply():
     assert result is True
     assert captured["force"] is False
     assert captured["proposal"]["test_results"] == sandbox_results
-
-
-@pytest.mark.asyncio
-async def test_swarm_review_accepts_logic_transplant_patch_shape(monkeypatch):
-    engine = sm_mod.AutonomousSelfModificationEngine.__new__(
-        sm_mod.AutonomousSelfModificationEngine
-    )
-    swarm = SimpleNamespace(delegate_debate=_AsyncCallRecorder(result="APPROVE"))
-    fix = LogicTransplant(
-        target_file="core/example.py",
-        explanation="whole-file import repair",
-        chunks=[{"original": "value = 1\n", "fixed": "value = 2\n"}],
-    )
-
-    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda *_args, **_kwargs: swarm))
-    result = await engine._swarm_review({"fix": fix, "bug": {"diagnosis": "repair"}})
-
-    assert result is True
-    topic = swarm.delegate_debate.await_args.args[0]
-    assert "value = 2" in topic
-
-
-@pytest.mark.asyncio
-async def test_swarm_review_fails_closed_when_delegator_missing(monkeypatch):
-    recorded = []
-    monkeypatch.setattr(
-        sm_mod,
-        "_record_self_modification_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
-    engine = sm_mod.AutonomousSelfModificationEngine.__new__(
-        sm_mod.AutonomousSelfModificationEngine
-    )
-    fix = SimpleNamespace(target_file="core/example.py", fixed_code="value = 2\n")
-
-    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda *_args, **_kwargs: None))
-    result = await engine._swarm_review({"fix": fix, "bug": {"diagnosis": "repair"}})
-
-    assert result is False
-    assert recorded
-    assert recorded[0][1]["receipt_required"] is True
-    assert "required swarm review was unavailable" in recorded[0][1]["action"]
-
-
-@pytest.mark.asyncio
-async def test_swarm_review_force_fails_closed_without_delegator(monkeypatch):
-    recorded = []
-    monkeypatch.setattr(
-        sm_mod,
-        "_record_self_modification_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
-    engine = sm_mod.AutonomousSelfModificationEngine.__new__(
-        sm_mod.AutonomousSelfModificationEngine
-    )
-    fix = SimpleNamespace(target_file="core/example.py", fixed_code="value = 2\n")
-
-    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda *_args, **_kwargs: None))
-    result = await engine._swarm_review(
-        {"fix": fix, "bug": {"diagnosis": "repair"}},
-        force=True,
-    )
-
-    assert result is False
-    assert recorded
-    assert recorded[0][1]["receipt_required"] is True
-    assert recorded[0][1]["extra"] == {"review": "swarm", "force": True}
 
 
 def test_safe_modification_stats_expose_report_fields():

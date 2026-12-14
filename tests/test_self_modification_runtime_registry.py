@@ -39,9 +39,6 @@ async def test_self_modification_registry_lives_outside_source_tree(tmp_path, mo
     monkeypatch.setenv("AURA_PENDING_PATCH_REGISTRY", str(registry_path))
     monkeypatch.setenv("AURA_ALLOW_SUPERVISED_SELF_MODIFICATION", "1")
 
-    async def review(_proposal, **_kwargs):
-        return True
-
     safe_apply = SafeApply()
     engine = sm_mod.AutonomousSelfModificationEngine.__new__(sm_mod.AutonomousSelfModificationEngine)
     engine.auto_fix_enabled = True
@@ -50,7 +47,6 @@ async def test_self_modification_registry_lives_outside_source_tree(tmp_path, mo
     engine.safe_modification = safe_apply
     engine.learning_system = LearningSink()
     engine.session_stats = {"fixes_successful": 0, "fixes_attempted": 0}
-    engine._swarm_review = review
 
     fix = SimpleNamespace(
         target_file="core/example.py",

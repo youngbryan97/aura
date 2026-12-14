@@ -170,7 +170,7 @@ class TestValidationEvidence:
     """Self-modification promotion evidence must be concrete, not caller optimism."""
 
     def test_bare_success_and_tests_run_is_not_promotion_evidence(self):
-        ok, reason = SafeSelfModification._validate_test_evidence(
+        ok, reason = SafeSelfModification.validate_test_evidence(
             {"success": True, "tests_run": ["test_claimed_by_caller"]}
         )
 
@@ -178,7 +178,7 @@ class TestValidationEvidence:
         assert "explicit sandbox/static validation marker" in reason
 
     def test_sandbox_marker_requires_command_or_artifact_evidence(self):
-        ok, reason = SafeSelfModification._validate_test_evidence(
+        ok, reason = SafeSelfModification.validate_test_evidence(
             {"success": True, "validation": "safe_modification_harness"}
         )
 
@@ -186,7 +186,7 @@ class TestValidationEvidence:
         assert "lacks command, artifact" in reason
 
     def test_code_repair_sandbox_evidence_accepts_validated_artifacts(self):
-        ok, reason = SafeSelfModification._validate_test_evidence(
+        ok, reason = SafeSelfModification.validate_test_evidence(
             {
                 "success": True,
                 "validation": "code_repair_sandbox",
