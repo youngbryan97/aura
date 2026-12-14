@@ -40,6 +40,7 @@ from core.runtime.cpu_sampler import measured_cpu_percent as _measured_cpu_perce
 from core.runtime.cpu_sampler import measured_yielding_load as _measured_yielding_load
 from core.runtime.cpu_sampler import yielding_cpu_seconds as _yielding_cpu_seconds
 from core.runtime.lockdep import LockRank, checked_lock
+from core.runtime.process_footprint import darwin_phys_footprint_bytes
 from core.runtime.walks_on_one_thread import done_by_the_walker
 
 #: Debug only, and it exists because this module reports a NUMBER for every
@@ -103,6 +104,10 @@ class MemoryObservation:
     swap_percent: float = 0.0
     available: bool = True
     error: str = ""
+    #: What the tree really holds: each process's physical footprint (Metal and
+    #: compressed pages included, shared pages once), RSS where none can be read.
+    #: 0 means nobody measured it.
+    process_tree_footprint_bytes: int = 0
 
     # psutil-compatible read-only aliases ease migration of legacy telemetry.
     @property
@@ -678,6 +683,8 @@ class HostResourceObserver:
         # next one. Only the children's total is cached — this process's own
         # RSS is one cheap call and stays live.
         self._tree_children_rss_cache: dict[int, tuple[float, int]] = {}
+        # Written by the same walk as the RSS above, so the two always describe one moment.
+        self._tree_children_footprint: dict[int, int] = {}
         self._tree_children_rss_ttl_s = 2.0
         self._tree_children_rss_refreshing: set[int] = set()
         self._tree_children_rss_lock = checked_lock("resource_observation.children_rss", rank=LockRank.LEAF)
@@ -1045,11 +1052,15 @@ class HostResourceObserver:
 
     def _walk_children_rss(self, process: Any, root: int) -> int:
         total = 0
+        held = 0
         for child in process.children(recursive=True):
             try:
-                total += int(getattr(child.memory_info(), "rss", 0) or 0)
+                rss = int(getattr(child.memory_info(), "rss", 0) or 0)
             except (psutil.Error, OSError, RuntimeError, ValueError):
                 continue
+            total += rss
+            held += darwin_phys_footprint_bytes(int(getattr(child, "pid", 0) or 0)) or rss
+        self._tree_children_footprint[root] = held
         self._tree_children_rss_cache[root] = (time.monotonic(), total)
         return total
 
@@ -1117,13 +1128,17 @@ class HostResourceObserver:
         # one always; gate only the scan.
         process_rss = 0
         tree_rss = 0
+        tree_footprint = 0
         root = os.getpid() if root_pid is None else int(root_pid)
         try:
             process = psutil.Process(root)
             process_rss = int(getattr(process.memory_info(), "rss", 0) or 0)
             tree_rss = process_rss
+            tree_footprint = darwin_phys_footprint_bytes(root) or process_rss
             if include_process_tree:
-                tree_rss += self._children_rss_bytes(process, root)
+                children_rss = self._children_rss_bytes(process, root)
+                tree_rss += children_rss
+                tree_footprint += self._tree_children_footprint.get(root, children_rss)
         except (psutil.Error, OSError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("Process tree RSS unreadable, leaving it out of the reading: %s", exc)
         swap_total = 0
@@ -1152,6 +1167,7 @@ class HostResourceObserver:
             swap_used_bytes=swap_used,
             swap_free_bytes=swap_free,
             swap_percent=max(0.0, min(100.0, swap_percent)),
+            process_tree_footprint_bytes=tree_footprint,
         )
 
     def disk(self, path: str | os.PathLike[str] = "/") -> DiskObservation:

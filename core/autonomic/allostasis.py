@@ -464,19 +464,59 @@ class VitalSpec:
             )
 
 
+#: What her process tree holds, the better measure first. A caller that still
+#: declares the RSS vital is read the same way.
+_HER_TREE_VITALS = ("process_tree_footprint_mb", "process_tree_rss_mb")
+_HER_MEMORY_VITALS = ("memory_rss_mb", *_HER_TREE_VITALS, "memory_pct")
+
+#: The red line her tree had while it was measured by RSS (15 July 2026), kept
+#: for a host whose watchdog ceiling cannot be worked out.
+_TREE_RED_BEFORE_MB = 38_000.0
+
+
+def _where_her_watchdog_starts_freeing_mb() -> float:
+    """The memory watchdog's soft ceiling, worked out as the watchdog works it out.
+
+    Heavy work stops at the same place the watchdog starts freeing memory, so
+    the two guards agree about when she holds too much. Bryan agreed to this on
+    14 December 2026; the hard (53.1 GB) and lethal (57.2 GB) ceilings of a
+    64 GB host are not moved by it.
+    """
+    try:
+        import psutil
+
+        from core.runtime.desktop_boot_safety import compute_desktop_memory_envelope
+
+        soft = compute_desktop_memory_envelope(int(psutil.virtual_memory().total)).watchdog_soft_mb
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("the watchdog's soft ceiling could not be worked out (%s: %s); the tree keeps its old red line",
+                    type(exc).__name__, exc)
+        soft = _TREE_RED_BEFORE_MB
+    # "auto" is how her launcher says "work it out", as the watchdog reads it.
+    if os.getenv("AURA_MEMWATCH_SOFT_MB", "").strip().lower() == "auto":
+        return soft
+    return _env_float("AURA_MEMWATCH_SOFT_MB", soft)
+
+
 def default_vital_specs() -> tuple[VitalSpec, ...]:
     """Built-in vitals. Thresholds are env-tunable; defaults sit below the
     values at which this host has actually died (35 GB process OOM) and align
-    with the reactive layers' red lines (memory 92 %, loop lag 5 s, disk 98 %)."""
+    with the reactive layers' red lines (memory 92 %, loop lag 5 s, disk 98 %).
+
+    Her process tree is read by physical footprint. RSS counted a page shared by
+    the ~64 processes of a testing round once per process and missed what her
+    models hold on the graphics chip: over 40 minutes on 13 December it read
+    6-47 GB while she held 23-45 GB."""
     rss_amber = _env_float("AURA_ALLOSTASIS_RSS_AMBER_MB", 26_000.0)
     rss_red = _env_float("AURA_ALLOSTASIS_RSS_RED_MB", 32_000.0)
-    tree_amber = _env_float("AURA_ALLOSTASIS_TREE_RSS_AMBER_MB", 30_000.0)
-    tree_red = _env_float("AURA_ALLOSTASIS_TREE_RSS_RED_MB", 38_000.0)
+    tree_red = _env_float("AURA_ALLOSTASIS_TREE_FOOTPRINT_RED_MB", _where_her_watchdog_starts_freeing_mb())
+    # Amber and setpoint keep the proportions the RSS line had (30 and 22.5 of 38).
+    tree_amber = _env_float("AURA_ALLOSTASIS_TREE_FOOTPRINT_AMBER_MB", tree_red * 30.0 / 38.0)
     return (
         VitalSpec("memory_rss_mb", "process memory", "MB",
                   amber=rss_amber, red=rss_red, setpoint=rss_amber * 0.75,
                   min_meaningful_slope=1024.0 / 3600.0),      # ≥ ~1 GB/h matters
-        VitalSpec("process_tree_rss_mb", "process-tree memory", "MB",
+        VitalSpec("process_tree_footprint_mb", "process-tree memory", "MB",
                   amber=tree_amber, red=tree_red, setpoint=tree_amber * 0.75,
                   min_meaningful_slope=1024.0 / 3600.0),
         VitalSpec("memory_pct", "system memory", "%",
@@ -1189,7 +1229,7 @@ class AllostasisEngine:
         )
 
     def _reset_resource_trends(self, now: float, *, note: str) -> None:
-        for key in ("memory_rss_mb", "process_tree_rss_mb", "memory_pct"):
+        for key in _HER_MEMORY_VITALS:
             if key not in self._specs:
                 continue
             self._series[key].clear()
@@ -1489,7 +1529,7 @@ class AllostasisEngine:
                 continue
             if (
                 self._resource_lifecycle in {"model_loading", "settling"}
-                and key in {"memory_rss_mb", "process_tree_rss_mb", "memory_pct"}
+                and key in _HER_MEMORY_VITALS
             ):
                 continue
             window = [(t, v) for (t, v) in self._regime_series(key)
@@ -1503,9 +1543,10 @@ class AllostasisEngine:
                 continue
             trends[key] = (mann_kendall(values), estimate, values[-1])
         host_trend = trends.get("memory_pct")
-        tree_trend = trends.get("process_tree_rss_mb")
+        tree_key = next((key for key in _HER_TREE_VITALS if key in self._specs), _HER_TREE_VITALS[0])
+        tree_trend = trends.get(tree_key)
         if host_trend is not None:
-            tree_spec = self._specs.get("process_tree_rss_mb")
+            tree_spec = self._specs.get(tree_key)
             tree_growth = (
                 tree_spec is not None
                 and tree_trend is not None

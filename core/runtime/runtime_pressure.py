@@ -209,12 +209,16 @@ class UnifiedRuntimePressure:
         memory_pct = 0.0
         memory_rss_mb = 0.0
         process_tree_rss_mb = 0.0
+        process_tree_footprint_mb = 0.0
         observation_available = False
         try:
             memory = observer.memory()
             memory_pct = float(memory.percent)
             memory_rss_mb = float(memory.process_rss_bytes) / float(1024**2)
             process_tree_rss_mb = float(memory.process_tree_rss_bytes) / float(1024**2)
+            # An observer that cannot read footprints (a declared host, another platform) gives RSS.
+            held = int(getattr(memory, "process_tree_footprint_bytes", 0) or 0) or int(memory.process_tree_rss_bytes)
+            process_tree_footprint_mb = float(held) / float(1024**2)
             observation_available = bool(memory.available) and 0.0 <= memory_pct <= 100.0
         except (AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
             logger.debug("Pressure snapshot: memory source unavailable: %s", exc)
@@ -222,6 +226,7 @@ class UnifiedRuntimePressure:
         snapshot["memory_observation_available"] = observation_available
         snapshot["memory_rss_mb"] = round(memory_rss_mb, 3)
         snapshot["process_tree_rss_mb"] = round(process_tree_rss_mb, 3)
+        snapshot["process_tree_footprint_mb"] = round(process_tree_footprint_mb, 3)
         model_lifecycle = _model_resource_lifecycle_snapshot()
         snapshot["model_resource_lifecycle"] = model_lifecycle["state"]
         snapshot["model_load_active"] = model_lifecycle["load_active"]
