@@ -1031,6 +1031,15 @@ def when_each_was_written() -> dict[str, tuple[int, int]]:
     return written
 
 
+def which_writing(world: str) -> tuple[int, ...] | None:
+    """Which writing of ``world``'s record is kept now, for a caller that holds a copy of it: two readings alike are
+    the same writing, and one that differs means somebody wrote it since. None where no record is kept."""
+    try:
+        return _file_revision((_kept_in() / f"{named(world)}.json").stat())
+    except OSError:
+        return None
+
+
 def forget(world: str) -> bool:
     """Drop what she knew about a thing, for a caller that has reason to."""
     from core.runtime.file_write_gateway import get_file_write_gateway

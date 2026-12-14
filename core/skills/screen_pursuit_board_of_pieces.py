@@ -41,6 +41,9 @@ LEFT_UNTIL_S = 8.0
 _SUSPENDED_GAMES: dict[str, WindowGame] = globals().get("_SUSPENDED_GAMES", {})
 _ACTIVE_GAMES: set[str] = globals().get("_ACTIVE_GAMES", set())
 MAX_SUSPENDED_GAMES = 8
+#: Which writing of each board's record a game of hers this sitting last kept (what_she_learned.which_writing): what
+#: she has in hand from her games is her record only while nobody has written it since.
+_KEPT_BY_HER_GAMES: dict[str, tuple[int, ...] | None] = globals().get("_KEPT_BY_HER_GAMES", {})
 
 
 def _the_words_shown(seen: dict[str, Any] | None) -> tuple[str, ...]:
@@ -403,7 +406,12 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     picture = await _the_pixels_of(window)
     if picture is None:
         return None
+    from core.runtime.what_she_learned import which_writing
+
+    written = await asyncio.to_thread(which_writing, _her_record(target_app))
     kept = await asyncio.to_thread(_what_she_kept, target_app)
+    if written != _KEPT_BY_HER_GAMES.get(_her_record(target_app)):
+        _carry_on_from_her_record(keep, kept, retained)
     seat = (retained.seat if retained is not None else
             await asyncio.to_thread(a_board_of_two_sides_at_its_start, picture, kept.get("looks")))
     learned = keep.get("pieces_learned") or kept.get("rules")
@@ -692,8 +700,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     if rehearsal_now is not None:
         keep["pieces_rehearsal"] = rehearsal_now
     # Off the loop: what she gathered beside the record runs to megabytes.
-    if await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
-                               went_wrong_now, they_answered_now, held_now):
+    put_back = await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
+                                       went_wrong_now, they_answered_now, held_now)
+    _KEPT_BY_HER_GAMES[_her_record(target_app)] = await asyncio.to_thread(which_writing, _her_record(target_app))
+    if put_back:
         # Her record went back as it last held: what this game left her in hand goes with it, and the next game here
         # begins from the record.
         for name in ("pieces_learned", "pieces_rehearsal", "pieces_went_wrong", "pieces_they_answered", "pieces_held"):
@@ -934,6 +944,29 @@ def _her_record(target_app: str) -> str:
     """Where what she learned of this board is kept: apart from the rest of what she worked out about the app, which
     her pursuit writes back whole."""
     return f"{target_app} board of pieces"
+
+
+def _carry_on_from_her_record(keep: dict[str, Any], kept: dict[str, Any], retained: Any) -> None:
+    """Her record, written by somebody since a game of hers last kept it, carried on from in place of what her games
+    this sitting left her in hand: her practice between games keeps there what each of its rounds learned and found,
+    and a game that began from what it had in hand wrote it all over when it ended. What she rehearsed this sitting is
+    held nowhere else, and goes with her.
+
+    LIVE 13 December 2026 a practice game put away at 15:01 was gone on with at 17:21, from the rehearsal it had begun
+    with at 14:48, and kept it at 17:36: four rounds of lessons kept between, of 144,000 to 214,000 positions each, were
+    written over, and the files that held them let go."""
+    recorded = kept.get("rehearsal")
+    if recorded is not None:
+        in_hand = keep.pop("pieces_rehearsal", None)
+        if retained is not None:
+            in_hand = in_hand or retained.session.rehearsal
+            retained.session.rehearsal = None
+        if in_hand is not None and not recorded.samples_y:
+            recorded.samples_x, recorded.samples_y = in_hand.samples_x, in_hand.samples_y
+    if kept.get("went_wrong") is not None:
+        keep.pop("pieces_went_wrong", None)
+        if retained is not None and retained.session.game is not None:
+            retained.session.game.went_wrong = kept["went_wrong"]
 
 
 def _what_she_kept(target_app: str) -> dict[str, Any]:
