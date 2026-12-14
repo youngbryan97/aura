@@ -20,6 +20,16 @@ traced procedure reads with retained writer records. A guard can read a field
 and stop a procedure before execution. A backend can read a field and return
 a result that still needs checking.
 
+The shortest-plan search builds a lower bound from the registered
+procedures that could produce each unmet requirement. Independent sets of
+producers need separate invocations. Shared producers are charged by the
+maximum number of requirements one invocation can cover. Dependencies
+and outcomes still require the ordinary execution checks. In a matched
+12-requirement run, the planner found the shortest plan in 78 expansions
+instead of 24,565. With 18 requirements and a budget of 172 expansions,
+it found a plan in 171. A separate test executed the resulting 18-step
+plan across three backends and checked each required value.
+
 Named capability reports give observed connections room ahead of declarations
 that have only passed type compatibility. Retained pragmatic observations also
 require the admitted principal, surface, conversation, and exact turn. Older

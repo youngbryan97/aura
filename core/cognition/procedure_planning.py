@@ -8,9 +8,11 @@ Planning never invokes a backend or treats a signature as an observed value.
 from __future__ import annotations
 
 import json
-from collections import deque
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from heapq import heappop, heappush
+from itertools import count
 from typing import Any, Literal
 
 from core.cognition.procedure import (
@@ -269,6 +271,39 @@ def plan_procedure_candidates(
         state_sources=state_sources, require_owned_inputs=require_owned_inputs)
 
 
+def _minimum_producer_steps(providers: Sequence[frozenset[int]]) -> int:
+    """A lower bound on steps needed to establish all unmet requirements.
+
+    Each disjoint provider group requires a separate invocation. Within a
+    group, one invocation can establish at most its maximum coverage. This
+    relaxes prerequisites and execution outcomes, keeping the result a
+    lower bound even when the true task needs more steps.
+    """
+    if not providers:
+        return 1  # The caller already knows at least one requirement is unmet.
+    parents = list(range(len(providers)))
+    first_seen: dict[int, int] = {}
+    coverage = Counter[int]()
+
+    def component(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    for index, options in enumerate(providers):
+        for option in options:
+            previous = first_seen.setdefault(option, index)
+            parents[component(index)] = component(previous)
+        coverage.update(options)
+    obligations = Counter(component(index) for index in range(len(providers)))
+    largest: dict[int, int] = {}
+    for option, first in first_seen.items():
+        group = component(first)
+        largest[group] = max(largest.get(group, 0), coverage[option])
+    return sum((required + largest[group] - 1) // largest[group] for group, required in obligations.items())
+
+
 def _search_procedure_plans(
     registry: ProcedureRegistry,
     state: Mapping[str, Any],
@@ -319,9 +354,32 @@ def _search_procedure_plans(
     for procedure in candidates:
         for effect in procedure.signature.effects:
             by_effect.setdefault(effect.key, []).append((procedure.procedure_id, effect))
-    frontier = deque([(initial, (), ())])
+    provider_cache: dict[str, frozenset[int]] = {}
+    initial_truth: dict[str, bool] = {}
+
+    def satisfied(pair: tuple[str, Precondition]) -> bool:
+        key, item = pair
+        if key not in initial_truth:
+            initial_truth[key] = _satisfies(item, state, owned_sources)
+        return initial_truth[key]
+
+    def providers_for(pair: tuple[str, Precondition]) -> frozenset[int]:
+        key, item = pair
+        if key not in provider_cache:
+            provider_cache[key] = frozenset(
+                ordered_candidates[identity] for identity, effect in by_effect.get(item.key, ())
+                if identity in executable and _effect_may_meet(effect, item)
+            )
+        return provider_cache[key]
+
+    def lower_bound(needed: tuple[tuple[str, Precondition], ...]) -> int:
+        groups = [providers for pair in needed if not satisfied(pair) and (providers := providers_for(pair))]
+        return _minimum_producer_steps(groups)
+
+    sequence = count()
+    frontier = [(0 if distinct_paths else lower_bound(initial), (), next(sequence), initial, (), ())]
     initial_key = (tuple(key for key, _ in initial), ())
-    seen = {(initial_key, ()) if distinct_paths else initial_key}
+    seen = {(initial_key, ()) if distinct_paths else initial_key: (0, ())}
     plans = []
     blocked: list[ProcedureFrontier] = []
     truncated = False
@@ -388,16 +446,24 @@ def _search_procedure_plans(
             gap_summary if complete and not stale_evidence and inventory == "current" else None, inventory,
         )
 
+    def search_key(needed, observations, path):
+        key = (
+            tuple(key for key, _ in needed),
+            tuple((owner, _requirement_key(check)) for owner, check in observations),
+        )
+        return (key, path) if distinct_paths else key
+
     while frontier:
-        needed, suffix, obligations = frontier.popleft()
+        _, ranks, _order, needed, suffix, obligations = heappop(frontier)
+        if seen[search_key(needed, obligations, suffix)] != (len(suffix), ranks):
+            continue
         if len(suffix) >= max_steps:
             depth_limited = True
             keep_blocked(needed, suffix, obligations, "depth_limit")
             continue
-        relevant = {identity for _, item in needed for identity, effect in by_effect.get(item.key, ())
-                    if identity in executable and _effect_may_meet(effect, item)}
+        relevant = set().union(*(providers_for(pair) for pair in needed))
         has_predecessor = False
-        for index in sorted(ordered_candidates[identity] for identity in relevant):
+        for index in sorted(relevant):
             procedure = candidates[index]
             if expanded >= max_expansions:
                 keep_blocked(needed, suffix, obligations, "expansion_limit")
@@ -412,7 +478,7 @@ def _search_procedure_plans(
             canonical = _canonical(requirements_before)
             path = (procedure.procedure_id, *suffix)
             pending_observations = (*added_obligations, *obligations)
-            if all(_satisfies(item, state, owned_sources) for _, item in canonical):
+            if all(satisfied(pair) for pair in canonical):
                 bindings = tuple(registry.plan_binding(identity) for identity in path)
                 if None in bindings:
                     truncated = True
@@ -426,15 +492,17 @@ def _search_procedure_plans(
                 if len(plans) >= max_plans:
                     return result(False, "plan_limit")
                 continue
-            key = (
-                tuple(key for key, _ in canonical),
-                tuple((owner, _requirement_key(check)) for owner, check in pending_observations),
-            )
-            if distinct_paths:
-                key = (key, path)
-            if key not in seen:
-                seen.add(key)
-                frontier.append((canonical, path, pending_observations))
+            key = search_key(canonical, pending_observations, path)
+            order = len(path), (*ranks, index)
+            prior = seen.get(key)
+            if prior is not None and prior <= order:
+                continue
+            seen[key] = order
+            # Multi-plan discovery keeps its breadth-first enumeration. The
+            # ordinary shortest-plan query can skip permutations that are
+            # provably unable to lead to a shorter plan.
+            expected = len(path) + (0 if distinct_paths else lower_bound(canonical))
+            heappush(frontier, (expected, order[1], next(sequence), canonical, path, pending_observations))
         if not has_predecessor:
             keep_blocked(needed, suffix, obligations, "no_predecessor")
     return result(not depth_limited, "depth_limit" if depth_limited else "frontier_exhausted" if plans else "no_dependency_plan")

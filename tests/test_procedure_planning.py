@@ -774,3 +774,28 @@ def test_repeated_procedure_checks_its_own_observed_value():
         Backend.RLC: lambda p, s, c: BackendResult({"moved": True}),
     })
     assert result.completed
+
+
+def test_independent_producers_bound_the_shortest_joint_plan_before_permuting():
+    registry = ProcedureRegistry()
+    required = []
+    expected = set()
+    for index in range(18):
+        key = f"measured_quantity_{index}"
+        backend = (Backend.TOOL, Backend.RLC, Backend.MACRO)[index % 3]
+        producer = _register(registry, key, writes=(Effect(key, "integer", index),), backend=backend)
+        required.append(Precondition(key, "integer", index))
+        expected.add(producer.procedure_id)
+
+    plan = _plan(registry, {}, required, max_steps=len(required), max_expansions=172)
+    assert plan.found and set(plan.procedure_ids) == expected
+    assert len(plan.procedure_ids) == len(required)
+
+    def produce(procedure, _state, _context):
+        return BackendResult({effect.key: effect.value for effect in procedure.signature.effects})
+
+    result = execute_procedure_plan(registry, plan, {}, backends={
+        backend: produce for backend in (Backend.TOOL, Backend.RLC, Backend.MACRO)
+    })
+    assert result.completed
+    assert result.execution.resulting_state == {requirement.key: requirement.equals for requirement in required}
