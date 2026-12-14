@@ -54,6 +54,7 @@ class ProcedurePlan:
     require_owned_inputs: bool = False
     common_missing_providers: tuple[Precondition, ...] | None = None
     inventory_status: ProcedureInventoryStatus | None = None
+    conflicting_requirements: tuple[Precondition, ...] = ()
 
     def requirements_without_provider(self) -> tuple[Precondition, ...]:
         """Read unsupported observables from the retained planning frontier."""
@@ -102,6 +103,7 @@ class ProcedurePlanSearch:
     frontier_truncated: bool = False
     common_missing_providers: tuple[Precondition, ...] | None = None
     inventory_status: ProcedureInventoryStatus | None = None
+    conflicting_requirements: tuple[Precondition, ...] = ()
 
     def missing_observations(self) -> tuple[Precondition, ...]:
         """Expose inputs that still need an observation from an admitted source."""
@@ -174,6 +176,18 @@ def _canonical(requirements: Sequence[Precondition]) -> tuple[tuple[str, Precond
     return tuple(sorted({_requirement_key(item): item for item in requirements}.items()))
 
 
+def _minimal_conflict(requirements: tuple[Precondition, ...]) -> tuple[Precondition, ...]:
+    """Keep a conflicting set whose individual members are all necessary to the proof."""
+    conflict = contradictory_preconditions(requirements)
+    if not conflict:
+        return ()
+    for index in reversed(range(len(conflict))):
+        reduced = (*conflict[:index], *conflict[index + 1:])
+        if contradictory_preconditions(reduced):
+            conflict = reduced
+    return conflict
+
+
 def _regress(
     requirements: Sequence[Precondition], procedure: Procedure,
 ) -> tuple[tuple[Precondition, ...], tuple[tuple[str, Precondition], ...]] | None:
@@ -244,6 +258,7 @@ def plan_procedure(
         search.requirements, (), False, search.expanded, search.reason, frontier=search.frontier,
         frontier_truncated=search.frontier_truncated, require_owned_inputs=require_owned_inputs,
         common_missing_providers=search.common_missing_providers, inventory_status=search.inventory_status,
+        conflicting_requirements=search.conflicting_requirements,
     )
 
 
@@ -329,8 +344,11 @@ def _search_procedure_plans(
     if not requested or any(not isinstance(item, Precondition) or not item.key for item in requested):
         raise ValueError("a task needs nonempty typed requirements")
     initial = _canonical(requested)
-    if contradictory_preconditions(requested):
-        return ProcedurePlanSearch(requested, (), 0, True, "contradictory_requirements")
+    conflict = _minimal_conflict(tuple(item for _, item in initial))
+    if conflict:
+        return ProcedurePlanSearch(
+            requested, (), 0, True, "contradictory_requirements", conflicting_requirements=conflict,
+        )
     if all(_satisfies(item, state, owned_sources) for item in requested):
         satisfied = ProcedurePlan(requested, (), True, 0, "already_satisfied",
                                   require_owned_inputs=require_owned_inputs)

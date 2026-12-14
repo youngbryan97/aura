@@ -15,7 +15,7 @@ from core.cognition.procedure import (
     compose,
 )
 from core.cognition.procedure_execution import BackendResult
-from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
+from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure, plan_procedure_candidates
 
 
 def _register(registry, name, reads=(), writes=(), *, value=0, backend=Backend.TOOL):
@@ -201,6 +201,25 @@ def test_incompatible_goal_never_looks_like_unobserved_input(checks):
     assert plan.reason == "contradictory_requirements"
     assert plan.expanded == 0
     assert not plan.requirements_without_provider()
+    assert set(plan.conflicting_requirements) == set(checks)
+
+
+def test_conflicting_goal_names_only_the_required_constraints_independently_of_order():
+    registry = ProcedureRegistry()
+    left = Precondition("capacity", "integer", 2)
+    right = Precondition("capacity", "integer", 3)
+    extra = Precondition("capacity", "number")
+    unrelated = Precondition("another_requirement", "string")
+    requirements = (left, unrelated, extra, right)
+    search = plan_procedure_candidates(
+        registry, {}, requirements, max_steps=1, max_expansions=1, max_plans=1,
+    )
+    plan = _plan(registry, {}, requirements[::-1])
+
+    assert search.complete and not search.plans and search.expanded == 0
+    assert search.conflicting_requirements == plan.conflicting_requirements == (left, right)
+    for requirement in search.conflicting_requirements:
+        assert _plan(registry, {"capacity": requirement.equals}, (requirement,)).found
 
 
 def test_negated_requirements_respect_observed_false_and_absence():
