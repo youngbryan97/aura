@@ -189,6 +189,37 @@ async def test_unresolved_floor_goal_has_no_completion_credit(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reader_busy", [False, True])
+async def test_admission_deferral_does_not_retry_or_replan_a_floor_goal(monkeypatch, reader_busy):
+    from core.agency.goal_pursuit import GoalPursuitEngine
+    from core.cognition.floor_execution import FloorAnswer, FloorInputDeferred, read_floor_input
+
+    tried = []
+
+    async def read(message):
+        if reader_busy:
+            raise FloorInputDeferred()
+        return await read_floor_input(message)
+
+    async def deferred(*args, **kwargs):
+        tried.append("proof")
+        return FloorAnswer("Proof resources are busy.", "floor_unresolved", {"resource_admission": {"outcome": "deferred"}})
+
+    monkeypatch.setattr("core.agency.goal_planner.read_floor_input", read)
+    monkeypatch.setattr("core.agency.goal_planner.work_out_floor_problem", deferred)
+    goal = "max x in [0, 19]: x*(19-x)"
+    planner = GoalPlanner()
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(
+        goal, await planner.plan(goal), replan=lambda _receipt: pytest.fail("Deferred work reached the replanner"),
+    )
+
+    assert outcome.deferred and not outcome.completed and outcome.attempts == 1
+    held, = outcome.receipts[0].steps
+    assert held.deferred and held.attempts == 1 and not held.action_completed
+    assert tried == ([] if reader_busy else ["proof"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("verdict,expected_ok,expected_verified", [
     (VerifierOutcome.PASS, True, True),
     (VerifierOutcome.UNKNOWN, True, False),

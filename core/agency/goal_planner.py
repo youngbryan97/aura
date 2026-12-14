@@ -146,7 +146,7 @@ class GoalPlanner:
             reason = str(exc)
 
             async def deferred() -> StepActionResult:
-                return StepActionResult(False, reason)
+                return StepActionResult(False, reason, deferred=True)
 
             return _tagged([Step("read the integer problem", deferred, max_retries=0)], "floor")
         if admitted is not None:
@@ -183,7 +183,8 @@ class GoalPlanner:
                 return StepActionResult(False, "The proof worker did not return a checked result.")
             self._emit(goal, "floor", result.text)
             if not result.complete or not result.receipt:
-                return StepActionResult(False, result.text)
+                held = bool(result.receipt and result.receipt.get("resource_admission"))
+                return StepActionResult(False, result.text, deferred=held)
             proof = result.receipt["receipt_sha256"]
             return StepActionResult(
                 True, assessment=VerificationResult("integer_proof", {"receipt_sha256": proof}, True,

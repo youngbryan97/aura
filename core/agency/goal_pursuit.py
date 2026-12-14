@@ -25,7 +25,7 @@ from typing import Any, Awaitable, Callable
 
 from core.agency.parallel_executor import ParallelExecutor, ParallelTask, SwarmReceipt
 from core.runtime.errors import record_degradation
-from core.skills.fluid_executor import STOPPED_BY_THEM, ExecutionReceipt, FluidExecutor, Step
+from core.skills.fluid_executor import STOPPED_BY_THEM, WAITING_FOR_ADMISSION, ExecutionReceipt, FluidExecutor, Step
 
 logger = logging.getLogger("Aura.GoalPursuit")
 
@@ -155,6 +155,10 @@ class GoalPursuitEngine:
             if any(item.outcome == "awaiting_verification" for item in pending):
                 outcome.deferred = True
                 outcome.reason = "action completed; effect observation unavailable"
+                return outcome
+            if (waiting := next((item for item in pending if item.outcome == WAITING_FOR_ADMISSION), None)) is not None:
+                outcome.deferred = True
+                outcome.reason = waiting.steps[-1].detail if waiting.steps else "waiting for runtime admission"
                 return outcome
 
             if replan is not None and attempt <= self.max_replans:

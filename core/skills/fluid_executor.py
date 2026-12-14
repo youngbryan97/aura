@@ -53,12 +53,15 @@ class StepActionResult:
     completed: bool
     detail: str = ""
     assessment: VerificationResult | None = None
+    deferred: bool = False
 
     def __post_init__(self) -> None:
         if type(self.completed) is not bool:
             raise TypeError("action completion must be boolean")
         if self.assessment is not None and not isinstance(self.assessment, VerificationResult):
             raise TypeError("action assessment must be a VerificationResult")
+        if type(self.deferred) is not bool or (self.deferred and (self.completed or self.assessment is not None)):
+            raise ValueError("a deferred action cannot carry completion or an assessment")
 
 
 class _Waiting:
@@ -76,6 +79,7 @@ WAITING: Any = _Waiting()
 MOST_WAITS = 60
 #: How a run ends that whoever it is for stopped.
 STOPPED_BY_THEM = "stopped_by_them"
+WAITING_FOR_ADMISSION = "waiting_for_admission"
 
 
 @dataclass
@@ -123,6 +127,7 @@ class StepResult:
     approach: str = ""
     action_completed: bool = False
     verification_outcome: str = ""
+    deferred: bool = False
 
     @property
     def awaiting_verification(self) -> bool:
@@ -145,6 +150,7 @@ class StepResult:
             "action_completed": self.action_completed,
             "verification_outcome": self.verification_outcome,
             "awaiting_verification": self.awaiting_verification,
+            "deferred": self.deferred,
         }
 
 
@@ -375,6 +381,11 @@ class FluidExecutor:
                     action_result = StepActionResult(False, "the act said it did not happen")
                 if isinstance(action_result, StepActionResult) and not action_result.completed:
                     last_detail = action_result.detail or "action did not complete"
+                    if action_result.deferred:
+                        return StepResult(
+                            step.name, ok=False, attempts=attempt, detail=last_detail,
+                            approach=step.approach, deferred=True, seconds=time.monotonic() - began,
+                        )
                     await self._sleep(step.backoff_base_s * attempt)
                     continue
                 action_completed = True
@@ -565,6 +576,9 @@ class FluidExecutor:
                 if result.awaiting_verification:
                     receipt.outcome = "awaiting_verification"
                     break
+                if result.deferred:
+                    receipt.outcome = WAITING_FOR_ADMISSION
+                    break
                 if result.blocked:
                     receipt.outcome = "blocked_by_governance"
                     logger.info(
@@ -616,6 +630,10 @@ class FluidExecutor:
                 continue
             if result.awaiting_verification:
                 receipt.outcome = "awaiting_verification"
+                receipt.elapsed_s = time.monotonic() - started
+                return receipt
+            if result.deferred:
+                receipt.outcome = WAITING_FOR_ADMISSION
                 receipt.elapsed_s = time.monotonic() - started
                 return receipt
             if result.blocked:
