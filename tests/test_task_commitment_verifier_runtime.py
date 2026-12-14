@@ -199,6 +199,27 @@ async def test_task_commitment_verifier_fails_closed_without_capability_or_task_
 
 
 @pytest.mark.asyncio
+async def test_task_admission_reads_capability_evidence_off_the_event_loop(monkeypatch, tmp_path):
+    loop_thread = threading.get_ident()
+    observed = []
+
+    def assess(objective):
+        observed.append((objective, threading.get_ident()))
+        return []
+
+    verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "tasks.json")
+    registered = SimpleNamespace(detect_intent=assess, list_skills=lambda: ["read_file", "notify_user"])
+    monkeypatch.setattr(verifier, "_get_cap_engine", lambda: registered)
+    monkeypatch.setattr(verifier, "_get_task_engine", lambda: None)
+    objective = "Does a file read require an observation?"
+
+    accepted = await verifier.verify_and_dispatch(objective, state=None)
+
+    assert accepted.outcome is DispatchOutcome.CAPABILITY_GAP
+    assert len(observed) == 1 and observed[0][0] == objective and observed[0][1] != loop_thread
+
+
+@pytest.mark.asyncio
 async def test_task_commitment_verifier_uses_bounded_task_registry_when_capability_engine_unavailable(
     monkeypatch,
     tmp_path,

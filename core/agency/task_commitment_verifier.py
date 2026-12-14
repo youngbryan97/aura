@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -263,7 +262,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             normalized_objective = " ".join(objective.split()).strip()
 
         # 1. Capability pre-check
-        assessment = self._assess_capability(normalized_objective or objective)
+        assessment = await asyncio.to_thread(self._assess_capability, normalized_objective or objective)
 
         if not assessment.can_fulfil:
             elapsed = (time.monotonic() - t0) * 1000
@@ -496,12 +495,6 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         matched: List[str] = []
         if hasattr(cap_engine, "detect_intent"):
             matched = cap_engine.detect_intent(objective) or []
-
-        # Fall back to checking skill list by keyword overlap
-        if not matched and hasattr(cap_engine, "list_skills"):
-            skill_names: List[str] = cap_engine.list_skills() or []
-            obj_lower = objective.lower()
-            matched = [s for s in skill_names if any(w in obj_lower for w in s.split("_"))]
 
         if matched:
             # Filter out skills that require_approval (caller handles gating separately)
