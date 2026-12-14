@@ -279,12 +279,14 @@ def _a_practice_game_allowed(tool_name: str, arguments: dict[str, Any]) -> tuple
         _the_board_she_last_played,
         nobody_at_the_machine,
     )
-    from core.skills.screen_pursuit_board_of_pieces import the_app_kept_under
+    from core.skills.screen_pursuit_board_of_pieces import a_game_asked_for_holds, the_app_kept_under
 
     board = _the_board_she_last_played()
     app = the_app_kept_under(board[0]) if board is not None else ""
     if not app or str(target.get("target_app") or "") != app:
         return False, "her_practice_game_is_not_in_the_board_she_last_played"
+    if a_game_asked_for_holds(app):
+        return False, "her_practice_game_waits_for_a_game_asked_for"
     if not nobody_at_the_machine():
         return False, "her_practice_game_waits_while_someone_is_at_the_machine"
     return True, "her_practice_game"

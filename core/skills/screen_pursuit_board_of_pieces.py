@@ -312,6 +312,37 @@ async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], k
     return seat
 
 
+def a_game_asked_for_holds(target_app: str) -> bool:
+    """Whether a game of hers that somebody asked for is still under way in ``target_app``, held this sitting or kept
+    for the window it is in: her practice leaves the application to it, for a game of practice begun there takes its
+    board. LIVE 14 December 2026 a game against Stockfish at full strength was given up 28 moves in; 35 minutes later,
+    nobody at the machine, her practice began a game of its own in the same window, and the board of the game asked for
+    was gone."""
+    from core.capabilities import window_server
+    from core.runtime.process_identity import capture_identity
+
+    from . import retained_board_session as checkpoints
+
+    def asked_and_going(held: Any) -> bool:
+        return (held is not None and not bool(getattr(held, "kept_for", {}).get("practice"))
+                and (bool(getattr(held.session, "in_progress", False))
+                     or getattr(held.session, "pending", None) is not None))
+
+    if any(asked_and_going(held) and getattr(held, "kept_for", {}).get("target_app") == target_app
+           for held in _SUSPENDED_GAMES.values()):
+        return True
+    try:
+        window = window_server.window_of(target_app)
+        identity = capture_identity(window) if window is not None else None
+        if identity is None:
+            return False
+        held = checkpoints.load(window.owner.casefold(), (window.pid, window.number), identity.create_time)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("whether a game asked for is under way in %s could not be read (%s)", target_app, exc)
+        return False
+    return asked_and_going(held)
+
+
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
                                    seen: dict[str, Any] | None = None, *, resume: bool = False,
                                    finishes_at: float = 0.0) -> dict[str, Any] | None:

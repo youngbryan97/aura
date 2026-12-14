@@ -35,6 +35,8 @@ def nobody_at_a_board(monkeypatch):
     monkeypatch.setattr(board, "_kept_under", lambda name: {"app": "a-board-app"})
     monkeypatch.setattr(board, "the_app_kept_under", lambda name: "a-board-app")
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 2_000.0)
+    monkeypatch.setattr(window_server, "window_of", lambda app: None)
+    monkeypatch.setattr(board, "_SUSPENDED_GAMES", {})
     return window_server
 
 
@@ -128,3 +130,22 @@ def test_a_practice_game_is_not_begun_once_the_day_s_games_are_spent(nobody_at_a
     # A day on, the first of those games is out of the window and one is let through again.
     manager._budget_events[grant.grant_id][0] = now - grant.window_seconds - 1.0
     assert practice._a_grant_would_lease("a-board-app", 4)
+
+
+@pytest.mark.parametrize("practice", [False, True])
+def test_a_game_somebody_asked_for_still_under_way_holds_the_board_against_her_practice(nobody_at_a_board,
+                                                                                        practice) -> None:
+    """LIVE 14 December 2026 a game against Stockfish at full strength was given up 28 moves in, and 35 minutes later her
+    practice began a game of its own in the same window: the board of the game asked for was gone. A game of her own
+    practice kept there is gone on with as before."""
+    from types import SimpleNamespace
+
+    import core.skills.screen_pursuit_board_of_pieces as board
+
+    held = SimpleNamespace(kept_for={"target_app": "a-board-app", "practice": practice},
+                           session=SimpleNamespace(in_progress=True, pending=None))
+    board._SUSPENDED_GAMES["a board app"] = held
+    said = passes.her_passes_allow("her_practice_game", "computer_use", _call())
+    assert said == ((True, "her_practice_game") if practice else (False, "her_practice_game_waits_for_a_game_asked_for"))
+    held.session.in_progress = False
+    assert passes.her_passes_allow("her_practice_game", "computer_use", _call()) == (True, "her_practice_game")
