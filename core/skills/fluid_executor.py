@@ -162,6 +162,8 @@ class ExecutionReceipt:
     #: Iterations of the perceive-decide-act cycle, which is not the same as
     #: len(steps): a cycle can decide to do nothing and still be a cycle.
     cycles: int = 0
+    acting_cycles: int = 0
+    acting_cycle_seconds: float = 0.0
 
     @property
     def verification_complete(self) -> bool:
@@ -518,7 +520,8 @@ class FluidExecutor:
                 # What it is held for is not time it took.
                 deadline += time.monotonic() - asked
                 receipt.cycles += 1
-                if time.monotonic() >= deadline:
+                cycle_started = time.monotonic()
+                if cycle_started >= deadline:
                     receipt.outcome = "out_of_time"
                     break
                 if token is not None and renew_perception is not None:
@@ -556,6 +559,8 @@ class FluidExecutor:
                 result = await self.run_step(step, execution_context=execution_context)
                 receipt.steps.append(result)
                 if result.ok:
+                    receipt.acting_cycles += 1
+                    receipt.acting_cycle_seconds += time.monotonic() - cycle_started
                     receipt.verified_progress += int(result.verified)
                     consecutive_no_progress = 0
                     continue

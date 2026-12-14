@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,6 +104,7 @@ UNTIL_IT_IS_MET_CYCLES = 2000
 
 #: What one cycle of a pursuit has been measured taking on this machine.
 _A_CYCLE: dict[str, float] = {"seconds": 0.0}
+_CYCLE_MEASUREMENT = "completed_action_cycle"
 
 
 #: Where what a cycle costs is kept between runs.
@@ -124,9 +126,9 @@ def _measured_at() -> Path:
 
 
 def a_cycle_took(seconds: float) -> None:
-    """Record what one cycle of a pursuit actually cost."""
+    """Record the measured cost of a completed outer action cycle."""
     spent = float(seconds or 0.0)
-    if spent <= 0.0:
+    if not math.isfinite(spent) or spent <= 0.0:
         return
     before = _remembered()
     _A_CYCLE["seconds"] = spent if before <= 0.0 else before * 0.7 + spent * 0.3
@@ -139,12 +141,14 @@ def _remembered() -> float:
         return _A_CYCLE["seconds"]
     try:
         held = json.loads(_measured_at().read_text())
+        if held.get("measurement") != _CYCLE_MEASUREMENT:
+            return 0.0
         kept = float(held.get("seconds") or 0.0)
     # not a failure: nothing measured yet, in this process or the last one,
     # and 0.0 is how that is reported.
     except (OSError, ValueError, TypeError, AttributeError):
         return 0.0
-    if kept > 0.0:
+    if math.isfinite(kept) and kept > 0.0:
         _A_CYCLE["seconds"] = kept
     return _A_CYCLE["seconds"]
 
@@ -165,7 +169,7 @@ def _write_down(seconds: float) -> None:
             )
             get_file_write_gateway().write_text(
                 _measured_at(),
-                json.dumps({"seconds": round(float(seconds), 3)}),
+                json.dumps({"measurement": _CYCLE_MEASUREMENT, "seconds": seconds}),
                 source="watched_goal.cycle_cost",
             )
     except Exception as exc:  # noqa: BLE001 - measuring is not the task

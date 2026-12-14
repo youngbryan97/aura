@@ -147,3 +147,44 @@ async def test_no_verifier_retains_dispatch_without_claiming_verification():
     r = await ex.run_step(Step("act", _noop, verify="file_exists"))
     assert not r.ok and not r.verified
     assert r.action_completed and r.awaiting_verification and r.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_pursuit_measures_only_completed_outer_acts(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.skills import fluid_executor
+
+    clock = 0.0
+    monkeypatch.setattr(fluid_executor, "time", SimpleNamespace(monotonic=lambda: clock))
+
+    async def user_pause(**_kwargs):
+        nonlocal clock
+        clock += 40.0
+        return SimpleNamespace(stopped=False)
+
+    monkeypatch.setattr(fluid_executor, "a_word_in", user_pause)
+    observations = iter(((1_200.0, "delegated"), (1.0, "ready"), (2.0, "done")))
+
+    async def observe():
+        nonlocal clock
+        elapsed, state = next(observations)
+        clock += elapsed
+        return state
+
+    async def act():
+        nonlocal clock
+        clock += 3.0
+
+    async def decide(state):
+        if state == "delegated":
+            return fluid_executor.WAITING
+        return Step("advance", act, verify="always_true")
+
+    receipt = await _exec(verifier=_Verifier()).pursue(
+        "advance", observe=observe, decide=decide, is_satisfied=lambda state: state == "done", max_seconds=2_000.0,
+    )
+
+    assert receipt.completed and receipt.cycles == 3
+    assert receipt.acting_cycles == 1
+    assert receipt.acting_cycle_seconds == 4.0

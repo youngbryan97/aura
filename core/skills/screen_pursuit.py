@@ -1850,11 +1850,12 @@ async def pursue_on_screen(
         skilled=skilled,
         world=world,
     )
-    # What a cycle of this actually cost, so the next watched goal asks for
-    # enough time to make the moves it is allowed to make.
-    spent = max(0.0, time.monotonic() - began)
-    if receipt.cycles:
-        await asyncio.to_thread(a_cycle_took, spent / float(receipt.cycles))
+    from .screen_pursuit_as_it_happens import AS_IT_HAPPENS
+
+    # These modes can play an entire nested session inside an observation.
+    # Calibrate the ordinary loop from its own completed action cycles.
+    if receipt.acting_cycles and not drawn.get("board_of_pieces") and AS_IT_HAPPENS.get() is None:
+        await asyncio.to_thread(a_cycle_took, receipt.acting_cycle_seconds / receipt.acting_cycles)
     # How the line she took turned out, written where consequences live, so
     # an approach that keeps failing is harder to reach for next time.
     doing.how_it_went(

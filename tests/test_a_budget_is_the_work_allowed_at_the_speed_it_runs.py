@@ -112,6 +112,16 @@ def test_nonsense_written_down_is_ignored(tmp_path, monkeypatch):
     assert seconds_a_cycle() == 0.0
 
 
+def test_old_whole_run_measurement_is_replaced_by_completed_action_timing(tmp_path):
+    kept = tmp_path / "cycle.json"
+    kept.write_text('{"seconds": 1282.99}')
+    assert watched_goal.time_until_met() == PURSUIT_CEILING_S
+
+    watched_goal.a_cycle_took(4.5)
+    watched_goal._A_CYCLE["seconds"] = 0.0
+    assert watched_goal.time_until_met() == pytest.approx(watched_goal.UNTIL_IT_IS_MET_CYCLES * 4.5)
+
+
 def test_thinking_follows_the_reading_not_the_waiting():
     """The time between her act and her next look is mostly the world moving.
 
