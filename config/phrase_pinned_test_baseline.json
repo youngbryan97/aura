@@ -1,9 +1,9 @@
 {
-  "total": 256,
+  "total": 254,
   "files": 118,
   "by_file": {
     "tests/conversation/test_choice_consistency.py": 2,
-    "tests/conversation/test_claimed_write_effects.py": 4,
+    "tests/conversation/test_claimed_write_effects.py": 2,
     "tests/conversation/test_repairable_draft_is_preserved.py": 1,
     "tests/skills/test_directory_read_before_write.py": 2,
     "tests/test_a_bid_type_that_never_wins.py": 1,

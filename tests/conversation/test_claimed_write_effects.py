@@ -119,9 +119,11 @@ def test_the_reply_path_applies_the_check() -> None:
     with a_turn_is_asked():
         corrected = str(asyncio.run(chat._correct_unfulfilled_write_claims(LIVE_REPLY)))
         record = what_the_record_says()
-    assert corrected.startswith("There are 3 .py files")
-    assert "Correction" not in corrected, "nothing is written into her reply in her voice"
-    assert any("not on disk when the reply was checked" in fact for fact in record)
+    (claim,) = find_unfulfilled_write_claims(LIVE_REPLY)
+    # The report is cut where it begins and what came before it stands as she said it: nothing is written into her
+    # reply in her voice. What was found goes to her record instead, once, naming the file her reply named.
+    assert corrected == LIVE_REPLY[: claim.start].rstrip()
+    assert len(record) == 1 and claim.path in record[0]
     assert not any("no write" in fact for fact in record)
 
 
