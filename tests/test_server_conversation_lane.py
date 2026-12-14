@@ -18737,8 +18737,10 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
 
     assert seen and all(expected in support for support in seen)
     payload = json.loads(response.body)
-    assert expected in payload["notice"]
-    assert payload["response"] == ""
+    assert expected in payload["response"]
+    assert "The rest of the request is still open." in payload["response"]
+    assert payload["status"] == "supporting_evidence_delivered"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
 
 
 @pytest.mark.asyncio

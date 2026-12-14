@@ -43,11 +43,8 @@ class OperationOutput:
     http_text: ObservedHttpText | None = None
 
 
-def observed_capability_response(
-    said: str, text: str, *, status: str, complete: bool, terminal_view: dict[str, Any] | None = None,
-    approval: dict[str, Any] | None = None,
-) -> JSONResponse:
-    """Keep the exact reply composed by a governed capability reader."""
+def record_observed_response(said: str, text: str, *, status: str, complete: bool) -> None:
+    """Bind the exact response text and its completion standing to this turn."""
     from core.runtime.turn_outcome import current_turn
 
     if (turn := current_turn()) is not None:
@@ -57,6 +54,14 @@ def observed_capability_response(
             "status": status,
             "semantic_completion_satisfied": complete,
         }, once=True)
+
+
+def observed_capability_response(
+    said: str, text: str, *, status: str, complete: bool, terminal_view: dict[str, Any] | None = None,
+    approval: dict[str, Any] | None = None,
+) -> JSONResponse:
+    """Keep the exact reply composed by a governed capability reader."""
+    record_observed_response(said, text, status=status, complete=complete)
     return JSONResponse({
         "response": text, "status": status, "response_confidence": "observed",
         **({"terminal_view": terminal_view} if terminal_view is not None else {}),

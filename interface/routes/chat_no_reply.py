@@ -187,31 +187,38 @@ def no_reply_payload(
     return JSONResponse({**fields, "status": status, **notice}, status_code=status_code, headers=headers)
 
 
-async def recover_complete_runtime_answer(
+async def recover_runtime_answer(
     message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
     required_output_kind: str | None = None,
 ) -> JSONResponse | None:
-    """Deliver a complete native answer through the ordinary transcript and receipt path."""
+    """Deliver checked native findings when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
+    from core.conversation.supporting_evidence import supporting_reply_evidence
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.verify.turn_receipt import current_receipt, record_response_path
 
     from .chat import _emit_chat_output_receipt
+    from .chat_http_shapes import record_observed_response
     from .chat_reply_shaping import _enforce_final_requested_output_contract
 
     custody = current_turn_evidence_custody()
     if custody is None or (session_id and session_id != custody.session_id):
         return None
     answer = custody.complete_answer(message)
-    if answer is None:
-        return None
+    if answer is not None:
+        text, status, confidence = answer.text, answer.status, answer.confidence
+    else:
+        if required_output_kind or not (support := supporting_reply_evidence(message)):
+            return None
+        text = f"{support}\n\nThe rest of the request is still open."
+        status, confidence = "supporting_evidence_delivered", "observed"
     proof: dict[str, Any] = {}
     verified = await asyncio.to_thread(
         _enforce_final_requested_output_contract,
-        proof, user_message=message, reply_text=answer.text,
+        proof, user_message=message, reply_text=text,
         desktop_execution_contract=False if required_output_kind else None,
     )
-    if verified != answer.text or proof.get("final_requested_output_contract_satisfied") is not True:
+    if verified != text or proof.get("final_requested_output_contract_satisfied") is not True:
         return None
     if required_output_kind and (
         proof.get("final_requested_output_contract_required") is not True
@@ -220,33 +227,37 @@ async def recover_complete_runtime_answer(
         return None
     metadata = {
         "answer_provenance": answer_provenance_from_turn(
-            answer.text, response_path=answer.status, model_native_inference=False,
+            text, response_path=status, model_native_inference=False,
         ).to_dict(),
     }
     if exchange_id:
         await _chat_preflight._complete_logged_exchange(
-            exchange_id, message, answer.text, record_experience=False, exchange_metadata=metadata,
+            exchange_id, message, text, record_experience=False, exchange_metadata=metadata,
         )
     else:
         await _chat_preflight._log_exchange(
-            message, answer.text, session_id=custody.session_id, record_experience=False, exchange_metadata=metadata,
+            message, text, session_id=custody.session_id, record_experience=False, exchange_metadata=metadata,
         )
     receipt = current_receipt()
-    record_response_path(answer.status, model_generation=bool(custody.generations() or receipt and receipt.model_generation))
+    used_generation = bool(custody.generations() or receipt and receipt.model_generation)
+    record_response_path(status, model_generation=used_generation)
+    if answer is None:
+        record_observed_response(message, text, status=status, complete=False)
     await _emit_chat_output_receipt(
-        answer.text, cause="chat_response",
-        metadata={"status": answer.status, "path": "native_answer_recovery",
-                  "response_confidence": answer.confidence, "recovered_from": failed_status},
+        text, cause="chat_response",
+        metadata={"status": status, "path": "native_answer_recovery",
+                  "response_confidence": confidence, "recovered_from": failed_status},
     )
     return JSONResponse({
-        "response": answer.text,
-        "status": answer.status,
-        "response_confidence": answer.confidence,
+        "response": text,
+        "status": status,
+        "response_confidence": confidence,
         "conversation_lane": lane,
         "live_turn_contract": {
             "response_authority_kind": "native_runtime_result",
             "response_authority_proven": True,
-            "semantic_completion_satisfied": True,
+            "semantic_completion_satisfied": answer is not None,
+            "model_generation_used": used_generation,
             "final_requested_output_contract_proven": True,
             "recovered_from": failed_status,
         },
@@ -413,11 +424,11 @@ async def what_a_turn_with_no_reply_returns(
 
     from . import chat as _chat
 
-    complete = await recover_complete_runtime_answer(
+    recovered = await recover_runtime_answer(
         original_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id, session_id=session_id,
     )
-    if complete is not None:
-        return complete
+    if recovered is not None:
+        return recovered
     turn = current_turn()
     interrupted = turn is not None and any(
         receipt["kind"] == "generation_aborted_memory_pressure" and receipt["payload"].get("foreground")

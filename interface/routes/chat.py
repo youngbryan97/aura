@@ -5507,12 +5507,12 @@ async def _the_lane_formed_no_reply(
     status_override: str = "",
     **fields: Any,
 ) -> JSONResponse:
-    """Recover a complete native answer or report what the lane could serve."""
-    complete = await _chat_no_reply.recover_complete_runtime_answer(
+    """Recover native findings or report what the lane could serve."""
+    recovered = await _chat_no_reply.recover_runtime_answer(
         user_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id, session_id=session_id,
     )
-    if complete is not None:
-        return complete
+    if recovered is not None:
+        return recovered
     return await _chat_no_reply.no_reply_response(
         why=_conversation_lane_user_message(lane, timed_out=timed_out, status_override=status_override),
         held=await _chat_no_reply.read_what_the_runtime_held(
@@ -11372,7 +11372,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
         if is_the_runtimes_notice(_final_reply):
             if not is_benchmark:
-                recovered = await _chat_no_reply.recover_complete_runtime_answer(
+                recovered = await _chat_no_reply.recover_runtime_answer(
                     _original_user_message, lane=lane_status, failed_status="runtime_notice",
                     exchange_id=pending_exchange_id, session_id=_chat_session_id,
                 )
