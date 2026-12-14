@@ -26,9 +26,10 @@ from typing import Any
 from core.making import her_own_mends as own
 from core.making.many_ways import Evidence, Way, evidence_of
 from core.making.searching import Found, Mend
-from core.making.tools import Case, _run
+from core.making.tools import Case, _read_artifact, _run
 from core.making.trying import Result
 from core.rebuilding.her_build_writes import governed
+from core.runtime.secure_path_custody import SecurePathCustodyError
 
 logger = logging.getLogger("Making.SearchingPython")
 
@@ -355,11 +356,17 @@ def _ran_with(code: str, cases: list[Case], some: Sequence[Way], failing: list[i
         governed("write_text", given, json.dumps({"source": code, "file": str(main), "a_run_s": A_RUN_S, "seconds": seconds, "failing": failing, "passing": passing,
                                                   "cases": [c.model_dump() for c in cases], "ways": [[w.start, w.end, w.text] for w in some]}), source="making.searching_python")
         try:
-            _run([sys.executable, "-I", str(runner), str(given), str(told)], folder, timeout=seconds + 20.0)
+            _run([sys.executable, "-I", str(runner), str(given), str(told)], folder,
+                 timeout=seconds + 20.0, language="python")
         except Exception as exc:  # noqa: BLE001 - a way that takes the process with it ends the search, with what it had found
             logger.info("A tool: the search broke off (%s).", str(exc)[:200])
+        try:
+            transcript = _read_artifact(folder, told.name)
+        except (SecurePathCustodyError, OSError, ValueError) as exc:
+            logger.info("A tool: its search did not leave a readable transcript (%s).", type(exc).__name__)
+            return []
         rows = []
-        for line in told.read_text(encoding="utf-8").splitlines() if told.is_file() else ():
+        for line in transcript.splitlines():
             try:
                 rows.append(json.loads(line))
             except ValueError:

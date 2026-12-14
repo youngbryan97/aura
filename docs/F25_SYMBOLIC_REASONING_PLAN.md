@@ -3006,3 +3006,26 @@ request `max x in [0, 1000000]: x*(1000000-x)` returned exactly
 receipt `8122a116c2b1` recorded delivery by the native Floor path in 1.14
 seconds. This revision preceded the catalog observation fixes and still
 carried its startup lock taint.
+
+### Transfer and reliability evidence, 14 December 2026
+
+The local procedure path fits a program to observed examples, checks it on
+separate examples and saves the checked artifact. An isolated chat test
+reopened the artifact in a fresh task and checked it again before applying
+it to new inputs. Broader transfer requires fresh problem families, a fixed
+evaluation revision, a baseline with the learned artifact removed and a
+delayed check after restart. Measure correctness, work spent and operator
+interventions against the same tasks in each condition.
+
+Goal pursuit now carries exact constraint conflicts, confirmed effect
+observations and resource deferrals. An open goal can enter local research
+and earn completion from a checked answer. Cross-faculty evaluations should
+show which observed result supplied a later step's input and what changes
+when that handoff is removed.
+
+Generated command-line trials use macOS Seatbelt to restrict user-data reads,
+network and writes. Each trial gets a minimal environment, a writable case
+directory and explicit program inputs. The isolated runner exercised all ten
+installed languages and denied a read of an unrelated test file. Process
+containment for the full app and an ordinary live autonomous mend remain
+open evidence requirements.

@@ -1006,6 +1006,35 @@ def test_a_tool_is_run_with_no_network_and_no_writing_outside(tmp_path):
     assert not asyncio.run(try_tool(net, languages()["python"], [Case(rule="net", prints=["200"])])).rules[0].ok
 
 
+def test_a_tool_can_only_read_its_admitted_trial_data(monkeypatch, tmp_path):
+    if not shutil.which("sandbox-exec"):
+        pytest.skip("no sandbox here")
+    outside = tmp_path / "unrelated.txt"
+    outside.write_text("outside the trial")
+    monkeypatch.setenv("AURA_MAKER_SENTINEL", "trial environment test")
+    code = """
+import os
+import sys
+from pathlib import Path
+
+if "--help" in sys.argv:
+    print("Usage: check the trial's file access")
+    sys.exit(0)
+
+try:
+    Path(sys.argv[1]).read_bytes()
+except PermissionError:
+    print("outside read denied")
+print("private environment absent", "AURA_MAKER_SENTINEL" not in os.environ)
+Path("result.txt").write_bytes(Path("input.txt").read_bytes())
+"""
+    case = Case(rule="trial file isolation", args=[str(outside)], files={"input.txt": "example data"},
+                prints=["outside read denied", "private environment absent True"],
+                writes={"result.txt": "example data"}, leaves_with=0)
+    trial = asyncio.run(try_tool(code, languages()["python"], [case]))
+    assert trial.rules[0].ok, trial.rules[0].why
+
+
 # ── making one ───────────────────────────────────────────────────────
 
 class _Model:

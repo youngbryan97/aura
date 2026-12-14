@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from core.making.trying import Result, Trial
 from core.rebuilding.her_build_writes import governed
+from core.runtime.secure_path_custody import DirectoryCustody, SecurePathCustodyError
 
 logger = logging.getLogger("Making.Tools")
 
@@ -28,6 +29,7 @@ __all__ = ["Case", "Cases", "Language", "languages", "try_tool", "lines_each_ran
 
 #: The longest one run may take, and the most of what it prints that is read.
 RUN_S, MOST_PRINTED = 20.0, 20000
+MAX_ARTIFACT_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -79,22 +81,58 @@ class Cases(BaseModel):
 _PROFILE = """(version 1)
 (allow default)
 (deny network*)
+(deny file-read-data {protected})
+(allow file-read-data {readable})
 (deny file-write*)
-(allow file-write* (subpath "{folder}") {more}(literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))
+(allow file-write* {scratch} (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))
 """
-#: What a compiler keeps its own workings in, which a build may write and a run may not.
-_BUILDS_IN = '(subpath "/private/var/folders") '
+_TOOL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
 
 
-def _run(argv: list[str], folder: Path, typed: str = "", timeout: float = RUN_S, *, building: bool = False) -> tuple[int, str, str]:
+def _run(
+    argv: list[str], folder: Path, typed: str = "", timeout: float = RUN_S, *,
+    language: str, building: bool = False, artifacts: tuple[Path, ...] = (),
+) -> tuple[int, str, str]:
     from core.governance_context import local_internal_governed_scope
     from core.runtime.subprocess_gateway import get_subprocess_gateway
+    from core.sandbox.untrusted_python import _USER_DATA_TREES, _child_environment, _escape, _interpreter_paths
+
+    command = shutil.which(argv[0])
+    if command is None:
+        raise FileNotFoundError(f"The installed tool {argv[0]} is unavailable.")
+
+    def rule(kind: str, path: str | Path) -> str:
+        return f'({kind} "{_escape(str(path))}")'
+
+    scratch = rule("subpath", folder)
+    roots = []
+    child_env = _child_environment(folder)
+    child_env["PATH"] = _TOOL_PATH
+    if language == "python":
+        roots.extend(_interpreter_paths())
+        child_env["PYTHONNOUSERSITE"] = "1"
+    if building:
+        child_env["CLANG_MODULE_CACHE_PATH"] = str(folder / "modules")
+        child_env["SWIFT_MODULE_CACHE_PATH"] = str(folder / "modules")
+    if language == "rust" and building:
+        toolchain = Path.home() / ".rustup"
+        roots.append(str(toolchain))
+        child_env["RUSTUP_HOME"] = str(toolchain)
+
+    # The macOS dynamic loader has system paths outside the toolchain roots.
+    # Protect user data and temporary directories before admitting the trial's inputs.
+    protected = " ".join(rule("subpath", root) for root in (*_USER_DATA_TREES, "/private/tmp"))
+    files = (command, Path(command).resolve(), *artifacts)
+    readable = " ".join([scratch, *(rule("subpath", root) for root in roots),
+                         *(rule("literal", path) for path in files)])
 
     profile = folder / ".sandbox"
-    governed("write_text", profile, _PROFILE.format(folder=folder, more=_BUILDS_IN if building else ""), source="making.tools")
+    governed("write_text", profile, _PROFILE.format(scratch=scratch, readable=readable, protected=protected),
+             source="making.tools")
     with local_internal_governed_scope("making.tools", domain="tool_execution"):
-        done = get_subprocess_gateway().run(["sandbox-exec", "-f", str(profile), *argv], cwd=str(folder), input=typed,
-                                            env={**os.environ, "TMPDIR": str(folder)}, timeout=timeout, source="making.tools", accelerator_capability="none")
+        done = get_subprocess_gateway().run(["/usr/bin/sandbox-exec", "-f", str(profile), command, *argv[1:]],
+                                            cwd=str(folder), input=typed, env=child_env, timeout=timeout,
+                                            source="making.tools", accelerator_capability="none")
     return int(done.returncode), str(done.stdout or "")[:MOST_PRINTED], str(done.stderr or "")[:4000]
 
 
@@ -108,22 +146,25 @@ def _try(code: str, language: Language, cases: list[Case]) -> Trial:
         trial = Trial()
         if language.build:
             try:
-                left, printed, wrong = _run([part.format(**say) for part in language.build], folder, timeout=180.0, building=True)
+                left, printed, wrong = _run([part.format(**say) for part in language.build], folder,
+                                            timeout=180.0, language=language.name, building=True)
             except Exception as exc:  # noqa: BLE001 - a build that cannot be run is a build that failed
                 return Trial(generic=[Result("it builds", False, f"{type(exc).__name__}: {exc}"[:600])])
             if left != 0:
                 return Trial(generic=[Result("it builds", False, (wrong or printed)[:900])])
             trial.generic.append(Result("it builds", True))
         argv = [part.format(**say) for part in language.run]
+        artifacts = (out,) if language.build else (main,)
         if language.name == "python":
             from core.making.her_own_mends import known_by_reading
 
             wrong = known_by_reading(code)
             trial.generic.append(Result("nothing in it is wrong that can be read", not wrong, wrong))
         if language.name != "sql":
-            trial.generic.append(_told(lambda: _helps(argv, folder)))
+            trial.generic.append(_told(lambda: _helps(argv, folder / "help", language.name, artifacts)))
         for n, case in enumerate(cases):
-            trial.rules.append(_told(lambda case=case: _one(case, argv, folder / f"run{n}"), f"{case.rule} [case {n + 1}]"))
+            trial.rules.append(_told(lambda: _one(case, argv, folder / f"run{n}", language.name, artifacts),
+                                     f"{case.rule} [case {n + 1}]"))
         return trial
 
 
@@ -135,14 +176,15 @@ def _told(act: Any, name: str = "it says how it is used") -> Result:
         return Result(name, False, f"{type(exc).__name__}: {exc}"[:400])
 
 
-def _helps(argv: list[str], folder: Path) -> str:
-    left, printed, wrong = _run([*argv, "--help"], folder)
+def _helps(argv: list[str], folder: Path, language: str, artifacts: tuple[Path, ...]) -> str:
+    governed("ensure_directory", folder, source="making.tools")
+    left, printed, wrong = _run([*argv, "--help"], folder, language=language, artifacts=artifacts)
     if "Traceback" in wrong:
         return wrong[-400:]
     return "" if len((printed + wrong).strip()) > 20 and left == 0 else f"--help printed {len(printed)} characters and left with {left}"
 
 
-def _one(case: Case, argv: list[str], folder: Path) -> str:
+def _one(case: Case, argv: list[str], folder: Path, language: str, artifacts: tuple[Path, ...]) -> str:
     governed("ensure_directory", folder, source="making.tools")
     for name, text in case.files.items():
         target = (folder / name).resolve()
@@ -150,7 +192,7 @@ def _one(case: Case, argv: list[str], folder: Path) -> str:
             return f"a case names a file outside its folder: {name}"
         governed("ensure_directory", target.parent, source="making.tools")
         governed("write_text", target, text, source="making.tools")
-    left, printed, wrong = _run([*argv, *case.args], folder, case.typed)
+    left, printed, wrong = _run([*argv, *case.args], folder, case.typed, language=language, artifacts=artifacts)
     said = f"run with {case.args} and given {case.typed[:120]!r} it printed {printed[:300]!r}" + (f" and to standard error {wrong[-260:]!r}" if wrong else "")
     if case.leaves_with is not None and left != case.leaves_with:
         return f"it left with {left} and not {case.leaves_with}; {said}"
@@ -164,12 +206,23 @@ def _one(case: Case, argv: list[str], folder: Path) -> str:
         if bad and bad in both:
             return f"{bad!r} is in what it printed; {said}"
     for name, holds in case.writes.items():
-        made = folder / name
-        if not made.is_file():
-            return f"it made no {name}; {said}"
-        if holds and holds not in made.read_text(encoding="utf-8", errors="replace"):
+        try:
+            content = _read_artifact(folder, name)
+        except (SecurePathCustodyError, OSError):
+            return f"it made no readable regular file at {name}; {said}"
+        if holds and holds not in content:
             return f"{name} does not hold {holds!r}"
     return ""
+
+
+def _read_artifact(folder: Path, name: str) -> str:
+    with DirectoryCustody.acquire(folder) as directory:
+        descriptor = directory.open_file(name, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            data = stream.read(MAX_ARTIFACT_BYTES + 1)
+    if len(data) > MAX_ARTIFACT_BYTES:
+        raise ValueError("The trial artifact exceeded its inspection budget.")
+    return data.decode("utf-8", errors="replace")
 
 
 def _ran(code: str, language: Language, cases: list[Case]) -> list[set[int]]:
@@ -186,8 +239,12 @@ def _ran(code: str, language: Language, cases: list[Case]) -> list[set[int]]:
         for n, case in enumerate(cases):
             here = folder / f"run{n}"
             told = here / ".ran"
-            _told(lambda case=case, here=here, told=told: _one(case, [sys.executable, str(runner), str(main), str(told)], here))
-            out.append(lines_in(told.read_text(encoding="utf-8")) if told.is_file() else set())
+            _told(lambda: _one(case, [sys.executable, str(runner), str(main), str(told)], here, language.name, (runner, main)))
+            try:
+                ran = lines_in(_read_artifact(here, told.name))
+            except (SecurePathCustodyError, OSError, ValueError):
+                ran = set()
+            out.append(ran)
         return out
 
 
