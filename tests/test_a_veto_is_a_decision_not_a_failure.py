@@ -50,6 +50,50 @@ async def test_code_repair_generates_evidence_before_governance_disposition(
     generator.generate_fix.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_disposition", ["approval", "validation"])
+async def test_a_fault_with_a_prior_attempt_leaves_room_for_other_faults(tmp_path, first_disposition):
+    paths = (tmp_path / "first.py", tmp_path / "second.py")
+    for path in paths:
+        path.write_text("value = 1\n", encoding="utf-8")
+    bugs = []
+    for path in paths:
+        event = SimpleNamespace(file_path=path.name, line_number=1, error_type="ValueError")
+        bugs.append({"pattern": SimpleNamespace(fingerprint=path.stem, events=[event])})
+
+    engine = object.__new__(AutonomousSelfModificationEngine)
+    engine.code_base = tmp_path
+    engine.auto_fix_enabled = False
+    engine._repair_attempts = {}
+    engine._start_mending = lambda: False
+    engine.runtime_promotion_enabled = lambda: False
+    engine.safe_auto_repair_enabled_for = lambda _proposal: (False, "operator approval required")
+    engine.learning_system = SimpleNamespace(suggest_strategy=lambda *_args, **_kwargs: None)
+    engine.diagnose_current_bugs = AsyncMock(return_value=bugs)
+    engine.propose_fix = AsyncMock(return_value={"fix": object()})
+    engine._quarantine_fix_proposal = AsyncMock(side_effect=[
+        {"validated": False, "blocked_at": first_disposition, "proposal_id": "first"},
+        {"validated": True, "proposal_id": "second"},
+        {"validated": True, "proposal_id": "retried"},
+    ])
+
+    first = await engine.run_autonomous_cycle()
+    second = await engine.run_autonomous_cycle()
+    assert first["disposition"] == (
+        "proposal_refused_by_policy" if first_disposition == "approval" else "proposal_validation_failed"
+    )
+    assert second["disposition"] == "proposal_quarantined"
+    assert [call.args[0] for call in engine.propose_fix.await_args_list] == bugs
+
+    if first_disposition == "validation":
+        assert (await engine.run_autonomous_cycle())["proposal"]["proposal_id"] == "retried"
+    else:
+        assert (await engine.run_autonomous_cycle())["disposition"] == "proposal_decision_reused"
+        paths[0].write_text("value = 2\n", encoding="utf-8")
+        assert (await engine.run_autonomous_cycle())["proposal"]["proposal_id"] == "retried"
+    assert engine.propose_fix.await_args.args == (bugs[0],)
+
+
 def test_ordinary_core_repair_uses_canonical_shadow_validated_tier():
     decision = classify_mutation_path("core/brain/cognitive/memory_management.py")
 

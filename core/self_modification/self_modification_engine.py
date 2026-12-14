@@ -65,6 +65,7 @@ _NON_FAILURE_REPAIR_DISPOSITIONS = frozenset(
         "proposal_decision_reused",
     }
 )
+_REPAIR_ATTEMPT_LIMIT = 200
 
 
 async def _keep_the_faults_she_heard() -> None:
@@ -268,7 +269,8 @@ class AutonomousSelfModificationEngine:
         self._last_cycle_error: dict[str, Any] | None = None
         self._last_refinement_error: dict[str, Any] | None = None
         self._last_proposal: dict[str, Any] | None = None
-        self._last_repair_decision: dict[str, Any] | None = None
+        self._repair_attempts: dict[tuple[bool, bool, str], dict[str, Any] | None] = {}
+        self._repair_cycle_active = False
 
         logger.info("✓ Autonomous Self-Modification Engine initialized")
 
@@ -807,6 +809,9 @@ class AutonomousSelfModificationEngine:
         2. Find bugs to fix
         ...
         """
+        if getattr(self, "_repair_cycle_active", False):
+            return {"success": True, "fixes_applied": 0, "disposition": "repair_cycle_already_active"}
+        self._repair_cycle_active = True
         cycle_start = time.time()
         try:
             # Dynamic Volition Pull
@@ -856,32 +861,34 @@ class AutonomousSelfModificationEngine:
 
             logger.info("Found %d observed faults eligible for repair evaluation", len(bugs))
 
-            # Step 2: Select top priority bug
-            top_bug = bugs[0]
-            logger.info("Targeting bug: %s", top_bug["pattern"].fingerprint)
-            repair_decision_key = await asyncio.to_thread(self._repair_decision_key, top_bug)
-
-            prior_decision = self._last_repair_decision
-            if (
-                isinstance(prior_decision, dict)
-                and prior_decision.get("key") == repair_decision_key
-                and prior_decision.get("disposition")
-                in {"proposal_quarantined", "proposal_refused_by_policy"}
-            ):
-                disposition = str(prior_decision["disposition"])
-                logger.info(
-                    "Repair decision unchanged for %s; reusing %s receipt",
-                    top_bug["pattern"].fingerprint,
-                    disposition,
-                )
+            # Reuse a completed decision only while the source and promotion
+            # authority are the same. Unfinished attempts are rotated.
+            auto_fix = self.auto_fix_enabled
+            safe_auto = safe_autonomous_repair_decision().allowed
+            candidates = await asyncio.to_thread(lambda: {
+                (auto_fix, safe_auto, self._repair_decision_key(bug)): bug for bug in bugs
+            })
+            attempts = self._repair_attempts
+            repair_decision_key = next((key for key in candidates if key not in attempts), None)
+            if repair_decision_key is None:
+                repair_decision_key = next((key for key in attempts if key in candidates and attempts[key] is None), None)
+            if repair_decision_key is None:
+                prior_decision = attempts[next(iter(candidates))]
+                assert prior_decision is not None
                 return {
                     "success": True,
                     "bugs_found": len(bugs),
                     "fixes_applied": 0,
                     "disposition": "proposal_decision_reused",
-                    "reused_disposition": disposition,
-                    "proposal": prior_decision.get("proposal"),
+                    "reused_disposition": prior_decision["disposition"],
+                    "proposal": prior_decision["proposal"],
                 }
+            attempts.pop(repair_decision_key, None)
+            attempts[repair_decision_key] = None
+            if len(attempts) > _REPAIR_ATTEMPT_LIMIT:
+                del attempts[next(iter(attempts))]
+            top_bug = candidates[repair_decision_key]
+            logger.info("Targeting bug: %s", top_bug["pattern"].fingerprint)
 
             # Check if learning system has suggestions
             error_type = top_bug["pattern"].events[0].error_type
@@ -960,10 +967,14 @@ class AutonomousSelfModificationEngine:
                 disposition = "proposal_validation_failed"
             cycle_succeeded = disposition != "proposal_validation_failed"
             if cycle_succeeded:
-                self._last_repair_decision = {
-                    "key": repair_decision_key,
+                attempts[repair_decision_key] = {
                     "disposition": disposition,
-                    "proposal": quarantine,
+                    "proposal": {
+                        key: quarantine[key] for key in (
+                            "proposal_id", "file_path", "status", "validated", "blocked_at",
+                            "blocked_reason", "promotion_artifact_path", "will_receipt_id",
+                        ) if key in quarantine
+                    },
                 }
             logger.info(
                 "Repair proposal disposition=%s status=%s",
@@ -994,6 +1005,8 @@ class AutonomousSelfModificationEngine:
                 "error": failure["error"],
                 "failure": failure,
             }
+        finally:
+            self._repair_cycle_active = False
 
     # ========================================================================
     # Refinement (Recursive Self-Architecture)
