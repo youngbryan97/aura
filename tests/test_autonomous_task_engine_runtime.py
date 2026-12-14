@@ -1762,7 +1762,7 @@ def test_shadow_mode_uses_the_registered_executor_scope(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_shadow_dispatch_uses_the_local_executor_declaration(tmp_path):
+async def test_shadow_dispatch_uses_the_local_executor_declaration():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._capability_manager = SimpleNamespace(verify_access=lambda *_: True)
     undeclared = AsyncCallRecorder(return_value="unexpected effect")
@@ -1778,9 +1778,42 @@ async def test_shadow_dispatch_uses_the_local_executor_declaration(tmp_path):
     await engine._execute_step_with_retry(step, plan)
     assert step.status == StepStatus.SKIPPED and not step.verified
     assert not (await engine._synthesize_result(plan, duration=0.0)).succeeded
-    note = tmp_path / "note.txt"
+
+
+@pytest.mark.asyncio
+async def test_task_file_read_uses_the_governed_reader_and_needs_complete_output(tmp_path, monkeypatch):
+    from core.skills.file_operation import _MAX_READ_CHARS, FileOperationSkill
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    note = workspace / "note.txt"
     note.write_text("observed value", encoding="utf-8")
-    assert await engine._invoke_tool("read_file", {"path": str(note)}, is_shadow=True) == "observed value"
+    long_note = workspace / "long.txt"
+    long_note.write_text("m" * (_MAX_READ_CHARS + 1), encoding="utf-8")
+    external_note = tmp_path / "outside.txt"
+    external_note.write_text("outside the scoped read", encoding="utf-8")
+
+    skill = FileOperationSkill()
+    skill.root_dir = str(workspace)
+
+    async def dispatch(name, arguments, **_kwargs):
+        assert name == skill.name and arguments["action"] == "read"
+        return await skill.execute(arguments)
+
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._capability_manager = SimpleNamespace(verify_access=lambda *_: True)
+    step = TaskStep("read", "Read the file", "read_file", {}, "response is non-empty")
+
+    observed = await engine._invoke_tool("read_file", {"path": str(note)}, is_shadow=True)
+    assert observed["content"].endswith("observed value") and observed["verification"] == "observed"
+    assert await engine._verify_step(step, observed)
+    partial = await engine._invoke_tool("read_file", {"path": str(long_note)}, is_shadow=True)
+    assert partial["truncated"] and not await engine._verify_step(step, partial)
+    denied = await engine._invoke_tool("read_file", {"path": str(external_note)}, is_shadow=True)
+    assert denied["ok"] is False and "content" not in denied
+    assert not await engine._verify_step(step, denied)
 
 
 def test_tool_result_is_failure_catches_plain_string_failures():

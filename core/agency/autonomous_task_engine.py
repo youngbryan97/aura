@@ -2502,10 +2502,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return {"ok": False, "error": str(e) or type(e).__name__}
             return {"ok": False, "error": "Python execution unavailable"}
 
-        async def _write_file(path: str, content: str, **kwargs) -> Any:
-            """Write through the canonical governed file capability."""
+        async def _governed_file_operation(arguments: dict[str, Any], **kwargs) -> Any:
+            """Use the normal file authority and retain its execution evidence."""
             try:
-
                 orch = resolve_orchestrator()
                 if orch and hasattr(orch, "execute_tool"):
                     origin = _normalize_origin(kwargs.get("origin")) or (
@@ -2514,14 +2513,14 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     payload_context = kwargs.get("payload_context")
                     return await orch.execute_tool(
                         "file_operation",
-                        {"action": "write", "path": path, "content": content},
+                        arguments,
                         origin=origin,
                         payload_context=(
                             dict(payload_context)
                             if isinstance(payload_context, dict)
                             else {
                                 "origin": origin,
-                                "objective": "autonomous task file output",
+                                "objective": "autonomous task file operation",
                             }
                         ),
                     )
@@ -2530,16 +2529,16 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return {"ok": False, "error": str(e) or type(e).__name__}
             return {"ok": False, "error": "Governed file capability unavailable"}
 
-        async def _read_file(path: str, **kwargs) -> str | dict[str, Any]:
-            """Read content from a file."""
-            import aiofiles
+        async def _write_file(path: str, content: str, **kwargs) -> Any:
+            """Write through the canonical governed file capability."""
+            return await _governed_file_operation({"action": "write", "path": path, "content": content}, **kwargs)
 
-            try:
-                async with aiofiles.open(path) as f:
-                    return await f.read()
-            except OSError as e:
-                record_degradation("autonomous_task_engine", e)
-                return {"ok": False, "error": str(e) or type(e).__name__}
+        async def _read_file(path: str, **kwargs) -> Any:
+            """Read through the same bounded, governed capability as other file work."""
+            result = await _governed_file_operation({"action": "read", "path": path}, **kwargs)
+            if isinstance(result, Mapping) and result.get("truncated") is True:
+                return {**result, "ok": False, "verified": False, "error": "The file read exceeded its output budget"}
+            return result
 
         async def _remember(
             content: str,
