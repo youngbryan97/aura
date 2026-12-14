@@ -10912,6 +10912,7 @@ async def test_api_chat_projects_verified_action_episode_without_model_generatio
     chat_common._conversation_log.append(
         {
             "id": "verified-action-exchange",
+            "timestamp": time.time(),
             "user": "Open DefinitelyNotInstalledAuraProbe.",
             "aura": "The application was not found.",
             "status": "complete",

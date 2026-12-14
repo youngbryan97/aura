@@ -191,6 +191,37 @@ def test_an_unreconciled_effect_cannot_be_remembered_as_failure_or_success() -> 
     assert action_episode_reply("Did the export work?", episode) is None
 
 
+def test_a_bare_outcome_question_needs_the_previous_exchange():
+    old = ActionEpisode("Build a warehouse schedule.", "build_app", "completed", True)
+    unrelated = ActionEpisode("Organize the scanned receipts.", "desktop_task", "failed", False)
+    question = "Why did that fail?"
+    assert select_action_episode(question, [old, unrelated]) is None
+    assert select_action_episode(question, [old, unrelated], previous=old) is old
+
+
+def test_deferred_execution_cannot_author_a_past_failure():
+    episode = action_episode_from_execution(
+        "Prepare the archive.",
+        {"ok": False, "result": {"status": "running", "deferred": True}},
+        capability="archive", authority_proven=True,
+    )
+    assert episode is not None
+    assert not episode.authority_proven
+    assert episode.authority_reason == "action_outcome_unconfirmed"
+    assert action_episode_reply("Why did that fail?", episode) is None
+
+
+def test_a_result_already_true_at_the_start_is_not_an_observed_action():
+    from core.conversation.action_episode import recorded_action_account
+
+    receipt = {
+        "ok": True, "effect_verified": True,
+        "result": {"already_true_at_the_start": True,
+                   "action_account": {"outcome": "complete", "paragraphs": ["I made the change."]}},
+    }
+    assert recorded_action_account({"receipts": [receipt]}) == ("", ())
+
+
 @pytest.mark.asyncio
 async def test_owner_keeps_a_verified_action_across_desktop_epochs(monkeypatch):
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope

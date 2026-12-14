@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from core.language.action_outcome import action_outcome_question, episode_nominals
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import tool_execution_outcome, tool_requires_reconciliation
 
 __all__ = [
     "ActionEpisode",
@@ -172,17 +172,17 @@ def _paragraphs(value: object) -> tuple[str, ...]:
 
 def recorded_action_account(result: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     """Read observations from independently checked step receipts."""
+    from core.epistemics.turn_effects import receipt_verifies_effect
+
     receipts = result.get("receipts")
     if not isinstance(receipts, list):
         return "", ()
     accounts = []
     for item in receipts:
         step = _mapping(item)
-        if step.get("ok") is not True or step.get("effect_verified") is not True:
+        if not receipt_verifies_effect(step, adapter_output=True):
             continue
         payload = _mapping(step.get("result"))
-        if tool_requires_reconciliation(step):
-            continue
         account = _mapping(payload.get("action_account"))
         if paragraphs := _paragraphs(account.get("paragraphs")):
             accounts.append((_text(account.get("outcome"), limit=100), paragraphs))
@@ -211,6 +211,10 @@ def action_episode_from_execution(
     elif type(outcome) is not bool:
         authority_proven = False
         authority_reason = "missing_explicit_outcome"
+    elif any(tool_execution_outcome(envelope).partition(":")[0] == "unknown"
+             for envelope in (outer, {**result, "ok": outcome})):
+        authority_proven = False
+        authority_reason = "action_outcome_unconfirmed"
     status = _text(
         outer.get("status") or result.get("status") or ("completed" if succeeded else "failed"),
         limit=160,
@@ -272,16 +276,16 @@ def select_action_episode(
                     matched.append(episode)
             if any(episode.account for episode in matched):
                 return matched[0] if len(matched) == 1 else None
-        elif target is not None and relation.referential and previous is not None and previous.account:
-            return previous
     question_terms = _tokens(question) - _OUTCOME_TERMS
+    if not question_terms:
+        return previous if relation.referential else None
     scored = []
     for recency, episode in enumerate(episodes):
         if episode.account:
             continue
         terms = _tokens(episode.objective)
         overlap = len(question_terms & terms)
-        if overlap or not question_terms:
+        if overlap:
             scored.append((overlap, relation.asks_about_failure and not episode.succeeded, recency, episode))
     if not scored:
         return None
