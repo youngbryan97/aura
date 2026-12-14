@@ -1,9 +1,11 @@
-"""Read the clauses of a coordinated request without granting their effects."""
+"""Read action clauses and registered capability inputs without granting their effects."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
 
 from core.cognition.what_each_input_is import (
     _back,
@@ -13,6 +15,8 @@ from core.cognition.what_each_input_is import (
     requested_predicates,
 )
 from core.language.what_she_is_asked_to_do import denied_predicates, the_verbs_asked_of_her
+from core.runtime.argument_types import OperationObservation
+from core.runtime.pending_arguments import PendingArguments
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,3 +165,175 @@ def result_consumer(
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
     return ResultConsumer(destination)
+
+
+@dataclass(frozen=True, slots=True)
+class OperationReading:
+    name: str
+    registration: Any
+    operation: str
+    effect_scope: str | None
+    arguments: dict[str, Any] | None
+    gap: str
+    pending: PendingArguments | None = None
+    inquiry_source: str = ""
+    observation: OperationObservation | None = None
+
+
+def operation_contract_digest(name: str, registration: Any, arguments: dict[str, Any], goal: str) -> str:
+    """Identify the bound inputs and live registration that admitted a saved task operation."""
+    from core.cognition.invoking_herself import registered_argument_schema, result_form_of
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
+    from core.skills.catalog_policy import effect_scope_of
+
+    if registration is None or not getattr(registration, "enabled", True):
+        raise ValueError("The registered operation is unavailable")
+    target = resolve_skill_target(registration)
+    action = declared_action_name(target, arguments)
+    output = result_form_of(registration)
+    return canonical_request_hash({
+        "name": name, "version": getattr(registration, "contract_version", "1"),
+        "implementation": getattr(registration, "source_sha256", ""),
+        "inputs": registered_argument_schema(registration), "outputs": output.model_json_schema() if output else None,
+        "action": action, "scope": action_effect_scope(target, action, effect_scope_of(name, registration), arguments=arguments),
+        "arguments": arguments, "goal": goal,
+    })
+
+
+def read_operations(said: str, catalog: Mapping[str, Any]) -> list[OperationReading]:
+    """Read registered operations and their unsatisfied inputs without dispatching."""
+    from core.cognition.invoking_herself import (
+        bind_registered_command,
+        bind_registered_literal_action,
+        bind_registered_located_action,
+        form_of,
+        registered_argument_schema,
+    )
+    from core.skills.action_scope import (
+        action_effect_scope,
+        declared_action_name,
+        resolve_skill_target,
+    )
+    from core.skills.catalog_policy import DESK_COMPANY_TOOLS, NOT_OFFERED_TO_A_TURN, effect_scope_of
+
+    readings = []
+    managed_commands = []
+    for name, registration in catalog.items():
+        if name in NOT_OFFERED_TO_A_TURN - DESK_COMPANY_TOOLS or not getattr(registration, "enabled", True):
+            continue
+        schema = registered_argument_schema(registration)
+        if isinstance(schema, Mapping) and schema.get("auraForegroundOperationBinding") is True:
+            form = form_of(registration)
+            if getattr(form, "foreground_operation_binding", False) is True:
+                reading = _read_scoped_operation(name, registration, form, said)
+                if reading is not None:
+                    readings.append(reading)
+            continue
+        pending: list[PendingArguments] = []
+        arguments, operation, gap = bind_registered_command(registration, said, on_pending=pending.append)
+        if not operation:
+            arguments, operation, gap = bind_registered_literal_action(registration, said, on_pending=pending.append)
+        if not operation or (arguments is None and not pending):
+            located, located_operation, open_request = bind_registered_located_action(registration, said)
+            if located_operation and (not operation or located is not None or open_request is not None):
+                arguments, operation, gap = located, located_operation, ""
+                if open_request is not None:
+                    pending.append(open_request)
+                    gap = open_request.question
+        if not operation:
+            continue
+        scope = effect_scope_of(name, registration)
+        if arguments is not None:
+            target = resolve_skill_target(registration)
+            scope = action_effect_scope(target, declared_action_name(target, arguments), scope, arguments=arguments)
+        readings.append(OperationReading(
+            name, registration, operation, scope, arguments, gap, pending[0] if len(pending) == 1 else None,
+        ))
+        if (arguments is not None or len(pending) == 1) and isinstance(schema, Mapping):
+            for field in schema.get("properties", {}).values():
+                if not isinstance(field, Mapping) or not field.get("auraCommandOperand"):
+                    continue
+                prefix = tuple(field["auraCommandOperand"])
+                managed_commands.append(prefix)
+                if launcher := field.get("auraModuleLauncher"):
+                    managed_commands.append((launcher, "-m", *prefix))
+    if managed_commands:
+        # A proved registered operation owns its exact executable form. A
+        # generic executor cannot bypass its identity and scope checks.
+        readings = [
+            reading for reading in readings if not (
+                reading.arguments
+                and (operand := getattr(form_of(reading.registration), "generic_command_operand", None))
+                and isinstance(command := reading.arguments.get(operand), str)
+                and any(tuple(command.casefold().split()[:len(prefix)]) == prefix for prefix in managed_commands)
+            )
+        ]
+    return readings
+
+
+_SCOPED_OPERATION_EFFECTS = frozenset({"read_only", "pure_compute", "external_io"})
+
+
+def _read_scoped_operation(name: str, registration: Any, form: type, said: str) -> OperationReading | None:
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments, result_form_of
+    from core.cognition.what_each_input_is import (
+        has_argument_literal,
+        unresolved_endpoint_request,
+        unresolved_named_endpoint_request,
+    )
+    from core.runtime.argument_types import ArgumentType, UnresolvedEndpoint, operation_argument_contracts
+    from core.skills.action_scope import (
+        action_field_and_default,
+        declared_action_name,
+        declared_action_scopes,
+        resolve_skill_target,
+    )
+
+    target = resolve_skill_target(registration)
+    if getattr(target, "input_model", None) is not form:
+        return None
+    scopes = {action: scope for action, scope in declared_action_scopes(target).items()
+              if scope in _SCOPED_OPERATION_EFFECTS}
+    if not scopes:
+        return None
+    endpoint_types = {
+        kind for info in form.model_fields.values()
+        if any(isinstance(entry, UnresolvedEndpoint) for entry in info.metadata)
+        for kind in info.metadata if isinstance(kind, ArgumentType)
+    }
+    if endpoint_types and not any(has_argument_literal(said, kind) for kind in endpoint_types):
+        partial = unresolved_named_endpoint_request(form, said, eligible=scopes)
+        if partial is None and (endpoint := unresolved_endpoint_request(form, said)) is not None:
+            operation, field = endpoint
+            selector, _ = action_field_and_default(target)
+            options = frozenset(
+                action for action, contract in operation_argument_contracts(form, selector).items()
+                if contract.required == {field} and scopes.get(action.casefold()) == "read_only"
+            ) if selector else frozenset()
+            if options:
+                choices = " or ".join(sorted(options))
+                partial = PendingArguments(operation, {}, frozenset({field, selector}),
+                                           f"Which {field.upper()} should Aura check, and should she use {choices}?",
+                                           operation_options=options)
+            else:
+                partial = PendingArguments(operation, {}, frozenset({field}), f"Which {field.upper()} should Aura check?")
+        return (OperationReading(name, registration, partial.operation, None, None, partial.question, partial)
+                if partial is not None else None)
+    pending: list[PendingArguments] = []
+    observations: list[OperationObservation] = []
+    arguments, gap = bind_scoped_operation_arguments(
+        registration, said, scopes=_SCOPED_OPERATION_EFFECTS, on_pending=pending.append,
+        on_observation=observations.append,
+    )
+    if arguments is None and not gap and not pending:
+        return None
+    operation = declared_action_name(target, arguments) if arguments is not None else ""
+    observation = observations[0] if observations else None
+    if observation is not None and (
+        (output := result_form_of(registration)) is None or observation.result_field not in output.model_fields
+    ):
+        return OperationReading(name, registration, operation, None, None,
+                                 f"The capability has no validated result field for {observation.label}.")
+    return OperationReading(name, registration, operation, scopes.get(operation), arguments, gap,
+                             pending[0] if len(pending) == 1 else None, observation=observation)

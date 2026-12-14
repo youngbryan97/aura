@@ -749,74 +749,6 @@ class _BuildsAPlanWithoutTheModel:
                     context=dict(context or {}),
                 )
 
-        # 6. Universal Grounded Fallback (for any other matched skills / tools / abilities)
-        for skill in matched_skills:
-            if skill in (
-                "think",
-                "sovereign_terminal",
-                "computer_use",
-                "web_search",
-                "search_web",
-                "sovereign_browser",
-            ):
-                continue
-
-            # Fetch the skill contract from the registry to see what fields it expects
-            try:
-                from core.runtime.skill_contract import get_skill_registry
-                registry = get_skill_registry()
-                contract = registry.get(skill)
-            # not a failure: no skill registry, so the contract is unknown and the caller
-            # checks for None.
-            except (ImportError, AttributeError, RuntimeError):
-                contract = None
-
-            args = {}
-            if contract and isinstance(contract.input_schema, dict):
-                properties = contract.input_schema.get("properties") or {}
-                for prop_name in properties:
-                    prop_name_lower = prop_name.lower()
-                    if prop_name_lower in ("query", "q", "search"):
-                        args[prop_name] = self._extract_search_query(goal)
-                    elif prop_name_lower in ("url", "uri", "target", "path", "filename"):
-                        args[prop_name] = _extract_url(goal) or goal
-                    elif prop_name_lower in ("command", "code"):
-                        args[prop_name] = goal
-                    elif prop_name_lower in ("content", "message", "text", "prompt", "body", "input", "suggestion"):
-                        args[prop_name] = goal
-                    else:
-                        prop_info = properties[prop_name] or {}
-                        if prop_info.get("type") == "string":
-                            args[prop_name] = goal
-
-            if not args:
-                lowered_skill = skill.lower()
-                if "search" in lowered_skill or "find" in lowered_skill or "lookup" in lowered_skill:
-                    args = {"query": self._extract_search_query(goal)}
-                elif "browser" in lowered_skill or "url" in lowered_skill or "web" in lowered_skill:
-                    url = _extract_url(goal)
-                    args = {"url": url} if url else {"query": goal}
-                elif "clock" in lowered_skill or "time" in lowered_skill:
-                    args = {}
-                else:
-                    args = {"content": goal}
-
-            return TaskPlan(
-                plan_id=plan_id,
-                goal=goal,
-                steps=[
-                    TaskStep(
-                        step_id=f"{plan_id}_s0",
-                        description=f"Execute fallback action for '{skill}' capability.",
-                        tool=skill,
-                        args=args,
-                        success_criterion="step completes without error",
-                    )
-                ],
-                trace_id="",
-                context=dict(context or {}),
-            )
-
         return None
 
     def _build_grounded_fallback_plan(
@@ -834,3 +766,36 @@ class _BuildsAPlanWithoutTheModel:
             if desktop is not None:
                 return desktop
         return self._build_single_skill_fallback_plan(goal, plan_id, context)
+
+    def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
+        """Use a complete registered operation reading as a task step."""
+        from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
+        from core.cognition.operation_requests import operation_contract_digest, read_operations
+        from core.cognition.what_each_input_is import share_held_observations
+
+        from .autonomous_task_engine import TaskPlan, TaskStep
+
+        with share_registered_argument_schemas(), share_held_observations():
+            readings = read_operations(goal, discoverable_skills())
+        if not readings:
+            return None
+        admitted = dict(context or {})
+        if len(readings) != 1:
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": "Which operation should run?"})
+        reading, = readings
+        if reading.arguments is None or reading.effect_scope is None or reading.pending is not None:
+            detail = reading.pending.question if reading.pending is not None else reading.gap
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": detail or
+                            "The registered operation still needs an observed input."})
+        if (reading.name in getattr(self, "_tool_registry", {})
+                or discoverable_skills().get(reading.name) is not reading.registration):
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result":
+                            "The operation's registered implementation could not be established."})
+        try:
+            digest = operation_contract_digest(reading.name, reading.registration, reading.arguments, goal)
+        except (TypeError, ValueError):
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result":
+                            "The operation inputs could not be retained for execution."})
+        step = TaskStep(f"{plan_id}_s0", f"Perform the observed {reading.operation} operation", reading.name,
+                        reading.arguments, "The registered operation returned verified evidence.", bound_operation_digest=digest)
+        return TaskPlan(plan_id, goal, [step], "", context=admitted)

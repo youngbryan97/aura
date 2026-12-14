@@ -538,6 +538,63 @@ async def test_a_deferred_floor_proof_leaves_its_dependent_write_pending(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_task_needs_the_registered_operation_and_its_observed_inputs(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.skills.notify_user import NotifyUserSkill
+
+    name, form = NotifyUserSkill.name, NotifyUserSkill.input_model
+    registration = SimpleNamespace(name=name, enabled=True, skill_class=NotifyUserSkill,
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    dispatch = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+
+    context = {"requires_grounded_action": True, "matched_skills": [name]}
+    for incomplete in ("Notify me.", "Evaluate whether a notification is useful."):
+        result = await engine.execute_goal(incomplete, context=context)
+        assert not result.succeeded and result.steps_total == 0
+    dispatch.assert_not_awaited()
+
+    complete = await engine.execute_goal("Notify me with 'The reading is {{previous_result}}'.", context=context)
+    assert complete.succeeded and complete.steps_total == 1
+    ((tool, arguments), _context), = dispatch.await_args_list
+    assert tool == name and arguments["message"] == "The reading is {{previous_result}}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["arguments", "registration", "executor"])
+async def test_a_recovered_operation_rechecks_its_contract_before_dispatch(monkeypatch, changed):
+    from core.cognition import invoking_herself
+    from core.skills.notify_user import NotifyUserSkill
+
+    name, form = NotifyUserSkill.name, NotifyUserSkill.input_model
+    registration = SimpleNamespace(name=name, enabled=True, skill_class=NotifyUserSkill, contract_version="1",
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._invoke_tool = AsyncCallRecorder()
+    plan = await engine._decompose_goal("Notify me with 'The count is final'.", "saved", None)
+    recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    step, = recovered.steps
+    assert step.bound_operation_digest
+    if changed == "arguments":
+        step.args["message"] = "A different message"
+    elif changed == "registration":
+        registration.contract_version = "2"
+    else:
+        engine.register_tool(name, AsyncCallRecorder())
+
+    await engine._execute_plan(recovered, None)
+
+    assert step.status == StepStatus.SKIPPED
+    engine._invoke_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_native_chain_compiles_the_declared_port_and_refuses_ambiguous_dependencies():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
@@ -1809,31 +1866,15 @@ async def test_task_engine_search_and_browser_fallbacks():
 
 
 @pytest.mark.asyncio
-async def test_task_engine_universal_fallbacks():
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=''))  # empty triggers failure
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
-
-    engine = AutonomousTaskEngine(kernel)
-
-    # 1. Generic clock skill fallback
-    plan_clock = await engine._decompose_goal(
-        "Check the system clock, perform this on your own.",
-        "plan_clock_fallback",
-        context={"matched_skills": ["clock"]},
-    )
-    assert len(plan_clock.steps) == 1
-    assert plan_clock.steps[0].tool == "clock"
-    assert plan_clock.steps[0].args == {}
-
-    # 2. Generic custom social media skill fallback
-    plan_social = await engine._decompose_goal(
-        "Open your social_post skill and write a post about neuroscience, actually do it.",
-        "plan_social_fallback",
-        context={"matched_skills": ["social_post"]},
-    )
-    assert len(plan_social.steps) == 1
-    assert plan_social.steps[0].tool == "social_post"
-    assert "neuroscience" in plan_social.steps[0].args["content"]
+@pytest.mark.parametrize(("goal", "hint"), [
+    ("Check the system clock, perform this on your own.", "clock"),
+    ("Open your social_post skill and write a post about neuroscience, actually do it.", "social_post"),
+])
+async def test_a_capability_hint_cannot_supply_a_missing_registration(monkeypatch, goal, hint):
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: {})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    plan = await engine._decompose_goal(goal, "unregistered", context={"matched_skills": [hint]})
+    assert plan.steps == []
 
 
 # ── CP126 security-authority contracts ─────────────────────────────────────

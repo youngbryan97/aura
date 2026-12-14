@@ -707,6 +707,15 @@ transitively. Task commitments close from verified execution evidence.
 Offered drafts, source landings, and completed investigations can establish
 progress while the original objective still requires an outcome check.
 
+Task plans now use the same registered operation readers as owner chat.
+They keep exact arguments literal and seal them with the actual registration.
+A changed argument, registration version, or executor blocks a saved call.
+The inspected v15 regression passed all 32 specified stages and 10 open
+stages through owner HTTP ingress after the extraction. The replay
+intercepted effects, with zero blocked network or process calls and no
+missing generation receipts. Its receipt SHA-256 was
+`cc1fa9a3c0c7b6aba74c4dfe9de0c80770f38c6be5e4f182a5cc0a460494d37e`.
+
 One owner-chat request can group a distinct file read and registered
 computations with an inquiry tied to an identified source. Each member retains its capability contract, exact clause,
 and effect scope. The runtime reserves the group before running members and

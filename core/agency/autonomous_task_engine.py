@@ -9,6 +9,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -137,6 +138,7 @@ class TaskStep:
     observed_output_ports: dict[str, str] = field(default_factory=dict)
     observed_output_digest: str = ""
     observed_input_digests: dict[str, str] = field(default_factory=dict)
+    bound_operation_digest: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -170,6 +172,7 @@ class TaskStep:
                 "observed_output_ports": self.observed_output_ports,
                 "observed_output_digest": self.observed_output_digest,
                 "observed_input_digests": self.observed_input_digests,
+                "bound_operation_digest": self.bound_operation_digest,
             }
         )
         return payload
@@ -198,6 +201,7 @@ class TaskStep:
             observed_output_ports=dict(payload.get("observed_output_ports") or {}),
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
             observed_input_digests=dict(payload.get("observed_input_digests") or {}),
+            bound_operation_digest=str(payload.get("bound_operation_digest") or ""),
             parallel_safe=payload.get("parallel_safe") is True,
             status=status,
             attempts=int(payload.get("attempts", 0) or 0),
@@ -1288,6 +1292,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 goal[:60],
             )
             return chain_plan
+        if operation_plan := await asyncio.to_thread(self._build_bound_operation_plan, goal, plan_id, context):
+            return operation_plan
         cognitive_plan = self._build_cognitive_planning_fallback_plan(goal, plan_id, context)
         if cognitive_plan is not None:
             logger.info(
@@ -1608,6 +1614,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             for step in plan.steps:
                 if step.status == StepStatus.PENDING:
                     self._resolve_step_args(step.args, plan, step, preflight=True)
+                    if step.bound_operation_digest:
+                        await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
                 elif step.status == StepStatus.SUCCEEDED and step.verified:
                     if step.step_id not in completed_ids:
                         raise ValueError(f"Retained step {step.step_id!r} lacks a verified prerequisite")
@@ -1800,7 +1808,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
             return references.sub(bind, value)
 
-        resolved = {key: resolve(value, key) for key, value in args.items()}
+        # A proved literal can contain the same spelling as a legacy template.
+        resolved = deepcopy(args) if step.bound_operation_digest else {key: resolve(value, key) for key, value in args.items()}
         registry = getattr(self, "_tool_registry", {})
         checked: set[str] = set()
         visiting: set[str] = set()
@@ -1851,6 +1860,21 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if input_digests is not None:
                 input_digests[field] = source.observed_output_digest
         return resolved
+
+    def _verify_bound_operation(self, plan: TaskPlan, step: TaskStep, arguments: dict[str, Any]) -> None:
+        """Check the exact operation against current authority before dispatch."""
+        from core.cognition.invoking_herself import discoverable_skills
+        from core.cognition.operation_requests import operation_contract_digest
+
+        if step.tool in self._tool_registry:
+            raise ValueError("A local executor replaced the registered operation")
+        registration = discoverable_skills().get(step.tool)
+        try:
+            digest = operation_contract_digest(step.tool, registration, arguments, plan.goal)
+        except TypeError as exc:
+            raise ValueError("The registered operation could not be validated") from exc
+        if digest != step.bound_operation_digest:
+            raise ValueError("The registered operation or its admitted inputs changed")
 
     def _check_retained_step_inputs(self, plan: TaskPlan, step: TaskStep) -> None:
         """A recovered success needs its original observation and any bound inputs."""
@@ -1941,6 +1965,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 # Issue ATE-001: asyncio.timeout() is 3.11+, use wait_for for compatibility
                 try:
                     resolved_args = self._resolve_step_args(step.args, plan, step, input_digests=step.observed_input_digests)
+                    if step.bound_operation_digest:
+                        await asyncio.to_thread(self._verify_bound_operation, plan, step, resolved_args)
                 except ValueError as exc:
                     step.error = str(exc)
                     break
