@@ -25,8 +25,11 @@ import math
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.off_loop_snapshot import OffLoopSnapshot
+from core.runtime.resource_observation import get_resource_observer
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.thermal import body_thermal_pressure
 from core.utils.concurrency import cancel_and_join
@@ -44,6 +47,29 @@ _SOMA_RESILIENCE_RECOVERABLE_ERRORS = (
     TypeError,
     ValueError,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _HostPressure:
+    cpu: float | None = None
+    memory: float | None = None
+    thermal: float | None = None
+
+
+def _percent_pressure(value: float) -> float | None:
+    return value / 100.0 if 0.0 <= value <= 100.0 else None
+
+
+def _collect_host_pressure() -> _HostPressure:
+    observer = get_resource_observer()
+    compute = observer.compute()
+    memory = observer.memory(include_process_tree=False)
+    thermal = observer.thermal()
+    return _HostPressure(
+        cpu=_percent_pressure(compute.competing_cpu_percent) if compute.cpu_percent_readable else None,
+        memory=_percent_pressure(memory.percent) if memory.available else None,
+        thermal=None if thermal.blind else body_thermal_pressure({"thermal_level": thermal.level}),
+    )
 
 
 class ResilienceState(StrEnum):
@@ -141,6 +167,7 @@ class ResilienceEngine:
     #: that has missed three consecutive beats is not sensing, and a frozen
     #: body reading is worse than a fresh one taken the long way.
     HOST_OBSERVATION_TTL_S = 30.0
+    HOST_FALLBACK_TTL_S = 5.0
 
     def __init__(self, orchestrator=None):
         self.orchestrator = orchestrator
@@ -152,12 +179,16 @@ class ResilienceEngine:
         # holds them, when it was last seen). Each count fades at its axis's
         # half-life.
         self._repeats: dict[str, tuple[float, float, float]] = {}
-        #: (taken_at, cpu, ram, thermal) as the proprioceptive loop last sensed
-        #: the host, or None before the loop has run once.
-        self._observed_host: tuple[float, float, float, float] | None = None
+        self._observed_host: tuple[float, _HostPressure] | None = None
+        self._host_fallback = OffLoopSnapshot(
+            "resilience_host_pressure", _collect_host_pressure,
+            ttl_s=self.HOST_FALLBACK_TTL_S, empty=_HostPressure,
+        )
 
     async def pulse(self) -> dict[str, float]:
-        """Metabolic heartbeat — ensures decay is applied even if loop stalls."""
+        """Apply decay and read the body's latest measurements."""
+        if self._fresh_host_observation() is None:
+            await self._host_fallback.wait_for_initial(timeout_s=self.SNAPSHOT_CACHE_TTL_S)
         snapshot = self.get_body_snapshot()
         soma = snapshot["soma"]
         return {
@@ -440,6 +471,7 @@ class ResilienceEngine:
                 "cpu_pressure": substrate["cpu_pressure"],
                 "ram_pressure": substrate["ram_pressure"],
             },
+            "host_observation": substrate["host_observation"],
             "affects": {
                 "stress": stress,
                 "fatigue": fatigue,
@@ -448,9 +480,10 @@ class ResilienceEngine:
                 "persistence_drive": max(0.0, min(1.0, self.profile.persistence_drive)),
             },
         }
-        self._snapshot_cache = copy.deepcopy(snapshot)
-        self._snapshot_cache_at = time.monotonic()
-        return copy.deepcopy(snapshot)
+        if not substrate["host_observation"].get("refreshing", False):
+            self._snapshot_cache = copy.deepcopy(snapshot)
+            self._snapshot_cache_at = time.monotonic()
+        return snapshot
 
     def get_status(self) -> dict[str, object]:
         """Standard service status used by homeostasis and HUD diagnostics."""
@@ -463,6 +496,7 @@ class ResilienceEngine:
             "effort_modifier": round(float(self.get_effort_modifier()), 4),
             "failure_count": len(self.profile.failure_history),
             "soma": snapshot["soma"],
+            "host_observation": snapshot["host_observation"],
             "affects": snapshot["affects"],
         }
 
@@ -606,77 +640,49 @@ class ResilienceEngine:
         temperature_c: float | None = None,
         thermal_level: int | None = None,
     ) -> None:
-        """The body as the proprioceptive loop just sensed it.
-
-        There were two bodies. The loop publishes cpu, memory and temperature
-        into `state.soma.hardware`, which affect, the workspace and executive
-        closure all read; this engine went straight to psutil on every call,
-        and homeostasis reads this engine to compute her will to live. So the
-        one number that says whether she is holding together came from the host
-        by a route that never passed through her own body state, and nothing
-        the state did to those readings — damping, clamping, or an experiment
-        holding them still — could reach it.
-
-        One body. The loop is the organ that senses the host, and this is where
-        it reports.
-        """
-        # One assignment of one immutable tuple, so a reader either sees the
-        # whole previous reading or the whole new one. A lock here would sit on
-        # the path every phase takes.
-        self._observed_host = (
-            time.monotonic(),
-            self._clamp01(float(cpu_percent) / 100.0),
-            self._clamp01(float(ram_percent) / 100.0),
-            body_thermal_pressure(
-                {"temperature_c": temperature_c, "thermal_level": thermal_level},
-                legacy_zero_c=45.0,
-            ) or 0.0,
+        """Use the host measurements reported by the proprioceptive loop."""
+        self._observed_host = time.monotonic(), _HostPressure(
+            cpu=_percent_pressure(cpu_percent),
+            memory=_percent_pressure(ram_percent),
+            thermal=body_thermal_pressure(
+                {"temperature_c": temperature_c, "thermal_level": thermal_level}, legacy_zero_c=45.0,
+            ),
         )
-        # The cached snapshot was built from the old body; keeping it would
-        # hide the reading that just arrived for a quarter of a second, which
-        # is several phases.
-        self._snapshot_cache = None
+        self._invalidate_snapshot_cache()
 
-    def _resource_snapshot(self) -> dict[str, float]:
-        cpu_pressure = 0.0
-        ram_pressure = 0.0
-        thermal_pressure = 0.0
+    def _fresh_host_observation(self) -> tuple[_HostPressure, float] | None:
         observed = self._observed_host
-        if observed is not None and time.monotonic() - observed[0] <= self.HOST_OBSERVATION_TTL_S:
-            _, cpu_pressure, ram_pressure, thermal_pressure = observed
-        else:
-            try:
-                from core.runtime import resource_psutil as psutil
+        if observed is None:
+            return None
+        taken_at, pressure = observed
+        age = time.monotonic() - taken_at
+        return (pressure, age) if age <= self.HOST_OBSERVATION_TTL_S else None
 
-                cpu_pressure = self._clamp01(psutil.cpu_percent(interval=None) / 100.0)
-                ram_pressure = self._clamp01(psutil.virtual_memory().percent / 100.0)
-                thermal_pressure = self._thermal_pressure(psutil)
-            except (ImportError, AttributeError, OSError, RuntimeError, ValueError) as exc:
-                logger.debug("Resource telemetry unavailable: %s", exc)
+    def _resource_snapshot(self) -> dict[str, Any]:
+        observed = self._fresh_host_observation()
+        if observed is None:
+            pressure, metadata = self._host_fallback.read()
+            # A new proprioceptive frame can arrive during a synchronous refresh.
+            observed = self._fresh_host_observation()
+            metadata.update(source="host_fallback")
+            if metadata["age_s"] is not None and metadata["age_s"] > self.HOST_OBSERVATION_TTL_S:
+                pressure = _HostPressure()
+        if observed is not None:
+            pressure, age = observed
+            metadata = {"source": "proprioception", "collected": True, "stale": False, "age_s": age}
 
+        metadata["available"] = {
+            "cpu": pressure.cpu is not None,
+            "memory": pressure.memory is not None,
+            "thermal": pressure.thermal is not None,
+        }
+        cpu_pressure = pressure.cpu or 0.0
+        ram_pressure = pressure.memory or 0.0
+        thermal_pressure = pressure.thermal or 0.0
         return {
             "cpu_pressure": cpu_pressure,
             "ram_pressure": ram_pressure,
-            "thermal_load": self._clamp01(
-                max(thermal_pressure, 0.45 * cpu_pressure + 0.35 * ram_pressure)
-            ),
-            "resource_anxiety": self._clamp01(
-                max(ram_pressure, thermal_pressure, 0.65 * cpu_pressure)
-            ),
+            "thermal_load": max(thermal_pressure, 0.45 * cpu_pressure + 0.35 * ram_pressure),
+            "resource_anxiety": max(ram_pressure, thermal_pressure, 0.65 * cpu_pressure),
+            "host_observation": metadata,
         }
-
-    def _thermal_pressure(self, psutil_module) -> float:
-        sensors = getattr(psutil_module, "sensors_temperatures", None)
-        if not callable(sensors):
-            return 0.0
-        readings = sensors() or {}
-        temperatures: list[float] = []
-        for entries in readings.values():
-            for entry in entries or []:
-                current = getattr(entry, "current", None)
-                if current is not None:
-                    temperatures.append(float(current))
-        if not temperatures:
-            return 0.0
-        hottest_c = max(temperatures)
-        return self._clamp01((hottest_c - 45.0) / 55.0)

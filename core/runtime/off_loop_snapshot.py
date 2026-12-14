@@ -19,6 +19,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import Any, Generic, TypeVar
 
 from core.runtime.lockdep import LockRank, checked_lock
@@ -57,7 +58,7 @@ class OffLoopSnapshot(Generic[T]):
         self._at = 0.0
         self._last_attempt: float | None = None
         self._failure: str | None = None
-        self._collecting: object | None = None
+        self._collecting: Future[None] | None = None
         self.collections = 0
         self.loop_serves = 0
 
@@ -71,20 +72,20 @@ class OffLoopSnapshot(Generic[T]):
             self.collections = 0
             self.loop_serves = 0
 
-    def _finish(self, ticket: object, value: T | None, failure: str | None) -> None:
+    def _finish(self, ticket: Future[None], value: T | None, failure: str | None) -> None:
         finished = time.monotonic()
         with self._lock:
-            if self._collecting is not ticket:
-                return
-            if failure is None:
-                self._value = value
-                self._at = finished
-            self._last_attempt = finished
-            self._failure = failure
-            self.collections += 1
-            self._collecting = None
+            if self._collecting is ticket:
+                if failure is None:
+                    self._value = value
+                    self._at = finished
+                self._last_attempt = finished
+                self._failure = failure
+                self.collections += 1
+                self._collecting = None
+        ticket.set_result(None)
 
-    def _run(self, ticket: object) -> None:
+    def _run(self, ticket: Future[None]) -> None:
         value = None
         failure = "collector_interrupted"
         try:
@@ -107,7 +108,9 @@ class OffLoopSnapshot(Generic[T]):
             fresh = value is not None and now - captured < self._ttl_s
             due = self._last_attempt is None or now - self._last_attempt >= self._ttl_s
             if not fresh and self._collecting is None and due:
-                self._collecting = ticket = object()
+                ticket = Future()
+                ticket.set_running_or_notify_cancel()
+                self._collecting = ticket
             refreshing = self._collecting is not None
             if on_loop and not fresh:
                 self.loop_serves += 1
@@ -137,6 +140,21 @@ class OffLoopSnapshot(Generic[T]):
         if refreshing:
             how["refreshing"] = True
         return value if value is not None else self._empty(), how
+
+    async def wait_for_initial(self, *, timeout_s: float) -> None:
+        """Start or join a cold collection within the caller's wait budget."""
+        with self._lock:
+            if self._value is not None:
+                return
+        self.read()
+        with self._lock:
+            pending = self._collecting if self._value is None else None
+        if pending is not None:
+            try:
+                await asyncio.wait_for(asyncio.wrap_future(pending), timeout=timeout_s)
+            except TimeoutError:
+                # The worker still owns its running ticket.
+                return
 
 
 __all__ = ["OffLoopSnapshot"]
