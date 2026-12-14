@@ -1353,7 +1353,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """
         if result is None:
             return True
-        if isinstance(result, dict):
+        if isinstance(result, Mapping):
             if result.get("ok") is False or result.get("verified") is False:
                 return True
             if result.get("error"):
@@ -2218,11 +2218,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         ):
             return False
 
-        result_str = str(result)[:1000] if result else ""
-        criterion = str(step.success_criterion or "").lower()
-
-        if isinstance(result, dict):
+        effect_possible = step.read_only_at_dispatch is False
+        if isinstance(result, Mapping):
             if result.get("post_action_receipt_pending") is True or result.get("receipt_persisted") is False:
+                return False
+            if effect_possible and (result.get("effect_verified") is False or result.get("input_dispatched") is False):
                 return False
             if "post_action_receipt_id" in result:
                 receipt_id = result["post_action_receipt_id"]
@@ -2252,15 +2252,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
             if result.get("verified") is True:
                 return True
-            if result.get("verified") is False:
-                return False
-            if result.get("ok") is False:
-                return False
+            if effect_possible and result.get("ok") is True and result.get("effect_verified") is True:
+                return True
+
+        # A step that could change the world needs an explicitly verified return.
+        # Legacy content criteria still describe observations made by read-only steps.
+        if effect_possible:
+            return False
+        result_str = str(result)[:1000]
+        criterion = str(step.success_criterion or "").lower()
+        if isinstance(result, Mapping):
             exit_code = result.get("exit_code", result.get("return_code"))
-            if exit_code not in (None, 0):
-                return False
-            if result.get("error"):
-                return False
             if criterion and any(
                 marker in criterion for marker in ("no error", "without error", "completes")
             ):

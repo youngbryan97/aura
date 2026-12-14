@@ -1294,6 +1294,33 @@ async def test_task_engine_checks_the_recorded_action_receipt(monkeypatch, recor
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("result", "status"), [
+    ("Written to report.txt", StepStatus.RECONCILIATION_REQUIRED),
+    ({"ok": True, "exit_code": 0}, StepStatus.RECONCILIATION_REQUIRED),
+    ({"ok": True, "verified": True, "effect_verified": False}, StepStatus.RECONCILIATION_REQUIRED),
+    ({"ok": True, "effect_verified": True}, StepStatus.SUCCEEDED),
+])
+async def test_observed_effect_is_required_before_advancing_past_a_write(result, status):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._invoke_tool = AsyncCallRecorder(side_effect=[result, {"ok": True, "verified": True}])
+    write = TaskStep("write", "Save the report", "write_file", {"path": "report.txt", "content": "result"},
+                     "step completes without error")
+    read = TaskStep("read", "Read the saved report", "read_file", {"path": "report.txt"},
+                    "response is non-empty", depends_on=[write.step_id], parallel_safe=True)
+    plan = TaskPlan("report", "Save and read back the report", [write, read], "trace")
+
+    await engine._execute_plan(plan, None)
+
+    assert write.status is status
+    if status is StepStatus.SUCCEEDED:
+        assert plan.all_succeeded and engine._invoke_tool.await_count == 2
+    else:
+        assert plan.status == "interrupted" and read.status is StepStatus.PENDING
+        assert engine._invoke_tool.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._invoke_tool = AsyncCallRecorder(return_value={
