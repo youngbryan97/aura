@@ -21,6 +21,7 @@ from core.agency.task_result_bindings import (
     AttributedSourceText,
     ResultBinding,
     ResultPort,
+    checked_floor_source_text,
     local_corpus_source_text,
     output_digest,
     search_source_text,
@@ -1264,6 +1265,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         context: dict | None,
     ) -> TaskPlan:
         """Use the runtime's plan builders and report where they leave an objective unresolved."""
+        from core.cognition.floor_execution import FLOOR_TASK_TOOL, read_floor_input
+
+        if FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and await read_floor_input(goal) is not None:
+            step = TaskStep(f"{plan_id}_s0", "Prove the supplied integer problem", FLOOR_TASK_TOOL,
+                            {"problem": goal}, "The requested proof is settled", parallel_safe=True)
+            return TaskPlan(plan_id, goal, [step], "", context=dict(context or {}))
 
         if self._looks_like_learning_resource_bundle(goal):
             bundle_plan = self._build_learning_resource_plan(goal, plan_id, context)
@@ -1956,7 +1963,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     raise TaskExecutionDeferred(deferred_reason)
 
                 step.raw_result = self._compact_tool_result(raw_result)
-                step.result_summary = step.raw_result
+                summary = raw_result.get("summary") if isinstance(raw_result, Mapping) else None
+                step.result_summary = self._compact_tool_result(summary) if isinstance(summary, str) and summary else step.raw_result
                 if isinstance(raw_result, Mapping) and raw_result.get("simulated") is True:
                     step.status = StepStatus.SKIPPED
                     step.verified = False
@@ -2347,8 +2355,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         evidence = [f"[{step.description[:40]}] {str(step.raw_result)[:200]}" for step in verified_steps]
         summary = f"Verified {completed}/{total} steps toward '{plan.goal}'."
-        if evidence:
-            summary = f"{summary} {evidence[0]}"
+        if verified_steps:
+            first = verified_steps[0]
+            detail = str(first.result_summary or first.raw_result)[:200]
+            summary = f"{summary} {detail}"
         if plan.status != "succeeded":
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
             summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"
@@ -2439,6 +2449,24 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     def _register_default_tools(self) -> None:
         """Register the core tool set that the engine can always use."""
+        from core.cognition.floor_execution import FLOOR_TASK_TOOL
+
+        async def _prove_floor(problem: str) -> dict[str, Any]:
+            """Compile the admitted goal again and hand the observation to the shared proof worker."""
+            from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+
+            admitted = await read_floor_input(problem)
+            if admitted is None:
+                return {"ok": False, "error": "No complete integer problem could be bound"}
+            answer = await work_out_floor_problem(problem, admitted, task="task_engine", origin="task-floor-request")
+            if answer is None:
+                return {"ok": False, "error": "No proof was established for the admitted input"}
+            receipt = answer.receipt or {}
+            if receipt.get("resource_admission"):
+                return {"ok": False, "status": "deferred", "reason": answer.text}
+            if not answer.complete:
+                return {"ok": False, "error": answer.text}
+            return {"ok": True, "verified": True, "summary": answer.text, "proof_sha256": receipt["receipt_sha256"]}
 
         async def _think(prompt: str, **kwargs) -> str | dict[str, Any]:
             """Use Aura's LLM to reason about something."""
@@ -2608,6 +2636,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         _local_reference_search.effect_scope = "read_only"
         _local_reference_search.result_ports = {"source_text": ResultPort(AttributedSourceText, local_corpus_source_text)}
         _read_file.effect_scope = "read_only"
+        _prove_floor.effect_scope = "read_only"
+        _prove_floor.result_ports = {"source_text": ResultPort(AttributedSourceText, checked_floor_source_text)}
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})
         _write_file.result_input_types = {"content": AttributedSourceText}
@@ -2618,6 +2648,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         self._tool_registry["run_python"] = _run_python
         self._tool_registry["write_file"] = _write_file
         self._tool_registry["read_file"] = _read_file
+        self._tool_registry[FLOOR_TASK_TOOL] = _prove_floor
         self._tool_registry["remember"] = _remember
 
         logger.debug("TaskEngine: %d default tools registered", len(self._tool_registry))

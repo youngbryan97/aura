@@ -137,7 +137,7 @@ class AnswerEvidence:
 def answer_from_floor(question: str, result: FloorAnswer) -> AnswerEvidence | None:
     """Give a completed Floor result its request-bound evidence."""
     receipt = result.receipt
-    if receipt is None or result.status not in {"floor_proved", "floor_refuted"}:
+    if receipt is None or not result.complete:
         return None
     digest = receipt["receipt_sha256"]
     reading = Reading(f"{_FLOOR_ADDRESS}{digest}", digest, result.text, artifact=receipt)

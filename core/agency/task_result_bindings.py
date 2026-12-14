@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, NewType
@@ -130,3 +131,13 @@ def local_corpus_source_text(result: Any) -> AttributedSourceText:
             raise ValueError("a local passage has no complete document witness")
         material.append(f"{title.strip()} ({source.strip()})\nlocal_corpus:{doc_id} sha256:{digest}\n{text.strip()}")
     return AttributedSourceText("\n\n".join(material))
+
+
+def checked_floor_source_text(result: Any) -> AttributedSourceText:
+    """Carry an established proof summary with the digest of its checked receipt."""
+    if not isinstance(result, Mapping) or result.get("ok") is not True or result.get("verified") is not True:
+        raise ValueError("the Floor problem did not reach a checked result")
+    summary, digest = result.get("summary"), result.get("proof_sha256")
+    if not isinstance(summary, str) or not summary.strip() or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("the Floor result needs its observed summary and receipt identity")
+    return AttributedSourceText(f"Floor proof sha256:{digest}\n{summary}")

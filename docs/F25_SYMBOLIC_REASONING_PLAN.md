@@ -692,6 +692,21 @@ stays inside the code block even when it contains shorter Markdown fences.
 
 ### Composition and delegation
 
+The native task engine now uses the same Floor reader and proof worker as
+chat. A compound task can use a checked proof as the source for a later
+capability. The dependent write receives the result through the task engine's
+typed output port, with the exact proof receipt identity. In isolated tests,
+a request to maximize an integer expression produced 16, and a second
+request proved divisibility for every integer assignment. Both reached a
+captured governed file call with their computed answers. With proof admission
+deferred, the write stayed pending and the plan retained its resume ID.
+These tests used the real proof worker and intercepted the destination write.
+
+Recovered Work steps and native task plans recheck their prerequisites
+transitively. Task commitments close from verified execution evidence.
+Offered drafts, source landings, and completed investigations can establish
+progress while the original objective still requires an outcome check.
+
 One owner-chat request can group a distinct file read and registered
 computations with an inquiry tied to an identified source. Each member retains its capability contract, exact clause,
 and effect scope. The runtime reserves the group before running members and

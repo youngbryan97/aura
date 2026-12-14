@@ -17,6 +17,7 @@ from core.cognition.floor_source import (
 from core.runtime.executors import run_interactive_cpu
 
 logger = logging.getLogger(__name__)
+FLOOR_TASK_TOOL = "prove_floor"
 
 
 async def read_floor_input(message: str) -> FloorTurnInput | None:
@@ -35,6 +36,7 @@ class FloorAnswer:
     text: str
     status: str
     receipt: dict[str, Any] | None = None
+    complete: bool = False
 
 
 async def work_out_floor_problem(
@@ -90,4 +92,5 @@ async def work_out_floor_problem(
     except (OSError, ValueError, RuntimeError) as exc:
         record_degradation("floor_proof_outcome", exc, severity="warning",
                            action="kept the proof result and reported that its activity could not be recorded")
-    return FloorAnswer(floor_result_text(request, receipt, outcome), "floor_" + outcome.disposition, receipt)
+    return FloorAnswer(floor_result_text(request, receipt, outcome), "floor_" + outcome.disposition, receipt,
+                       complete=outcome.complete)

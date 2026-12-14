@@ -367,6 +367,8 @@ class _BuildsAPlanWithoutTheModel:
 
     def _observed_chain_producer(self, clause: str) -> tuple[dict[str, dict[str, Any]], str]:
         """Bind the producer from registered readers that expose attributable text."""
+        from core.cognition.floor_execution import FLOOR_TASK_TOOL
+        from core.cognition.floor_source import floor_problem_from_message
         from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
         from core.language.search_request import read_search_request
 
@@ -377,6 +379,8 @@ class _BuildsAPlanWithoutTheModel:
                 for port in getattr(tool, "result_ports", {}).values()
             )
         }
+        if FLOOR_TASK_TOOL in candidates and floor_problem_from_message(clause) is not None:
+            return {FLOOR_TASK_TOOL: {"problem": clause}}, ""
         reads, gaps = {}, set()
         for name, registration in discoverable_skills().items():
             if name not in candidates:
@@ -449,7 +453,7 @@ class _BuildsAPlanWithoutTheModel:
         steps.append(
             TaskStep(
                 step_id=producer_step_id,
-                description="Read from the source requested by the user.",
+            description="Obtain the result from the requested source or computation.",
                 tool=producer,
                 args=supplied,
                 success_criterion="response is non-empty",
@@ -459,17 +463,17 @@ class _BuildsAPlanWithoutTheModel:
 
         for index, (tool, destination) in enumerate(outputs, start=1):
             if tool == "write_file":
-                description = "Write the search result to the requested file."
+                description = "Write the checked result to the requested file."
                 args = {"path": destination}
                 criterion = "step completes without error"
             else:
-                description = "Remember the verified search result for future recall."
+                description = "Remember the attributed result for future recall."
                 args = {
                     "verified": True,
                     "type": "research_note",
                     "metadata": {
                         "source": "tool_chain",
-                        "evidence_basis": "retrieved_source_text",
+                        "evidence_basis": "attributed_result",
                         "query": str(supplied.get("query") or "")[:240],
                         "goal": str(goal or "")[:240],
                     },

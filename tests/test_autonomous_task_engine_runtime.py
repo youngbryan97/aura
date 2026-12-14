@@ -485,6 +485,59 @@ def test_native_chain_retains_serial_dependencies_and_never_truncates_the_goal(l
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("problem", "expected"), [
+    ("Solve max x in [0, 4]: x*x", "exact maximum is 16"),
+    ("Is n^5 - n divisible by 30 for all integers n?", "divisible by 30 for every integer assignment"),
+])
+async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch, problem, expected):
+    from core.agency.task_commitment_verifier import TaskCommitmentVerifier
+
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = lambda _plan: True
+    write = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=write))
+
+    solved = await engine.execute_goal(problem)
+    assert solved.steps_total == 1 and TaskCommitmentVerifier._result_counts_as_success(solved)
+    assert expected in solved.summary
+    write.assert_not_awaited()
+
+    compound = problem + (" Save" if problem.endswith("?") else " and then save") + " the result to proof.txt."
+    plan = await engine._decompose_goal(compound, "proof", None)
+    assert [step.tool for step in plan.steps] == ["prove_floor", "write_file"]
+    assert plan.steps[1].result_bindings == {"content": ResultBinding("proof_s0", "source_text")}
+
+    composed = await engine.execute_goal(compound)
+    assert composed.steps_total == 2 and TaskCommitmentVerifier._result_counts_as_success(composed)
+    ((name, arguments), _context), = write.await_args_list
+    assert name == "file_operation" and arguments["path"] == "proof.txt" and arguments["action"] == "write"
+    assert arguments["content"].startswith("Floor proof sha256:") and expected in arguments["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_floor_proof_leaves_its_dependent_write_pending(monkeypatch):
+    from core.cognition.worked_apart import DeferredWork
+
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = lambda _plan: True
+    observe = AsyncCallRecorder(return_value=DeferredWork({"kind": "proof_compute", "reason": "temporarily busy"}))
+    write = AsyncCallRecorder()
+    monkeypatch.setattr("core.cognition.her_ways_of_thinking.integer_decision_proof", observe)
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=write))
+
+    result = await engine.execute_goal("Solve max x in [0, 4]: x*x and save the result to proof.txt.")
+
+    assert not result.succeeded and result.steps_completed == 0 and result.steps_total == 2
+    assert result.deferred_reason and result.resume_plan_id
+    assert observe.await_count == 1
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_native_chain_compiles_the_declared_port_and_refuses_ambiguous_dependencies():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
