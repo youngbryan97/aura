@@ -3689,6 +3689,95 @@ impl<'a> Searcher<'a> {
         {
             return self.worth_of(victim);
         }
+        if let Some(lines) = &g.lines {
+            let found = self.exchange_by_lines(lines, m, victim);
+            debug_assert_eq!(found, self.exchange_by_cells(m, victim, cells), "an exchange counted by lines and by cells");
+            return found;
+        }
+        self.exchange_by_cells(m, victim, cells)
+    }
+
+    /// The exchange on ``m``'s square counted off the lines: the pieces that have taken are let go of as bits, and what
+    /// stood behind one along a line is then the first piece back along it.
+    fn exchange_by_lines(&self, lines: &Lines, m: &Move, victim: u8) -> i32 {
+        let g = self.g;
+        let b = &self.b;
+        let at = g.place[m.to as usize] as usize;
+        let mut gain = [0i32; 48];
+        gain[0] = self.worth_of(victim);
+        let mut on_it = b.cells[m.from as usize];
+        let mut gone = 1u64 << g.place[m.from as usize];
+        let mut side = 1 - side_of(on_it);
+        let mut d = 0;
+        while d + 1 < gain.len() {
+            let Some(x) = self.least_taker_by_lines(lines, at, side, gone) else { break };
+            let taker = b.cells[g.on_board[x]];
+            if g.kinds[kind_of(taker)].royal && self.least_taker_by_lines(lines, at, 1 - side, gone | 1u64 << x).is_some() {
+                break;
+            }
+            d += 1;
+            gain[d] = self.worth_of(on_it) - gain[d - 1];
+            if (-gain[d - 1]).max(gain[d]) < 0 {
+                break;
+            }
+            gone |= 1u64 << x;
+            on_it = taker;
+            side = 1 - side;
+        }
+        while d > 0 {
+            gain[d - 1] = -((-gain[d - 1]).max(gain[d]));
+            d -= 1;
+        }
+        gain[0]
+    }
+
+    /// The place of the least worth piece of ``by`` that could take on the place ``at``, the pieces ``gone`` let go of.
+    fn least_taker_by_lines(&self, lines: &Lines, at: usize, by: usize, gone: u64) -> Option<usize> {
+        let g = self.g;
+        let b = &self.b;
+        let all = (b.occ[0] | b.occ[1]) & !gone;
+        let theirs = b.occ[by] & !gone;
+        let wary = by == b.wary;
+        let mut best: Option<(i32, usize)> = None;
+        let mut consider = |worth: i32, x: usize| {
+            if best.map_or(true, |(w, _)| worth < w) {
+                best = Some((worth, x));
+            }
+        };
+        for (c, sure, unsure) in &lines.leaps[by] {
+            let from = (if wary { sure[at] } else { sure[at] | unsure[at] }) & b.occ_code[*c as usize] & !gone;
+            if from != 0 {
+                consider(self.worth_of(*c), from.trailing_zeros() as usize);
+            }
+        }
+        let (now, unmoved) = if wary {
+            (TAKES_SURE, TAKES_SURE_UNMOVED)
+        } else {
+            (TAKES_SURE | TAKES_UNSURE, TAKES_SURE_UNMOVED | TAKES_UNSURE_UNMOVED)
+        };
+        for (line, how) in &lines.takers[by] {
+            let back = lines.back[*line as usize] as usize;
+            let seen = lines.ahead[back * 64 + at] & all;
+            if seen == 0 {
+                continue;
+            }
+            let first = if lines.rising[back] { seen.trailing_zeros() } else { 63 - seen.leading_zeros() } as usize;
+            if theirs >> first & 1 == 0 {
+                continue;
+            }
+            let x = g.on_board[first];
+            let c = b.cells[x];
+            let way = how[kind_of(c)];
+            if way & now != 0 || (way & unmoved != 0 && b.unmoved[x]) {
+                consider(self.worth_of(c), first);
+            }
+        }
+        best.map(|(_, x)| x)
+    }
+
+    fn exchange_by_cells(&self, m: &Move, victim: u8, cells: &mut Vec<u8>) -> i32 {
+        let g = self.g;
+        let to = m.to as usize;
         cells.clear();
         cells.extend_from_slice(&self.b.cells);
         let mut gain = [0i32; 48];
