@@ -11,7 +11,13 @@ from core.agency.autonomous_task_engine import (
     TaskPlan,
     TaskStep,
 )
-from core.agency.task_result_bindings import ResultBinding, ResultPort
+from core.agency.task_result_bindings import (
+    AttributedSourceText,
+    ObservedFileText,
+    ResultBinding,
+    ResultPort,
+    ResultTransform,
+)
 from core.runtime.skill_contract import SkillStatus
 
 
@@ -566,9 +572,75 @@ async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(mon
         written, = writes
         assert written["path"] == "proof.txt"
         assert "exact maximum is 90" in written["content"]
+        assert "exact maximum is 90" in settled.summary
     else:
         assert writes == []
         assert "No complete integer problem could be bound" in settled.summary
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch"])
+async def test_task_chain_discovers_a_registered_calculation_from_the_observation_type(monkeypatch, tmp_path, case):
+    from core.cognition import invoking_herself
+    from core.skills.file_operation import FileOperationSkill
+
+    file_skill = FileOperationSkill()
+    file_skill.root_dir = str(tmp_path)
+    form = file_skill.input_model
+    registration = SimpleNamespace(name=file_skill.name, enabled=True, skill_class=type(file_skill),
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="state_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
+    path = tmp_path / "measurements.txt"
+    path.write_text("5\n19\n21\n", encoding="utf-8")
+    reads = []
+
+    async def dispatch(name, arguments, **_context):
+        assert name == file_skill.name and arguments["action"] == "read"
+        reads.append(arguments["path"])
+        return await file_skill.execute(arguments)
+
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+
+    async def count_file(source):
+        assert case != "changed_before_dispatch", "an incompatible calculation dispatched"
+        assert isinstance(source, ObservedFileText) and source.path == str(path)
+        return {"ok": True, "verified": True, "summary": f"Counted {len(source.text.splitlines())} entries."}
+
+    async def count_corpus(source):
+        pytest.fail("The operand belongs to a different input type")
+
+    for name, adapter, kind in (("count_file", count_file, ObservedFileText),
+                                ("count_corpus", count_corpus, AttributedSourceText)):
+        adapter.effect_scope = "pure_compute"
+        adapter.result_input_types = {"source": kind}
+        adapter.result_transform = ResultTransform("count", "source", "Count the entries in the observed result.")
+        engine.register_tool(name, adapter)
+    if case == "ambiguous":
+        engine.register_tool("count_file_elsewhere", count_file)
+    if case == "changed_before_dispatch":
+        async def persist(plan):
+            if plan.steps[-1].status is StepStatus.RUNNING:
+                count_file.effect_scope = "state_mutation"
+            return True
+
+        engine._persist_plan_state = persist
+
+    result = await engine.execute_goal(f"Read {path} and count it.")
+
+    assert result.succeeded is (case == "matching")
+    if case == "ambiguous":
+        assert not reads
+        assert "More than one calculation" in result.summary
+    elif case == "matching":
+        assert reads == [str(path)]
+        assert "Counted 3 entries." in result.summary
+    else:
+        assert reads == [str(path)]
+        assert "admitted calculation changed" in result.summary
 
 
 @pytest.mark.asyncio

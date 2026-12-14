@@ -54,6 +54,25 @@ class ResultBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class ResultTransform:
+    """An operation whose operand is a result from an earlier step."""
+
+    predicate: str
+    input_field: str
+    description: str
+    contract_version: str = "1"
+
+    def identity(self, adapter: Callable[..., Any]) -> str:
+        argument = adapter.result_input_types[self.input_field]
+        return _digest((
+            getattr(adapter, "__module__", ""), getattr(adapter, "__qualname__", ""),
+            self.predicate, self.input_field, self.contract_version,
+            getattr(argument, "__module__", ""), getattr(argument, "__qualname__", str(argument)),
+            TypeAdapter(argument).json_schema(),
+        ))
+
+
+@dataclass(frozen=True, slots=True)
 class ResultPort:
     """A producer's projection from its own result contract."""
 

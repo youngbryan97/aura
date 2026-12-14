@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # annotation only; that module imports this one
 import re
 from typing import Any
 
-from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText, ResultPort, unique_result_binding
+from core.agency.task_result_bindings import ResultPort, ResultTransform, unique_result_binding
 
 
 class _BuildsAPlanWithoutTheModel:
@@ -374,7 +374,7 @@ class _BuildsAPlanWithoutTheModel:
         candidates = {
             name for name, tool in self._tool_registry.items()
             if self._tool_is_read_only(name) and any(
-                isinstance(port, ResultPort) and port.annotation in (AttributedSourceText, ObservedFileText)
+                isinstance(port, ResultPort)
                 for port in getattr(tool, "result_ports", {}).values()
             )
         }
@@ -407,7 +407,6 @@ class _BuildsAPlanWithoutTheModel:
         plan_id: str,
         context: dict[str, Any] | None,
     ) -> TaskPlan | None:
-        from core.cognition.floor_execution import FLOOR_TASK_TOOL
         from core.cognition.operation_requests import operation_clauses, result_consumer
 
         from .autonomous_task_engine import (
@@ -436,21 +435,34 @@ class _BuildsAPlanWithoutTheModel:
                 context={**dict(context or {}), "unbound_result": "This request exceeds the plan's operation limit."},
             )
 
-        outputs: list[tuple[str, str, str | None]] = []
+        registry = self._tool_registry
+        transforms = {
+            name: declaration for name, adapter in registry.items()
+            if getattr(adapter, "effect_scope", None) == "pure_compute"
+            and isinstance((declaration := getattr(adapter, "result_transform", None)), ResultTransform)
+            and set(parameter.name for parameter in self._required_callable_parameters(adapter)) == {declaration.input_field}
+            and declaration.input_field in getattr(adapter, "result_input_types", {})
+        }
+        outputs: list[tuple[dict[str, str], str | None]] = []
         for clause in consumers:
             save = result_consumer(clause, predicate="save", destination_relation="to")
             if save is None:
                 save = result_consumer(clause, predicate="write", destination_relation="to")
             if save is not None:
-                outputs.append(("write_file", "content", save.destination))
+                outputs.append(({"write_file": "content"}, save.destination))
             elif result_consumer(clause, predicate="remember") is not None:
-                outputs.append(("remember", "content", None))
-            elif result_consumer(clause, predicate="solve") is not None:
-                outputs.append((FLOOR_TASK_TOOL, "problem", None))
+                outputs.append(({"remember": "content"}, None))
             else:
-                return None
+                request = result_consumer(clause)
+                candidates = {
+                    name: operation.input_field for name, operation in transforms.items()
+                    if request is not None and request.predicate == operation.predicate
+                }
+                if not candidates:
+                    return None
+                outputs.append((candidates, None))
 
-        if any(tool == "write_file" and not path for tool, _, path in outputs):
+        if any("write_file" in candidates and not path for candidates, path in outputs):
             return TaskPlan(
                 plan_id=plan_id, goal=goal, steps=[], trace_id="",
                 context={**dict(context or {}), "unbound_result": "A file destination is required for these results."},
@@ -469,9 +481,27 @@ class _BuildsAPlanWithoutTheModel:
             )
         )
 
-        registry = self._tool_registry
         producer_step = steps[0]
-        for index, (tool, field, destination) in enumerate(outputs, start=1):
+        for index, (candidates, destination) in enumerate(outputs, start=1):
+            required = [producer_step.step_id]
+            if index > 1 and index in clauses.ordered_after and steps[-1].step_id not in required:
+                required.append(steps[-1].step_id)
+            ports = tuple(
+                (prior.step_id, getattr(registry.get(prior.tool), "result_ports", {}))
+                for prior in steps if prior.step_id in required
+            )
+            bound = []
+            for tool, field in candidates.items():
+                expected = getattr(registry.get(tool), "result_input_types", {}).get(field)
+                if expected is not None and (binding := unique_result_binding(expected, ports)) is not None:
+                    bound.append((tool, field, binding))
+            if len(bound) != 1:
+                if len(bound) > 1:
+                    gap = "More than one calculation accepts this result. Which calculation should run?"
+                else:
+                    gap = "The requested operation has no unique compatible output from its dependencies."
+                return TaskPlan(plan_id, goal, [], "", context={**dict(context or {}), "unbound_result": gap})
+            (tool, field, binding), = bound
             if tool == "write_file":
                 description = "Write the checked result to the requested file."
                 args = {"path": destination}
@@ -490,28 +520,12 @@ class _BuildsAPlanWithoutTheModel:
                 }
                 criterion = "result contains 'Remembered:'"
             else:
-                description = "Prove the integer problem carried by the source."
+                description = transforms[tool].description
                 args = {}
-                criterion = "The requested proof is settled"
-            required = [producer_step.step_id]
-            if index > 1 and index in clauses.ordered_after and steps[-1].step_id not in required:
-                required.append(steps[-1].step_id)
-            expected = getattr(registry.get(tool), "result_input_types", {}).get(field)
-            ports = (
-                (prior.step_id, getattr(registry.get(prior.tool), "result_ports", {}))
-                for prior in steps if prior.step_id in required
-            )
-            binding = unique_result_binding(expected, ports) if expected is not None else None
-            if binding is None:
-                return TaskPlan(
-                    plan_id=plan_id, goal=goal, steps=[], trace_id="",
-                    context={
-                        **dict(context or {}),
-                        "unbound_result": f"{tool}.{field} has no unique compatible output from its dependencies.",
-                    },
-                )
+                criterion = "The calculation returned verified evidence"
             step = TaskStep(f"{plan_id}_s{index}", description, tool, args, criterion, depends_on=required,
-                            result_bindings={field: binding})
+                            result_bindings={field: binding},
+                            bound_transform_digest=transforms[tool].identity(registry[tool]) if tool in transforms else "")
             steps.append(step)
             # A performed calculation supersedes its input as the active result.
             if getattr(registry.get(tool), "result_ports", None) and self._tool_is_read_only(tool):

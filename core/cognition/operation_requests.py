@@ -94,6 +94,7 @@ class ResultConsumer:
     """A requested operation on an earlier result with an optional destination."""
 
     destination: str | None
+    predicate: str
 
 
 # Recognize an explicitly written relative path in a destination slot. The
@@ -102,7 +103,7 @@ _RELATIVE_DESTINATION = re.compile(r"(?:[\w.@%+-]+/)*[\w.@%+-]+\.[\w@%+-]+$")
 
 
 def result_consumer(
-    said: str, *, predicate: str, destination_relation: str | None = None,
+    said: str, *, predicate: str | None = None, destination_relation: str | None = None,
 ) -> ResultConsumer | None:
     """Read a complete consumer clause without supplying either of its inputs."""
     clause = said.rstrip(" .!?")
@@ -116,8 +117,9 @@ def result_consumer(
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    if (root.lemma_ != predicate or requested_predicates(document) != {root.i} or denied_predicates(document)
-            or the_verbs_asked_of_her(document.text) != [predicate]):
+    if ((predicate is not None and root.lemma_ != predicate)
+            or requested_predicates(document) != {root.i} or denied_predicates(document)
+            or the_verbs_asked_of_her(document.text) != [root.lemma_]):
         return None
     operands = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
     if len(operands) != 1:
@@ -164,7 +166,7 @@ def result_consumer(
             covered.update(word.i for word in locator.subtree)
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
-    return ResultConsumer(destination)
+    return ResultConsumer(destination, root.lemma_)
 
 
 @dataclass(frozen=True, slots=True)

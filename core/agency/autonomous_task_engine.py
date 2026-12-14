@@ -24,6 +24,7 @@ from core.agency.task_result_bindings import (
     ObservedFileText,
     ResultBinding,
     ResultPort,
+    ResultTransform,
     checked_floor_source_text,
     local_corpus_source_text,
     observed_file_text,
@@ -149,6 +150,7 @@ class TaskStep:
     observed_output_digest: str = ""
     observed_input_digests: dict[str, str] = field(default_factory=dict)
     bound_operation_digest: str = ""
+    bound_transform_digest: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -183,6 +185,7 @@ class TaskStep:
                 "observed_output_digest": self.observed_output_digest,
                 "observed_input_digests": self.observed_input_digests,
                 "bound_operation_digest": self.bound_operation_digest,
+                "bound_transform_digest": self.bound_transform_digest,
             }
         )
         return payload
@@ -212,6 +215,7 @@ class TaskStep:
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
             observed_input_digests=dict(payload.get("observed_input_digests") or {}),
             bound_operation_digest=str(payload.get("bound_operation_digest") or ""),
+            bound_transform_digest=str(payload.get("bound_transform_digest") or ""),
             parallel_safe=payload.get("parallel_safe") is True,
             status=status,
             attempts=int(payload.get("attempts", 0) or 0),
@@ -857,7 +861,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """Register a tool, retaining port declarations only for a forwarding adapter."""
         previous = self._tool_registry.get(name)
         if previous is not None and getattr(fn, "forwards_result_contract_of", None) == name:
-            for attribute in ("result_ports", "result_input_types", "step_output_fields"):
+            for attribute in ("result_ports", "result_input_types", "result_transform", "step_output_fields"):
                 if hasattr(previous, attribute):
                     setattr(fn, attribute, getattr(previous, attribute))
         self._tool_registry[name] = fn
@@ -1807,6 +1811,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         # A proved literal can contain the same spelling as a legacy template.
         resolved = deepcopy(args) if step.bound_operation_digest else {key: resolve(value, key) for key, value in args.items()}
         registry = getattr(self, "_tool_registry", {})
+        self._verify_bound_transform(step, registry)
         checked: set[str] = set()
         visiting: set[str] = set()
 
@@ -1856,6 +1861,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if input_digests is not None:
                 input_digests[field] = source.observed_output_digest
         return resolved
+
+    @staticmethod
+    def _verify_bound_transform(step: TaskStep, registry: Mapping[str, Callable]) -> None:
+        if not step.bound_transform_digest:
+            return
+        adapter = registry.get(step.tool)
+        transform = getattr(adapter, "result_transform", None)
+        if (getattr(adapter, "effect_scope", None) != "pure_compute" or not isinstance(transform, ResultTransform)
+                or transform.input_field not in getattr(adapter, "result_input_types", {})
+                or transform.identity(adapter) != step.bound_transform_digest):
+            raise ValueError("The admitted calculation changed after this task was planned.")
 
     def _verify_bound_operation(self, plan: TaskPlan, step: TaskStep, arguments: dict[str, Any]) -> None:
         """Check the exact operation against current authority before dispatch."""
@@ -1964,6 +1980,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 durable = await self._persist_plan_state(plan)
                 if not durable and not plan.is_shadow and not step.read_only_at_dispatch:
                     step.error = "Action did not dispatch because its recovery record could not be saved."
+                    break
+                try:
+                    self._verify_bound_transform(step, getattr(self, "_tool_registry", {}))
+                except ValueError as exc:
+                    step.error = str(exc)
                     break
                 may_have_applied = not plan.is_shadow and not step.read_only_at_dispatch
                 raw_result = await asyncio.wait_for(
@@ -2398,8 +2419,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         evidence = [f"[{step.description[:40]}] {str(step.raw_result)[:200]}" for step in verified_steps]
         summary = f"Verified {completed}/{total} steps toward '{plan.goal}'."
         if verified_steps:
-            first = verified_steps[0]
-            detail = str(first.result_summary or first.raw_result)[:200]
+            consumed = {binding.source_step for step in verified_steps for binding in step.result_bindings.values()}
+            delivered = [step for step in verified_steps if step.step_id not in consumed or step.result_bindings]
+            detail = " ".join(str(step.result_summary or step.raw_result)[:200] for step in delivered[-3:])
             summary = f"{summary} {detail}"
         if plan.status != "succeeded":
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
@@ -2679,9 +2701,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         _local_reference_search.result_ports = {"source_text": ResultPort(AttributedSourceText, local_corpus_source_text)}
         _read_file.effect_scope = "read_only"
         _read_file.result_ports = {"file_text": ResultPort(ObservedFileText, observed_file_text)}
-        _prove_floor.effect_scope = "read_only"
+        _prove_floor.effect_scope = "pure_compute"
         _prove_floor.result_input_types = {"problem": ObservedFileText}
         _prove_floor.result_ports = {"source_text": ResultPort(AttributedSourceText, checked_floor_source_text)}
+        _prove_floor.result_transform = ResultTransform("solve", "problem", "Prove the integer problem carried by the source.")
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})
         _write_file.result_input_types = {"content": AttributedSourceText}
