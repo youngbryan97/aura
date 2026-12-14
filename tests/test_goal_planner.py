@@ -72,7 +72,7 @@ async def test_reach_plan_uses_governed_gateway():
         text = "service ok"
 
     class _FakeHttp:
-        async def request(self, method, url, json=None, headers=None):
+        async def request(self, method, url, json=None, headers=None, *, follow_redirects):
             return _FakeResp()
 
     gw = ReachGateway(policy=ReachPolicy(read_hosts=frozenset({"api.example.com"})), http=_FakeHttp())

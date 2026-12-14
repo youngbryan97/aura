@@ -2784,3 +2784,19 @@ receipt. Field-based lookup compares stamps compatible with the current
 field before ranking and keeps legacy stamps on records whose context
 field was reserved for that data. Legacy interaction text supplies only
 its recorded words.
+
+### Publisher identity follows the observed response
+
+Search results and encyclopedia citations use the same publication reader.
+The reader checks the final publisher, digests the retrieved text before
+selecting its passage, and retains requested and canonical addresses as
+lineage. A subsequent direct read of the same material keeps that lineage.
+Two addresses that resolve to the same publication supply one publisher
+observation, including after the verification store reopens.
+
+The Reach gateway checks the host allowlist on every read redirect.
+Cross-origin read redirects start with a fresh request envelope. A redirect
+returned by a mutation remains an unconfirmed result. The fluid step stops
+after that single request. Regression tests use local transport doubles to
+exercise admission, the final address, and the retained source record.
+[OWASP guidance on allowlists and redirects](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html#available-protections).

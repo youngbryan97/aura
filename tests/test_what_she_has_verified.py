@@ -454,7 +454,7 @@ async def test_explicit_check_preserves_canonical_ancestry_in_the_verified_store
         return [agency, publisher]
 
     async def get(url, **_kwargs):
-        return SimpleNamespace(ok=True, body_preview=html[url])
+        return SimpleNamespace(ok=True, body_preview=html[url], url=url)
 
     search = OpenSearch()
     gateway = SimpleNamespace(get=get, policy=SimpleNamespace(reads=lambda _host: True))
@@ -471,6 +471,51 @@ async def test_explicit_check_preserves_canonical_ancestry_in_the_verified_store
     assert store.get(claim).status == SINGLE_SOURCE
     await asyncio.to_thread(flush_writes_behind)
     assert VerifiedFacts(store.path).get(claim).status == SINGLE_SOURCE
+
+
+@pytest.mark.asyncio
+async def test_redirected_search_hits_keep_one_observed_publisher_after_restart(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.epistemics.epistemic_reach import ReachVerdict, _keep_what_a_source_said
+    from core.epistemics.searched_sources import OpenSearch
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, SUPPORTED, VerifiedFacts
+    from core.runtime.atomic_writer import flush_writes_behind
+    from core.skills.reach_gateway import ReachGateway, ReachPolicy
+
+    claim = "Mount Everest is 8,849 metres tall."
+    original = "https://www.nasa.gov/article"
+    search_hit = "https://www.reuters.com/reference"
+    calls = []
+
+    async def request(method, url, **kwargs):
+        assert method == "GET" and kwargs["follow_redirects"] is False
+        calls.append(url)
+        if url == search_hit:
+            return {"status_code": 302, "headers": {"Location": original}, "ok": False}
+        return {"status_code": 200, "ok": True, "content": f"<p>{claim}</p>".encode()}
+
+    async def found(*_args):
+        return [search_hit, original]
+
+    monkeypatch.setattr("core.skills.reach_gateway.get_network_gateway", lambda: SimpleNamespace(request_async=request))
+    gateway = ReachGateway(policy=ReachPolicy(read_hosts=frozenset({"www.nasa.gov", "www.reuters.com"})))
+    search = OpenSearch()
+    monkeypatch.setattr(search, "found", found)
+    store = VerifiedFacts(tmp_path / "facts.json")
+    monkeypatch.setattr("core.epistemics.what_she_has_verified.her_verified_facts", lambda: store)
+
+    (reading,) = [item async for item in search.material_readings(gateway, ["Everest"], claim)]
+    assert calls == [search_hit, original]
+    assert reading.url == original and reading.related_urls == (search_hit,)
+    verdict = ReachVerdict(SUPPORTED, claim, "test", source_url=reading.url, evidence_excerpt=reading.excerpt)
+    _keep_what_a_source_said(verdict, reading)
+    store.attest(claim, original, SUPPORTED, reading.excerpt, source_digest=reading.material_digest)
+    await asyncio.to_thread(flush_writes_behind)
+    retained = VerifiedFacts(store.path).get(claim)
+    assert retained.status == SINGLE_SOURCE
+    assert retained.attestations[0].url == original and retained.attestations[0].related_urls == (search_hit,)
 
 
 def test_inconclusive_material_preserves_lineage_without_casting_a_vote(tmp_path):

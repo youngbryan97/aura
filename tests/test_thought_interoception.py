@@ -665,7 +665,7 @@ class _FakeGateway:
         self.calls.append(url)
         for fragment, body in self.routes.items():
             if fragment in url:
-                return SimpleNamespace(ok=True, body_preview=body, status=200)
+                return SimpleNamespace(ok=True, body_preview=body, status=200, url=url)
         return SimpleNamespace(ok=False, body_preview="", status=404)
 
 

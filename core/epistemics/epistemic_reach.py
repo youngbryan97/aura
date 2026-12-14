@@ -372,8 +372,9 @@ def _keep_what_a_source_said(verdict: ReachVerdict, reading: SourceReading) -> N
     try:
         from core.epistemics.what_she_has_verified import her_verified_facts
 
-        her_verified_facts().attest(verdict.claim, verdict.source_url, verdict.verdict, verdict.evidence_excerpt,
-                                    source_digest=reading.material_digest, canonical_url=reading.canonical_url)
+        her_verified_facts().attest(verdict.claim, reading.url, verdict.verdict, verdict.evidence_excerpt,
+                                    source_digest=reading.material_digest, canonical_url=reading.canonical_url,
+                                    related_urls=reading.related_urls)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("epistemic_reach", exc, severity="info", action="a source's verdict was not kept")
 

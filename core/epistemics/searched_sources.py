@@ -142,25 +142,40 @@ class OpenSearch:
 
     async def material_readings(self, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[SourceReading]:
         """Record received material and retain the passage relevant to the claim."""
-        from core.epistemics.what_she_has_verified import counts, publisher, tier_of
-        from core.skills.looking_it_up import _AS_A_BROWSER, _text_of
-
-        policy = getattr(gateway, "policy", None)
         read_from: set[str] = set()
         for url in await self.found(gateway, terms, claim):
-            who = publisher(url)
-            if (not _reads(policy, _host(url)) or who == "wikimedia" or who in read_from or not counts(tier_of(url))
-                    or _a_words_entry(url, claim)):
-                continue
-            page = await gateway.get(url, headers=_AS_A_BROWSER)
-            if not getattr(page, "ok", False):
-                continue
-            html = page.body_preview or ""
-            text = " ".join(_text_of(html).split())
-            if text:
-                read_from.add(who)
-                yield SourceReading.from_material(text, url, excerpt=where_it_speaks_of(text, claim),
-                                                  canonical_url=published_canonical_url(html, url))
+            if reading := await read_publisher(gateway, url, claim, read_from):
+                yield reading
+
+
+async def read_publisher(gateway: Any, url: str, claim: str, read_from: set[str]) -> SourceReading | None:
+    """Read a counted publisher once, with its served address and complete material identity."""
+    from core.epistemics.what_she_has_verified import counts, publisher, tier_of
+    from core.skills.looking_it_up import _AS_A_BROWSER, _text_of
+
+    policy = getattr(gateway, "policy", None)
+
+    def counted(address: str) -> str:
+        who = publisher(address)
+        if (who and who != "wikimedia" and who not in read_from and _reads(policy, _host(address))
+                and counts(tier_of(address)) and not _a_words_entry(address, claim)):
+            return who
+        return ""
+
+    if not counted(url):
+        return None
+    page = await gateway.get(url, headers=_AS_A_BROWSER)
+    final = getattr(page, "url", "")
+    if not getattr(page, "ok", False) or not final or not (who := counted(final)):
+        return None
+    html = page.body_preview or ""
+    material = " ".join(_text_of(html).split())
+    if not material:
+        return None
+    read_from.add(who)
+    aliases = (url,) if url != final else ()
+    return SourceReading.from_material(material, final, excerpt=where_it_speaks_of(material, claim),
+                                       canonical_url=published_canonical_url(html, final), related_urls=aliases)
 
 
 #: A dictionary's entry for a word, by its address.

@@ -21,7 +21,10 @@ import logging
 import re
 import urllib.parse
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.epistemics.what_she_has_verified import SourceReading
 
 logger = logging.getLogger("Aura.Epistemics.Cited")
 
@@ -85,26 +88,25 @@ class WhatTheArticleCites:
         return _reads(policy, self.HOST)
 
     async def readings(self, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[tuple[str, str]]:
-        """(evidence, address) for each cited page her list counts, each publisher once, as it is read."""
+        """Adapt the observed publications for callers of the original interface."""
+        async for reading in self.material_readings(gateway, terms, claim):
+            yield reading.excerpt, reading.url
+
+    async def material_readings(self, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[SourceReading]:
+        """Record a publication reached through an encyclopedia citation."""
         from core.epistemics.epistemic_reach import _AS_HER_CHECK, WikipediaSource
-        from core.epistemics.searched_sources import (
-            _a_words_entry,
-            _host,
-            _reads,
-            where_it_speaks_of,
-        )
-        from core.epistemics.what_she_has_verified import counts, publisher, tier_of
-        from core.skills.looking_it_up import _AS_A_BROWSER, _text_of
+        from core.epistemics.searched_sources import read_publisher
 
         if not claim:
             return
-        policy = getattr(gateway, "policy", None)
         titles = (await WikipediaSource()._titles(gateway, terms, claim))[:1]
         if not titles:
             return
         source = await gateway.get(
             f"https://{self.HOST}/w/api.php?action=query&format=json&formatversion=2&prop=revisions&rvprop=content"
             f"&rvslots=main&redirects=1&titles={urllib.parse.quote(titles[0])}", headers=_AS_HER_CHECK)
+        if not getattr(source, "ok", False) or urllib.parse.urlparse(getattr(source, "url", "")).hostname != self.HOST:
+            return
         try:
             wikitext = json.loads(source.body_preview or "{}")["query"]["pages"][0]["revisions"][0]["slots"]["main"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
@@ -113,16 +115,11 @@ class WhatTheArticleCites:
             return
         read_from: set[str] = set()
         for url in cited_for(wikitext, claim):
-            who = publisher(url)
-            if (who in read_from or who == "wikimedia" or not counts(tier_of(url)) or not _reads(policy, _host(url))
-                    or urllib.parse.urlparse(url).path.lower().endswith(".pdf") or _a_words_entry(url, claim)):
+            if urllib.parse.urlparse(url).path.lower().endswith(".pdf"):
                 continue
-            page = await gateway.get(url, headers=_AS_A_BROWSER)
-            text = " ".join(_text_of(page.body_preview or "").split()) if getattr(page, "ok", False) else ""
-            if text:
-                read_from.add(who)
-                logger.info("%s cites %s for this; read there.", titles[0], url[:120])
-                yield where_it_speaks_of(text, claim), url
+            if reading := await read_publisher(gateway, url, claim, read_from):
+                logger.info("%s cites %s for this; read there.", titles[0], reading.url[:120])
+                yield reading
 
 
 def cited_sources(policy: Any) -> list[WhatTheArticleCites]:

@@ -39,8 +39,9 @@ def test_the_paragraphs_with_the_claims_figure_give_their_citations_and_a_reused
 
 
 class _Gateway:
-    def __init__(self, pages):
+    def __init__(self, pages, redirects=None):
         self.pages = pages
+        self.redirects = redirects or {}
         self.asked: list[str] = []
         self.policy = SimpleNamespace(reads=lambda host: True)
 
@@ -51,8 +52,9 @@ class _Gateway:
         elif "prop=revisions" in url:
             body = json.dumps({"query": {"pages": [{"revisions": [{"slots": {"main": {"content": WIKITEXT}}}]}]}})
         else:
+            url = self.redirects.get(url, url)
             body = self.pages.get(url, "")
-        return SimpleNamespace(ok=bool(body), body_preview=body)
+        return SimpleNamespace(ok=bool(body), body_preview=body, url=url)
 
 
 def _read(gateway):
@@ -81,6 +83,23 @@ def test_a_publisher_read_once_is_not_read_again():
     gateway = _Gateway({"http://physics.nist.gov/cgi-bin/cuu/Value?c": "<p>299 792 458 m s-1</p>"})
     _read(gateway)
     assert sum(1 for u in gateway.asked if "nist.gov" in u) == 1
+
+
+def test_citations_keep_the_same_publication_witness_as_open_search():
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    nist = "http://physics.nist.gov/cgi-bin/cuu/Value?c"
+    publication = "https://www.bipm.org/en/committees/cg/cgpm/17-1983/resolution-1"
+    material = f"The original resolution. {CLAIM}. Explanatory notes follow."
+    gateway = _Gateway({publication: f"<p>{material}</p>"}, redirects={nist: publication})
+
+    async def go():
+        return [row async for row in WhatTheArticleCites().material_readings(gateway, ["speed", "light"], claim=CLAIM)]
+
+    (reading,) = asyncio.run(go())
+    assert reading.url == publication and reading.related_urls == (nist,)
+    assert reading.material_digest == source_text_digest(material)
+    assert publication not in gateway.asked
 
 
 @pytest.mark.parametrize("text, figures", [

@@ -113,7 +113,7 @@ class _AllowlistGateway:
         if urlparse(url).hostname not in self.policy.read_hosts:
             return SimpleNamespace(ok=False, body_preview="", status=0)
         body = next((page for fragment, page in self.pages.items() if fragment in url), None)
-        return SimpleNamespace(ok=body is not None, body_preview=body or "", status=200 if body else 404)
+        return SimpleNamespace(ok=body is not None, body_preview=body or "", status=200 if body else 404, url=url)
 
 
 def test_claim_readers_identify_retrieved_material_before_selecting_passage():

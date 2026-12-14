@@ -26,9 +26,11 @@ from __future__ import annotations
 import json as json_module
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
+from urllib.request import HTTPRedirectHandler
 
 from core.runtime.errors import record_degradation
 from core.runtime.network_gateway import get_network_gateway
@@ -37,6 +39,7 @@ logger = logging.getLogger("Aura.Reach")
 
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _MUTATE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
 #: In the read allowlist, the operator's list of reputable sources (config/reputable_sources.json).
@@ -116,7 +119,9 @@ class ReachGateway:
     @staticmethod
     def _host(url: str) -> str:
         try:
-            return (urlparse(url).hostname or "").lower()
+            parsed = urlparse(url)
+            if parsed.scheme in {"http", "https"} and parsed.username is None and parsed.password is None:
+                return parsed.hostname or ""
         except (ValueError, TypeError):
             return ""
 
@@ -130,48 +135,61 @@ class ReachGateway:
         reason: str = "",
     ) -> ReachResult:
         method = method.upper()
-        host = self._host(url)
-        allowed, why = self.policy.decide(method, host)
-        if not allowed:
-            logger.warning("[Reach] refused %s %s — %s", method, host, why)
-            return ReachResult(ok=False, method=method, host=host, url=url, blocked=True, reason=why)
         if method in _MUTATE_METHODS and not reason.strip():
-            return ReachResult(ok=False, method=method, host=host, url=url, blocked=True,
+            return ReachResult(ok=False, method=method, host=self._host(url), url=url, blocked=True,
                                reason="mutating reach requires a stated reason")
+        deadline = time.monotonic() + self.policy.timeout_s
+        visited: set[str] = set()
+        status = 0
         try:
-            if self._http is not None:
-                resp = await self._http.request(method, url, json=json, headers=headers)
-                status = int(getattr(resp, "status_code", 0))
-                text = getattr(resp, "text", "") or ""
-            else:
-                request_headers = dict(headers or {})
-                data = None
-                if json is not None:
-                    request_headers.setdefault("content-type", "application/json")
-                    data = json_module.dumps(json)
-                response = await get_network_gateway().request_async(
-                    method,
-                    url,
-                    headers=request_headers,
-                    data=data,
-                    timeout=self.policy.timeout_s,
-                    source="core.skills.reach_gateway",
-                    read_only=method in _READ_METHODS,
-                )
-                status = int(response.get("status_code", 0) or 0)
-                content = response.get("content", b"")
-                if isinstance(content, bytes):
-                    text = content.decode("utf-8", errors="replace")
+            while True:
+                host = self._host(url)
+                allowed, why = self.policy.decide(method, host)
+                if not allowed:
+                    logger.warning("[Reach] refused %s %s — %s", method, host, why)
+                    return ReachResult(ok=False, method=method, host=host, url=url, blocked=True, reason=why)
+                if url in visited or len(visited) > HTTPRedirectHandler.max_redirections:
+                    return ReachResult(ok=False, method=method, host=host, url=url, status=status,
+                                       reason="redirect limit reached")
+                if (remaining := deadline - time.monotonic()) <= 0:
+                    return ReachResult(ok=False, method=method, host=host, url=url, reason="reach time budget exhausted")
+                visited.add(url)
+                if self._http is not None:
+                    resp = await self._http.request(method, url, json=json, headers=headers, follow_redirects=False)
+                    status = int(getattr(resp, "status_code", 0))
+                    text = getattr(resp, "text", "") or ""
+                    response_headers = getattr(resp, "headers", {}) or {}
+                    completed = True
                 else:
-                    text = str(content or "")
-            preview = text[: self.policy.max_response_bytes]
-            ok = 200 <= status < 400
-            logger.info("[Reach] %s %s → %d%s", method, host, status, "" if ok else " (non-2xx)")
-            return ReachResult(ok=ok, method=method, host=host, url=url, status=status,
-                               reason="" if ok else f"http {status}", body_preview=preview)
+                    request_headers = dict(headers or {})
+                    data = None
+                    if json is not None:
+                        request_headers.setdefault("content-type", "application/json")
+                        data = json_module.dumps(json)
+                    response = await get_network_gateway().request_async(
+                        method, url, headers=request_headers, data=data, timeout=remaining,
+                        source="core.skills.reach_gateway", read_only=method in _READ_METHODS,
+                        follow_redirects=False,
+                    )
+                    status = int(response.get("status_code", 0) or 0)
+                    content = response.get("content", b"")
+                    text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else str(content or "")
+                    response_headers = response.get("headers") or {}
+                    completed = response.get("ok") is True
+                location = next((str(value) for key, value in response_headers.items() if key.casefold() == "location"), "")
+                if method in _READ_METHODS and status in _REDIRECT_STATUSES and location:
+                    target = urljoin(url, location)
+                    if urlparse(target)[:2] != urlparse(url)[:2]:
+                        headers = None
+                        json = None
+                    url = target
+                    continue
+                ok = completed and 200 <= status < 300
+                return ReachResult(ok=ok, method=method, host=host, url=url, status=status,
+                                   reason="" if ok else f"http {status}", body_preview=text[:self.policy.max_response_bytes])
         except (RuntimeError, OSError, ValueError, TypeError) as exc:
             record_degradation("reach_gateway", exc)
-            return ReachResult(ok=False, method=method, host=host, url=url, reason=f"request error: {exc}")
+            return ReachResult(ok=False, method=method, host=self._host(url), url=url, reason=f"request error: {exc}")
 
     async def get(self, url: str, *, headers: dict[str, str] | None = None) -> ReachResult:
         return await self.request("GET", url, headers=headers)
@@ -210,7 +228,9 @@ class ReachGateway:
             if expect_status is not None and result.status != expect_status:
                 raise RuntimeError(f"unexpected status {result.status} (wanted {expect_status})")
 
-        return Step(name=name, action=_action, verify="always_true", max_retries=max_retries)
+        # An incomplete response does not establish that a mutation had no effect.
+        retries = max_retries if method.upper() in _READ_METHODS else 0
+        return Step(name=name, action=_action, verify="always_true", max_retries=retries)
 
 
 _instance: ReachGateway | None = None

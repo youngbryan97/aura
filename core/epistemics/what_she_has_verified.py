@@ -311,6 +311,11 @@ def _keep_once(fact: Fact, reading: Attestation) -> None:
             if reading.quote or reading.source_digest:
                 # Keep the quote and its material identity from the same observation.
                 if reading.source_digest or not earlier.source_digest:
+                    if reading.source_digest and reading.source_digest == earlier.source_digest:
+                        aliases = dict.fromkeys((*earlier.related_urls, earlier.canonical_url, *reading.related_urls))
+                        reading = replace(reading, related_urls=tuple(
+                            url for url in aliases if url and url != reading.canonical_url
+                        ))
                     fact.attestations[index] = reading
             return
     fact.attestations.append(reading)
@@ -492,14 +497,14 @@ class VerifiedFacts:
         atomic_write_text_behind(self.path, text)
 
     def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "",
-               canonical_url: str = "") -> Fact | None:
+               canonical_url: str = "", related_urls: tuple[str, ...] = ()) -> Fact | None:
         """Keep what a source said of a checkable claim; a program's own reading is attested with it where it can."""
         if (verdict not in (SUPPORTED, CONTRADICTED, INCONCLUSIVE)
                 or (verdict == INCONCLUSIVE and not source_digest)
                 or urlparse(url).scheme not in ("http", "https") or not checkable(claim)):
             return None
         source = Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
-                             source_digest=source_digest, canonical_url=canonical_url)
+                             source_digest=source_digest, canonical_url=canonical_url, related_urls=related_urls)
         reading = _arithmetic_attestation(claim)
         return self._record(claim, (source, reading) if reading is not None else (source,))
 

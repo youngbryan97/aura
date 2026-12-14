@@ -19,7 +19,8 @@ class _FakeHttp:
         self.calls = []
         self._resp = resp or _FakeResp()
 
-    async def request(self, method, url, json=None, headers=None):
+    async def request(self, method, url, json=None, headers=None, *, follow_redirects):
+        assert follow_redirects is False
         self.calls.append((method, url, json))
         return self._resp
 
@@ -81,6 +82,55 @@ async def test_non_2xx_is_not_ok():
     gw, _ = _gw(read=("api.example.com",), resp=_FakeResp(status=404, text="nope"))
     r = await gw.get("https://api.example.com/missing")
     assert not r.ok and r.status == 404
+
+
+@pytest.mark.asyncio
+async def test_redirect_hops_use_the_same_allowlist_and_receipt_names_final_url(monkeypatch):
+    from types import SimpleNamespace
+
+    initial = "https://example.com/reports"
+    published = "https://reports.example.org/today"
+    calls = []
+
+    async def request(method, url, **kwargs):
+        assert method == "GET" and kwargs["follow_redirects"] is False
+        calls.append((url, kwargs["headers"]))
+        if url == initial:
+            return {"status_code": 302, "headers": {"Location": published}, "content": b"", "ok": False}
+        assert url == published
+        return {"status_code": 200, "content": b"Observed page", "ok": True}
+
+    monkeypatch.setattr("core.skills.reach_gateway.get_network_gateway", lambda: SimpleNamespace(request_async=request))
+    denied = ReachGateway(policy=ReachPolicy(read_hosts=frozenset({"example.com"})))
+    assert (await denied.get(initial)).blocked
+    assert calls == [(initial, {})]
+
+    calls.clear()
+    allowed = ReachGateway(policy=ReachPolicy(read_hosts=frozenset({"example.com", "reports.example.org"})))
+    result = await allowed.get(initial, headers={"X-Request-Scope": "initial"})
+    assert result.ok and result.url == published and result.body_preview == "Observed page"
+    assert calls == [(initial, {"X-Request-Scope": "initial"}), (published, {})]
+
+
+@pytest.mark.asyncio
+async def test_redirected_effect_is_never_reissued(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    request = AsyncMock(return_value={"status_code": 307, "headers": {"Location": "/new"}, "ok": False})
+    monkeypatch.setattr("core.skills.reach_gateway.get_network_gateway", lambda: SimpleNamespace(request_async=request))
+    gateway = ReachGateway(policy=ReachPolicy(mutate_hosts=frozenset({"example.com"})))
+    result = await gateway.post("https://example.com/original", json={"value": 7}, reason="Update the record")
+    assert not result.ok and result.status == 307
+    request.assert_awaited_once()
+    request.reset_mock()
+
+    from core.skills.fluid_executor import FluidExecutor
+
+    step = gateway.as_step("Update the record", "POST", "https://example.com/original", json={"value": 7}, reason="Update")
+    receipt = await FluidExecutor(verifier=None).run("reach", [step])
+    assert not receipt.completed
+    request.assert_awaited_once()
 
 
 # ── FluidExecutor integration ─────────────────────────────────────────────
