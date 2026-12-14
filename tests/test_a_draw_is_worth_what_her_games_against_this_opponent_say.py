@@ -106,11 +106,37 @@ def test_in_practice_she_plays_on_and_a_game_gone_on_with_has_its_price_too() ->
     rehearsing.rehearsal.looked_at_longer = SimpleNamespace(scales=[SCALE])
     kept = _Game(learned=HowThePiecesMove.from_the_start(8, 8, dict(CHESS.start)), believed=CHESS.the_start())
     record = _beaten_by_the_strong_and_not_by_the_weak()
-    rehearsing.faces(kept, record, 24.0, practising=False)
-    assert kept.held is record and rehearsing.draw_worth > SCALE
+    rehearsing.faces(kept, record, 1.0, practising=False)
+    assert kept.held is record and rehearsing.draw_worth < 0.0
     assert rehearsing.weights_to_play(CHESS).habits["draw_worth"] == rehearsing.draw_worth
     rehearsing.faces(kept, record, 24.0, practising=True)
     assert rehearsing.draw_worth == 0.0 and kept.held.facing == 24.0
+
+
+def test_playing_she_plays_to_win_and_a_draw_is_never_worth_more_than_level() -> None:
+    """LIVE 13 December 2026 her record of sixteen games lost at full strength priced a draw at 643 against it, more than
+    she judged any position of hers there, and she drew three games running, one judged ahead by 0.8 for 47 moves.
+    Bryan: "Still take the winning position/the position that most costs Stockfish. To the bitter end." A draw is worth
+    no more than level, less what her looks in the game cannot tell apart; against a weaker side, less again."""
+    rehearsing = _Rehearsing(rehearsal=Rehearsal(weights=first_weights(CHESS), earned=["worth"], royal=["K"]))
+    rehearsing.rehearsal.looked_at_longer = SimpleNamespace(scales=[SCALE])
+    kept = _Game(learned=HowThePiecesMove.from_the_start(8, 8, dict(CHESS.start)), believed=CHESS.the_start())
+    record = _beaten_by_the_strong_and_not_by_the_weak()
+    record.now_against(24.0, SCALE)
+    assert record.even_at(SCALE) > SCALE, "her record alone would have her take a draw from well ahead"
+    rehearsing.faces(kept, record, 24.0, practising=False)
+    assert rehearsing.draw_worth == 0.0
+    kept.judgement = SimpleNamespace(unsteadiness=[4.0, 30.0, 12.0])
+    rehearsing.plays_on(kept)
+    assert rehearsing.draw_worth == -12.0, "level, less the median of how far her looks in this game moved"
+    rehearsing.faces(kept, record, 1.0, practising=False)
+    weaker = rehearsing.draw_by_record
+    rehearsing.plays_on(kept)
+    assert weaker < 0.0 and rehearsing.draw_worth == pytest.approx(weaker - 12.0)
+    rehearsing.faces(kept, record, 24.0, practising=True)
+    rehearsing.plays_on(kept)
+    assert rehearsing.draw_worth == 0.0, "in practice a draw is left at nought"
+
 
 
 def test_the_weights_she_plays_by_carry_it_and_her_rehearsal_does_not() -> None:

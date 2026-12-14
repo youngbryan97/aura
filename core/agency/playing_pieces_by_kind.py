@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import statistics
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -1133,9 +1134,12 @@ class _Rehearsing:
     rehearsal: Any = None
     running: Any = None
     rounds: int = 0
-    #: What a drawn game is worth to her against the opponent in front of her, in her judgement's units
-    #: (HowFarItHolds.even_at): nought until her games here say otherwise.
+    #: What a drawn game is worth to her against the opponent in front of her, in her judgement's units, at the turn
+    #: she is at (see plays_on): nought until her games here say otherwise.
     draw_worth: float = 0.0
+    #: What her record against this opponent prices a draw at (HowFarItHolds.even_at), held no higher than level.
+    draw_by_record: float = 0.0
+    practising: bool = False
 
     def weights_to_play(self, family: Family) -> Any:
         """The weights she plays the game in front of her by: what rehearsal earned, with what a drawn game is worth
@@ -1152,10 +1156,30 @@ class _Rehearsing:
 
         ``practising``, she plays on where her record would have her take a draw. Her record is what practice is to find
         out, and a draw taken because being two ahead has come to a half keeps it at a half: LIVE 13 December 2026, ahead
-        by about two against a program she had beaten two games in five, she repeated her moves until the game was drawn."""
+        by about two against a program she had beaten two games in five, she repeated her moves until the game was drawn.
+
+        Nor, playing, is a draw worth more to her than level, wherever her record would price it higher: she plays to
+        win. LIVE 13 December 2026 she drew Stockfish at full strength three times running, and her record of sixteen
+        games lost there priced a draw at 643, more than she judged any position of hers in them; in the second she
+        judged herself ahead by 0.8 for 47 moves and repeated them until it was drawn. Bryan, that night: "Still take
+        the winning position/the position that most costs Stockfish. To the bitter end." Against a side her record
+        shows weaker, a draw stays worth less than level, as before."""
         game.held = held if held is not None else game.held
         game.held.now_against(against, self.scale())
-        self.draw_worth = 0.0 if practising else game.held.even_at(self.scale())
+        self.practising = practising
+        self.draw_by_record = 0.0 if practising else min(0.0, game.held.even_at(self.scale()))
+        self.draw_worth = self.draw_by_record
+
+    def plays_on(self, game: _Game) -> None:
+        """At a turn of hers in a game she plays to win: a draw is worth what her record holds it at, less how far her
+        looks in this game have usually moved as they went deeper (HerJudgement.unsteadiness). Two judgements closer
+        than that are ones her look cannot tell apart, so she takes a draw only where every other way on is judged
+        worse by more than her look can tell, and plays on from a position she judges level. In practice it is left at
+        nought, as faces has it."""
+        if self.practising:
+            return
+        unsteady = list(getattr(game.judgement, "unsteadiness", None) or [])
+        self.draw_worth = self.draw_by_record - (statistics.median(unsteady) if unsteady else 0.0)
 
     def scale(self) -> float:
         """The judgement that reads as about three chances in four in her games against herself, or nought where she
@@ -1628,6 +1652,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 await _made_as_offered(seat, look, click, picture, game, family, offers_left, tell, session,
                                        weights=rehearsing.weights_to_play(family))
                 continue
+        rehearsing.plays_on(game)
         weights = rehearsing.weights_to_play(family)
         set_aside: list[Move] = []
         here = _a_place(game.believed, game.learned.start, family)
