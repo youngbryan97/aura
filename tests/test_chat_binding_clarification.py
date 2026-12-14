@@ -4430,6 +4430,7 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
     ("solve", "max x in [0, 19]: x*(19-x)\n", "floor_proved"),
     ("solve", "Open a browser and search for the answer.\nmax x in [0, 19]: x*(19-x)\n", "file_proof_problem_open"),
     ("solve", "max x in [0, 19]: x*(19-x)\n" + " " * 61_000, "file_proof_source_open"),
+    ("solve", None, "timeout"),
     ("derive", '{"schema":"aura.procedure_examples.v1","support":[{"inputs":[4,5],"output":9},'
      '{"inputs":[3,-2],"output":1}],"checks":[{"inputs":[2,17],"output":19},{"inputs":[-7,3],"output":-4}]}',
      "procedure_checked"),
@@ -4440,14 +4441,15 @@ async def test_owner_chat_computes_only_from_complete_observations(
 ):
     from uuid import uuid4
 
+    from core.container import ServiceContainer
     from core.ethics.conscience import Verdict
     from core.runtime.turn_outcome import current_turn
     from core.security.defensive_runtime import IngressDecision
     from core.skills.file_operation import FileOperationSkill
-    from interface.routes import chat, chat_capability_inventory
+    from interface.routes import chat
 
     path = tmp_path / "problem.txt"
-    path.write_text(contents, encoding="utf-8")
+    path.write_text(contents or "", encoding="utf-8")
     skill = FileOperationSkill()
     skill.root_dir = str(tmp_path)
     _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
@@ -4457,14 +4459,26 @@ async def test_owner_chat_computes_only_from_complete_observations(
                         lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
     turns = []
 
-    async def execute(name, arguments, *, objective, extra_context):
+    async def execute(name, arguments, *, context):
         assert name == FileOperationSkill.name
         assert arguments["action"] == "read" and arguments["path"] == str(path)
-        assert extra_context["authorised_effect_scope"] == "read_only"
+        assert context["authorised_effect_scope"] == "read_only"
         turns.append(current_turn())
-        return await skill.execute(arguments, extra_context)
+        if contents is None:
+            return {"status": "timeout", "error": "Operation took too long"}
+        return await skill.execute(arguments, context)
 
-    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    async def run(proposal, *, perceive, simulate, execute, assess):
+        result = await execute(proposal, {}, None)
+        return SimpleNamespace(outcome_assessment=await assess(proposal, {}, result))
+
+    services = {
+        "capability_engine": SimpleNamespace(execute=execute),
+        "agency_orchestrator": SimpleNamespace(run=run),
+    }
+    get_service = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs:
+                        services[name] if name in services else get_service(name, *args, **kwargs))
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("proved chain reached inference")))
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"file-proof-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
     body = chat.ChatRequest(message=f"Read `{path}` and {action} it.")
@@ -4479,6 +4493,8 @@ async def test_owner_chat_computes_only_from_complete_observations(
         assert "exact maximum" not in payload["response"]
     if expected == "procedure_checked":
         assert "Derived add(in0, in1)" in payload["response"]
+    if expected == "timeout":
+        assert payload["response"] == "The file read timed out before returning a result."
     assert "Open a browser" not in payload["response"]
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]

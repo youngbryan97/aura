@@ -150,6 +150,8 @@ async def execute_bound_file_operation(
     if tool_requires_reconciliation(result):
         return OperationOutput("The file operation’s outcome is unconfirmed. Check the file before retrying.",
                                status="delivery_ambiguous")
+    if read_only and result.get("status") == "timeout":
+        return OperationOutput("The file read timed out before returning a result.", status="timeout")
     if result.get("ok") is not True or (not read_only and result.get("effect_verified") is not True):
         reason = str(result.get("error") or "The requested file operation could not be verified.")
         status = str(result.get("status") or "file_effect_unverified")

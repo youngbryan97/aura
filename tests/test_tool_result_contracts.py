@@ -1,7 +1,11 @@
 import pytest
 
 from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
-from core.runtime.tool_result_contracts import compact_result_payload, observed_adapter_return
+from core.runtime.tool_result_contracts import (
+    compact_result_payload,
+    observed_adapter_return,
+    tool_execution_outcome,
+)
 
 
 @pytest.mark.parametrize(("output", "expected"), [
@@ -22,6 +26,10 @@ from core.runtime.tool_result_contracts import compact_result_payload, observed_
 ])
 def test_adapter_outcome_requires_an_explicit_terminal_return(output, expected):
     assert observed_adapter_return(output) is expected
+
+
+def test_a_timeout_is_unresolved_even_with_a_conflicting_success_bit():
+    assert tool_execution_outcome({"ok": True, "status": "timeout"}) == "unknown:timeout"
 
 
 def test_compact_result_payload_preserves_task_tracking_fields():

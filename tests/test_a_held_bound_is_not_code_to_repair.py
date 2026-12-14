@@ -21,7 +21,7 @@ async def test_a_held_bound_is_said_as_a_warning(caplog):
 
     with caplog.at_level(logging.WARNING, logger="core.resilience.cognitive_governor"):
         result = await CognitiveGovernor().execute_safely("email_adapter", hangs, timeout_seconds=0.05)
-    assert result == {"status": "timeout", "error": "Operation took too long"}
+    assert result == {"ok": False, "status": "timeout", "error": "Operation took too long"}
     said = [r for r in caplog.records if "email_adapter timed out" in r.getMessage()]
     assert said and all(r.levelno == logging.WARNING for r in said)
 

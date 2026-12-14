@@ -93,7 +93,7 @@ class CognitiveGovernor:
                     classification="background_degraded",
                 )
                 await self._record_failure()
-                return {"status": "timeout", "error": "Operation took too long"}
+                return {"ok": False, "status": "timeout", "error": "Operation took too long"}
                 
             except asyncio.CancelledError:
                 # The shield lets a progress check time out without ending

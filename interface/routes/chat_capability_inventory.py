@@ -20,6 +20,7 @@ from core.runtime.chat_delivery_progress import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
+from core.runtime.tool_result_contracts import tool_execution_outcome
 from core.runtime.what_this_turn_asks import licensed
 from core.utils.word_markers import names_any
 from interface.routes.chat_common import (  # noqa: E402
@@ -131,8 +132,8 @@ async def _execute_governed_live_skill(
             details={"skill": skill_name, "result_structured": isinstance(result, dict)},
         )
         if isinstance(result, dict):
-            return result
-        return {"ok": bool(result), "result": result}
+            return {**result, "ok": tool_execution_outcome(result) == "ok"}
+        return {"ok": False, "result": result}
 
     route = str(context.get("route") or "")
     if skill_name == "desktop_task" and route == "chat.desktop_objective":
@@ -198,13 +199,14 @@ async def _execute_governed_live_skill(
             return await _execute_capability(execution_context)
 
         async def _assess(_proposal, _state_snapshot, exec_result) -> dict[str, Any]:
-            ok = bool((exec_result or {}).get("ok"))
+            execution_outcome = tool_execution_outcome(exec_result)
+            ok = execution_outcome == "ok"
             return {
                 "observed": exec_result,
                 "regret": 0.0 if ok else 0.25,
                 "lesson": "live proof capability execution completed"
                 if ok
-                else "live proof capability execution failed",
+                else f"live proof capability execution reported {execution_outcome.partition(':')[0]}",
             }
 
         receipt = await agency.run(
@@ -238,9 +240,9 @@ async def _execute_governed_live_skill(
     result = (
         dict(observed or {})
         if isinstance(observed, dict)
-        else {"ok": bool(observed), "result": observed}
+        else {"result": observed}
     )
-    result.setdefault("ok", bool(result))
+    result.setdefault("ok", False)
     result["agency_receipt_id"] = getattr(receipt, "proposal_id", None)
     result["governance_receipt_id"] = getattr(receipt, "will_receipt_id", None)
     result["authority_receipt_id"] = getattr(receipt, "authority_receipt", None)
