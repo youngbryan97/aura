@@ -391,9 +391,25 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return {"ended": "the board already has an active session", "moves": 0, "theirs": 0}
     identity = await asyncio.to_thread(capture_identity, window)
     process_started = identity.create_time if identity is not None else None
-    retained = _SUSPENDED_GAMES.get(app_key) if resume else None
-    if resume and retained is None and process_started is not None:
+    # A game of hers still under way in this window is carried on, whoever asks for a game here and however they put it,
+    # where it was begun for the same as this one (her practice, or somebody's asking): the game on the board is hers
+    # until it ends. LIVE 14 December 2026 a level game against Stockfish at full strength was given up 28 moves in, the
+    # board still showing it; asked to continue it, she looked for a board at its start, found none, and stopped.
+    retained = _SUSPENDED_GAMES.get(app_key)
+    if retained is None and process_started is not None:
         retained = await asyncio.to_thread(checkpoints.load, app_key, owner, process_started)
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+
+    taken_up = False
+    if not resume:
+        under_way = (retained is not None and retained.owner == owner
+                     and bool(getattr(retained, "kept_for", {}).get("practice")) == bool(FOR_HER_PRACTICE.get())
+                     and (getattr(retained.session, "in_progress", False)
+                          or getattr(retained.session, "pending", None) is not None))
+        retained, resume, taken_up = (retained, True, True) if under_way else (None, False, False)
+        if under_way:
+            logger.info("a game of hers is under way in %s, %d moves in: she carries it on", target_app,
+                        getattr(retained.session.game, "made", 0))
     if retained is not None and not isinstance(retained.session, BoardSession):
         previous = retained.session
         retained.session = BoardSession(game=previous.game, rehearsal=previous.rehearsal,
@@ -635,7 +651,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          against=the_strength_in(keep.get("settings_set"), keep.get("settings_shown")),
                                          practising=bool(FOR_HER_PRACTICE.get()))
         if came.get("ended") == "resume unavailable":
-            return came
+            # Taken up unasked, a game the board no longer shows is let go, and the next look finds the one it shows.
+            return None if taken_up else came
         if goes_on_after and came.get("ended") == "out of time" and not came.get("on_a_clock"):
             came["on_a_clock"] = await _a_clock_after_all(clock)
         if retained is not None:
@@ -650,7 +667,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         playing.session.checkpoint = None
         try:
             going.ends()
-            if came.get("ended") in (*GAME_OVER, "not answered") or _put_away(came):
+            if (came.get("ended") in (*GAME_OVER, "not answered") or _put_away(came)
+                    or (taken_up and came.get("ended") == "resume unavailable")):
                 _SUSPENDED_GAMES.pop(app_key, None)
                 await save(None)
             elif playing.session.in_progress or playing.session.pending is not None:

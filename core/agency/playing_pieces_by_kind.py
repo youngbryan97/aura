@@ -1378,6 +1378,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     misread = 0
     unexplained: dict | None = None
     unread_since: float | None = None
+    #: Since when the board has read as holding more than she held, with no move she can read to explain it.
+    more_since: float | None = None
     budget_position = None
     search_deadline = 0.0
     while monotonic_time() - began < seconds:
@@ -1479,10 +1481,16 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         # of a bad reading until there is an independently verified transition that explains it.
                         recovered = await _read_at_a_fresh_grid(seat, look, picture, game, held)
                         if recovered is not None:
-                            misread, unexplained = 0, None
+                            misread, unexplained, more_since = 0, None, None
                             continue
-                        if misread >= MISREAD_AT_MOST:
+                        # Read so, the board is watched on as a board she cannot read is, and the game given up only
+                        # once it has read so for as long as an answer of theirs may take. LIVE 14 December 2026, 28
+                        # moves into a level game against Stockfish at full strength, a piece of theirs was read on a
+                        # square that stood empty, and 44 s later the game was given up as out of sight.
+                        more_since = monotonic_time() if more_since is None else more_since
+                        if monotonic_time() - more_since >= max(NO_ANSWER_AFTER_S, 10 * game.longest_answer_s):
                             return {"ended": "the board went out of sight", "moves": game.made, "theirs": game.theirs}
+                        await asyncio.sleep(0.3)
                         continue
                     tell("I've lost the thread of the moves, so I'll go by the board as it stands.")
                     game.played.extend([UNSEEN] * _unseen_between(held, cells, turn))
@@ -1502,7 +1510,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if misread:
                 # What no move explained, the next look did: the board was believed still while it was still changing.
                 seat.settles.too_soon()
-            misread, unexplained = 0, None
+            misread, unexplained, more_since = 0, None, None
             for move in seen_moves:
                 if game.believed.turn != FIRST:
                     family = game.learned.family()

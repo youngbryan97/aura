@@ -24,7 +24,11 @@ from tests.test_she_learns_a_game_of_pieces import _learned_by_playing
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restarted", [False, True])
-async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatch, tmp_path, restarted) -> None:
+@pytest.mark.parametrize("asked", [True, False])
+async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatch, tmp_path, restarted, asked) -> None:
+    """``asked``: whether she is asked to resume it, or only asked for a game in the window. A game of hers under way
+    there is carried on either way (LIVE 14 December 2026: asked to continue a game given up 28 moves in, she looked for
+    a board at its start and stopped)."""
     app = BoardApplication(NOBODYS_GAME, seed=5)
     rules = _learned_by_playing(NOBODYS_GAME, plies=180, seed=1)
     window = SimpleNamespace(owner="Fixture Board", pid=os.getpid(), number=50, bounds=(0, 0, app.wide, app.tall))
@@ -147,7 +151,7 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
 
     answering = asyncio.create_task(answer_after_gap())
     try:
-        await interrupt_after_a_move(resume=True)
+        await interrupt_after_a_move(resume=asked)
     finally:
         answering.cancel()
         await asyncio.gather(answering, return_exceptions=True)
@@ -160,6 +164,16 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     assert resumed.did.as_record()["done"] == 3
     # Back at the game, what the window says of its end is held against what it showed up to when she left.
     assert held_against[0] == ["Fixture board", "0-0"]
+    if not asked:
+        # Taken up unasked, a game the board no longer shows is let go, so that the next look begins the one shown.
+        app.position = app.family.the_start()
+        clicks = app.clicks
+        assert await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 3, {}) is None
+        assert window.owner.casefold() not in boards._SUSPENDED_GAMES and app.clicks == clicks
+        from core.runtime.process_identity import capture_identity
+
+        started = capture_identity(window).create_time
+        assert checkpoints.load(window.owner.casefold(), (window.pid, window.number), started) is None
 
 
 @pytest.mark.asyncio
