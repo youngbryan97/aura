@@ -54,6 +54,14 @@ def prove_polynomial_divisibility(
             return PolynomialCongruence("unresolved", 0)
         terms = {powers: residue for powers, coefficient in form.items() if (residue := coefficient % divisor)}
         modulus_cost = max(1, divisor.bit_length() // 64)
+        # Points on a coordinate plane can omit all terms that vanish on it.
+        # Store each monomial only on the axes it uses.
+        by_support: dict[int, list[tuple[int, tuple[tuple[int, int], ...]]]] = {}
+        meter.step(len(terms) * (1 + len(program.scope)))
+        for powers, residue in terms.items():
+            occupied = tuple((axis, degree) for axis, degree in enumerate(powers) if degree)
+            support = sum(1 << axis for axis, _ in occupied)
+            by_support.setdefault(support, []).append((residue, occupied))
         # Large boxes cover the small ones in their lower closure. Visiting the
         # larger ones first lets their boundary points do that work once.
         boxes = sorted(
@@ -67,14 +75,18 @@ def prove_polynomial_divisibility(
                     continue
                 if space is not None and len(checked) >= space:
                     return PolynomialCongruence("unresolved", len(checked))
+                support = sum(1 << axis for axis, coordinate in enumerate(point) if coordinate)
                 value = 0
-                for powers, residue in terms.items():
-                    meter.step(modulus_cost + len(point))
-                    for n, exponent in zip(point, powers, strict=True):
-                        if exponent:
+                meter.step(len(by_support))
+                for required, group in by_support.items():
+                    if required & ~support:
+                        continue
+                    for residue, occupied in group:
+                        meter.step(modulus_cost + len(occupied))
+                        for axis, exponent in occupied:
                             meter.step(modulus_cost * exponent.bit_length())
-                            residue = residue * pow(n, exponent, divisor) % divisor
-                    value = (value + residue) % divisor
+                            residue = residue * pow(point[axis], exponent, divisor) % divisor
+                        value = (value + residue) % divisor
                 checked.add(point)
                 if value:
                     witness = tuple(zip(program.scope, reversed(point), strict=True))

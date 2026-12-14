@@ -462,6 +462,32 @@ def test_typed_divisibility_binds_every_axis_and_respects_its_exact_check_budget
     assert constant["status"] == "refuted" and constant["counterexample"] == {} and constant["remainder"] == 3
 
 
+def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
+    variables = tuple(f"x{axis}" for axis in range(32))
+    terms = [MINUS(TIMES(TIMES(axis, axis), axis), axis) for axis in map(V, variables)]
+    while len(terms) > 1:
+        terms = [PLUS(left, right) for left, right in zip(terms[::2], terms[1::2], strict=True)]
+    data = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "divisibility", "variables": list(variables), "divisor": 6,
+        "polynomial": written_down(build(terms[0], variables)),
+    }}
+
+    request = FloorProblemRequest.model_validate(data)
+    proved = solve_floor_problem(request)
+    assert floor_receipt_matches(proved, request)
+    assert proved["status"] == "proved"
+    assert proved["checked"] == 1 + 3 * len(variables)
+    assert proved["work"] < 50_000
+
+    data["problem"]["divisor"] = 7
+    request = FloorProblemRequest.model_validate(data)
+    refuted = solve_floor_problem(request)
+    assert floor_receipt_matches(refuted, request)
+    assert refuted["status"] == "refuted"
+    assert refuted["counterexample"].keys() == set(variables)
+    assert sum(value**3 - value for value in refuted["counterexample"].values()) % 7 == refuted["remainder"] == 6
+
+
 async def test_native_chat_receives_the_divisibility_worker_receipt():
     from core.verify.turn_receipt import recording_turn
     from interface.routes.chat_preflight import _read_native_chat_answer
