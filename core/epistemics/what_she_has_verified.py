@@ -43,6 +43,7 @@ logger = logging.getLogger("Aura.Epistemics.Verified")
 
 SUPPORTED, CONTRADICTED, INCONCLUSIVE = "SUPPORTED", "CONTRADICTED", "INCONCLUSIVE"
 VERIFIED, DISPUTED, SINGLE_SOURCE, REFUTED, UNSETTLED = "verified", "disputed", "single_source", "refuted", "unsettled"
+_PUBLICATION_BASIS_VERSION = 1
 
 #: What a source is, by its publisher. Reference, official and primary sources stand above news; news above the rest.
 _REFERENCE = ("wikipedia.org", "britannica.com", "merriam-webster.com", "oxfordreference.com", "dictionary.com",
@@ -109,13 +110,14 @@ class SourceReading:
     read_at: str = ""
     related_urls: tuple[str, ...] = ()
     scope: PassageScope = "read_day"
+    material: str = field(default="", repr=False, compare=False)
 
     @classmethod
     def from_material(cls, material: str, url: str, *, excerpt: str | None = None,
                       canonical_url: str = "", read_at: str = "",
                       related_urls: tuple[str, ...] = (), scope: PassageScope = "read_day") -> SourceReading:
         return cls(material if excerpt is None else excerpt, url, source_text_digest(material),
-                   canonical_url, read_at, related_urls, scope)
+                   canonical_url, read_at, related_urls, scope, material)
 
 
 def tier_of(url: str) -> str:
@@ -233,6 +235,7 @@ class Attestation:
     claim_identity: str = ""
     canonical_url: str = ""
     related_urls: tuple[str, ...] = ()
+    basis_version: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "related_urls", tuple(self.related_urls))
@@ -283,6 +286,14 @@ class Fact:
         identity = _claim_identity(self.claim) if self.require_claim_binding else ""
         readings = [reading for reading in self.attestations
                     if not identity or reading.claim_identity == identity]
+        if self.require_claim_binding:
+            # Historical web verdicts retain provenance. A passage rating
+            # from an older verifier cannot participate in decisions.
+            readings = [
+                replace(reading, verdict=INCONCLUSIVE)
+                if reading.url != _ARITHMETIC_SOURCE and reading.basis_version != _PUBLICATION_BASIS_VERSION else reading
+                for reading in readings
+            ]
         if not self.dated:
             return readings
         day = today or time.strftime("%Y-%m-%d")
@@ -504,7 +515,8 @@ class VerifiedFacts:
                 or urlparse(url).scheme not in ("http", "https") or not checkable(claim)):
             return None
         source = Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
-                             source_digest=source_digest, canonical_url=canonical_url, related_urls=related_urls)
+                             source_digest=source_digest, canonical_url=canonical_url, related_urls=related_urls,
+                             basis_version=_PUBLICATION_BASIS_VERSION)
         reading = _arithmetic_attestation(claim)
         return self._record(claim, (source, reading) if reading is not None else (source,))
 

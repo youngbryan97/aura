@@ -535,3 +535,30 @@ def test_inconclusive_material_preserves_lineage_without_casting_a_vote(tmp_path
     observed = VerifiedFacts(store.path).get(claim).assessment()
     assert observed.status == SINGLE_SOURCE
     assert tuple(reading.url for reading in observed.basis) == (original,)
+
+
+def test_old_claim_bound_ratings_remain_history_without_a_deciding_vote(tmp_path):
+    import json
+    from dataclasses import asdict
+
+    from core.epistemics.what_she_has_verified import SUPPORTED, UNSETTLED, VERIFIED, VerifiedFacts
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    path = tmp_path / "verified.json"
+    store = VerifiedFacts(path)
+    _attest(store, LIGHT, WIKI, SUPPORTED, "account one")
+    fact = _attest(store, LIGHT, NASA, SUPPORTED, "account two")
+    flush_writes_behind()
+    assert fact.status == VERIFIED
+    old = [asdict(row) for row in fact.attestations]
+    for row in old:
+        row.pop("basis_version")
+    path.write_text(json.dumps([{"claim": LIGHT, "attestations": old}]))
+    reopened = VerifiedFacts(path)
+    retained = reopened.get(LIGHT)
+    assert retained.status == UNSETTLED
+    assert len(retained.attestations) == 2 and all(row.verdict == SUPPORTED for row in retained.attestations)
+    _attest(reopened, LIGHT, WIKI, SUPPORTED, "new account one")
+    assert _attest(reopened, LIGHT, NASA, SUPPORTED, "new account two").status == VERIFIED
+    flush_writes_behind()
+    assert VerifiedFacts(path).get(LIGHT).status == VERIFIED

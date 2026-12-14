@@ -2824,6 +2824,21 @@ before they can corroborate an inquiry. The regression places a quoted
 claim across several lines and checks that two retrieved pages still
 leave it open.
 
+Direct fact-checking now compares a complete admitted claim with the
+unquoted assertions in the observed publication. A simple copular
+negation can refute the same claim. The retained claim and source
+digests identify the deciding readings. A number in a table or a
+passage that shares the claim's words can guide retrieval. It supplies
+a verification only when the claim's relation, operands and scope can
+be established. The check leaves other paraphrases and table layouts
+open.
+
+Previously saved reader verdicts and publication lineage remain in
+history. They supply no deciding vote until a reading establishes the
+claim under the new check. Direct revision and inquiry use the same
+assertion checker, including for an explicit denial. Exact arithmetic
+still replays independently of publications.
+
 ### Foreground grammar preparation
 
 The installed dependency parsers now load in the foreground dependency

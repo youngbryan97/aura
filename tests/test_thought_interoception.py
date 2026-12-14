@@ -680,22 +680,22 @@ def _wiki_routes(extract: str) -> dict[str, str]:
 
 
 class TestEpistemicReachJudge:
-    def test_supported_on_overlap_with_consistent_figures(self):
+    def test_supported_on_a_complete_assertion(self):
         from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine
 
         verdict = EpistemicReachEngine.judge(
             "The Eiffel Tower opened in 1889 in Paris.",
-            "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889.",
+            "The Eiffel Tower opened in 1889 in Paris. It took years to build.",
             "https://example/wiki",
         )
         assert verdict.verdict == VERDICT_SUPPORTED
 
-    def test_contradicted_on_same_subject_disjoint_figures(self):
+    def test_explicit_negation_refutes_the_identical_predication(self):
         from core.epistemics.epistemic_reach import VERDICT_CONTRADICTED, EpistemicReachEngine
 
         verdict = EpistemicReachEngine.judge(
-            "The Eiffel Tower opened in 1971 in Paris.",
-            "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889.",
+            "The Eiffel Tower is in London.",
+            "The Eiffel Tower is not in London.",
             "https://example/wiki",
         )
         assert verdict.verdict == VERDICT_CONTRADICTED
@@ -730,22 +730,15 @@ class TestEpistemicReachJudge:
         )
         assert verdict.verdict != VERDICT_SUPPORTED
 
-    def test_shared_subject_different_location_is_not_supported(self):
-        from core.epistemics.epistemic_reach import (
-            VERDICT_CONTRADICTED,
-            VERDICT_INCONCLUSIVE,
-            EpistemicReachEngine,
-        )
-        from core.epistemics.how_a_source_reads import how_it_reads
+    def test_different_location_stays_open_without_an_exclusivity_proof(self):
+        from core.epistemics.epistemic_reach import VERDICT_INCONCLUSIVE, EpistemicReachEngine
 
         verdict = EpistemicReachEngine.judge(
             "The Eiffel Tower is located in London.",
             "The Eiffel Tower is located in Paris.",
             "https://example/wiki",
         )
-        # Not supported either way; with the entailment reader here, read as the contradiction it is.
-        reader = how_it_reads("The Eiffel Tower is located in Paris.", "The Eiffel Tower is located in London.")
-        assert verdict.verdict == (VERDICT_CONTRADICTED if reader else VERDICT_INCONCLUSIVE)
+        assert verdict.verdict == VERDICT_INCONCLUSIVE
 
     def test_unrelated_figures_do_not_create_false_contradiction(self):
         from core.epistemics.epistemic_reach import VERDICT_INCONCLUSIVE, EpistemicReachEngine
@@ -761,6 +754,9 @@ class TestEpistemicReachJudge:
 class _CorroboratingReference:
     NAME = "second reference"
 
+    def __init__(self, assertion):
+        self.assertion = assertion
+
     def is_permitted(self, _policy):
         return True
 
@@ -768,7 +764,7 @@ class _CorroboratingReference:
         from core.epistemics.what_she_has_verified import SourceReading
 
         return SourceReading.from_material(
-            "Paris welcomed the opening of the Eiffel Tower in 1889. The wrought-iron tower was built for the fair.",
+            f"{self.assertion} The monument has iron trusses.",
             "https://www.culture.gouv.fr/eiffel",
         )
 
@@ -795,16 +791,15 @@ class TestEpistemicReachEngine:
         )
         from core.runtime.consequence_bus import ConsequenceBus
 
-        text = "The Eiffel Tower opened in 1971 in Paris. It is very famous."
+        text = "The Eiffel Tower is in London. It is very famous."
         felt = self._felt(
             text,
-            spikes=[{"pos": 3, "text": "1971", "context": "opened in 1971 in Paris",
+            spikes=[{"pos": 3, "text": "London", "context": "is in London",
                      "surprisal": 6.5}],
         )
-        gateway = _FakeGateway(_wiki_routes(
-            "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889."
-        ))
-        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource(), _CorroboratingReference()])
+        assertion = "The Eiffel Tower is not in London."
+        gateway = _FakeGateway(_wiki_routes(assertion))
+        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource(), _CorroboratingReference(assertion)])
         claim = engine.select_claim(felt)
         assert engine.process_one(felt) is None and gateway.calls == []
         check_asked(claim, timeout_s=5, reach=engine)
@@ -812,10 +807,10 @@ class TestEpistemicReachEngine:
         assert verdict is not None and verdict.verdict == VERDICT_CONTRADICTED
         assert engine.pending_corrections() == 1
         block = engine.correction_prompt_block()
-        assert "SELF-CORRECTION" in block and "1971" in block and "wiki/Test_Page" in block
+        assert "SELF-CORRECTION" in block and "London" in block and "wiki/Test_Page" in block
         assert engine.correction_prompt_block() == block  # retries retain the same lease
         assert engine.acknowledge_correction_delivery(
-            "I need to correct my earlier claim: the tower opened in 1889, according to Wikipedia."
+            "I need to correct my earlier claim: the tower is in Paris, according to Wikipedia."
         ) is True
         assert engine.correction_prompt_block() == ""
         calibration = get_thought_interoception().introspective_calibration()
@@ -832,12 +827,11 @@ class TestEpistemicReachEngine:
             check_asked,
         )
 
-        text = "The Eiffel Tower opened in 1889 in Paris as a wrought-iron tower."
+        text = "The Eiffel Tower opened in 1889 in Paris."
         felt = self._felt(text)
-        gateway = _FakeGateway(_wiki_routes(
-            "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889."
-        ))
-        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource(), _CorroboratingReference()])
+        assertion = text
+        gateway = _FakeGateway(_wiki_routes(assertion))
+        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource(), _CorroboratingReference(assertion)])
         claim = engine.select_claim(felt)
         assert engine.process_one(felt) is None and gateway.calls == []
         check_asked(claim, timeout_s=5, reach=engine)

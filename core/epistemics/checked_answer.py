@@ -231,6 +231,40 @@ def _asserted_proposition(question: str) -> str:
     return " ".join(claim.split())
 
 
+def publication_claim(question: str, material: str) -> tuple[Literal["holds", "refuted"] | None, str]:
+    """Check a whole assertion or its explicit copular complement in the publication."""
+    from core.language.english_grammar import parse
+
+    if not (claim := _asserted_proposition(question)):
+        return None, ""
+    assertion = claim + "."
+    supporting = next(publication_assertions(material, exact=assertion), None)
+    document = parse(claim)
+    if document is None:
+        return None, ""
+    root = next(iter(document.sents)).root
+    subject = next(child for child in root.children if child.dep_ in {"nsubj", "nsubjpass"})
+    negatives = tuple(word for word in root.children if word.dep_ == "neg")
+    # A finite copula with a named subject and a simple complement has
+    # predicate negation. Leave quantified and coordinated scope to a reader
+    # that can represent it explicitly.
+    complement = ""
+    if (root.lemma_ == "be" and "Fin" in root.morph.get("VerbForm") and subject.pos_ == "PROPN"
+            and not any(word.dep_ in {"cc", "conj", "advmod", "aux", "auxpass"} for word in document)):
+        if not negatives:
+            end = root.idx + len(root.text)
+            complement = claim[:end] + " not" + claim[end:] + "."
+        elif len(negatives) == 1 and negatives[0].text == "not" and negatives[0].i == root.i + 1:
+            negative, = negatives
+            complement = claim[:negative.idx].rstrip() + claim[negative.idx + len(negative.text):] + "."
+    opposing = next(publication_assertions(material, exact=complement), None) if complement else None
+    if supporting is not None and opposing is None:
+        return "holds", assertion
+    if supporting is None and opposing is not None:
+        return "refuted", complement
+    return None, ""
+
+
 def _reading_day(raw: str, today: str) -> bool:
     try:
         return date.fromisoformat(raw).isoformat() == raw <= today
@@ -246,23 +280,25 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
     Only an independent basis of timeless readings gives a lasting answer.
     """
     from core.epistemics.what_she_has_verified import (
+        CONTRADICTED,
         INCONCLUSIVE,
+        REFUTED,
         SUPPORTED,
         VERIFIED,
         Attestation,
         _assess,
         _web_identity,
         her_verified_facts,
+        source_text_digest,
     )
     if len(readings) < 2:
         return None
-    if not (claim := _asserted_proposition(question)):
+    if not _asserted_proposition(question):
         # A bare name asks what the thing is (core/epistemics/what_a_thing_is.py).
         from core.epistemics.what_a_thing_is import what_it_is
 
         return what_it_is(question, readings)
     today = time.strftime("%Y-%m-%d")
-    assertion = claim + "."
     observed: list[Attestation] = []
     timeless: list[Attestation] = []
     for reading in readings:
@@ -271,37 +307,43 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
                 or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
                 or not isinstance(reading.url, str) or not _web_identity(reading.url)):
             continue
+        material = reading.material or reading.excerpt
+        if reading.material and source_text_digest(material) != reading.material_digest:
+            continue
         applicable = reading.scope == "timeless" or reading.read_at == today
-        quote = ""
-        if applicable and next(publication_assertions(reading.excerpt, exact=assertion), None) is not None:
-            quote = assertion
+        value, quote = publication_claim(question, material) if applicable else (None, "")
+        verdict = SUPPORTED if value == "holds" else CONTRADICTED if value == "refuted" else INCONCLUSIVE
         row = Attestation(
-            reading.url, SUPPORTED if quote else INCONCLUSIVE, quote, reading.read_at,
+            reading.url, verdict, quote, reading.read_at,
             reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls,
         )
         observed.append(row)
         timeless.append(row if reading.scope == "timeless" else replace(row, verdict=INCONCLUSIVE))
 
-    if _assess(observed).status != VERIFIED:
+    current = _assess(observed)
+    if current.status not in (VERIFIED, REFUTED):
         return None
     retained = her_verified_facts().get(question)
     if retained is not None:
-        # Prior readings can connect copies or raise a dispute. The current
-        # pair of supporting sources comes from the supplied observations.
-        history = [replace(row, verdict=INCONCLUSIVE) if row.verdict == SUPPORTED else row
+        # A deciding pair must come from the supplied observations. Earlier
+        # readings still connect copies and can raise a dispute.
+        deciding_side = current.basis[0].verdict
+        history = [replace(row, verdict=INCONCLUSIVE) if row.verdict == deciding_side else row
                    for row in retained.readings_on(today)]
         observed.extend(history)
         timeless.extend(history)
     assessment = _assess(observed)
-    if assessment.status != VERIFIED:
+    if assessment.status != current.status:
         return None
     lasting = _assess(timeless)
-    if lasting.status == VERIFIED:
+    if lasting.status == current.status:
         assessment, valid_on = lasting, ""
     else:
         valid_on = today
     evidence = tuple(Reading(row.url, row.source_digest, row.quote, row.read_at) for row in assessment.basis)
+    value = "holds" if assessment.status == VERIFIED else "refuted"
+    action = "support" if value == "holds" else "refute"
     return AnswerEvidence(
-        question, f"Independent sources support this claim. {evidence[0].excerpt}", evidence, valid_on,
-        claim_value="holds",
+        question, f"Independent sources {action} this claim. {evidence[0].excerpt}", evidence, valid_on,
+        claim_value=value,
     )

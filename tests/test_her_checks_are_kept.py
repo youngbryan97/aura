@@ -51,9 +51,9 @@ def test_two_independent_sources_verify_a_claim_and_it_is_not_fetched_again():
     from core.epistemics.what_she_has_verified import VERIFIED, her_verified_facts
 
     sources = [_Source("wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower",
-                       "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889."),
+                       CLAIM + " A wrought-iron structure."),
                _Source("culture ministry", "https://www.culture.gouv.fr/eiffel",
-                       "In Paris the Eiffel Tower opened to the public in 1889.")]
+                       CLAIM + " The monument was built for a fair.")]
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     engine = EpistemicReachEngine(gateway=gateway, sources=sources)
     first = check_asked(CLAIM, timeout_s=5, reach=engine)
@@ -71,8 +71,7 @@ def test_one_source_alone_is_kept_and_not_verified():
     from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine, check_asked
     from core.epistemics.what_she_has_verified import SINGLE_SOURCE, her_verified_facts
 
-    source = _Source("wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower",
-                     "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889.")
+    source = _Source("wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower", CLAIM)
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     engine = EpistemicReachEngine(gateway=gateway, sources=[source])
     reading, = check_asked(CLAIM, timeout_s=5, reach=engine)
@@ -179,11 +178,11 @@ def test_a_reputable_site_on_the_allowlist_is_a_second_publisher_and_a_claim_is_
     britannica = "https://www.britannica.com/topic/Eiffel-Tower"
     pages = {
         "action=opensearch": json.dumps(["q", ["Eiffel Tower"], [], []]),
-        "/page/summary/": json.dumps({"extract": "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889.",
+        "/page/summary/": json.dumps({"extract": CLAIM,
                                       "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Eiffel_Tower"}}}),
         "html.duckduckgo.com": ('<a class="result__a" href="https://www.reddit.com/r/paris/eiffel">Eiffel?</a>'
                                 f'<a class="result__a" href="{britannica}">Eiffel Tower | Britannica</a>'),
-        "britannica.com/topic": "<html><body><p>The Eiffel Tower, in Paris, was opened in 1889 for the fair.</p></body></html>",
+        "britannica.com/topic": f"<html><body><p>{CLAIM} The tower served as a fair entrance.</p></body></html>",
     }
     hosts = {"en.wikipedia.org", "html.duckduckgo.com", "www.britannica.com", "www.reddit.com"}
     gateway = _AllowlistGateway(hosts, pages)
@@ -226,8 +225,8 @@ def test_an_explicit_check_reads_past_duplicate_sources():
 
     found = ["https://www.britannica.com/topic/Eiffel-Tower", "https://www.culture.gouv.fr/eiffel",
              "https://www.nationalgeographic.com/eiffel", "https://www.reuters.com/eiffel"]
-    page = "<html><body><p>The Eiffel Tower, in Paris, was opened in 1889 for the fair.</p></body></html>"
-    independent = "<html><body><p>In 1889, the Eiffel Tower opened to the public in Paris.</p></body></html>"
+    page = f"<html><body><p>{CLAIM} Its materials are well documented.</p></body></html>"
+    independent = f"<html><body><p>{CLAIM} Visitors arrived from across Europe.</p></body></html>"
     pages = {"html.duckduckgo.com": "".join(f'<a class="result__a" href="{u}">Eiffel</a>' for u in found),
              "britannica.com/": page, "culture.gouv.fr/": page, "nationalgeographic.com/": independent, "reuters.com/": page}
     gateway = _AllowlistGateway({"html.duckduckgo.com", "www.britannica.com", "www.culture.gouv.fr",
@@ -239,33 +238,36 @@ def test_an_explicit_check_reads_past_duplicate_sources():
     assert any("nationalgeographic" in u for u in gateway.asked), "the second page was a copy"
 
 
-def test_a_passage_with_every_word_of_a_claim_that_does_not_state_it_does_not_support_it():
-    """LIVE 19 October 2026: "Sydney is the capital of Australia" was held verified by two passages holding every
-    word of it. Read by the entailment reader, the passage says otherwise."""
-    from core.epistemics.epistemic_reach import (
-        VERDICT_CONTRADICTED,
-        VERDICT_SUPPORTED,
-        EpistemicReachEngine,
-    )
-    from core.epistemics.how_a_source_reads import how_it_reads
+def test_correlated_words_and_numbers_cannot_vote_on_a_claim(monkeypatch):
+    from core.epistemics.epistemic_reach import EpistemicReachEngine, check_asked
+    from core.epistemics.what_she_has_verified import INCONCLUSIVE, UNSETTLED, her_verified_facts
 
-    passage = "Sydney is the capital of the state of New South Wales and the largest city in Australia."
-    if how_it_reads(passage, "Sydney is the capital of Australia.") is None:
-        pytest.skip("no entailment reader on this machine")
-    judged = EpistemicReachEngine.judge("Sydney is the capital of Australia.", passage, "https://en.wikipedia.org/wiki/Sydney")
-    assert judged.verdict == VERDICT_CONTRADICTED
-    stated = EpistemicReachEngine.judge("Mount Everest is 8,849 metres tall.",
-                                        "Mount Everest's elevation of 8,849 m (29,032 ft) was most recently established in 2020.",
-                                        "https://en.wikipedia.org/wiki/Mount_Everest")
-    assert stated.verdict == VERDICT_SUPPORTED, "stated in other words: elevation for tall, m for metres"
+    def ratings_forbidden(*_args):
+        pytest.fail("A source rating cannot decide a claim.")
+
+    monkeypatch.setattr("core.epistemics.how_a_source_reads.how_it_reads", ratings_forbidden)
+    claim = "Sydney is the capital of Australia."
+    sources = [
+        _Source("reference", "https://en.wikipedia.org/wiki/Sydney",
+                "Sydney is the capital of the state of New South Wales and the largest city in Australia."),
+        _Source("official", "https://www.australia.gov.au/cities",
+                "In Australia, visitors to Sydney can fly onward to the capital."),
+    ]
+    engine = EpistemicReachEngine(gateway=SimpleNamespace(policy=None), sources=sources)
+    assert [verdict.verdict for verdict in check_asked(claim, timeout_s=5, reach=engine)] == [
+        INCONCLUSIVE, INCONCLUSIVE,
+    ]
+    assert her_verified_facts().get(claim).status == UNSETTLED
 
 
-def test_a_figure_rounded_as_the_claim_rounds_it_is_the_claims_figure():
-    from core.epistemics.epistemic_reach import _figures_borne_out
+def test_a_selected_quote_cannot_vote_even_if_the_excerpt_starts_inside_it():
+    from core.epistemics.epistemic_reach import EpistemicReachEngine
+    from core.epistemics.what_she_has_verified import INCONCLUSIVE, SourceReading
 
-    assert _figures_borne_out("Everest is 8,849 metres tall.", "Its elevation is 8,848.86 m.")
-    assert not _figures_borne_out("Everest is 8,849 metres tall.", "Its elevation is 8,611 m.")
-    assert _figures_borne_out("Pi is about 3.14.", "Pi is 3.14159.") and not _figures_borne_out("Pi is 3.15.", "Pi is 3.14159.")
+    engine = EpistemicReachEngine(sources=[])
+    material = f'Reporters repeated “This was the rumor. {CLAIM} The report was withdrawn.”'
+    reading = SourceReading.from_material(material, "https://www.britannica.com/tower", excerpt=CLAIM)
+    assert engine._judged_and_kept(CLAIM, reading, "", None).verdict == INCONCLUSIVE
 
 
 def test_an_engine_that_finds_too_few_reputable_pages_is_followed_by_the_next(monkeypatch):

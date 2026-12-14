@@ -25,12 +25,9 @@ Governance, inherited and added — this organ cannot exceed the operator:
 * Hard budgets: at most one claim per reply, ``AURA_EPISTEMIC_REACH_PER_HOUR``
   verifications per rolling hour (default 6), a bounded work queue that drops
   offers when full, and a kill switch ``AURA_EPISTEMIC_REACH=0``.
-* Honest verdicts: SUPPORTED and CONTRADICTED both require substantive
-  content-word overlap with the evidence; CONTRADICTED additionally requires a
-  disjoint-numbers signal (the claim's figures absent from evidence that has
-  figures of its own). Anything weaker is INCONCLUSIVE and has **no** causal
-  effect on ground truth or corrections. No LLM in this loop — the verdict
-  logic is deterministic and auditable.
+* Publication verdicts require a full assertion in observed material.
+  Paraphrase and numeral similarity establish search relevance. Exact
+  arithmetic and retained checked evidence can settle a claim offline.
 """
 from __future__ import annotations
 
@@ -46,11 +43,11 @@ import urllib.parse
 import uuid
 from collections import deque
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from core.epistemics.what_she_has_verified import INCONCLUSIVE as VERDICT_INCONCLUSIVE
-from core.epistemics.what_she_has_verified import Attestation, SourceReading
+from core.epistemics.what_she_has_verified import Attestation, SourceReading, source_text_digest
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Epistemics.Reach")
@@ -141,35 +138,10 @@ def _plain(text: str) -> str:
 
 
 def _stems(text: str) -> set[str]:
-    """A text's content words by their stems: "boils" and "boiling" are one word to the judge."""
+    """Content stems for passage selection."""
     import snowballstemmer
 
     return set(snowballstemmer.stemmer("english").stemWords(sorted(_content_words(_plain(text)))))
-
-
-def _figures_borne_out(claim: str, evidence: str) -> bool:
-    """Each figure of the claim is in the evidence, or is the evidence's figure rounded as the claim rounds it
-    (8,849 metres for 8,848.86 m)."""
-    found = _numbers(evidence)
-
-    def near(said: str, stated: str) -> bool:
-        if said == stated:
-            return True
-        try:
-            places = len(said.split(".")[1]) if "." in said else 0
-            return round(float(stated), places) == float(said)
-        # not a failure: a figure that is not a number is not near the one stated.
-        except ValueError:
-            return False
-
-    return all(any(near(said, stated) for stated in found) for said in _numbers(claim))
-
-
-def _how_it_reads(evidence: str, claim: str) -> dict[str, float] | None:
-    """The entailment reader's reading of the claim given the evidence (core/epistemics/how_a_source_reads.py)."""
-    from core.epistemics.how_a_source_reads import how_it_reads
-
-    return how_it_reads(evidence, claim)
 
 
 #: How her check introduces itself to an encyclopedia's interface, which refuses a client that does not say.
@@ -178,51 +150,6 @@ _AS_HER_CHECK = {"User-Agent": "AuraFactCheck/1.0 (one person's research assista
 
 def _numbers(text: str) -> set[str]:
     return {n.translate(_GROUPING).rstrip(".") for n in _NUM_RE.findall(str(text or ""))}
-
-
-def _where_its_figure_is_read(evidence: str, claim: str) -> bool:
-    """Whether the words around one of the claim's figures, where the evidence states it, entail the claim.
-
-    A data page has no sentences, and the passage drawn from it carries the site's navigation. LIVE 12 November 2026
-    NIST's page for the speed of light, read whole, came back "contradiction" (0.94) for the claim it states; the words
-    around its "299 792 458", the claim's own length on each side, came back "entailment" (0.98). A figure the evidence
-    does not hold gives no window, so nothing is read into support that the page does not state.
-    """
-    wanted = _numbers(claim)
-    reach = len(str(claim or "").split())
-    for match in _NUM_RE.finditer(str(evidence or "")):
-        if not wanted or match.group(0).translate(_GROUPING).rstrip(".") not in wanted:
-            continue
-        before = evidence[: match.start()].split()[-reach:]
-        after = evidence[match.end():].split()[:reach]
-        read = _how_it_reads(" ".join([*before, match.group(0), *after]), claim)
-        if read and max(read, key=read.get) == "entailment":
-            return True
-    return False
-
-
-def _number_contexts(text: str) -> list[tuple[str, set[str]]]:
-    """Return each figure with nearby lexical anchors for high-precision comparison."""
-    value = str(text or "")
-    contexts: list[tuple[str, set[str]]] = []
-    for match in _NUM_RE.finditer(value):
-        number = match.group(0).translate(_GROUPING).rstrip(".")
-        window = value[max(0, match.start() - 80): min(len(value), match.end() + 80)]
-        contexts.append((number, _content_words(window)))
-    return contexts
-
-
-def _has_matching_numeric_relation(claim: str, evidence: str) -> bool:
-    """Require a shared subject/predicate neighborhood, not merely different digits."""
-    for _claim_number, claim_context in _number_contexts(claim):
-        for _evidence_number, evidence_context in _number_contexts(evidence):
-            if not claim_context or not evidence_context:
-                continue
-            shared = claim_context & evidence_context
-            denominator = min(len(claim_context), len(evidence_context))
-            if len(shared) >= 2 and len(shared) / max(1, denominator) >= 0.65:
-                return True
-    return False
 
 
 def _sentences(text: str) -> list[str]:
@@ -368,7 +295,7 @@ class WikipediaSource:
 
 
 def _keep_what_a_source_said(verdict: ReachVerdict, reading: SourceReading) -> None:
-    """A source's verdict on a checkable claim, kept in her store of what she has verified (L10)."""
+    """Keep a checked source assertion and the material that carried it."""
     try:
         from core.epistemics.what_she_has_verified import her_verified_facts
 
@@ -841,10 +768,16 @@ class EpistemicReachEngine:
 
     def _judged_and_kept(self, claim: str, reading: SourceReading, fingerprint: str, source: Any) -> ReachVerdict | None:
         """A source's verdict on the claim, kept; None when its text is refused as untrusted."""
+        material = reading.material
+        if reading.material_digest != source_text_digest(material):
+            return None
+        verdict = self.judge(claim, material, reading.url, fingerprint=fingerprint)
+        if verdict.verdict == VERDICT_INCONCLUSIVE:
+            verdict = replace(verdict, evidence_excerpt=reading.excerpt[:240])
         try:
             from core.runtime.injection_defense import classify_untrusted
 
-            injection = classify_untrusted(reading.excerpt, source="webpage_text")
+            injection = classify_untrusted(verdict.evidence_excerpt, source="webpage_text")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "epistemic_reach", exc, severity="warning",
@@ -861,7 +794,6 @@ class EpistemicReachEngine:
             return None
         # Every permitted source is read and kept, not only the first: a claim is held as verified only when
         # independent sources agree (core/epistemics/what_she_has_verified.py, L10).
-        verdict = self.judge(claim, reading.excerpt, reading.url, fingerprint=fingerprint)
         _keep_what_a_source_said(verdict, reading)
         return verdict
 
@@ -883,78 +815,21 @@ class EpistemicReachEngine:
 
     @staticmethod
     def judge(claim: str, evidence: str, source_url: str, *, fingerprint: str = "") -> ReachVerdict:
-        """Deterministic, auditable verdict. Conservative by construction:
+        """Derive a verdict from an assertion in the publication."""
+        from core.epistemics.checked_answer import publication_claim
 
-        * overlap = |claim ∩ evidence| / |claim| over content words;
-        * SUPPORTED requires every substantive claim word and every figure to
-          appear in the evidence. Paraphrases this checker cannot prove remain
-          INCONCLUSIVE rather than becoming false positives;
-        * CONTRADICTED requires overlap ≥ 0.5, disjoint figures, and matching
-          lexical neighborhoods around those figures (same subject/predicate);
-        * everything else is INCONCLUSIVE and causes no downstream effect.
-        """
-        claim_words = _stems(claim)
-        evidence_words = _stems(evidence)
-        overlap = (
-            len(claim_words & evidence_words) / len(claim_words) if claim_words else 0.0
-        )
-        claim_nums = _numbers(claim)
-        evidence_nums = _numbers(evidence)
-
-        fully_covered = bool(claim_words) and claim_words <= evidence_words
-        figures_consistent = _figures_borne_out(claim, evidence)
-        # Her entailment reader reads the passage, by its own most likely label: a passage holding every word of a
-        # claim need not state it (LIVE 19 October 2026, "Sydney is the capital of Australia" from "Sydney is the
-        # capital of New South Wales and the most populous city in Australia"), and one that states it may use other
-        # words ("elevation 8,849 m" for "8,849 metres tall"). Support still needs the figures; contradiction needs
-        # the same subject and, where the claim has figures, a different figure for the same relation. With no
-        # reader, every word and figure of the claim in the passage is support, as before.
-        read = _how_it_reads(evidence, claim) if overlap > 0 else None
-        if read is None and fully_covered and figures_consistent:
+        value, assertion = publication_claim(claim, evidence)
+        if value is not None:
             return ReachVerdict(
-                verdict=VERDICT_SUPPORTED, claim=claim, fingerprint=fingerprint,
-                source_url=source_url, evidence_excerpt=evidence[:240],
-                overlap=overlap, reason="strong content overlap; figures consistent",
-            )
-        if read:
-            label = max(read, key=read.get)
-            if label == "entailment" and figures_consistent:
-                return ReachVerdict(
-                    verdict=VERDICT_SUPPORTED, claim=claim, fingerprint=fingerprint,
-                    source_url=source_url, evidence_excerpt=evidence[:240], overlap=overlap,
-                    reason=f"entailed by the passage (reader {read['entailment']:.2f}); figures consistent",
-                )
-            if label == "contradiction" and overlap >= 0.5 and (
-                not claim_nums or (not figures_consistent and _has_matching_numeric_relation(claim, evidence))
-            ):
-                return ReachVerdict(
-                    verdict=VERDICT_CONTRADICTED, claim=claim, fingerprint=fingerprint,
-                    source_url=source_url, evidence_excerpt=evidence[:240], overlap=overlap,
-                    reason=f"contradicted by the passage (reader {read['contradiction']:.2f})",
-                )
-        if read and claim_nums and figures_consistent and _where_its_figure_is_read(evidence, claim):
-            return ReachVerdict(
-                verdict=VERDICT_SUPPORTED, claim=claim, fingerprint=fingerprint,
-                source_url=source_url, evidence_excerpt=evidence[:240], overlap=overlap,
-                reason="entailed by the words around its figure; figures consistent",
-            )
-        if (
-            overlap >= 0.5
-            and claim_nums
-            and evidence_nums
-            and not (claim_nums & evidence_nums)
-            and _has_matching_numeric_relation(claim, evidence)
-        ):
-            return ReachVerdict(
-                verdict=VERDICT_CONTRADICTED, claim=claim, fingerprint=fingerprint,
-                source_url=source_url, evidence_excerpt=evidence[:240],
-                overlap=overlap,
-                reason="same numeric relation, disjoint figures between claim and evidence",
+                verdict=VERDICT_SUPPORTED if value == "holds" else VERDICT_CONTRADICTED,
+                claim=claim, fingerprint=fingerprint, source_url=source_url,
+                evidence_excerpt=assertion, overlap=1.0,
+                reason="complete publication assertion" if value == "holds" else "explicit predicate negation",
             )
         return ReachVerdict(
             verdict=VERDICT_INCONCLUSIVE, claim=claim, fingerprint=fingerprint,
             source_url=source_url, evidence_excerpt=evidence[:240],
-            overlap=overlap, reason="insufficient overlap for a verdict",
+            reason="no decisive publication assertion in the reading",
         )
 
     # ── effects ──────────────────────────────────────────────────────────────
@@ -1240,7 +1115,7 @@ def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | N
 
     reach = reach or get_epistemic_reach()
     claim = " ".join(str(claim or "").split())
-    if not reach.enabled() or not checkable(claim):
+    if not reach.enabled() or len(claim) > 500 or not checkable(claim):
         return []
     with reach._lock:
         if reach._closed:
@@ -1248,7 +1123,6 @@ def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | N
     computed = check_arithmetic_claim(claim)
     if computed is not None:
         return [computed]
-    claim = claim[:300]
     settled = _settled_verdict(claim, "", retained=True)
     if settled is not None:
         return [settled]

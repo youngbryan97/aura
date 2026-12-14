@@ -169,3 +169,20 @@ async def test_a_read_day_basis_keeps_its_archive_without_current_credit(monkeyp
     restored = Inquiry.of(inquiry.kept())
     assert restored.questions[0].credit == 0.0
     assert restored.questions[0].last_checked == answer
+
+
+def test_independent_explicit_denials_refute_with_original_receipts():
+    claim = "The Eiffel Tower is in London."
+    denial = "The Eiffel Tower is not in London."
+    original = (reading(denial, REFERENCE), reading(denial + " The tower is in Paris.", PRIMARY))
+    result = checked_passage_answer(claim, original)
+    assert result is not None and result.claim_value == "refuted" and result.matches(claim)
+    assert {row.digest for row in result.readings} == {row.material_digest for row in original}
+    assert all(row.excerpt == denial for row in result.readings)
+    assert checked_passage_answer(claim, (*original, reading(claim, "https://www.loc.gov/tower"))) is None
+
+
+def test_a_passage_with_both_polarities_cannot_vote():
+    claim = "The Eiffel Tower is in Paris."
+    conflict = claim + " The Eiffel Tower is not in Paris."
+    assert checked_passage_answer(claim, (reading(claim, REFERENCE), reading(conflict, PRIMARY))) is None
