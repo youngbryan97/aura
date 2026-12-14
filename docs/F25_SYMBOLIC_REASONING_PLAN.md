@@ -2965,3 +2965,12 @@ while the catalog was cold. That read now uses the published registration.
 Before publication, the browser's availability remains unknown. The
 affect pass gathers capability observations on a bounded I/O worker
 within the same conversation scope and computes reach over known readings.
+
+### Signed desktop Floor result, 14 December 2026
+
+Through the native chat composer on signed revision `1e6ad533f`, the
+request `max x in [0, 1000000]: x*(1000000-x)` returned exactly
+250,000,000,000 at `x = 500,000`. The interface displayed the answer and
+receipt `8122a116c2b1` recorded delivery by the native Floor path in 1.14
+seconds. This revision preceded the catalog observation fixes and still
+carried its startup lock taint.
