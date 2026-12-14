@@ -116,7 +116,9 @@ def test_the_program_is_greeted_lined_up_and_asked(program: Path):
         place = ([(0, 0, 0, "a"), (0, 3, 0, "d"), (3, 3, 1, "d")], 1, [], None, 3)
         written = notation.written(place)
         assert written == "3k/4/4/R2K b - - 3 1"
-        assert judge.asked(written, 1000) == Said(score=-100.0)
+        said = judge.asked(written, 1000)
+        # With what it makes of the position, the move it would play there.
+        assert said == Said(score=-100.0) and said.best == "a1a2"
     finally:
         judge.close()
 

@@ -49,6 +49,16 @@ December 2026, in a game in her model against the program at full strength, one 
 piece by Stockfish to depth 24; her look chose it at 2.5 s and again at 10 s, and only under a judgement Stockfish had
 taught her did a 10 s look find Stockfish's own best.
 
+Where the better one cannot tell moves of hers apart, and a copy of the other side can be run, she keeps the one after
+which the copy's answer leaves her best placed by the better one's judgement (``Prepared._costs_them_most``). A move
+the better one holds as good as its best costs her nothing it can see; an answer the copy gives there that the better
+one holds worse for them than their best is theirs to pay. This is the safe exploitation of Ganzfried and Sandholm
+(2015): play to what the opponent is seen to do only among moves that give up no more than the margin a best response
+could take. Bryan, 13 December 2026: "Still take the winning position/the position that most costs Stockfish."
+MEASURED that night on her ten latest games against Stockfish at full strength, the first twenty moves of each: among
+moves a look at 20 million positions held within 0.2 of a pawn of its best, at 140 turns of hers, one drew an answer
+of the program's that cost it 0.3 of a pawn or more, and none drew one that cost it a pawn.
+
 Nothing here knows a game: a situation is a position written out, an answer a move named, and another player a way
 to choose among moves.
 """
@@ -57,9 +67,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
+import statistics
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 logger = logging.getLogger("Aura.ThinkingBeforeItComes")
@@ -153,6 +165,24 @@ def a_better_ones_look(choose: Callable[[Any, list[tuple[Any, Any, Any]], float]
         return Found(move, 0, 0, setting if move is not None else 0, [move] if move is not None else [],
                      by=f"looked at by {named}")
 
+    def weigh(family: Any, position: Any, *, seconds: float = LOOKS_FOR_S) -> tuple[float | None, Any]:
+        """What the better one makes of ``position`` for the side to move, in its own units (an end it sees forced as
+        endless, for or against), looking at as many positions as ``seconds`` affords at its pace; and the move it
+        would play there. None for each it does not say."""
+        weighing = getattr(choose, "weigh", None)
+        legal = moves(family, position)
+        if weighing is None or not legal:
+            return None, None
+        setting = max(int(at_least), int(pace[-1] * seconds)) if pace else int(at_least)
+        said, at = weighing(place_of(position), [(m.start, m.end, m.becomes) for m in legal], setting)
+        if said.forced_in is not None:
+            value: float | None = math.inf if said.forced_in > 0 else -math.inf
+        else:
+            value = said.score
+        return value, (legal[at] if at is not None and 0 <= at < len(legal) else None)
+
+    if getattr(choose, "weigh", None) is not None:
+        look.weigh = weigh  # type: ignore[attr-defined]
     return look
 
 
@@ -292,11 +322,15 @@ class Prepared:
             covered = (lambda there: self.answer(_a_place(there), among(moves(family, there))) is not None) \
                 if among_equals else None
             stood = self.answer(place, among(legal), count=position.count, limit=family.count_to_draw)
+            began = time.monotonic()
             if self._looked(search, family, position, earlier, weights, seconds, threads,
                             aside if len(aside) < len(legal) else [], place, ply, among(legal),
-                            covered=covered, by_a_better_one=by_a_better_one) is None:
+                            covered=covered, by_a_better_one=by_a_better_one,
+                            answering=answering, foretelling=foretelling, placed=_a_place) is None:
                 break
             done += 1
+            # What weighing the moves the better one cannot tell apart took beyond the look is counted as asking is.
+            asking_s += max(0.0, time.monotonic() - began - seconds)
             if reached is not None and (stood is None or self.answers[_key(place)]["move"] != stood.get("move")):
                 reached.append(share)
         for kept in (self.answers, self.otherwise, self.foretold):
@@ -384,7 +418,9 @@ class Prepared:
 
     def _looked(self, search: Any, family: Any, position: Any, earlier: list[Any], weights: Any, seconds: float,
                 threads: int, aside: list[Any], place: str, ply: int, choices: str,
-                covered: Any = None, by_a_better_one: str = "") -> tuple[Any, Any] | None:
+                covered: Any = None, by_a_better_one: str = "", answering: Any = None,
+                foretelling: str | None = None, placed: Callable[[Any], str] | None = None,
+                ) -> tuple[Any, Any] | None:
         """One look at a situation of hers, kept as her answer to it: the move, and the reply her look expects. With
         ``covered`` (of a situation: whether she has worked it out), a second look of half the time finds the best
         move besides; where her looks cannot tell the two apart (their judgements differ by less than either moved
@@ -421,18 +457,94 @@ class Prepared:
                 logger.info("two moves her looks cannot tell apart: %s kept for leading where she has worked out, "
                             "over %s", _named(other.move), _named(found.move))
                 found = other
+        weighed: dict[str, Any] = {}
+        if answering is not None and getattr(search, "weigh", None) is not None and placed is not None:
+            found, weighed = self._costs_them_most(search, family, position, earlier, found, aside, seconds,
+                                                   answering, foretelling, placed)
         move = found.move
         line = list(found.line or [])
-        reply = _named(line[1]) if len(line) > 1 and line[0] == move else None
+        reply = _named(line[1]) if len(line) > 1 and line[0] == move else weighed.get("reply")
         self.answers[_key(place)] = {"move": _named(move), "depth": int(found.depth), "score": int(found.score),
                                      "among": choices, "reply": reply, "at": time.time(),
                                      "seconds": float(seconds), "ply": int(ply), "rules": the_rules_of(family),
                                      "judged_by": judged_by(weights), "by_a_better_one": by_a_better_one,
                                      "count": int(position.count),
-                                     "line": [_named(m) for m in line[:LINE_KEPT]]}
+                                     "line": [_named(m) for m in line[:LINE_KEPT]],
+                                     **{k: v for k, v in weighed.items() if k != "reply"}}
         logger.info("worked out ahead a situation %d turn(s) from the start in %.0f s: %s (looked %d deep)",
                     ply, time.monotonic() - began, _named(move), found.depth)
         return move, reply
+
+    def _costs_them_most(self, search: Any, family: Any, position: Any, earlier: list[Any], found: Any,
+                         aside: list[Any], seconds: float, answering: Any, foretelling: str | None,
+                         placed: Callable[[Any], str]) -> tuple[Any, dict[str, Any]]:
+        """Of the moves the better one cannot tell from ``found``, its choice, the one after which the other side's
+        answer, as a copy of it run as the world runs it gives it, leaves her best placed by the better one's
+        judgement; with what was weighed, to keep with her answer.
+
+        The better one weighs the position its choice leads to twice, the second time looking at half as many
+        positions: how far its judgement moved between the two, or the median of how far it moved at the situations
+        she has worked out so, whichever is more, is how far apart two judgements of it must be to be told apart. Its
+        next choices, each with those before it set aside, are weighed the same way until one is worse than its best
+        by more than that, or the time of one look is spent. Where the copy's answer after a move is the one the better
+        one would give, the move is worth what the better one held it worth; where it is another, what the better one
+        makes of her position after it, where that is better for her by more than can be told apart. Two moves alike by
+        that are told apart by the better one's judgement of each, and then its choice is kept. What the copy answered
+        is kept as foretold, where nothing was."""
+        from core.agency.pieces_by_their_kind import after, moves
+        from core.agency.playing_pieces_by_kind import _named
+
+        weigh = search.weigh
+        share = seconds / 2
+        began = time.monotonic()
+        legal = moves(family, position)
+        theirs, best = weigh(family, after(family, position, found.move), seconds=share)
+        shorter, _ = weigh(family, after(family, position, found.move), seconds=share / 2)
+        if theirs is None or shorter is None or math.isinf(theirs) or math.isinf(shorter):
+            return found, {}
+        swings = [float(a["swing"]) for a in self.answers.values() if a.get("swing") is not None]
+        swing = abs(theirs - shorter)
+        margin = max(swing, statistics.median(swings) if swings else 0.0)
+        worth = {found.move: (-theirs, best)}
+        set_aside = [*aside, found.move]
+        while len(set_aside) < len(legal) and time.monotonic() - began < seconds:
+            other = search(family, position, seconds=share, set_aside=set_aside)
+            if other.move is None:
+                break
+            value, best = weigh(family, after(family, position, other.move), seconds=share)
+            if value is None or -value < -theirs - margin:
+                break
+            worth[other.move] = (-value, best)
+            set_aside.append(other.move)
+        kept = {"swing": swing, "margin": margin}
+        if len(worth) < 2:
+            return found, kept
+        placed_after: dict[Any, float] = {}
+        answered: dict[Any, Any] = {}
+        for move, (value, best) in worth.items():
+            there = after(family, position, move)
+            choices = moves(family, there)
+            answer = answering(there, [*earlier, position], choices)
+            answered[move] = answer
+            if answer is not None:
+                held = self.foretold.get(_key(placed(there)))
+                if held is None or held.get("among") != among(choices) or held.get("by") != foretelling:
+                    self.foretold[_key(placed(there))] = {"given": {_named(answer): 1}, "among": among(choices),
+                                                          "by": foretelling, "at": time.time()}
+            placed_after[move] = value
+            if answer is None or answer == best:
+                continue
+            mine, _ = weigh(family, after(family, there, answer), seconds=share)
+            if mine is not None and mine - value > margin:
+                placed_after[move] = mine
+        chosen = max(worth, key=lambda m: (placed_after[m], worth[m][0], m == found.move))
+        kept.update(equals=[_named(m) for m in worth], costs_them=placed_after[chosen] - worth[chosen][0],
+                    reply=_named(answered[chosen]) if answered[chosen] is not None else None)
+        if chosen != found.move:
+            logger.info("of %d moves the better one cannot tell apart, %s kept over %s: the other side's answer after "
+                        "it costs them %.0f", len(worth), _named(chosen), _named(found.move), kept["costs_them"])
+            found = replace(found, move=chosen, line=[chosen])
+        return found, kept
 
     def _otherwise_looked(self, search: Any, family: Any, theirs: tuple[Any, list[Any], int, str, float, Any],
                           weights: Any, seconds: float, threads: int, moves: Any, _named: Any) -> Any:

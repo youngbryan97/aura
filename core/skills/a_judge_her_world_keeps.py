@@ -44,7 +44,7 @@ import subprocess
 import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -216,6 +216,9 @@ class Said:
 
     score: float | None = None
     forced_in: int | None = None
+    #: The move it would play there, written as it writes moves; None where it did not say. What it makes of the
+    #: position is the score, so two sayings alike but for this are alike.
+    best: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -470,6 +473,8 @@ class AJudge:
             self._say("stop")
             self._until("bestmove", GREETED_WITHIN_S)
             return Said()
+        last = said[-1].split()
+        best = last[1] if len(last) > 1 and last[1] != "(none)" else None
         for line in reversed(said):
             words = line.split()
             if words[:1] == ["info"] and "score" in words:
@@ -478,8 +483,8 @@ class AJudge:
                     kind, value = words[at + 1], int(words[at + 2])
                 except (IndexError, ValueError):
                     continue
-                return Said(score=float(value)) if kind == "cp" else Said(forced_in=value)
-        return Said()
+                return Said(score=float(value), best=best) if kind == "cp" else Said(forced_in=value, best=best)
+        return Said(best=best)
 
     def chose(self, written: str, offered: list[str], nodes: int) -> str | None:
         """The move the program would play in a position written in its notation, of the moves ``offered`` (written as
@@ -639,23 +644,39 @@ def _playing(free: queue.Queue, notation: Notation) -> Player:
     def a_game() -> Iterator[Choosing]:
         player = free.get()
         try:
-            answers = player.begun_again()
-
-            def choose(place: Any, offered: list[tuple[Any, Any, Any]], setting: float) -> int | None:
-                written = notation.written(place) if answers else None
-                if written is None:
-                    return None
-                moves = [notation.move_written(begins, ends, becomes) for begins, ends, becomes in offered]
-                writable = [m for m in moves if m is not None]
-                # Asked with no moves to choose from, the program would choose from all it knows.
-                chosen = player.chose(written, writable, max(1, round(setting))) if writable else None
-                return None if chosen is None else moves.index(chosen)
-
-            yield choose
+            yield _AGame(player, notation, player.begun_again())
         finally:
             free.put(player)
 
     return a_game
+
+
+class _AGame:
+    """A copy held for one game: called, the move it would play of those offered; ``weigh``, what it makes of a
+    position, with the move it would play there."""
+
+    def __init__(self, player: AJudge, notation: Notation, answers: bool) -> None:
+        self._player, self._notation, self._answers = player, notation, answers
+
+    def __call__(self, place: Any, offered: list[tuple[Any, Any, Any]], setting: float) -> int | None:
+        written = self._notation.written(place) if self._answers else None
+        if written is None:
+            return None
+        moves = [self._notation.move_written(begins, ends, becomes) for begins, ends, becomes in offered]
+        writable = [m for m in moves if m is not None]
+        # Asked with no moves to choose from, the program would choose from all it knows.
+        chosen = self._player.chose(written, writable, max(1, round(setting))) if writable else None
+        return None if chosen is None else moves.index(chosen)
+
+    def weigh(self, place: Any, offered: list[tuple[Any, Any, Any]], setting: float) -> tuple[Said, int | None]:
+        """What the program makes of a position of hers for the side to move, looking at about ``setting`` positions,
+        and the place in ``offered`` of the move it would play there (None where it is none of them)."""
+        written = self._notation.written(place) if self._answers else None
+        if written is None:
+            return Said(), None
+        said = self._player.asked(written, max(1, round(setting)))
+        moves = [self._notation.move_written(begins, ends, becomes) for begins, ends, becomes in offered]
+        return said, (moves.index(said.best) if said.best is not None and said.best in moves else None)
 
 
 def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int | Collection[int],
