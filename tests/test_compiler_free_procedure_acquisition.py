@@ -19,6 +19,7 @@ outputs induce nothing.
 
 from __future__ import annotations
 
+import itertools
 import random
 
 import pytest
@@ -37,6 +38,7 @@ from core.learning.procedure_induction import (
     ProcedureInducer,
     TaskFamily,
     TaskInstance,
+    _new_arguments,
     accuracy,
 )
 
@@ -233,6 +235,32 @@ def test_induction_counts_undefined_candidates_against_its_work_budget():
     ])
     assert not outcome.found and "evaluation budget" in outcome.refusal
     assert outcome.bank_size == 1
+
+
+@pytest.mark.parametrize("arity", (1, 2, 3))
+@pytest.mark.parametrize("commutative", (False, True))
+def test_new_applications_cover_the_frontier_once(arity, commutative):
+    for end in range(1, 5):
+        for start in range(end):
+            expected = [
+                args for args in itertools.product(range(end), repeat=arity)
+                if max(args) >= start and (not commutative or args == tuple(sorted(args)))
+            ]
+            assert list(_new_arguments(arity, start, end, commutative=commutative)) == expected
+
+
+def test_integer_symmetry_reaches_the_same_composition_under_a_smaller_budget():
+    support = [TaskInstance((2, 3, 7), 10), TaskInstance((11, 13, 17), 30)]
+    found = ProcedureInducer(max_evaluations=10).induce(support)
+    assert found.program is not None
+    assert found.program.describe() == "add(in1, in2)"
+    assert found.program.run((100, 31, -12)) == 19
+
+    ordered = ProcedureInducer().induce([
+        TaskInstance((7, 3), -4), TaskInstance((13, 11), -2),
+    ])
+    assert ordered.program is not None
+    assert ordered.program.describe() == "sub(in1, in0)"
 
 
 # ---------------------------------------------------------------------------

@@ -3039,6 +3039,24 @@ raised by the child itself. The former retains an operational event
 and circuit pressure. The latter retains the original exception for
 diagnosis. Those fixes were tested in isolation after the signed observations.
 
+The shared procedure transform now publishes a checked outcome after
+matching the worker's receipt to the observed input. Acquisition and
+application use the same channel. The candidate carries the outcome and
+receipt digest without carrying file contents or procedure inputs.
+Paired tests show that removing the workspace broadcast removes the
+change to recurrent state. An example that refutes the frozen
+procedure produces neither a saved artifact nor a checked broadcast.
+
+Procedure induction enumerates only applications that use a new
+result. The exact integer algebra considers one operand ordering
+for addition and multiplication and preserves order for subtraction
+and division. Against `3d846d866`, a seeded comparison with 12 support
+rows and 48 separate checks per family reduced evaluated applications
+from 783 to 609 for a three-operand integer expression and from 232
+to 154 for sequence range. Both versions derived the same expression
+within each family and reproduced all 48 checks. The comparison
+measures search work in these two families.
+
 Goal pursuit now carries exact constraint conflicts, confirmed effect
 observations and resource deferrals. An open goal can enter local research
 and earn completion from a checked answer. Cross-faculty evaluations should

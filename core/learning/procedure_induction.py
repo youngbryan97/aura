@@ -57,7 +57,7 @@ import itertools
 import json
 import logging
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -76,6 +76,7 @@ class Primitive:
     name: str
     arity: int
     fn: Callable[..., Any]
+    commutative_on_exact_values: bool = False
 
 
 def _safe(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -127,9 +128,11 @@ def _nums(value: Any) -> list[float]:
 #: and pinned by PRIMITIVE_SET_SHA below. Every entry is an ordinary operation
 #: on numbers or sequences; none of them is about a family.
 PRIMITIVES: tuple[Primitive, ...] = (
-    Primitive("add", 2, _safe(lambda a, b: a + b if _is_num(a) and _is_num(b) else _UNDEFINED)),
+    Primitive("add", 2, _safe(lambda a, b: a + b if _is_num(a) and _is_num(b) else _UNDEFINED),
+              commutative_on_exact_values=True),
     Primitive("sub", 2, _safe(lambda a, b: a - b if _is_num(a) and _is_num(b) else _UNDEFINED)),
-    Primitive("mul", 2, _safe(lambda a, b: a * b if _is_num(a) and _is_num(b) else _UNDEFINED)),
+    Primitive("mul", 2, _safe(lambda a, b: a * b if _is_num(a) and _is_num(b) else _UNDEFINED),
+              commutative_on_exact_values=True),
     Primitive("idiv", 2, _safe(lambda a, b: a // b if _is_num(a) and _is_num(b) and b else _UNDEFINED)),
     Primitive("mod", 2, _safe(lambda a, b: a % b if _is_num(a) and _is_num(b) and b else _UNDEFINED)),
     Primitive("neg", 1, _safe(lambda a: -a if _is_num(a) else _UNDEFINED)),
@@ -269,6 +272,22 @@ def _behaviour_key(values: Sequence[Any]) -> str:
     return json.dumps([repr(v) for v in values])
 
 
+def _new_arguments(arity: int, start: int, end: int, *, commutative: bool) -> Iterator[tuple[int, ...]]:
+    """Enumerate applications touching the new frontier, once per admitted symmetry class."""
+    indices = range(end)
+    if commutative:
+        # Sorted arguments have their largest index last. That index must
+        # be new, so an entire prefix of the range is excluded by construction.
+        for prefix in itertools.combinations_with_replacement(indices, arity - 1):
+            for last in range(max(start, prefix[-1] if prefix else 0), end):
+                yield (*prefix, last)
+        return
+    for prefix in itertools.product(indices, repeat=arity - 1):
+        lower = 0 if any(index >= start for index in prefix) else start
+        for last in range(lower, end):
+            yield (*prefix, last)
+
+
 @dataclass(frozen=True)
 class InductionOutcome:
     program: Program | None
@@ -304,6 +323,15 @@ class ProcedureInducer:
 
         target = _behaviour_key([item.output for item in support])
         depth_limit = self.max_depth if max_depth is None else max(1, int(max_depth))
+        # The exact integer/sequence algebra is closed under these primitives.
+        # Arbitrary numeric objects and floating-point values keep ordered
+        # applications and their existing behaviour.
+        exact_inputs = all(
+            type(value) is int or (
+                type(value) in (list, tuple) and all(type(item) is int for item in value)
+            )
+            for row in support for value in row.inputs
+        )
 
         # Level 0: the inputs themselves. A program is a value vector over the
         # support set plus the instructions that produced it.
@@ -331,22 +359,16 @@ class ProcedureInducer:
             level_end = len(bank)
             new_entries: list[tuple[list[Any], Program]] = []
             for primitive in PRIMITIVES:
-                # At least one argument must come from the newest level, or the
-                # same program is rebuilt at every depth.
-                index_pool = range(level_end)
-                for arg_indices in itertools.product(index_pool, repeat=primitive.arity):
-                    # Even an undefined candidate uses resources. Bank size
-                    # alone did not bound work on large incompatible banks.
-                    already_considered = all(i < level_start for i in arg_indices)
-                    cost = 1 if already_considered else len(support)
+                commutative = exact_inputs and primitive.commutative_on_exact_values
+                for arg_indices in _new_arguments(primitive.arity, level_start, level_end, commutative=commutative):
+                    # Even an undefined application reserves its support work.
+                    cost = len(support)
                     if remaining < cost:
                         return InductionOutcome(
                             None, refusal="evaluation budget expired before a fit",
                             programs_considered=considered, bank_size=len(bank) + len(new_entries),
                         )
                     remaining -= cost
-                    if already_considered:
-                        continue
                     considered += 1
                     values = []
                     usable = True
