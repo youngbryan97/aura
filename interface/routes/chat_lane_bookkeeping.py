@@ -548,8 +548,11 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         episode = ActionEpisode.from_dict(exchange.get("action_episode"))
         if episode is not None:
             episodes.append(episode)
+    previous = None
+    if recent_exchanges and recent_exchanges[-1].get("session_id") == session_id:
+        previous = ActionEpisode.from_dict(recent_exchanges[-1].get("action_episode"))
     episode = (await asyncio.to_thread(select_observed_episode, reference, episodes)
-               if reference else select_action_episode(user_message, episodes))
+               if reference else await asyncio.to_thread(select_action_episode, user_message, episodes, previous=previous))
     return episode if episode is not None and episode.authority_proven else None
 
 

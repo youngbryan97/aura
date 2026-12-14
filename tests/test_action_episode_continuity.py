@@ -394,6 +394,29 @@ async def test_a_named_past_outcome_gets_one_complete_verified_account(monkeypat
     assert await chat_lane_bookkeeping._resolve_action_episode_projection(
         "Do you realize you drew with Komodo in En Croissant?", session_id=session_id,
     ) == ("", "")
+    assert await chat_lane_bookkeeping._resolve_action_episode_projection(
+        "How did the Komodo game go in En Croissant?", session_id=session_id,
+    ) == ("", "")
+    assert await chat_lane_bookkeeping._resolve_action_episode_projection(
+        "How did the game against En Croissant go in Stockfish?", session_id=session_id,
+    ) == ("", "")
+    assert (await chat_lane_bookkeeping._resolve_action_episode_projection(
+        "How did the Stockfish game go in En Croissant?", session_id=session_id,
+    ))[1].split("\n\n") == paragraphs
+
+
+def test_observed_episode_needs_an_unambiguous_event_or_a_bound_previous_exchange():
+    from dataclasses import replace
+
+    episode = ActionEpisode(
+        objective="Run a backup of the contact database in Archive.",
+        capability="desktop_task", status="completed", succeeded=True, authority_proven=True,
+        observed_outcome="complete", account=("I matched every copied record to the original.",),
+    )
+    newer = replace(episode, recorded_at=20)
+    assert select_action_episode("How did the backup go?", [episode, newer]) is None
+    assert select_action_episode("How did that go?", [episode, newer]) is None
+    assert select_action_episode("How did that go?", [episode, newer], previous=newer) is newer
 
 
 

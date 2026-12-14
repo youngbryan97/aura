@@ -90,6 +90,32 @@ def action_outcome_question(text: str) -> ActionOutcomeQuestion:
     )
 
 
+def episode_nominals(text: str) -> frozenset[tuple[str, str]] | None:
+    """Read nominal operands and the relations that qualify them."""
+    from core.language.english_grammar import parse
+
+    document = parse(text)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    operands = set()
+    for chunk in document.noun_chunks:
+        head = chunk.root
+        if head.pos_ not in {"NOUN", "PROPN"}:
+            continue
+        relation = head.head.lemma_.casefold() if head.dep_ == "pobj" else ""
+        if head.pos_ == "PROPN":
+            name = " ".join(word.text.casefold() for word in chunk if word.pos_ != "DET")
+            operands.add((name, relation))
+            continue
+        operands.add((head.lemma_.casefold(), relation))
+        for child in head.children:
+            if child not in chunk or child.pos_ in {"DET", "PRON", "PUNCT"}:
+                continue
+            modifier = " ".join(word.lemma_.casefold() for word in child.subtree if word in chunk)
+            operands.add((modifier, relation))
+    return frozenset(operands)
+
+
 def past_action_reference(text: str) -> tuple[frozenset[str], frozenset[str]] | None:
     """Read a single past, second-person event in an interrogative clause."""
     from core.language.english_grammar import parse

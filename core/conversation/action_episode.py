@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from core.language.action_outcome import action_outcome_question
+from core.language.action_outcome import action_outcome_question, episode_nominals
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 __all__ = [
@@ -253,15 +253,32 @@ def _tokens(text: str) -> set[str]:
 def select_action_episode(
     question: str,
     episodes: Iterable[ActionEpisode],
+    *,
+    previous: ActionEpisode | None = None,
 ) -> ActionEpisode | None:
     """Select the recent action episode referred to by an outcome question."""
 
     relation = action_outcome_question(question)
     if not relation.asks_about_outcome:
         return None
+    episodes = list(episodes)
+    if any(episode.account for episode in episodes):
+        target = episode_nominals(question)
+        if target:
+            matched = []
+            for episode in episodes:
+                operands = episode_nominals(episode.objective)
+                if operands is not None and target <= operands | {(name, "") for name, _ in operands}:
+                    matched.append(episode)
+            if any(episode.account for episode in matched):
+                return matched[0] if len(matched) == 1 else None
+        elif target is not None and relation.referential and previous is not None and previous.account:
+            return previous
     question_terms = _tokens(question) - _OUTCOME_TERMS
     scored = []
     for recency, episode in enumerate(episodes):
+        if episode.account:
+            continue
         terms = _tokens(episode.objective)
         overlap = len(question_terms & terms)
         if overlap or not question_terms:
