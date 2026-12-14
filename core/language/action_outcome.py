@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import Any
 
 __all__ = ["ActionOutcomeQuestion", "action_outcome_question"]
 
@@ -137,7 +138,7 @@ def past_action_reference(text: str) -> tuple[frozenset[str], frozenset[str]] | 
     if not any(child.dep_ in {"aux", "auxpass"} and child.i < subjects[0].i for child in root.children):
         return None
 
-    def past_for_aura(verb):
+    def past_for_aura(verb: Any) -> bool:
         children = tuple(verb.children)
         if any(child.dep_ == "neg" or child.tag_ == "MD" for child in children):
             return False
