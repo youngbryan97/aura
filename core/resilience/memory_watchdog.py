@@ -43,6 +43,7 @@ from typing import Any
 from core.runtime import resource_psutil as psutil
 from core.runtime.errors import record_degradation
 from core.runtime.optional_compute import the_hosts_floor_gb
+from core.runtime.process_footprint import darwin_phys_footprint_bytes
 from core.runtime.process_identity import assert_owned, capture_identity
 from core.runtime.resource_observation import (
     ObservationSource,
@@ -159,6 +160,10 @@ class MemorySample:
     available_gb: float = 0.0
     observation_source: str = "unavailable"
     observation_scenario_id: str = ""
+    #: What the tree really holds: each process's physical footprint, RSS where
+    #: none can be read. A page shared by many processes counts once here and
+    #: once per process in ``managed_rss_mb``. 0.0 means it was not measured.
+    footprint_mb: float = 0.0
 
     @property
     def managed_rss_mb(self) -> float:
@@ -297,19 +302,22 @@ def default_sampler(*, observer: ResourceObserver | None = None) -> MemorySample
     core_rss = float(memory.process_rss_bytes) / float(1024**2)
     managed_rss = float(memory.process_tree_rss_bytes) / float(1024**2)
     child_rss = max(0.0, managed_rss - core_rss)
+    footprint_mb = 0.0
     if provenance.source in {ObservationSource.HOST, ObservationSource.LIVE_PRESSURE}:
+        mb = float(1024 * 1024)
+        held = darwin_phys_footprint_bytes(os.getpid()) / mb or core_rss
         # Compression-aware enhancement for the live Darwin adapter.
         core_rss = max(core_rss, _phys_footprint_mb(os.getpid()))
         child_rss = 0.0
         try:
             for child in _child_processes(os.getpid(), recursive=True):
                 try:
-                    child_rss += max(
-                        child.memory_info().rss / (1024 * 1024),
-                        _phys_footprint_mb(child.pid),
-                    )
+                    rss = child.memory_info().rss / mb
+                    child_rss += max(rss, _phys_footprint_mb(child.pid))
+                    held += darwin_phys_footprint_bytes(child.pid) / mb or rss
                 except _WATCHDOG_RECOVERABLE_ERRORS:
                     continue
+            footprint_mb = held
         except _WATCHDOG_RECOVERABLE_ERRORS:
             child_rss = max(0.0, managed_rss - core_rss)
     swap_used_gb = float(memory.swap_used_bytes) / float(1024**3)
@@ -328,6 +336,7 @@ def default_sampler(*, observer: ResourceObserver | None = None) -> MemorySample
         sampled_at=time.time(),
         observation_source=provenance.source.value,
         observation_scenario_id=provenance.scenario_id,
+        footprint_mb=footprint_mb,
     )
 
 

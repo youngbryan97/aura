@@ -57,6 +57,9 @@ class InterestReading:
     name: str
     satisfaction: float  # 0.0 (critically unmet) .. 1.0 (fully met)
     evidence: str
+    #: Below this a vital interest holds optional work back. Memory's comes from
+    #: where the watchdog starts freeing memory; the others share one line.
+    blocks_below: float = _VITAL_BLOCK_THRESHOLD
 
     @property
     def vital(self) -> bool:
@@ -74,7 +77,7 @@ class WelfareSnapshot:
     def vital_deficit(self) -> InterestReading | None:
         worst: InterestReading | None = None
         for reading in self.readings:
-            if reading.vital and reading.satisfaction < _VITAL_BLOCK_THRESHOLD:
+            if reading.vital and reading.satisfaction < reading.blocks_below:
                 if worst is None or reading.satisfaction < worst.satisfaction:
                     worst = reading
         return worst
@@ -118,17 +121,28 @@ class WelfareModel:
     # ── interest sources (each self-contained and failure-isolated) ──
 
     def _memory_integrity(self) -> InterestReading:
-        """Headroom under the lethal memory ceiling the watchdog enforces."""
+        """Headroom under the lethal memory ceiling the watchdog enforces.
+
+        Her tree is read by physical footprint, as allostasis reads it, and the
+        interest holds optional work back where the watchdog starts freeing
+        memory (its soft ceiling). Until 14 December 2026 each process was read
+        at the larger of RSS and footprint, which counts a shared page once per
+        process, and work was held back at 80 % of the lethal ceiling. Bryan
+        agreed to the change that day.
+        """
         managed_mb = 0.0
         lethal_mb = 0.0
+        soft_mb = 0.0
         try:
             from core.resilience.memory_watchdog import get_memory_watchdog
 
             watchdog = get_memory_watchdog()
             sample = watchdog.last_sample if watchdog else None
             if sample is not None:
-                managed_mb = sample.managed_rss_mb
+                held_mb = float(getattr(sample, "footprint_mb", 0.0) or 0.0)
+                managed_mb = held_mb if held_mb > 0.0 else sample.managed_rss_mb
                 lethal_mb = watchdog.thresholds.lethal_mb
+                soft_mb = float(getattr(watchdog.thresholds, "soft_mb", 0.0) or 0.0)
         except _WELFARE_RECOVERABLE_ERRORS as exc:
             logger.debug(
                 "the memory watchdog gave no sample, so the lethal threshold is unknown here (%s: %s)",
@@ -149,6 +163,9 @@ class WelfareModel:
             "memory_integrity",
             satisfaction,
             f"{managed_mb / 1024.0:.1f}GB of {lethal_mb / 1024.0:.1f}GB ceiling",
+            blocks_below=(
+                _clamp(1.0 - soft_mb / lethal_mb) if 0.0 < soft_mb < lethal_mb else _VITAL_BLOCK_THRESHOLD
+            ),
         )
 
     def _repair_capacity(self) -> InterestReading:
