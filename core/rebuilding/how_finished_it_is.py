@@ -132,6 +132,7 @@ class Unfinished:
     #: How much of it was used as a person uses it, in each browser it was used in, and what that showed (in ``found`` too).
     used: list[str] = field(default_factory=list)
     in_use: list[str] = field(default_factory=list)
+    unchecked_use: list[str] = field(default_factory=list)
 
     def count(self) -> int:
         return len(self.found) + len(self.dead) + len(self.errors)
@@ -187,6 +188,8 @@ async def what_is_unfinished(
 async def _used(path: Path, url: str, browser: Any, webkit: Any, open_document: Callable[[Any, Path], Awaitable[Any]] | None,
                 seconds: float, seen: Unfinished) -> list[str]:
     """What using it as a person does shows, in ``browser`` and then in ``webkit``."""
+    from playwright.async_api import Error as BrowserError
+
     from core.rebuilding.used_as_a_person_uses_it import used_as_a_person
 
     async def opened(page: Any) -> None:
@@ -205,11 +208,21 @@ async def _used(path: Path, url: str, browser: Any, webkit: Any, open_document: 
     # Both engines are used at once, and what each shows is told in the same order as when one followed the other. MEASURED
     # 7 December 2026 on her film app's page, six runs each way: a median of 17.3 s one after the other and 9.8 s at once,
     # with the same use counted, and the same 26 findings where every press raised.
-    runs = await asyncio.gather(*(one(engine, where) for engine, where in ((browser, ""), (webkit, "in WebKit, which it opens in as an app, "))
-                                  if engine is not None))
+    engines = [(engine, where) for engine, where in (
+        (browser, ""), (webkit, "in WebKit, which it opens in as an app, "),
+    ) if engine is not None]
+    runs = await asyncio.gather(*(one(engine, where) for engine, where in engines), return_exceptions=True)
     found: list[str] = []
-    for where, used in runs:
+    for (_, label), observation in zip(engines, runs, strict=True):
+        if isinstance(observation, (BrowserError, OSError, TimeoutError)):
+            seen.unchecked_use.append(f"{label}the browser could not complete the check ({type(observation).__name__})")
+            continue
+        if isinstance(observation, BaseException):
+            raise observation
+        where, used = observation
         seen.used.append(where + used.how_much())
+        if used.out_of_time:
+            seen.unchecked_use.append(f"{where}the interaction check reached its time limit")
         # Each engine words what is raised its own way: what is raised at the same place is told once.
         told = {_raised_where(f) for f in found}
         found.extend(where + said for said in used.found if _raised_where(said) not in told)

@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
+
+import pytest
 
 from core.making import maker
 from core.making.trying import Result, Trial, page_of
 from core.understanding.workbench import Work
 from tests.test_a_program_is_used_as_a_person_uses_it import _CLOCK
-from tests.test_an_app_holds_at_its_edges_and_each_control_acts import _BOOKS, _design
+from tests.test_an_app_holds_at_its_edges_and_each_control_acts import _design
 from tests.test_making_programs import _design as _a_game
 
 
@@ -87,3 +90,27 @@ async def test_a_game_is_used_on_its_page_and_not_measured_as_a_page_is_laid_out
     seen = await what_is_unfinished(path, used_for=10, measured=False)
     assert seen.used and not seen.in_use, (seen.used, seen.in_use)
     assert seen.found == [] and seen.dead == [], "nothing of how a page is laid out is measured"
+
+@pytest.mark.parametrize("found", [[], ["The page showed an error while pressing Add."]])
+async def test_unfinished_interaction_coverage_does_not_turn_into_a_pass(tmp_path, monkeypatch, found):
+    from core.rebuilding.how_finished_it_is import Unfinished
+
+    made = maker._Maker("books", ask=None, write=None, work=Work("w", "books"), folder=tmp_path, browser=None)
+    made.design = _design()
+    made.parts = maker.Parts(functions={"view": "view(s, ui) { return ui.text('1'); }"})
+    seen = Unfinished(used=["Typed into four fields."], in_use=found,
+                      unchecked_use=["The interaction check reached its time limit."])
+
+    async def measure(*args, **kwargs):
+        return seen
+
+    @asynccontextmanager
+    async def no_webkit(wrap):
+        yield None
+
+    monkeypatch.setattr("core.rebuilding.how_finished_it_is.what_is_unfinished", measure)
+    monkeypatch.setattr("core.rebuilding.used_as_a_person_uses_it.a_webkit", no_webkit)
+    results = await made.on_its_page("<p>Books</p>")
+    interaction = next(result for result in results if result.name == maker.IN_USE)
+    assert interaction.verdict is (False if found else None)
+    assert "time limit" in interaction.why

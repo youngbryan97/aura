@@ -204,6 +204,9 @@ async def used_as_a_person(page: Any, open_it: Callable[[Any], Awaitable[Any]], 
         unreached(where, shown)
         for c in fields(shown):
             for text in TYPED.get(c["type"], TYPED["text"]):
+                if time.monotonic() > until:
+                    used.out_of_time = True
+                    break
                 try:
                     await gateway.click(page, f'[data-used-at="{c["at"]}"]', source=_SOURCE, timeout=1500)
                     await gateway.press(page.keyboard, "ControlOrMeta+a", source=_SOURCE)
@@ -224,6 +227,10 @@ async def used_as_a_person(page: Any, open_it: Callable[[Any], Awaitable[Any]], 
                     tell(f"{where}, typing “{text[:20]}” into “{c['name']}”, it shows “{str(got['value'])[:30]}”"
                          + ("" if got["kept"] else f", and the keys went to {got['now']}"))
                 await look(f"{where}, with “{text[:20]}” typed into “{c['name']}”")
+            if used.out_of_time:
+                break
+        if used.out_of_time:
+            break
         names = [c["name"] for c in buttons(shown)][:PRESSES]
         for n, name in enumerate(names):
             if time.monotonic() > until:

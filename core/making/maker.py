@@ -2504,8 +2504,12 @@ class _Maker:
             found = [*seen.found, *(f"the page says: {error}" for error in seen.errors)][:12]
             looks = [f for f in found if f not in seen.in_use]
             checks = [] if game and not looks else [Result(LOOKS, not looks, "; ".join(looks)[:400])]
-            if seen.used or seen.in_use:
-                checks.append(Result(IN_USE, not seen.in_use, ("; ".join(seen.in_use) or "used: " + "; ".join(seen.used))[:400]))
+            if seen.used or seen.in_use or seen.unchecked_use:
+                details = seen.in_use + seen.unchecked_use
+                complete = not seen.unchecked_use
+                checks.append(Result(IN_USE, complete and not seen.in_use,
+                                     ("; ".join(details) or "used: " + "; ".join(seen.used))[:400],
+                                     measured=complete or bool(seen.in_use)))
             self._in_page[_sha(html)] = checks
             return found
         finally:

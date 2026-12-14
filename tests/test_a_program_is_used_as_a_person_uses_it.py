@@ -178,3 +178,33 @@ async def test_browser_sanitized_link_and_email_values_pass_as_typed(tmp_path, e
     )
     result = await _used(path, engine)
     assert result.typed == 6 and result.found == []
+
+
+async def test_one_browser_timeout_leaves_coverage_open_and_keeps_the_other_browsers_evidence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from playwright.async_api import TimeoutError as BrowserTimeout
+
+    from core.rebuilding import how_finished_it_is
+    from core.rebuilding.used_as_a_person_uses_it import Used
+
+    chromium, webkit = object(), object()
+    close = AsyncMock()
+
+    def engine(identity):
+        context = SimpleNamespace(new_page=AsyncMock(return_value=identity), close=close)
+        return SimpleNamespace(new_context=AsyncMock(return_value=context))
+
+    async def use(page, opened, *, seconds):
+        if page is webkit:
+            raise BrowserTimeout("the browser did not respond")
+        return Used(found=["the control is occluded"], pressed=1, out_of_time=True)
+
+    monkeypatch.setattr("core.rebuilding.used_as_a_person_uses_it.used_as_a_person", use)
+    seen = how_finished_it_is.Unfinished()
+    assert await how_finished_it_is._used(tmp_path / "program.html", "", engine(chromium), engine(webkit),
+                                         None, 1.0, seen) == ["the control is occluded"]
+    assert len(seen.unchecked_use) == 2
+    assert "time limit" in seen.unchecked_use[0] and "WebKit" in seen.unchecked_use[1]
+    assert close.await_count == 2
