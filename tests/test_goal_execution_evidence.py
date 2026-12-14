@@ -163,13 +163,33 @@ async def test_goal_pursuit_uses_checked_floor_proofs_for_complete_native_proble
     monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", forbidden)
     planner = GoalPlanner()
     prepared = await planner.plan(goal)
-    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal, prepared)
+    async def cannot_choose_steps(*args, **kwargs):
+        pytest.fail("Implicit pursuit asked a model to supply its steps.")
+
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal, think=cannot_choose_steps)
 
     assert len(prepared) == 1 and prepared[0].approach == "floor"
     assert outcome.verified and outcome.completed
-    assert "exact maximum is 90" in planner.last.answer
-    assert "Proof sha256" in outcome.receipts[0].steps[0].detail
+    proof = outcome.receipts[0].steps[0].detail
+    assert "exact maximum is 90" in proof
+    assert "Proof sha256" in proof
     assert await planner.plan(goal, avoid=("floor",)) == []
+
+
+@pytest.mark.asyncio
+async def test_implicit_pursuit_cannot_take_a_desktop_action(monkeypatch, tmp_path):
+    from core.epistemics import inquiry_engine
+
+    monkeypatch.setattr(inquiry_engine, "_default_db_path", lambda: tmp_path / "inquiries.json")
+    inquiry = inquiry_engine.InquiryEngine()
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", lambda *args, **kwargs: inquiry)
+    monkeypatch.setattr("core.agency.desktop_planner.get_desktop_planner",
+                        lambda: pytest.fail("Implicit pursuit tried a desktop effect."))
+
+    goal = "Create a folder called Notes on the desktop"
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal)
+    assert outcome.deferred and not outcome.completed
+    assert inquiry.get_active_question().question == goal
 
 
 @pytest.mark.asyncio

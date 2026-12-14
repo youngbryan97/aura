@@ -81,32 +81,34 @@ class GoalPursuitEngine:
         timing_ok: Callable[[], Any] | None = None,
         replan: Callable[[Any], Any] | None = None,
         think: Any = None,
-        allow_world_changing: bool = False,
     ) -> PursuitOutcome:
         """Pursue ``goal`` to completion, building and repairing the plan as needed.
 
         ``timing_ok`` (sync or async) gates whether now is an appropriate moment to act
         autonomously — wire it to ``InitiativeArbiter.is_appropriate_time``.
 
-        With no ``plan``, one is built from the actions she really has, through
-        :func:`core.agency.plan_synthesis.synthesize_plan`. With no ``replan``,
-        a stall is repaired by :func:`core.agency.replanning.replanner` rather
-        than abandoned. Both used to be the caller's problem, which is why a
-        goal without a plan could not be pursued at all.
+        Implicit plans use checked computation and local inquiry. Callers supply
+        the steps for effectful or parallel work.
         """
-        if plan is None:
-            plan = await self._build(goal, think=think, allow_world_changing=allow_world_changing)
-            if not plan:
-                return PursuitOutcome(goal=goal, completed=False, reason="no plan could be built")
-        if replan is None and not parallel:
-            replan = self._repairer(goal, plan, think=think)
         if timing_ok is not None:
             try:
-                if not await _maybe_await(timing_ok()):
+                if await _maybe_await(timing_ok()) is not True:
                     logger.info("[Pursuit] deferring '%s' — not an appropriate time to act.", goal)
                     return PursuitOutcome(goal=goal, completed=False, deferred=True, reason="timing not appropriate")
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("goal_pursuit", exc)
+                return PursuitOutcome(goal=goal, completed=False, deferred=True, reason="timing check unavailable")
+
+        if plan is None:
+            if parallel:
+                return PursuitOutcome(goal=goal, completed=False, reason="parallel pursuit needs declared tasks")
+            from core.agency.goal_planner import get_goal_planner
+
+            plan = await get_goal_planner().plan(goal, avoid=("desktop", "reach"))
+            if not plan:
+                return PursuitOutcome(goal=goal, completed=False, reason="no plan could be built")
+        elif replan is None and not parallel:
+            replan = self._repairer(goal, plan, think=think)
 
         outcome = PursuitOutcome(goal=goal, completed=False)
         current_plan = plan
@@ -178,19 +180,6 @@ class GoalPursuitEngine:
         return outcome
 
 
-
-    async def _build(self, goal: str, *, think: Any, allow_world_changing: bool) -> list[Any]:
-        """A plan made of actions she really has, or nothing."""
-        from core.agency.plan_synthesis import synthesize_plan
-
-        built = await synthesize_plan(
-            goal,
-            think=think or _her_reasoning(),
-            allow_world_changing=allow_world_changing,
-        )
-        if not built.usable:
-            logger.info("[Pursuit] no plan for '%s': %s", goal, "; ".join(built.rejected))
-        return built.steps
 
     @staticmethod
     def _repairer(goal: str, plan: list[Any], *, think: Any) -> Callable[[Any], Any]:

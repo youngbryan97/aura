@@ -72,7 +72,7 @@ class GoalPlanner:
         try:
             from core.brain.tool_augmented_reasoning import looks_computational
 
-            if looks_computational(g) and "computational" not in blocked:
+            if "computational" not in blocked and looks_computational(g):
                 return "computational", None
         except (ImportError, RuntimeError) as exc:
             logger.debug(
@@ -86,7 +86,7 @@ class GoalPlanner:
         try:
             from core.agency.desktop_planner import is_desktop_goal
 
-            if is_desktop_goal(g) and "desktop" not in blocked:
+            if "desktop" not in blocked and is_desktop_goal(g):
                 return "desktop", None
         except (ImportError, RuntimeError) as exc:
             logger.debug(

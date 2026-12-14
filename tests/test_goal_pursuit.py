@@ -76,6 +76,21 @@ async def test_timing_gate_defers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reading", ["yes", None, RuntimeError("clock unavailable")])
+async def test_missing_or_unreadable_timing_never_admits_pursuit(reading):
+    def timing():
+        if isinstance(reading, RuntimeError):
+            raise reading
+        return reading
+
+    async def action():
+        pytest.fail("An unreadable timing observation admitted an action.")
+
+    out = await _engine().pursue("act", [Step("action", action)], timing_ok=timing)
+    assert out.deferred and not out.completed and out.attempts == 0
+
+
+@pytest.mark.asyncio
 async def test_timing_gate_async_allows():
     eng = _engine()
 
