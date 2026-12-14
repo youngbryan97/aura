@@ -23,19 +23,18 @@ from interface.routes import system as system_routes
 @pytest.fixture(autouse=True)
 def _fresh_probe_state():
     with system_routes._HEALTH_PROBE_STATE_LOCK:
-        before = dict(system_routes._HEALTH_PROBE_STATE)
-        system_routes._HEALTH_PROBE_STATE.pop("timeout_recorded_generation", None)
-        system_routes._HEALTH_PROBE_STATE.pop("consecutive_timeouts", None)
+        before = dict(system_routes._HEALTH_PROBE_OBSERVATIONS)
+        for surface in before:
+            system_routes._HEALTH_PROBE_OBSERVATIONS[surface] = system_routes._ProbeObservations()
     yield
     with system_routes._HEALTH_PROBE_STATE_LOCK:
-        system_routes._HEALTH_PROBE_STATE.clear()
-        system_routes._HEALTH_PROBE_STATE.update(before)
+        system_routes._HEALTH_PROBE_OBSERVATIONS.update(before)
 
 
 def _miss(generation: int) -> int:
-    state, recorded = system_routes._record_health_probe_wait_timeout(generation)
-    assert recorded
-    return int(state["consecutive_timeouts"])
+    probe = system_routes._HEALTH_PROBE_OBSERVATIONS[False]
+    probe.generation = probe.sequence = generation
+    return system_routes._record_health_probe_wait_timeout(generation, is_gui_proxy=False)
 
 
 def test_consecutive_generations_extend_the_run() -> None:
@@ -53,6 +52,15 @@ def test_a_generation_that_came_back_resets_the_run() -> None:
     assert _miss(21) == 2
     # 22 answered inside its budget; 23 misses.
     assert _miss(23) == 1
+
+
+def test_another_surface_does_not_break_a_run_of_timeouts() -> None:
+    assert _miss(20) == 1
+    probe = system_routes._HEALTH_PROBE_OBSERVATIONS[False]
+    # The intervening global generation was a GUI proxy probe.
+    probe.generation, probe.sequence = 22, 21
+    assert system_routes._record_health_probe_wait_timeout(22, is_gui_proxy=False) == 2
+    assert system_routes._record_health_probe_wait_timeout(22, is_gui_proxy=False) == 0
 
 
 def test_the_run_is_on_the_health_surface() -> None:

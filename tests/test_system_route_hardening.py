@@ -842,14 +842,15 @@ async def test_boot_health_poll_storm_does_not_escalate_one_slow_probe(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_boot_health_escalation_counts_distinct_terminal_probe_failures(monkeypatch):
+@pytest.mark.parametrize("failure", [RuntimeError, TimeoutError])
+async def test_boot_health_escalation_counts_distinct_terminal_probe_failures(monkeypatch, failure):
     from interface.routes import system as system_routes
 
     degradations: list[tuple] = []
 
     def failed_health_snapshot(*, is_gui_proxy: bool):
         del is_gui_proxy
-        raise RuntimeError("probe failed independently")
+        raise failure("probe failed independently")
 
     system_routes._store_boot_health_cache({}, 503)
     system_routes._reset_health_probe_state_for_test()
@@ -872,10 +873,69 @@ async def test_boot_health_escalation_counts_distinct_terminal_probe_failures(mo
     assert first[0]["health_probe_runtime"]["consecutive_failures"] == 1
     assert second[0]["health_probe_runtime"]["consecutive_failures"] == 2
     assert second[0]["health_probe_runtime"]["total_terminal_failures"] == 2
+    assert second[0]["health_probe_runtime"]["total_timeouts"] == 0
     assert second[0]["health_probe_runtime"]["escalated"] is True
     assert len(degradations) == 1
     assert "distinct terminal health-probe failures" in degradations[0][1]["action"]
     system_routes._reset_health_probe_state_for_test()
+
+
+@pytest.mark.asyncio
+async def test_boot_health_surface_recovery_cannot_clear_another_surfaces_failure(monkeypatch):
+    from interface.routes import system as system_routes
+
+    def build(*, is_gui_proxy: bool):
+        if not is_gui_proxy:
+            raise OSError("runtime probe unavailable")
+        return {"ready": True}, 200
+
+    system_routes._reset_health_probe_state_for_test()
+    system_routes._reset_boot_health_cache_for_test()
+    monkeypatch.setattr(system_routes, "_HEALTH_CACHE_TTL_S", 0.0)
+    monkeypatch.setattr(system_routes, "_HEALTH_PROBE_DEGRADATION_THRESHOLD", 2)
+    monkeypatch.setattr(system_routes, "_build_boot_health_payload_sync", build)
+    monkeypatch.setattr(system_routes, "record_degradation", lambda *args, **kwargs: None)
+    try:
+        for _ in range(2):
+            await system_routes._build_boot_health_payload_bounded(is_gui_proxy=False)
+            await system_routes._build_boot_health_payload_bounded(is_gui_proxy=True)
+        state = system_routes._health_probe_state_snapshot()
+        assert state["consecutive_failures"] == 2
+        assert state["last_failure_reason"] == "health_probe_exception:OSError"
+        assert state["escalated"]
+
+        monkeypatch.setattr(system_routes, "_build_boot_health_payload_sync", lambda **_: ({"ready": True}, 200))
+        await system_routes._build_boot_health_payload_bounded(is_gui_proxy=False)
+        state = system_routes._health_probe_state_snapshot()
+        assert state["consecutive_failures"] == 0
+        assert state["total_terminal_failures"] == 2
+        assert not state["escalated"]
+    finally:
+        system_routes._reset_health_probe_state_for_test()
+        system_routes._reset_boot_health_cache_for_test()
+
+
+def test_boot_health_counts_a_stuck_probe_that_later_fails_once(monkeypatch):
+    from concurrent.futures import Future
+
+    from interface.routes import system as system_routes
+
+    future = Future()
+    system_routes._reset_health_probe_state_for_test()
+    monkeypatch.setitem(system_routes._HEALTH_PROBE_FUTURES, False, future)
+    monkeypatch.setitem(
+        system_routes._HEALTH_PROBE_OBSERVATIONS, False,
+        system_routes._ProbeObservations(
+            generation=1, sequence=1,
+            started_at=time.monotonic() - system_routes._HEALTH_PROBE_STUCK_THRESHOLD_S,
+        ),
+    )
+    _, recorded, _ = system_routes._record_stuck_health_probe_once(1, is_gui_proxy=False)
+    assert recorded
+    future.set_exception(TimeoutError("runtime probe timed out"))
+    system_routes._complete_health_probe_future(future, 1, is_gui_proxy=False)
+    state = system_routes._health_probe_state_snapshot()
+    assert state["total_terminal_failures"] == state["consecutive_failures"] == 1
 
 
 def test_runtime_manifest_health_fallback_preserves_required_probe_shape(tmp_path, monkeypatch):

@@ -20,6 +20,7 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -537,21 +538,40 @@ _HEALTH_PROBE_LOCKS = {
 # Backward-compatible canonical-runtime lock for direct contract tests.
 _HEALTH_PROBE_LOCK = _HEALTH_PROBE_LOCKS[False]
 _HEALTH_PROBE_STATE_LOCK = threading.Lock()
-_HEALTH_PROBE_STATE: dict[str, Any] = {
-    "generation": 0,
-    "consecutive_failures": 0,
-    "total_timeouts": 0,
-    "total_contentions": 0,
-    "total_terminal_failures": 0,
-    "timeout_recorded_generation": 0,
-    "stuck_recorded_generation": 0,
-    "last_failure_reason": "",
-    "last_failure_at_unix": 0.0,
-    "escalated": False,
-}
+
+
+@dataclass(slots=True)
+class _ProbeObservations:
+    generation: int = 0
+    sequence: int = 0
+    started_at: float = 0.0
+    consecutive_failures: int = 0
+    consecutive_timeouts: int = 0
+    total_timeouts: int = 0
+    total_contentions: int = 0
+    total_terminal_failures: int = 0
+    last_timeout_sequence: int = 0
+    failed_generation: int = 0
+    last_failure_reason: str = ""
+    last_failure_at_unix: float = 0.0
+    escalated: bool = False
+
+    def record_failure(self, reason: str) -> tuple[bool, bool]:
+        if self.failed_generation == self.generation:
+            return False, False
+        self.failed_generation = self.generation
+        self.total_terminal_failures += 1
+        self.consecutive_failures += 1
+        self.last_failure_reason = reason
+        self.last_failure_at_unix = time.time()
+        if self.consecutive_failures >= _HEALTH_PROBE_DEGRADATION_THRESHOLD and not self.escalated:
+            self.escalated = True
+            return True, True
+        return True, False
+
+
+_HEALTH_PROBE_OBSERVATIONS = {False: _ProbeObservations(), True: _ProbeObservations()}
 _HEALTH_PROBE_FUTURES: dict[bool, Future[tuple[dict[str, Any], int]]] = {}
-_HEALTH_PROBE_GENERATIONS: dict[bool, int] = {}
-_HEALTH_PROBE_STARTED_AT: dict[bool, float] = {}
 _HEALTH_PROBE_EXECUTOR = ThreadPoolExecutor(
     max_workers=max(2, min(4, _safe_int(_FLAG_PROBE_WORKERS.value(), 2))),
     thread_name_prefix="AuraHealthProbe",
@@ -617,8 +637,8 @@ def _health_probe_state_snapshot() -> dict[str, Any]:
     with _HEALTH_PROBE_STATE_LOCK:
         active_entries = {
             bool(surface): {
-                "generation": int(_HEALTH_PROBE_GENERATIONS.get(surface) or 0),
-                "started_at": float(_HEALTH_PROBE_STARTED_AT.get(surface) or 0.0),
+                "generation": _HEALTH_PROBE_OBSERVATIONS[surface].generation,
+                "started_at": _HEALTH_PROBE_OBSERVATIONS[surface].started_at,
             }
             for surface, future in _HEALTH_PROBE_FUTURES.items()
             if not future.done()
@@ -636,42 +656,33 @@ def _health_probe_state_snapshot() -> dict[str, Any]:
             for entry in active_entries.values()
             if int(entry["generation"]) > 0
         )
+        observations = tuple(_HEALTH_PROBE_OBSERVATIONS.values())
+        latest_unresolved = max(
+            (probe for probe in observations if probe.last_failure_reason),
+            key=lambda probe: probe.last_failure_at_unix,
+            default=None,
+        )
         return {
             "active": bool(active_entries),
             "active_count": len(active_entries),
             "active_age_s": round(max(0.0, now - active_since), 3)
             if active_since > 0.0
             else 0.0,
-            "consecutive_failures": int(
-                _HEALTH_PROBE_STATE.get("consecutive_failures") or 0
-            ),
+            "consecutive_failures": max(probe.consecutive_failures for probe in observations),
             "active_generation": active_generations[-1] if active_generations else 0,
             "active_generations": active_generations,
             "active_surfaces": sorted(
                 "gui_proxy" if surface else "runtime"
                 for surface in active_entries
             ),
-            "generation": int(_HEALTH_PROBE_STATE.get("generation") or 0),
-            "total_timeouts": int(_HEALTH_PROBE_STATE.get("total_timeouts") or 0),
-            # How long the current run of missed wait budgets is. A reader
-            # asking "is this backpressure or a fault" wants the run, not the
-            # total.
-            "consecutive_timeouts": int(
-                _HEALTH_PROBE_STATE.get("consecutive_timeouts") or 0
-            ),
-            "total_contentions": int(
-                _HEALTH_PROBE_STATE.get("total_contentions") or 0
-            ),
-            "total_terminal_failures": int(
-                _HEALTH_PROBE_STATE.get("total_terminal_failures") or 0
-            ),
-            "last_failure_reason": str(
-                _HEALTH_PROBE_STATE.get("last_failure_reason") or ""
-            ),
-            "last_failure_at_unix": float(
-                _HEALTH_PROBE_STATE.get("last_failure_at_unix") or 0.0
-            ),
-            "escalated": bool(_HEALTH_PROBE_STATE.get("escalated", False)),
+            "generation": max(probe.generation for probe in observations),
+            "total_timeouts": sum(probe.total_timeouts for probe in observations),
+            "consecutive_timeouts": max(probe.consecutive_timeouts for probe in observations),
+            "total_contentions": sum(probe.total_contentions for probe in observations),
+            "total_terminal_failures": sum(probe.total_terminal_failures for probe in observations),
+            "last_failure_reason": latest_unresolved.last_failure_reason if latest_unresolved else "",
+            "last_failure_at_unix": max(probe.last_failure_at_unix for probe in observations),
+            "escalated": any(probe.escalated for probe in observations),
             "degradation_threshold": _HEALTH_PROBE_DEGRADATION_THRESHOLD,
             "stuck_threshold_s": _HEALTH_PROBE_STUCK_THRESHOLD_S,
         }
@@ -720,22 +731,9 @@ def _reset_health_probe_state_for_test(*, drain_s: float = 1.0) -> None:
         except (concurrent.futures.TimeoutError, concurrent.futures.CancelledError):
             pass
     with _HEALTH_PROBE_STATE_LOCK:
-        for surface in list(_HEALTH_PROBE_FUTURES):
-            _HEALTH_PROBE_FUTURES.pop(surface, None)
-            _HEALTH_PROBE_GENERATIONS.pop(surface, None)
-            _HEALTH_PROBE_STARTED_AT.pop(surface, None)
-        _HEALTH_PROBE_STATE.update(
-            generation=0,
-            consecutive_failures=0,
-            total_timeouts=0,
-            total_contentions=0,
-            total_terminal_failures=0,
-            timeout_recorded_generation=0,
-            stuck_recorded_generation=0,
-            last_failure_reason="",
-            last_failure_at_unix=0.0,
-            escalated=False,
-        )
+        _HEALTH_PROBE_FUTURES.clear()
+        for surface in _HEALTH_PROBE_OBSERVATIONS:
+            _HEALTH_PROBE_OBSERVATIONS[surface] = _ProbeObservations()
 
 def _reset_boot_health_cache_for_test() -> None:
     with _boot_health_cache_lock:
@@ -1975,13 +1973,13 @@ def _complete_health_probe_future(
             result = candidate
 
     should_escalate = False
+    recorded = False
     with _HEALTH_PROBE_STATE_LOCK:
         surface = bool(is_gui_proxy)
         if _HEALTH_PROBE_FUTURES.get(surface) is not future:
             return
         _HEALTH_PROBE_FUTURES.pop(surface, None)
-        _HEALTH_PROBE_GENERATIONS.pop(surface, None)
-        _HEALTH_PROBE_STARTED_AT.pop(surface, None)
+        probe = _HEALTH_PROBE_OBSERVATIONS[surface]
         if result is not None:
             _store_boot_health_cache(
                 result[0],
@@ -1989,28 +1987,15 @@ def _complete_health_probe_future(
                 is_gui_proxy=surface,
             )
         if failure is None:
-            _HEALTH_PROBE_STATE["consecutive_failures"] = 0
-            _HEALTH_PROBE_STATE["last_failure_reason"] = ""
-            _HEALTH_PROBE_STATE["escalated"] = False
+            probe.consecutive_failures = 0
+            probe.last_failure_reason = ""
+            probe.escalated = False
         else:
-            reason = f"health_probe_exception:{type(failure).__name__}"
-            _HEALTH_PROBE_STATE["total_terminal_failures"] = int(
-                _HEALTH_PROBE_STATE.get("total_terminal_failures") or 0
-            ) + 1
-            _HEALTH_PROBE_STATE["consecutive_failures"] = int(
-                _HEALTH_PROBE_STATE.get("consecutive_failures") or 0
-            ) + 1
-            _HEALTH_PROBE_STATE["last_failure_reason"] = reason
-            _HEALTH_PROBE_STATE["last_failure_at_unix"] = time.time()
-            should_escalate = bool(
-                int(_HEALTH_PROBE_STATE.get("consecutive_failures") or 0)
-                >= _HEALTH_PROBE_DEGRADATION_THRESHOLD
-                and not bool(_HEALTH_PROBE_STATE.get("escalated", False))
+            recorded, should_escalate = probe.record_failure(
+                f"health_probe_exception:{type(failure).__name__}"
             )
-            if should_escalate:
-                _HEALTH_PROBE_STATE["escalated"] = True
 
-    if failure is None:
+    if failure is None or not recorded:
         return
     if should_escalate:
         record_degradation(
@@ -2035,24 +2020,18 @@ def _start_or_join_health_probe(
 ) -> tuple[Future[tuple[dict[str, Any], int]], int, bool]:
     with _HEALTH_PROBE_STATE_LOCK:
         surface = bool(is_gui_proxy)
+        probe = _HEALTH_PROBE_OBSERVATIONS[surface]
         existing = _HEALTH_PROBE_FUTURES.get(surface)
         if existing is not None:
-            generation = int(
-                _HEALTH_PROBE_GENERATIONS.get(surface)
-                or _HEALTH_PROBE_STATE.get("generation")
-                or 0
-            )
             if not existing.done():
-                _HEALTH_PROBE_STATE["total_contentions"] = int(
-                    _HEALTH_PROBE_STATE.get("total_contentions") or 0
-                ) + 1
-                return existing, generation, False
-            return existing, generation, True
+                probe.total_contentions += 1
+                return existing, probe.generation, False
+            return existing, probe.generation, True
 
-        generation = int(_HEALTH_PROBE_STATE.get("generation") or 0) + 1
-        _HEALTH_PROBE_STATE["generation"] = generation
-        _HEALTH_PROBE_GENERATIONS[surface] = generation
-        _HEALTH_PROBE_STARTED_AT[surface] = time.monotonic()
+        generation = max(item.generation for item in _HEALTH_PROBE_OBSERVATIONS.values()) + 1
+        probe.generation = generation
+        probe.sequence += 1
+        probe.started_at = time.monotonic()
         future = _HEALTH_PROBE_EXECUTOR.submit(
             _build_boot_health_payload_sync,
             is_gui_proxy=surface,
@@ -2084,26 +2063,18 @@ def _start_or_join_health_probe(
 _HEALTH_PROBE_TIMEOUTS_BEFORE_A_WARNING = 4
 
 
-def _record_health_probe_wait_timeout(generation: int) -> tuple[dict[str, Any], bool]:
-    recorded = False
+def _record_health_probe_wait_timeout(generation: int, *, is_gui_proxy: bool) -> int:
     with _HEALTH_PROBE_STATE_LOCK:
-        if int(_HEALTH_PROBE_STATE.get("timeout_recorded_generation") or 0) != generation:
-            recorded = True
-            previous = int(
-                _HEALTH_PROBE_STATE.get("timeout_recorded_generation") or 0
-            )
-            _HEALTH_PROBE_STATE["timeout_recorded_generation"] = generation
-            _HEALTH_PROBE_STATE["total_timeouts"] = int(
-                _HEALTH_PROBE_STATE.get("total_timeouts") or 0
-            ) + 1
-            # Consecutive means the generation before this one also missed.
-            # A generation that came back inside its budget resets it, so a
-            # busy stretch is one run and not a new alarm each time.
-            run = int(_HEALTH_PROBE_STATE.get("consecutive_timeouts") or 0)
-            _HEALTH_PROBE_STATE["consecutive_timeouts"] = (
-                run + 1 if previous and generation == previous + 1 else 1
-            )
-    return _health_probe_state_snapshot(), recorded
+        probe = _HEALTH_PROBE_OBSERVATIONS[is_gui_proxy]
+        if generation != probe.generation or probe.last_timeout_sequence == probe.sequence:
+            return 0
+        previous = probe.last_timeout_sequence
+        probe.last_timeout_sequence = probe.sequence
+        probe.total_timeouts += 1
+        probe.consecutive_timeouts = (
+            probe.consecutive_timeouts + 1 if previous and probe.sequence == previous + 1 else 1
+        )
+        return probe.consecutive_timeouts
 
 
 def _record_stuck_health_probe_once(
@@ -2116,34 +2087,14 @@ def _record_stuck_health_probe_once(
     should_escalate = False
     with _HEALTH_PROBE_STATE_LOCK:
         surface = bool(is_gui_proxy)
-        active_since = float(_HEALTH_PROBE_STARTED_AT.get(surface) or 0.0)
-        active_generation = int(_HEALTH_PROBE_GENERATIONS.get(surface) or 0)
-        active_age_s = (
-            max(0.0, now_monotonic - active_since) if active_since > 0.0 else 0.0
-        )
+        probe = _HEALTH_PROBE_OBSERVATIONS[surface]
+        active = _HEALTH_PROBE_FUTURES.get(surface)
         if (
-            active_generation == generation
-            and active_age_s >= _HEALTH_PROBE_STUCK_THRESHOLD_S
-            and int(_HEALTH_PROBE_STATE.get("stuck_recorded_generation") or 0)
-            != generation
+            active is not None and not active.done()
+            and probe.generation == generation
+            and now_monotonic - probe.started_at >= _HEALTH_PROBE_STUCK_THRESHOLD_S
         ):
-            recorded = True
-            _HEALTH_PROBE_STATE["stuck_recorded_generation"] = generation
-            _HEALTH_PROBE_STATE["total_terminal_failures"] = int(
-                _HEALTH_PROBE_STATE.get("total_terminal_failures") or 0
-            ) + 1
-            _HEALTH_PROBE_STATE["consecutive_failures"] = int(
-                _HEALTH_PROBE_STATE.get("consecutive_failures") or 0
-            ) + 1
-            _HEALTH_PROBE_STATE["last_failure_reason"] = "health_probe_stuck"
-            _HEALTH_PROBE_STATE["last_failure_at_unix"] = time.time()
-            should_escalate = bool(
-                int(_HEALTH_PROBE_STATE.get("consecutive_failures") or 0)
-                >= _HEALTH_PROBE_DEGRADATION_THRESHOLD
-                and not bool(_HEALTH_PROBE_STATE.get("escalated", False))
-            )
-            if should_escalate:
-                _HEALTH_PROBE_STATE["escalated"] = True
+            recorded, should_escalate = probe.record_failure("health_probe_stuck")
     return _health_probe_state_snapshot(), recorded, should_escalate
 
 
@@ -2354,25 +2305,27 @@ async def _build_boot_health_payload_bounded(*, is_gui_proxy: bool) -> tuple[dic
             )
         )
 
-    try:
-        result = await asyncio.wait_for(
-            asyncio.shield(asyncio.wrap_future(future)),
-            timeout=_HEALTH_PROBE_TIMEOUT_S,
-        )
-        return _attach_health_probe_state(result)
-    except TimeoutError:
-        probe_state, timeout_recorded = _record_health_probe_wait_timeout(generation)
+    wrapped = asyncio.wrap_future(future)
+
+    def observe_late_failure(completed: asyncio.Future[tuple[dict[str, Any], int]]) -> None:
+        # The executor callback accounts for failures even after the HTTP caller leaves.
+        if not completed.cancelled():
+            completed.exception()
+
+    wrapped.add_done_callback(observe_late_failure)
+    done, _ = await asyncio.wait({wrapped}, timeout=_HEALTH_PROBE_TIMEOUT_S)
+    if not done:
+        run = _record_health_probe_wait_timeout(generation, is_gui_proxy=is_gui_proxy)
         fallback = _cached_boot_health_payload(
             "health_probe_timeout",
             is_gui_proxy=is_gui_proxy,
         )
-        if timeout_recorded:
+        if run:
             # Backpressure until it is persistent. One generation missing its
             # budget is the singleflight doing its job: the caller gets fresh
             # cached evidence inside the budget and the probe finishes in its
             # own time. A run of them is a probe that is not coming back, and
             # that is what a warning is for.
-            run = int(probe_state.get("consecutive_timeouts") or 1)
             log = (
                 logger.warning
                 if run >= _HEALTH_PROBE_TIMEOUTS_BEFORE_A_WARNING
@@ -2387,6 +2340,8 @@ async def _build_boot_health_payload_bounded(*, is_gui_proxy: bool) -> tuple[dic
                 run,
             )
         return _attach_health_probe_state(fallback)
+    try:
+        result = wrapped.result()
     except _SYSTEM_RECOVERABLE_ERRORS as exc:
         logger.warning(
             "Boot-health probe generation %d ended before returning a payload: %s",
@@ -2399,6 +2354,11 @@ async def _build_boot_health_payload_bounded(*, is_gui_proxy: bool) -> tuple[dic
                 is_gui_proxy=is_gui_proxy,
             )
         )
+    with _HEALTH_PROBE_STATE_LOCK:
+        probe = _HEALTH_PROBE_OBSERVATIONS[is_gui_proxy]
+        if probe.generation == generation and probe.last_timeout_sequence != probe.sequence:
+            probe.consecutive_timeouts = 0
+    return _attach_health_probe_state(result)
 
 
 def _get_runtime_state_safe() -> dict[str, Any]:
