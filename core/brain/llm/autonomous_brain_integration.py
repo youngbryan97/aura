@@ -13,10 +13,10 @@ import hashlib
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.config import config
 from core.container import get_container
 from core.runtime import service_access
@@ -25,7 +25,6 @@ from core.runtime.runtime_settings import get_runtime_setting
 
 from .function_calling_adapter import FunctionCallingAdapter
 from .llm_router import IntelligentLLMRouter, LLMEndpoint, LLMTier
-from .runtime_wiring import build_agentic_tool_map
 
 logger = logging.getLogger("Aura.AutonomousBrain")
 
@@ -257,15 +256,6 @@ _RESERVED_KWARGS = frozenset({
     "bypass_race",
     "deadline_s",
 })
-
-
-def _LOCAL_AGENTIC_ALLOWLIST(primary: str, deep: str, brainstem: str) -> tuple[str, ...]:
-    """Endpoints permitted to run tool-bearing agentic work, in preference order.
-
-    Local only, and explicit: CP126 af6a3b7d selected the first endpoint in
-    dictionary order that happened to expose ``think_and_act``.
-    """
-    return (primary, deep, brainstem)
 
 
 def _endpoint_is_usable(endpoint: Any) -> bool:
@@ -837,9 +827,8 @@ class AutonomousCognitiveEngine:
             requested_endpoint=(
                 str(kwargs["prefer_endpoint"]) if kwargs.get("prefer_endpoint") else None
             ),
-            # CP126 37b3103e: `tools` was left in the passthrough set and ALSO
-            # supplied explicitly to think_and_act, so any caller that passed
-            # tools got a duplicate-keyword TypeError instead of tool use.
+            # The caller's tool map can narrow the native read. Its values
+            # never become registrations, arguments, or permission.
             caller_tools=kwargs.get("tools"),
             passthrough=passthrough,
         )
@@ -875,7 +864,7 @@ class AutonomousCognitiveEngine:
 
         endpoints = getattr(self.llm_router, "endpoints", None)
         selection: dict[str, Any] = {
-            "fast": None, "background": None, "deep": None, "agentic": None,
+            "fast": None, "background": None, "deep": None,
         }
         if not isinstance(endpoints, dict):
             return selection
@@ -897,21 +886,6 @@ class AutonomousCognitiveEngine:
         # background lane is an allowlist now.
         selection["background"] = _pick([BRAINSTEM_ENDPOINT, FALLBACK_ENDPOINT])
         selection["deep"] = _pick([DEEP_ENDPOINT, PRIMARY_ENDPOINT])
-        # CP126 af6a3b7d: the agentic endpoint was the first entry in
-        # DICTIONARY ORDER exposing think_and_act — no tier, no locality, no
-        # model identity. Tool-bearing work could therefore
-        # execute through an unintended endpoint. Agentic execution is
-        # restricted to the declared local agentic tiers, in preference order.
-        for name in _LOCAL_AGENTIC_ALLOWLIST(PRIMARY_ENDPOINT, DEEP_ENDPOINT, BRAINSTEM_ENDPOINT):
-            endpoint = endpoints.get(name)
-            if (
-                endpoint is not None
-                and callable(getattr(getattr(endpoint, "client", None), "think_and_act", None))
-                and _peek_endpoint_health(self.llm_router, name)
-            ):
-                selection["agentic"] = endpoint
-                break
-
         if selection["fast"] is None:
             for name, endpoint in endpoints.items():
                 if endpoint.tier == LLMTier.PRIMARY and _endpoint_is_usable(endpoint):
@@ -939,7 +913,7 @@ class AutonomousCognitiveEngine:
     ) -> dict[str, Any]:
         """The core thinking cycle that drives actions.
 
-        Routes between background, deep, agentic and fast lanes. The returned
+        Routes between background, deep, foreground reads and fast lanes. The returned
         dictionary reports WHICH route ran and what was verified; CP126
         78a30f5c removed the confidence constants (0.75 / 1.0 / 0.9 / 0.5) that
         were read off the branch rather than from any evidence about the
@@ -984,6 +958,18 @@ class AutonomousCognitiveEngine:
         """Pick and run one lane. All lanes share the resource arbiter."""
         from core.security.content_provenance import current_provenance
 
+        wants_tools = (
+            request.passthrough.get("allow_tools", True) is not False
+            and (request.caller_tools is not None or request.context.get("require_tools") is True)
+        )
+        trusted_context = not (request.context.get("untrusted_data") is True or current_provenance().untrusted)
+        if wants_tools and trusted_context and not request.is_background and not request.measured_unhealthy:
+            return await self._bound_read_call(request)
+        if wants_tools and request.measured_unhealthy:
+            logger.info(
+                "Ill health measured: tool use withheld (%s)", request.stability_basis
+            )
+
         selection = self._select_endpoints(request)
 
         if request.is_background:
@@ -1004,23 +990,6 @@ class AutonomousCognitiveEngine:
                 request, lane="background", route="background",
                 prefer_endpoint=name, prefer_tier="tertiary", deep_handoff=False,
                 allow_cloud=False,
-            )
-
-        # CP126 aa3235d2: the fast route returned BEFORE the branch labelled
-        # "Tool-use -> Agentic path", so with any healthy primary endpoint —
-        # i.e. in normal operation — supplied tools and the skill router were
-        # silently ignored. Tool requirement is now detected first and is an
-        # explicit routing decision, not a leftover branch.
-        wants_tools = (
-            request.passthrough.get("allow_tools", True) is not False
-            and (request.caller_tools is not None or request.context.get("require_tools") is True)
-        )
-        trusted_context = not (request.context.get("untrusted_data") is True or current_provenance().untrusted)
-        if wants_tools and trusted_context and selection["agentic"] is not None and not request.measured_unhealthy:
-            return await self._agentic_call(request, selection["agentic"])
-        if wants_tools and request.measured_unhealthy:
-            logger.info(
-                "Ill health measured: tool use withheld (%s)", request.stability_basis
             )
 
         if request.deep_handoff and selection["deep"] is not None:
@@ -1073,97 +1042,44 @@ class AutonomousCognitiveEngine:
             text = await self.llm_router.think(request.objective, **kwargs)
         return self._result(request, route=route, endpoint=prefer_endpoint, content=text)
 
-    async def _agentic_call(self, request: ThinkRequest, endpoint: Any) -> dict[str, Any]:
-        """Run the agentic lane under scoped tool authority and a deadline."""
-        self._trace(
-            f"Agentic-path routing: {endpoint.name} (turns={request.max_turns}, "
-            f"deadline={request.deadline_s:.0f}s)"
-        )
-        async with self._lane("agentic"):
-            tools, tool_basis = self._resolve_tools(request)
-            kwargs = dict(request.passthrough)
-            try:
-                # CP126 3c7abca6: think_and_act was awaited under the semaphore
-                # with no deadline at all, so one hung agent held a slot for
-                # the life of the process.
-                result = await asyncio.wait_for(
-                    endpoint.client.think_and_act(
-                        request.objective,
-                        request.system_prompt,
-                        tools=tools,
-                        context=written_by(request.context, time.monotonic() + request.deadline_s),
-                        max_turns=request.max_turns,
-                        **kwargs,
-                    ),
-                    timeout=request.deadline_s,
-                )
-            except TimeoutError as exc:
-                _record_brain_degradation(
-                    exc,
-                    action="cancelled an agentic turn that exceeded its deadline",
-                    kind="routing",
-                    severity="degraded",
-                    extra={
-                        "endpoint": endpoint.name,
-                        "deadline_s": request.deadline_s,
-                        "request": request.ref,
-                    },
-                )
-                return {
-                    "content": "",
-                    "status": "deadline_exceeded",
-                    "route": "agentic",
-                    "endpoint": endpoint.name,
-                    "error_code": "brain.agentic_deadline",
-                    "tool_authority": tool_basis,
-                }
-        if not isinstance(result, dict):
-            return self._result(
-                request, route="agentic", endpoint=endpoint.name, content=str(result or "")
-            )
-        result.setdefault("route", "agentic")
-        result.setdefault("endpoint", endpoint.name)
-        result["tool_authority"] = tool_basis
-        result["safe_mode"] = request.safe_mode
-        result["stability_basis"] = request.stability_basis
-        return result
+    async def _bound_read_call(self, request: ThinkRequest) -> dict[str, Any]:
+        """Resolve an explicit action request with runtime evidence alone."""
+        from core.brain.inference_gate_living_context import _BuildsTheLivingContext
+        from core.conversation.runtime_notice import the_runtimes_notice
+        from core.conversation.surface_disposition import fenced_tool_observation
+        from core.runtime.tool_result_contracts import literal_tool_output
 
-    def _resolve_tools(self, request: ThinkRequest) -> tuple[Any, dict[str, Any]]:
-        """Resolve the tool map and report the authority it carries.
-
-        CP126 480a31a0: caller-supplied tools, or up to eight dynamically built
-        ones, went straight to think_and_act with no scoped-authority token,
-        no allowlist, no side-effect classification and no receipt. The
-        governed boundary those tools eventually cross is the ActuatorRegistry
-        and the AuthorityGateway behind it — this layer cannot mint authority
-        it does not hold, so what it CAN do is stop presenting an unattributed
-        tool map as an authorized one: the basis of every map is recorded and
-        travels with the result.
-        """
-        if request.caller_tools is not None:
-            return request.caller_tools, {
-                "source": "caller_supplied",
-                "count": len(request.caller_tools) if hasattr(request.caller_tools, "__len__") else None,
-                "scoped_authority": False,
-                "note": "tools supplied by the caller; each call is gated at the actuator boundary",
-            }
+        allowed = request.caller_tools
+        names = None
+        if allowed is not None:
+            names = frozenset(name for name in allowed if isinstance(name, str)) if isinstance(allowed, Mapping) else frozenset()
+        result = self._result(request, route="native_read", endpoint=None, content="")
+        result["tool_calls"] = []
         try:
-            tools = build_agentic_tool_map(objective=request.objective, max_tools=8)
-        except BRAIN_RECOVERABLE_ERRORS as exc:
+            # Include admission wait in the same budget as binding and execution.
+            deadline = time.monotonic() + request.deadline_s
+            async with asyncio.timeout(request.deadline_s), self._lane("agentic"):
+                dispatch = await _BuildsTheLivingContext.dispatch_foreground_capability(
+                    None, visible=request.objective, timeout_s=max(0.0, deadline - time.monotonic()),
+                    origin="autonomous_brain", bound_reads_only=True, allowed_skills=names,
+                )
+        except TimeoutError as exc:
             _record_brain_degradation(
-                exc,
-                action="continued agentic reasoning without dynamically built tool map",
-                kind="capability_loss",
-                extra={"request": request.ref},
+                exc, action="cancelled a native read that exceeded its deadline", kind="routing",
+                extra={"deadline_s": request.deadline_s, "request": request.ref},
             )
-            logger.debug("Agentic tool-map construction failed: %s", exc)
-            return {}, {"source": "unavailable", "count": 0, "scoped_authority": False}
-        return tools, {
-            "source": "runtime_wiring",
-            "count": len(tools) if hasattr(tools, "__len__") else None,
-            "scoped_authority": False,
-            "note": "built from the capability engine; gated at the actuator boundary",
-        }
+            return {**result, "status": "deadline_exceeded", "error_code": "brain.native_read_deadline",
+                    "content": the_runtimes_notice(why="The read exceeded its time budget. Its outcome is unconfirmed.")}
+        if not dispatch.calls:
+            return {**result, "status": "capability_open", "content": dispatch.notice or
+                    the_runtimes_notice(why="The runtime has no capability result for this turn.")}
+        call = dispatch.calls[0]
+        content = str(call.get("observed_content") or "")
+        if content and fenced_tool_observation(call):
+            content = literal_tool_output(content)
+        return {**result, "status": "ok" if call.get("ok") is True else "capability_unsettled",
+                "content": content or the_runtimes_notice(why="The read returned without a displayable result."),
+                "tool_calls": list(dispatch.calls)}
 
     def _result(
         self, request: ThinkRequest, *, route: str, endpoint: str | None, content: Any

@@ -1,14 +1,11 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from core.brain.llm import autonomous_brain_integration as brain_module
-from core.brain.llm.autonomous_brain_integration import (
-    AutonomousCognitiveEngine,
-    LLMEndpoint,
-    LLMTier,
-)
+from core.brain.llm.autonomous_brain_integration import AutonomousCognitiveEngine
 
 
 def _engine_with_router(router):
@@ -57,93 +54,72 @@ async def test_think_uses_reflex_response_after_autonomous_and_router_failures(m
 
 
 @pytest.mark.asyncio
-async def test_agentic_path_continues_with_empty_tool_map_when_tool_discovery_fails(monkeypatch):
-    recorded = []
-    monkeypatch.setattr(
-        brain_module,
-        "_record_brain_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
-    monkeypatch.setattr(
-        brain_module,
-        "build_agentic_tool_map",
-        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("tool registry offline")),
-    )
+@pytest.mark.parametrize("case", ["read", "different", "ambiguous", "pending"])
+async def test_native_read_route_preserves_registration_and_turn_scope(monkeypatch, tmp_path, case):
+    from core.brain.inference_gate_living_context import _ReadBinding
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.pending_arguments import PendingArguments
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.runtime.what_this_turn_asks import Asked, hold, in_request_reading
+    from core.skills.file_operation import FileOperationSkill
 
-    class AgenticClient:
-        async def think_and_act(self, _objective, _system_prompt, **kwargs):
-            return {"content": "acted", "tools": kwargs.get("tools")}
+    tool = FileOperationSkill.name
+    path = tmp_path / "notes.txt"
+    path.write_text("Observed contents.", encoding="utf-8")
+    said = f"Read {path}"
+    arguments = {"action": "read", "path": str(path)}
+    registration = SimpleNamespace(name=tool, skill_class=FileOperationSkill,
+                                   input_model=FileOperationSkill.input_model, effect_scope="state_mutation")
+    one = _ReadBinding(tool, registration, arguments, "")
+    readings = (one,)
+    if case == "ambiguous":
+        readings += (_ReadBinding("other", object(), None, "Which source?"),)
+    if case == "pending":
+        pending = PendingArguments("read", {}, frozenset({"path"}), "Which path?")
+        readings = (_ReadBinding(tool, registration, None, pending.question, pending=pending),)
 
-    # CP126 af6a3b7d: agentic execution is restricted to the declared LOCAL
-    # agentic tiers, so this stands up the endpoint under a name that is on
-    # that allowlist rather than relying on dictionary order.
-    from core.brain.llm.model_registry import DEEP_ENDPOINT
+    def read(visible, *, allow_default_source):
+        assert visible == said and not allow_default_source
+        return readings
 
-    endpoint = LLMEndpoint(
-        name=DEEP_ENDPOINT,
-        tier=LLMTier.SECONDARY,
-        model_name="agentic-test",
-        client=AgenticClient(),
-    )
-    router = SimpleNamespace(
-        endpoints={DEEP_ENDPOINT: endpoint},
-        health_monitor=SimpleNamespace(is_healthy=lambda _name: True),
-    )
+    async def execute(name, params, context):
+        assert name == tool
+        assert {key: value for key, value in params.items() if value is not None} == arguments
+        assert context["authorised_effect_scope"] == "read_only"
+        return {"ok": True, "content": path.read_text(encoding="utf-8")}
 
-    result = await _engine_with_router(router).think(
-        "Research and act.", tools={"declared": True},
-    )
-
-    assert result["content"] == "acted"
-    # The caller's tools reach the client; a discovery failure would leave {}.
-    assert result["tools"] == {"declared": True}
-    assert result["route"] == "agentic"
-    assert result["endpoint"] == DEEP_ENDPOINT
-    # CP126 480a31a0: the map's provenance travels with the result.
-    assert result["tool_authority"]["source"] == "caller_supplied"
-
-
-@pytest.mark.asyncio
-async def test_agentic_tool_discovery_failure_yields_an_empty_map(monkeypatch):
-    """A tool registry that is offline must not stop the turn — and the
-    degradation is recorded as a capability loss, not a safe fallback."""
-    recorded = []
-    monkeypatch.setattr(
-        brain_module,
-        "_record_brain_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
-    monkeypatch.setattr(
-        brain_module,
-        "build_agentic_tool_map",
-        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("tool registry offline")),
-    )
-
-    class AgenticClient:
-        async def think_and_act(self, _objective, _system_prompt, **kwargs):
-            return {"content": "acted", "tools": kwargs.get("tools")}
-
-    from core.brain.llm.model_registry import DEEP_ENDPOINT
-
-    endpoint = LLMEndpoint(
-        name=DEEP_ENDPOINT,
-        tier=LLMTier.SECONDARY,
-        model_name="agentic-test",
-        client=AgenticClient(),
-    )
-    router = SimpleNamespace(
-        endpoints={DEEP_ENDPOINT: endpoint},
-        health_monitor=SimpleNamespace(is_healthy=lambda _name: True),
-    )
-
-    result = await _engine_with_router(router).think(
-        "Research and act.", context={"require_tools": True},
-    )
-
-    assert result["content"] == "acted"
-    assert result["tools"] == {}
-    assert result["tool_authority"]["source"] == "unavailable"
-    assert recorded[0][1]["action"] == (
-        "continued agentic reasoning without dynamically built tool map"
-    )
-    assert recorded[0][1]["kind"] == "capability_loss"
+    body = SimpleNamespace(skills={tool: registration}, execute=AsyncMock(side_effect=execute))
+    monkeypatch.setattr("core.container.ServiceContainer.get",
+                        lambda name, default=None: body if name == "capability_engine" else default)
+    if case in {"ambiguous", "pending"}:
+        monkeypatch.setattr("core.brain.inference_gate_living_context._native_read_bindings", read)
+    monkeypatch.setattr("core.brain.requests_by_meaning.served", lambda *args: None)
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", lambda *args, **kwargs: {
+        tool: {"parameters": FileOperationSkill.input_model.model_json_schema()},
+    })
+    router = SimpleNamespace(endpoints={}, think=AsyncMock())
+    engine = _engine_with_router(router)
+    with (bind_shared_past_scope(SharedPastScope("session", "bryan", "owner")),
+          bind_turn_evidence_custody(session_id="session", turn_id="native-read"),
+          in_request_reading(), bind_turn(TurnOutcome("native-read")) as turn):
+        hold(Asked(said, "read", "act"))
+        tools = {"other" if case == "different" else tool: {"path": "/tmp/off-request"}}
+        result = await engine.think(said, tools=tools)
+        if case == "read":
+            assert result["status"] == "ok" and result["content"] == "Observed contents."
+            assert turn_tool_receipts()[0]["as_made"]["arguments"] == body.execute.await_args.args[1]
+            body.execute.assert_awaited_once()
+        else:
+            assert result["status"] == "capability_open" and result["tool_calls"] == []
+            payload = turn.receipts()[-1]["payload"]
+            assert payload["reason"] == {
+                "different": "capability_not_allowed_by_caller",
+                "ambiguous": "unresolved_capability",
+                "pending": "unresolved_capability_inputs",
+            }[case]
+            if case == "pending":
+                assert payload["missing"] == ["path"]
+            body.execute.assert_not_awaited()
+    router.think.assert_not_awaited()

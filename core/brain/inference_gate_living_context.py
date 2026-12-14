@@ -172,26 +172,36 @@ def what_is_left_once_the_world_was_read(required: list[str], text: str) -> list
         left = [name for name in left if effect_scope_of(name) != "sandboxed_compute"]
     return left
 
-def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[str], tuple[_ReadBinding, ...]]:
-    """Resolve complete native read contracts before widening to semantic discovery."""
+def _native_read_bindings(
+    text: str, required_skill: str = "", *, allow_default_source: bool = True,
+) -> tuple[_ReadBinding, ...]:
     from core.cognition.invoking_herself import foreground_readings
-    from core.intent.asks_for_a_computation import asks_for_a_computation
-    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
-    from core.phases.response_contract import derive_capability_set
     from core.runtime.pending_arguments import PendingArguments
 
     plausible = []
-    for name, registration, bound, gap in foreground_readings(text, required_skill=required_skill):
+    for name, registration, bound, gap in foreground_readings(
+        text, required_skill=required_skill, allow_default_source=allow_default_source,
+    ):
         if isinstance(gap, str):
             plausible.append(_ReadBinding(name, registration, bound, gap))
         elif isinstance(gap, PendingArguments):
             plausible.append(_ReadBinding(name, registration, None, gap.question, pending=gap))
         else:
             plausible.append(_ReadBinding(name, registration, bound, gap.question, gap))
+    return tuple(plausible)
+
+
+def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[str], tuple[_ReadBinding, ...]]:
+    """Resolve complete native read contracts before widening to semantic discovery."""
+    from core.intent.asks_for_a_computation import asks_for_a_computation
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+    from core.phases.response_contract import derive_capability_set
+
+    plausible = _native_read_bindings(text, required_skill)
     # An unresolved native rival cannot be displaced by the candidate that
     # bound more readily. Keep the same working set for dispatch to resolve.
     if plausible:
-        return [binding.name for binding in plausible], tuple(plausible)
+        return [binding.name for binding in plausible], plausible
     if required_skill:
         return [required_skill], ()
     instruction = foreground_instruction(text)
@@ -401,8 +411,14 @@ class _BuildsTheLivingContext:
         allow_tools: bool = True,
         origin: str = "",
         required_skill: str = "",
+        bound_reads_only: bool = False,
+        allowed_skills: frozenset[str] | None = None,
     ) -> ForegroundDispatch:
-        """Compile and execute one selected capability before response generation."""
+        """Compile and execute one selected capability before response generation.
+
+        Explicit action callers use bound_reads_only. Their allowlist can narrow
+        authority after the whole request has been read across registrations.
+        """
         from core.conversation.runtime_notice import the_runtimes_notice
 
         from .inference_gate import (
@@ -434,7 +450,20 @@ class _BuildsTheLivingContext:
         text = str(visible or "").strip()
         if not text:
             return ForegroundDispatch()
-        action_required = bool(required_skill)
+        action_required = bool(required_skill) or bound_reads_only
+        if bound_reads_only:
+            from core.conversation.our_shared_past import current_shared_past_scope
+            from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+
+            scope = current_shared_past_scope()
+            custody = current_turn_evidence_custody()
+            if (scope is None or scope.principal_surface != "owner" or not scope.principal_id
+                    or custody is None or custody.session_id != scope.session_id
+                    or not custody.admits_current_execution() or asked is None or asked.said.strip() != text):
+                return cls._foreground_not_dispatched({
+                    "reason": "unowned_capability_request",
+                    "detail": "The runtime needs the request from this conversation before it can run a capability.",
+                })
 
         def mark_execution_started() -> None:
             nonlocal action_required
@@ -446,9 +475,28 @@ class _BuildsTheLivingContext:
             from core.runtime.executors import run_blocking_io
 
             deadline = time.monotonic() + timeout_s
-            required, native_reads = await asyncio.wait_for(
-                asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
-            )
+            if bound_reads_only:
+                native_reads = await asyncio.wait_for(
+                    asyncio.to_thread(_native_read_bindings, text, allow_default_source=False), timeout=timeout_s,
+                )
+                required = [binding.name for binding in native_reads]
+                if not native_reads:
+                    return cls._foreground_not_dispatched({
+                        "reason": "unbound_read",
+                        "detail": "The runtime could not bind one read to this request.",
+                    })
+                if len(native_reads) == 1:
+                    name = native_reads[0].name
+                    if ((required_skill and name != required_skill)
+                            or (allowed_skills is not None and name not in allowed_skills)):
+                        return cls._foreground_not_dispatched({
+                            "reason": "capability_not_allowed_by_caller", "candidates": required,
+                            "detail": "The bound read falls outside the caller's capability scope.",
+                        })
+            else:
+                required, native_reads = await asyncio.wait_for(
+                    asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
+                )
             action_required = action_required or any(binding.has_request_evidence for binding in native_reads)
             if native_reads and not action_required:
                 return cls._foreground_not_dispatched({
@@ -476,6 +524,13 @@ class _BuildsTheLivingContext:
                 return cls._foreground_not_dispatched({
                     "reason": "unresolved_capability", "candidates": sorted(required),
                     "detail": "More than one registered read contract could own this request.",
+                })
+            if bound_reads_only and (binding := native_reads[0]).arguments is None:
+                pending = binding.pending
+                return cls._foreground_not_dispatched({
+                    "reason": "unresolved_capability_inputs", "candidates": required,
+                    "detail": binding.detail or "The request is missing inputs for this read.",
+                    **({"operation": pending.operation, "missing": sorted(pending.missing)} if pending else {}),
                 })
             if not required:
                 logger.debug("Tool handoff: no capability required by this request.")

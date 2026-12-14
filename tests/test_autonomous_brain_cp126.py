@@ -338,29 +338,15 @@ def test_context_reaches_the_router_on_every_route(cloud_off, kwargs, endpoints)
     assert router.calls[0]["context"] == {"evidence": "required"}
 
 
-def test_context_reaches_the_agentic_route(cloud_off):
+def test_a_caller_map_cannot_grant_an_unowned_request_authority(cloud_off):
     endpoint = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
     router = _Router({DEEP_ENDPOINT: endpoint})
+    result = _run(_engine(router).think("Read /tmp/notes.txt", tools={"file_operation": {}},
+                                        context={"confirmed": True, "principal": "owner"}))
 
-    _run(_engine(router).think("hi", context={"evidence": "x"}, tools={"t": 1}))
-
-    seen = dict(endpoint.client.seen["context"])
-    assert seen.pop("write_by") > 0.0, "the loop is told when its caller cuts it off"
-    assert seen == {"evidence": "x"}
-
-
-# --- 37b3103e: tools are not passed twice -------------------------------
-
-
-def test_caller_supplied_tools_do_not_raise_a_duplicate_keyword(cloud_off):
-    endpoint = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
-    router = _Router({DEEP_ENDPOINT: endpoint})
-
-    result = _run(_engine(router).think("hi", tools={"search": 1}))
-
-    assert result["content"] == "acted"
-    assert endpoint.client.seen["tools"] == {"search": 1}
-
+    assert result["route"] == "native_read"
+    assert result["status"] == "capability_open" and result["tool_calls"] == []
+    assert endpoint.client.seen is None and router.calls == []
 
 def test_reserved_keys_never_survive_into_the_passthrough_set(cloud_off):
     engine = _engine(_Router())
@@ -382,20 +368,13 @@ def test_reserved_keys_never_survive_into_the_passthrough_set(cloud_off):
 # --- aa3235d2: tool requirement is detected before conversational routing
 
 
-def test_a_healthy_fast_endpoint_no_longer_hides_the_agentic_path(cloud_off):
-    """CP126 aa3235d2: the fast route returned first, so in normal operation
-    supplied tools and the skill router were simply ignored."""
-    agentic = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
-    router = _Router({
-        PRIMARY_ENDPOINT: _endpoint(PRIMARY_ENDPOINT),
-        DEEP_ENDPOINT: agentic,
-    })
+def test_a_healthy_fast_endpoint_does_not_hide_an_explicit_unbound_read(cloud_off):
+    router = _Router({PRIMARY_ENDPOINT: _endpoint(PRIMARY_ENDPOINT)})
 
-    result = _run(_engine(router).think("do a thing", tools={"search": 1}))
+    result = _run(_engine(router).think("Do a thing", tools={"search": {}}))
 
-    assert result["route"] == "agentic"
-    assert router.calls == []  # the conversational router was NOT used
-
+    assert result["route"] == "native_read" and result["status"] == "capability_open"
+    assert router.calls == []
 
 def test_without_tools_the_fast_route_still_wins(cloud_off):
     router = _Router({
@@ -424,37 +403,13 @@ def test_text_generation_keeps_its_effect_boundary_when_only_an_agentic_endpoint
     assert len(router.calls) == 1 and router.calls[0]["allow_tools"] is False
 
 
-def test_a_context_flag_can_require_tools(cloud_off):
-    agentic = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
-    router = _Router({PRIMARY_ENDPOINT: _endpoint(PRIMARY_ENDPOINT), DEEP_ENDPOINT: agentic})
+def test_a_context_flag_can_require_tools_without_authorizing_a_call(cloud_off):
+    router = _Router()
 
     result = _run(_engine(router).think("x", context={"require_tools": True}))
 
-    assert result["route"] == "agentic"
-
-
-# --- af6a3b7d: agentic selection is an allowlist -------------------------
-
-
-def test_an_unlisted_endpoint_is_never_chosen_for_tool_work(cloud_off):
-    """CP126 af6a3b7d: dictionary order chose the agentic endpoint."""
-    router = _Router({"Random-Thing": _endpoint("Random-Thing", agentic=True)})
-    engine = _engine(router)
-    request = _run(engine._build_request("hi", None, "s", 5, 1.0, {}))
-
-    assert engine._select_endpoints(request)["agentic"] is None
-
-
-def test_the_allowlist_prefers_the_primary_local_tier(cloud_off):
-    router = _Router({
-        DEEP_ENDPOINT: _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True),
-        PRIMARY_ENDPOINT: _endpoint(PRIMARY_ENDPOINT, agentic=True),
-    })
-    engine = _engine(router)
-    request = _run(engine._build_request("hi", None, "s", 5, 1.0, {}))
-
-    assert engine._select_endpoints(request)["agentic"].name == PRIMARY_ENDPOINT
-
+    assert result["route"] == "native_read" and result["status"] == "capability_open"
+    assert result["tool_calls"] == [] and router.calls == []
 
 # --- a170e6db: the background lane has its own allowlist -----------------
 
@@ -523,44 +478,23 @@ def test_the_branch_constants_are_gone():
         assert constant not in source
 
 
-# --- 480a31a0: tool authority is reported --------------------------------
+def test_a_hung_native_read_does_not_hold_its_slot_forever(cloud_off, monkeypatch):
+    from core.brain.inference_gate_living_context import _BuildsTheLivingContext
 
+    cancelled = []
 
-def test_the_tool_map_provenance_travels_with_the_result(cloud_off):
-    endpoint = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
-    router = _Router({DEEP_ENDPOINT: endpoint})
+    async def stall(*args, **kwargs):
+        try:
+            await asyncio.sleep(2)
+        finally:
+            cancelled.append(True)
 
-    result = _run(_engine(router).think("x", tools={"a": 1}))
-
-    authority = result["tool_authority"]
-    assert authority["source"] == "caller_supplied"
-    assert authority["scoped_authority"] is False
-    assert "actuator boundary" in authority["note"]
-
-
-def test_a_built_map_is_labelled_as_built(cloud_off, monkeypatch):
-    monkeypatch.setattr(module, "build_agentic_tool_map", lambda **k: {"t": 1})
-    endpoint = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
-    router = _Router({DEEP_ENDPOINT: endpoint})
-
-    result = _run(_engine(router).think("x", context={"require_tools": True}))
-
-    assert result["tool_authority"]["source"] == "runtime_wiring"
-    assert result["tool_authority"]["count"] == 1
-
-
-# --- 3c7abca6: the agentic lane has a deadline ---------------------------
-
-
-def test_a_hung_agentic_turn_does_not_hold_its_slot_forever(cloud_off):
-    endpoint = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True, delay=2.0)
-    router = _Router({DEEP_ENDPOINT: endpoint})
-
-    result = _run(_engine(router).think("x", tools={"a": 1}, deadline_s=0.2))
+    monkeypatch.setattr(_BuildsTheLivingContext, "dispatch_foreground_capability", stall)
+    result = _run(_engine(_Router()).think("x", tools={"a": 1}, deadline_s=0.02))
 
     assert result["status"] == "deadline_exceeded"
-    assert result["error_code"] == "brain.agentic_deadline"
-    assert result["content"] == ""
+    assert result["error_code"] == "brain.native_read_deadline"
+    assert result["tool_calls"] == [] and cancelled == [True]
 
 
 def test_a_prompt_deadline_is_bounded_before_use(cloud_off):
@@ -718,7 +652,7 @@ def test_an_absent_guardian_does_NOT_disable_tools(cloud_off):
     agentic = _endpoint(DEEP_ENDPOINT, tier=LLMTier.SECONDARY, agentic=True)
     router = _Router({DEEP_ENDPOINT: agentic})
 
-    assert _run(_engine(router).think("x", tools={"a": 1}))["route"] == "agentic"
+    assert _run(_engine(router).think("x", tools={"a": 1}))["route"] == "native_read"
 
 
 def test_safe_mode_is_actually_consulted_by_think():
