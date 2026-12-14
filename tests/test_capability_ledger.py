@@ -1032,7 +1032,10 @@ def test_the_browser_probe_reads_the_exact_dispatch_registration(monkeypatch, re
         assert skill == name and registration is current
         return ready, None if ready else "the registration was not ready"
 
-    engine = SimpleNamespace(skills={name: current}, read_skill_availability=readiness)
+    engine = SimpleNamespace(
+        registered_skill_snapshot={name: current}.get,
+        read_skill_availability=readiness,
+    )
     monkeypatch.setattr(ServiceContainer, "peek", lambda service, default=None: engine
                         if service == "capability_engine" else default)
     monkeypatch.setattr("importlib.util.find_spec", lambda module: object() if module == "playwright" else None)
@@ -1042,6 +1045,25 @@ def test_the_browser_probe_reads_the_exact_dispatch_registration(monkeypatch, re
     assert measured.known is (ready is not None)
     assert measured.usable_now is (ready is True)
     assert measured.evidence["browser_registration_ready"] is ready
+
+
+def test_a_browser_read_leaves_a_cold_catalog_for_its_loader(monkeypatch):
+    from core.capability_engine import CapabilityEngine
+    from core.container import ServiceContainer
+
+    engine = CapabilityEngine.__new__(CapabilityEngine)
+    engine._catalog_loaded = False
+
+    def unexpected_load():
+        pytest.fail("an observation tried to initialize the catalog")
+
+    monkeypatch.setattr(engine, "_ensure_catalog_loaded", unexpected_load)
+    monkeypatch.setattr(ServiceContainer, "peek", lambda service, default=None: engine
+                        if service == "capability_engine" else default)
+    measured = cl._probe_browser()
+    assert not measured.known
+    assert not measured.usable_now
+    assert not engine._catalog_loaded
 
 
 def test_a_page_that_does_not_support_a_browser_is_not_her_denying_hers():

@@ -1200,8 +1200,8 @@ def _probe_browser() -> Availability:
 
     name = "sovereign_browser"
     engine = ServiceContainer.peek("capability_engine", default=None)
-    registrations = getattr(engine, "skills", None)
-    registration = registrations.get(name) if isinstance(registrations, dict) else None
+    snapshot = getattr(engine, "registered_skill_snapshot", None)
+    registration = snapshot(name) if callable(snapshot) else None
     read = getattr(engine, "read_skill_availability", None)
     if registration is None or not callable(read):
         return Availability(

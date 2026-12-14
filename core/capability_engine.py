@@ -3160,6 +3160,11 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 return None
             return tuple(self._skills)
 
+    def registered_skill_snapshot(self, skill_name: str) -> SkillMetadata | None:
+        """Return the published registration for a passive capability reading."""
+        with self._catalog_guard():
+            return self._skills.get(skill_name) if self._catalog_loaded else None
+
     def get_available_skills(self) -> list[str]:
         """Returns a list of all registered skill names."""
         self._ensure_catalog_loaded()
