@@ -312,6 +312,29 @@ async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], k
     return seat
 
 
+def _taken_up(retained: Any, owner: Any, practising: bool, target_app: str) -> bool:
+    """Whether a game of hers kept for this window is carried on by a run not asked to resume it: one still under way,
+    in the same window. A run somebody asked for carries on either kind, and a game her practice began is somebody's
+    game from then on. Her practice carries on only its own, and leaves a game somebody asked for to them.
+
+    LIVE 14 December 2026, asked for a new game against Stockfish at full strength, she found a game her practice had
+    begun in the same window against it at full strength, five moves in, could not find how to start another beside it,
+    and asked for a person."""
+    if retained is None or retained.owner != owner:
+        return False
+    if not (getattr(retained.session, "in_progress", False) or getattr(retained.session, "pending", None) is not None):
+        return False
+    begun_in_practice = bool(getattr(retained, "kept_for", {}).get("practice"))
+    if practising and not begun_in_practice:
+        return False
+    if begun_in_practice and not practising:
+        retained.kept_for = {**retained.kept_for, "practice": False}
+        logger.info("the game her practice began in %s is carried on as a game somebody asked for", target_app)
+    logger.info("a game of hers is under way in %s, %d moves in: she carries it on", target_app,
+                getattr(retained.session.game, "made", 0))
+    return True
+
+
 def a_game_asked_for_holds(target_app: str) -> bool:
     """Whether a game of hers that somebody asked for is still under way in ``target_app``, held this sitting or kept
     for the window it is in: her practice leaves the application to it, for a game of practice begun there takes its
@@ -422,10 +445,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return {"ended": "the board already has an active session", "moves": 0, "theirs": 0}
     identity = await asyncio.to_thread(capture_identity, window)
     process_started = identity.create_time if identity is not None else None
-    # A game of hers still under way in this window is carried on, whoever asks for a game here and however they put it,
-    # where it was begun for the same as this one (her practice, or somebody's asking): the game on the board is hers
-    # until it ends. LIVE 14 December 2026 a level game against Stockfish at full strength was given up 28 moves in, the
-    # board still showing it; asked to continue it, she looked for a board at its start, found none, and stopped.
+    # A game of hers still under way in this window is carried on, whoever asks for a game here and however they put it
+    # (``_taken_up``): the game on the board is hers until it ends. LIVE 14 December 2026 a level game against Stockfish
+    # at full strength was given up 28 moves in, the board still showing it; asked to continue it, she looked for a
+    # board at its start, found none, and stopped.
     retained = _SUSPENDED_GAMES.get(app_key)
     if retained is None and process_started is not None:
         retained = await asyncio.to_thread(checkpoints.load, app_key, owner, process_started)
@@ -433,14 +456,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
 
     taken_up = False
     if not resume:
-        under_way = (retained is not None and retained.owner == owner
-                     and bool(getattr(retained, "kept_for", {}).get("practice")) == bool(FOR_HER_PRACTICE.get())
-                     and (getattr(retained.session, "in_progress", False)
-                          or getattr(retained.session, "pending", None) is not None))
+        under_way = _taken_up(retained, owner, bool(FOR_HER_PRACTICE.get()), target_app)
         retained, resume, taken_up = (retained, True, True) if under_way else (None, False, False)
-        if under_way:
-            logger.info("a game of hers is under way in %s, %d moves in: she carries it on", target_app,
-                        getattr(retained.session.game, "made", 0))
     if retained is not None and not isinstance(retained.session, BoardSession):
         previous = retained.session
         retained.session = BoardSession(game=previous.game, rehearsal=previous.rehearsal,

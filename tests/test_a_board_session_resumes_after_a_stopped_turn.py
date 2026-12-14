@@ -176,6 +176,23 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
         assert checkpoints.load(window.owner.casefold(), (window.pid, window.number), started) is None
 
 
+@pytest.mark.parametrize(("begun_in_practice", "practising", "carried_on"), [
+    (False, False, True), (True, True, True), (True, False, True), (False, True, False)])
+def test_a_game_asked_for_carries_on_her_practice_game_and_her_practice_leaves_an_asked_one(begun_in_practice,
+                                                                                            practising, carried_on):
+    """LIVE 14 December 2026, asked for a new game against Stockfish at full strength, she found a game her practice had
+    begun in the same window against it at full strength, five moves in, and asked for a person."""
+    held = SimpleNamespace(owner=(1, 2), kept_for={"target_app": "a-board", "practice": begun_in_practice},
+                           session=SimpleNamespace(in_progress=True, pending=None, game=SimpleNamespace(made=5)))
+    assert boards._taken_up(held, (1, 2), practising, "a-board") is carried_on
+    assert held.kept_for["practice"] is (begun_in_practice and practising)
+    assert held.kept_for["target_app"] == "a-board"
+    assert boards._taken_up(held, (1, 3), practising, "a-board") is False
+    held.session.in_progress = False
+    assert boards._taken_up(held, (1, 2), practising, "a-board") is False
+    assert boards._taken_up(None, (1, 2), practising, "a-board") is False
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acknowledged", [False, True])
 async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_custody(tmp_path, monkeypatch,
