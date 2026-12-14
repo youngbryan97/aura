@@ -104,3 +104,23 @@ def test_words_seen_at_endings_of_both_kinds_say_neither(window) -> None:
 def test_words_shown_before_the_game_ended_cannot_say_how_it_ended(window) -> None:
     _settled_twice_each_way(window)
     assert _read(before=BEFORE + " / 0-1 / Black wins / New Game / Analyze") == ("", "")
+
+
+
+def test_a_button_seen_at_some_endings_of_one_kind_says_nothing_where_the_others_were_too_few_to_show_it(window) -> None:
+    """LIVE 14 December 2026 a draw against Stockfish read "1/2-1/2" beside "+ New Game", a button read at 4 of her 11
+    losses and at none of her 2 draws. Read as a loss, it disagreed with the draw, and she waited on a finished game."""
+    lost = [*AFTER_THE_GAME[:5], "0-1", "Black wins"]
+    for game in range(11):
+        window[:] = [*lost, "+ New Game"] if game < 4 else [*lost, "+ New Gam"]
+        _read(by_rules="won:1", first_is_hers=True)
+    for _ in range(2):
+        window[:] = [*AFTER_THE_GAME[:5], "1/2-1/2", "+ New Gam"]
+        _read(by_rules="drawn", first_is_hers=True)
+    window[:] = [*AFTER_THE_GAME[:5], "1/2-1/2", "+ New Game"]
+    assert _read()[0] == "drawn"
+    # What was seen at every loss and never at a draw still says a loss.
+    window[:] = [*lost, "+ New Game"]
+    result, words = _read()
+    assert result == "lost" and words in ("0-1", "Black wins")
+

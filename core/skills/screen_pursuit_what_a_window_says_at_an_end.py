@@ -86,16 +86,43 @@ def said(application: str, shown: Iterable[str], *, named: Iterable[str] = ()) -
     # A repeated literal can distinguish outcomes once the application has
     # shown more than one kind. Compare it with all other evidence.
     if len({end for seen in runs.values() for end, n in seen.items() if int(n) > 0}) >= 2:
+        endings = _endings_noted(runs)
         for run in dict.fromkeys(_plain(t) for t in shown):
-            seen = runs.get(run) or {}
-            kinds = [end for end, n in seen.items() if int(n) > 0]
-            if len(kinds) == 1 and int(seen[kinds[0]]) >= SEEN_AT_LEAST:
-                readings.append((kinds[0], run))
+            kind = _says_one_kind(runs.get(run) or {}, endings)
+            if kind:
+                readings.append((kind, run))
     if len({end for end, _run in readings}) != 1:
         if readings:
             logger.info("Conflicting terminal observations in %r: %s", application, readings)
         return "", ""
     return readings[0]
+
+
+def _endings_noted(runs: dict[str, Any]) -> dict[str, int]:
+    """How many endings of each kind she has noted in an application, at least: no run of words is newly shown at more
+    endings of a kind than there were."""
+    endings: dict[str, int] = {}
+    for seen in runs.values():
+        for end, n in seen.items():
+            endings[end] = max(endings.get(end, 0), int(n))
+    return endings
+
+
+def _says_one_kind(seen: dict[str, Any], endings: dict[str, int]) -> str:
+    """The kind of ending a run of words says, where it was seen at endings of that kind alone, often enough that its
+    absence at the others tells: shown at them as often as at its own, it would have been seen at one of them. ""
+    otherwise.
+
+    LIVE 14 December 2026 a draw against Stockfish read "1/2-1/2" beside "+ New Game". The button had been read at 4 of
+    her 11 losses and at none of her 2 draws, which at 4 in 11 is what chance gives, and was read as a loss: the two
+    readings disagreed, and she waited on a finished game for a quarter of an hour."""
+    kinds = [end for end, n in seen.items() if int(n) > 0]
+    if len(kinds) != 1 or int(seen[kinds[0]]) < SEEN_AT_LEAST:
+        return ""
+    kind = kinds[0]
+    rate = int(seen[kind]) / max(endings.get(kind, 0), int(seen[kind]))
+    others = sum(n for end, n in endings.items() if end != kind)
+    return kind if rate * others >= 1 else ""
 
 
 #: The ending of the other side, where one side's win is said of the other.
