@@ -101,6 +101,9 @@ class RecordLine:
 
     def said(self) -> str:
         """The line in her first person, as the reader reads it."""
+        if self.outcome == "unconfirmed":
+            detail = f": {self.came_to}" if self.came_to else ""
+            return f"The outcome of {self.tool} remains unconfirmed{detail}."
         if self.fact:
             done = self.outcome == "done"
             return f"It is {'so' if done else 'not so yet'} that {self.fact}: its test {'holds' if done else 'fails'}."
@@ -114,8 +117,6 @@ class RecordLine:
         if self.outcome == "not called":
             return f"I did not call {called}."
         detail = f": {self.came_to}" if self.came_to else ""
-        if self.outcome == "unconfirmed":
-            return f"I attempted {called}. Its effect remains unconfirmed{detail}."
         return f"I called {called} and it {'was done' if self.outcome == 'done' else 'failed'}{detail}."
 
     def turned(self) -> RecordLine:
@@ -137,9 +138,9 @@ class Refuted:
 
 
 def _effect_status(receipt: Mapping[str, Any]) -> Literal["done", "failed", "unconfirmed"]:
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+    from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
 
-    if tool_requires_reconciliation(receipt) or receipt.get("verification") == "unconfirmed":
+    if tool_receipt_is_unconfirmed(receipt):
         return "unconfirmed"
     if receipt.get("input_dispatched") is False:
         return "failed"

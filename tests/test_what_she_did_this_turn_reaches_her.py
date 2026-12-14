@@ -119,3 +119,33 @@ def test_one_call_written_by_the_loop_and_by_its_caller_is_one_call():
 
     calls = asyncio.run(scenario())
     assert [m["tool_calls"][0]["function"]["arguments"]["code"] for m in calls[::2]] == ["print(1)", "print(2)"]
+
+
+
+def test_unconfirmed_effect_survives_from_tool_result_to_chat():
+    import json
+
+    from core.conversation.surface_disposition import her_calls_this_turn, turn_tool_receipts
+    from core.epistemics.what_her_record_refutes import lines_of_the_turn
+    from core.runtime.tool_result_contracts import tool_execution_outcome
+    from interface.routes.chat_own_source import _what_the_tools_found
+
+    raw = {"ok": False, "result": {"manual_reconciliation_required": True, "input_dispatched": True}}
+    outcome = tool_execution_outcome(raw)
+    made = {"id": "call_1", "arguments": {"operation": "submit"}, "returned": json.dumps(raw)}
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-unconfirmed"):
+        # A second observation of one call can add uncertainty that its first
+        # envelope omitted. Deduplication must preserve that evidence.
+        record_tool_receipt("example", ok=False, action="execute", verification="error:result lost", as_made=made)
+        record_tool_receipt("example", ok=False, action="execute", verification=outcome, as_made=made)
+        receipts = turn_tool_receipts()
+        assert len(receipts) == 2
+        told = what_she_did_this_turn()
+        assert "- example: unconfirmed" in told
+        assert json.loads(her_calls_this_turn()[-1]["content"])["status"] == "unconfirmed"
+        assert "The outcome of example is still unconfirmed." in _what_the_tools_found()
+        failed, unconfirmed = lines_of_the_turn(receipts, act_of=lambda _: "submitted an item")
+        assert failed.outcome == "failed"
+        assert unconfirmed.outcome == "unconfirmed"
+        assert unconfirmed.turned() == unconfirmed
+        assert unconfirmed.said() == "The outcome of example execute remains unconfirmed."

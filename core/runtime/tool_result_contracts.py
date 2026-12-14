@@ -24,6 +24,16 @@ def tool_requires_reconciliation(result: object) -> bool:
     return False
 
 
+def tool_receipt_is_unconfirmed(receipt: Mapping[str, Any]) -> bool:
+    """Read uncertainty from either a raw effect receipt or its custody projection."""
+    status = str(receipt.get("verification") or "")
+    return (
+        tool_requires_reconciliation(receipt)
+        or status in {"unconfirmed", "unknown"}
+        or status.startswith("unknown:")
+    )
+
+
 def tool_effect_can_be_retried(result: object) -> bool:
     """Require positive evidence that another dispatch is safe."""
     return (

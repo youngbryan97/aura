@@ -46,6 +46,7 @@ from core.conversation.session_scope import (
 )
 from core.runtime.context_budget_usage import ContextBudgetUsage
 from core.runtime.lockdep import checked_lock
+from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
 
 __all__ = [
     "CompleteRuntimeAnswer",
@@ -110,6 +111,8 @@ def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
     if any(one.get(field) != other.get(field) for field in (
         "tool", "ok", "effect_observed", "input_dispatched", "not_so",
     )):
+        return False
+    if tool_receipt_is_unconfirmed(one) != tool_receipt_is_unconfirmed(other):
         return False
     made, also_made = one.get("as_made"), other.get("as_made")
     call_id = made.get("id") if isinstance(made, dict) else None

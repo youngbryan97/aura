@@ -50,6 +50,8 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any
 
+from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
+
 __all__ = [
     "SurfaceDisposition",
     "SHORTFALL_REASONS",
@@ -154,6 +156,7 @@ def _mirror_effect_onto_the_turn(
     ok: bool,
     effect_observed: bool,
     evidence: str,
+    unconfirmed: bool,
 ) -> None:
     """Put a custody receipt onto the turn's effect ledger as well.
 
@@ -179,15 +182,18 @@ def _mirror_effect_onto_the_turn(
     if outcome is None:
         return
     try:
+        confirmed = ok and effect_observed and not unconfirmed
         outcome.declare_effect(name, action or name)
+        if confirmed:
+            status = "verified"
+        elif unconfirmed or ok:
+            status = "unconfirmed"
+        else:
+            status = "did not verify"
         outcome.observe_effect(
             name,
-            evidence or f"{action or name} {'verified' if ok else 'did not verify'}",
-            verification=(
-                VerificationGrade.OBSERVED
-                if (ok and effect_observed)
-                else VerificationGrade.ASSERTED
-            ),
+            evidence or f"{action or name}: {status}",
+            verification=VerificationGrade.OBSERVED if confirmed else VerificationGrade.ASSERTED,
         )
     except RuntimeError:
         # The turn finalized underneath us. Late evidence cannot change a
@@ -272,6 +278,7 @@ def record_tool_receipt(
             ok=bool(ok),
             effect_observed=bool(effect_observed),
             evidence=" ".join(str(evidence or "").split())[:1000],
+            unconfirmed=tool_receipt_is_unconfirmed({"verification": verification}),
         )
     return custody.append_receipt(
         {
@@ -316,16 +323,7 @@ def turn_tool_receipts() -> tuple[dict[str, Any], ...]:
 WHAT_SHE_DID_THIS_TURN = "## WHAT SHE DID IN THIS TURN"
 
 
-def _this_turns_calls() -> dict[tuple[str, str, str, bool, str], int]:
-    """This turn's calls by what each was and what it came to, with how many times: one call recorded again is still
-    one (core/conversation/turn_evidence_custody.py), and calls with other arguments are other calls."""
-    told: dict[tuple[str, str, str, bool, str], int] = {}
-    for key, _receipt in _this_turns_receipts():
-        told[key] = told.get(key, 0) + 1
-    return told
-
-
-def _this_turns_receipts() -> list[tuple[tuple[str, str, str, bool, str], dict[str, Any]]]:
+def _this_turns_receipts() -> list[tuple[tuple[str, str, str, str, str], dict[str, Any]]]:
     """Each receipt of a call this turn, under what the call was and what it came to."""
     receipts = [receipt for receipt in turn_tool_receipts()[:16] if isinstance(receipt, dict)]
     # A lane records each of its steps under its own name with the step's action (core/epistemics/turn_effects.py), and
@@ -334,15 +332,15 @@ def _this_turns_receipts() -> list[tuple[tuple[str, str, str, bool, str], dict[s
     # not a second one: LIVE 17 November 2026, 02:41, one pointing reached her model as two desktop_task calls.
     with_steps = {str(receipt.get("tool")) for receipt in receipts
                   if str(receipt.get("action") or receipt.get("tool")) != str(receipt.get("tool"))}
-    kept: list[tuple[tuple[str, str, str, bool, str], dict[str, Any]]] = []
+    kept: list[tuple[tuple[str, str, str, str, str], dict[str, Any]]] = []
     for receipt in receipts:
         came_to = " ".join(str(receipt.get("observed_content") or receipt.get("evidence") or "").split())[:300]
         tool = str(receipt.get("tool") or "a tool")
         action = str(receipt.get("action") or "")
         if action in {"", tool} and tool in with_steps and not receipt.get("object_ref"):
             continue
-        key = (tool, "" if action == tool else action, str(receipt.get("object_ref") or ""), bool(receipt.get("ok")),
-               came_to)
+        status = "unconfirmed" if tool_receipt_is_unconfirmed(receipt) else "done" if receipt.get("ok") else "failed"
+        key = (tool, "" if action == tool else action, str(receipt.get("object_ref") or ""), status, came_to)
         kept.append((key, receipt))
     return kept
 
@@ -351,18 +349,18 @@ def what_she_did_this_turn() -> str:
     """This turn's calls and what each came to, as a record a person reads; "" when none ran. Repeats of one outcome
     are told once, with how many: LIVE 16 November 2026, 23:30 to 23:35, four notify_user calls failed alike ("argv
     entries must not be empty"). Her model reads the calls themselves as her own (her_calls_this_turn, below)."""
-    told: dict[tuple[str, bool, str], int] = {}
-    for (tool, _action, _object, ok, came_to), receipt in _this_turns_receipts():
+    told: dict[tuple[str, str, str], int] = {}
+    for (tool, _action, _object, status, came_to), receipt in _this_turns_receipts():
         if fenced_tool_observation(receipt):
             came_to = "Source material was retrieved. The tool record does not verify an answer."
-        key = (tool, ok, came_to)
+        key = (tool, status, came_to)
         told[key] = told.get(key, 0) + 1
     if not told:
         return ""
     lines = []
-    for (tool, ok, came_to), times in told.items():
+    for (tool, status, came_to), times in told.items():
         how_often = f" ({times} times)" if times > 1 else ""
-        lines.append(f"- {tool}: {'done' if ok else 'failed'}{how_often}" + (f": {came_to}" if came_to else ""))
+        lines.append(f"- {tool}: {status}{how_often}" + (f": {came_to}" if came_to else ""))
     return "\n".join([WHAT_SHE_DID_THIS_TURN, *lines])
 
 
@@ -370,7 +368,7 @@ def states_what_her_calls_returned(reply: Any) -> bool:
     """Whether a reply gives a number a call of hers returned this turn: an answer read off work she did, whatever words
     it is put in. LIVE 18 November 2026 a right table from her own program was marked short for not using cue words."""
     returned = " ".join(str(receipt["as_made"].get("returned") or "") for key, receipt in _this_turns_receipts()
-                        if key[3] and isinstance(receipt.get("as_made"), dict))
+                        if key[3] == "done" and isinstance(receipt.get("as_made"), dict))
     numbers = set(re.findall(r"\d{2,}", returned.replace(",", "")))
     return bool(numbers & set(re.findall(r"\d{2,}", str(reply or "").replace(",", ""))))
 
@@ -390,20 +388,27 @@ def her_calls_this_turn() -> list[dict[str, Any]]:
     written from showed her calling it with an "action" of "execute" and her program cut off at 200 characters, so she
     called it again, in a pass that runs no tools, until the turn ran out.
     """
+    calls: dict[tuple[str, str, str, str, str], list[dict[str, Any]]] = {}
+    for key, receipt in _this_turns_receipts():
+        calls.setdefault(key, []).append(receipt)
+
     messages: list[dict[str, Any]] = []
-    for index, ((tool, action, object_ref, ok, came_to), times) in enumerate(_this_turns_calls().items()):
+    for index, ((tool, action, object_ref, status, came_to), receipts) in enumerate(calls.items()):
         call_id = f"call_this_turn_{index}"
-        made = next((receipt.get("as_made") for key, receipt in _this_turns_receipts()
-                     if key == (tool, action, object_ref, ok, came_to) and receipt.get("as_made")), None)
+        made = next((receipt["as_made"] for receipt in receipts if receipt.get("as_made")), None)
         arguments = {name: value for name, value in (("action", action), ("object", object_ref)) if value}
-        result: dict[str, Any] = {"ok": ok, "came_to": came_to or ("done" if ok else "failed")}
-        if times > 1:
-            result["times"] = times
+        result: dict[str, Any] = {"ok": status == "done", "came_to": came_to or status}
+        if status == "unconfirmed":
+            result["status"] = status
+            if made:
+                result["returned"] = str(made["returned"])
+        if len(receipts) > 1:
+            result["times"] = len(receipts)
         messages.append({"role": "assistant", "content": "", "tool_calls": [
             {"id": call_id, "type": "function",
              "function": {"name": tool, "arguments": dict(made["arguments"]) if made else arguments}}]})
-        messages.append({"role": "tool", "tool_call_id": call_id, "name": tool,
-                         "content": str(made["returned"]) if made else json.dumps(result, ensure_ascii=False)})
+        content = str(made["returned"]) if made and status != "unconfirmed" else json.dumps(result, ensure_ascii=False)
+        messages.append({"role": "tool", "tool_call_id": call_id, "name": tool, "content": content})
     return messages
 
 

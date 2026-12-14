@@ -986,6 +986,7 @@ def _what_the_tools_found() -> str:
     """
     try:
         from core.conversation.surface_disposition import fenced_tool_observation, turn_tool_receipts
+        from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
 
         receipts = turn_tool_receipts()
     except _CHAT_RECOVERABLE_ERRORS:
@@ -1013,9 +1014,14 @@ def _what_the_tools_found() -> str:
         return ""
     said: list[str] = []
     for receipt in receipts:
-        if not isinstance(receipt, dict) or not receipt.get("ok"):
+        if not isinstance(receipt, dict):
             continue
         tool = str(receipt.get("tool") or receipt.get("tool_name") or "a tool").strip()
+        if tool_receipt_is_unconfirmed(receipt):
+            said.append(f"The outcome of {tool} is still unconfirmed.")
+            continue
+        if not receipt.get("ok"):
+            continue
         if fenced_tool_observation(receipt):
             said.append(f"{tool} returned source material. The turn did not verify an answer from it.")
             continue
