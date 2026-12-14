@@ -3017,6 +3017,28 @@ evaluation revision, a baseline with the learned artifact removed and a
 delayed check after restart. Measure correctness, work spent and operator
 interventions against the same tasks in each condition.
 
+The signed app loaded source-verified revision `24c07a2de` and accepted
+three synthetic requests through the native chat composer. It displayed
+the exact results for the direct maximum and the maximum read from a
+file. It also displayed the derived procedure and its observed coverage.
+
+| Request | Checked result | Turn | Runtime |
+|---|---|---|---:|
+| Maximize `x*(1234-x)` over integers from 0 to 1234 | 380,689 at 617 | `8d0d0635dfab` | 0.85 s |
+| Read an integer optimization problem from a temporary file and solve it | 10,609 at 103 | `a008efba509f` | 1.04 s |
+| Read procedure examples from a temporary file and derive a procedure | `in0 * in1 + in2`, four support rows and two distinct checks | `85102d84aa82` | 1.19 s |
+
+The equivalent read from Documents was interrupted while macOS waited
+for file-access consent. In turn `be8573afce09`, the older chat adapter
+treated the nonempty timeout response as success and then reported an
+unverified path. The foreground regression exercises the same read
+and compute ingress and verifies a timeout reply, zero claimed
+completions and zero computation receipts. The governor tests distinguish
+a cancelled child reaching the governor's deadline from a timeout
+raised by the child itself. The former retains an operational event
+and circuit pressure. The latter retains the original exception for
+diagnosis. Those fixes were tested in isolation after the signed observations.
+
 Goal pursuit now carries exact constraint conflicts, confirmed effect
 observations and resource deferrals. An open goal can enter local research
 and earn completion from a checked answer. Cross-faculty evaluations should
