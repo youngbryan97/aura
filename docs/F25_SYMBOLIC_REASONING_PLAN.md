@@ -2888,6 +2888,21 @@ matched replay compared 180 factored equations with independently
 specified root sets and 180 identities with independently specified
 excluded points. Every set agreed.
 
+### Reflections about a translated center
+
+The factored game solver proves both the domain and payoff invariant
+under reflection about the midpoint of the axis. Integer endpoints
+can have a half-integer midpoint. Exact polynomial coefficients
+establish the payoff identity, and an interval proof checks that the
+original payoff is defined throughout the admitted domain.
+
+In a three-axis game with 252 legal terminal positions, the solver
+evaluated 36 payoffs. It preserved the exact value and the action for
+every earlier pair of moves. Removing a coordinate value without
+removing its reflection kept that axis distinct. A directional
+payoff term did the same. The low-memory current-turn search uses
+the same proof and agreed with a search without the cache.
+
 ### Observed recovery and control acknowledgements
 
 The streaming reflex path now waits for the agency's response to an

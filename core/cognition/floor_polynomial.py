@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
-from math import gcd
+from math import comb, gcd
 
 from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
@@ -19,6 +19,40 @@ from core.cognition.the_floor_she_stands_on import (
 
 Monomial = tuple[int, ...]
 type NamedFloorPolynomial = tuple[tuple[tuple[tuple[str, int], ...], int], ...]
+
+
+def polynomial_has_reflection(
+    form: Mapping[Monomial, int], axis: int, offset: int, *, meter: _Meter,
+) -> bool:
+    """Prove invariance under x -> offset - x by exact coefficient comparison."""
+    meter.step(1 + len(form))
+    if not offset:
+        return all(powers[axis] % 2 == 0 for powers in form)
+
+    # Reflection cannot preserve a slice whose highest power is odd.
+    degree: dict[Monomial, int] = {}
+    for powers in form:
+        meter.step(len(powers) + 1)
+        rest = powers[:axis] + powers[axis + 1:]
+        degree[rest] = max(degree.get(rest, 0), powers[axis])
+    if any(power % 2 for power in degree.values()):
+        return False
+
+    offsets = [1]
+    largest = max(degree.values(), default=0)
+    meter.step(largest)
+    for _ in range(largest):
+        offsets.append(meter.check_value(offsets[-1] * offset))
+
+    reflected: dict[Monomial, int] = {}
+    for powers, coefficient in form.items():
+        power = powers[axis]
+        meter.step((1 + len(powers)) * (power + 1))
+        for exponent in range(power + 1):
+            key = powers[:axis] + (exponent,) + powers[axis + 1:]
+            term = meter.check_value(coefficient * comb(power, exponent) * offsets[power - exponent])
+            reflected[key] = meter.check_value(reflected.get(key, 0) + (-term if exponent % 2 else term))
+    return form == {powers: coefficient for powers, coefficient in reflected.items() if coefficient}
 
 
 class _UnprovedPolynomialError(Exception):

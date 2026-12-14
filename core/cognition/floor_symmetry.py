@@ -10,11 +10,11 @@ from core.cognition.floor_classes import (
     IntegerChoices,
     OpenFloorProgram,
     bound_integer_floor_program,
-    compare_floor_programs,
     commutative_floor_key,
+    compare_floor_programs,
 )
+from core.cognition.floor_polynomial import polynomial_floor_form, polynomial_has_reflection
 from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork
-from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.integer_possibilities import (
     IntegerAffineCoordinate,
     IntegerPossibilities,
@@ -25,7 +25,10 @@ from core.cognition.integer_possibilities import (
     _intersection_size_work,
     choices_size,
 )
-from core.cognition.integer_symmetry import integer_symmetry_generator, prove_integer_support_symmetry
+from core.cognition.integer_symmetry import (
+    integer_symmetry_generator,
+    prove_integer_support_symmetry,
+)
 from core.cognition.the_floor_she_stands_on import (
     Code,
     FloorResourceLimit,
@@ -36,6 +39,7 @@ from core.cognition.the_floor_she_stands_on import (
 )
 
 type CoordinatePermutation = tuple[int, ...]
+type CoordinateReflection = tuple[int, int]
 
 
 def proved_payoff_symmetries(
@@ -44,14 +48,14 @@ def proved_payoff_symmetries(
     coordinates: Sequence[str],
     *,
     meter: _Meter,
-) -> tuple[tuple[CoordinatePermutation, ...], tuple[int, ...]]:
-    """Prove exchange, cycle, and independent sign symmetries of the payoff."""
+) -> tuple[tuple[CoordinatePermutation, ...], tuple[CoordinateReflection, ...]]:
+    """Prove exchanges, cycles, and independent reflections of the payoff."""
     if not coordinates:
         return (), ()
     # Optional proof work cannot exhaust the caller's evaluation budget.
     proof = _Meter((meter.limit - meter.used) // 16, integer_bits=meter.integer_bits)
     generators: list[CoordinatePermutation] = []
-    reflected: list[int] = []
+    reflected: list[CoordinateReflection] = []
     try:
         groups: dict[IntegerChoices, list[int]] = {}
         for index, name in enumerate(coordinates):
@@ -65,10 +69,17 @@ def proved_payoff_symmetries(
             if choices_size(choices) < 2:
                 continue
             proof.step(_axis_work(choices))
-            mirror = _affine_preimage(choices, -1, 0)
+            if isinstance(choices, range):
+                offset = choices[0] + choices[-1]
+            elif isinstance(choices, IntegerProgressions):
+                offset = choices.pieces[0][0] + choices.pieces[-1][-1]
+            else:
+                proof.step(len(choices))
+                offset = min(choices) + max(choices)
+            mirror = _affine_preimage(choices, -1, offset)
             proof.step(_intersection_size_work(choices, mirror))
             if choices_size(_intersect_axis(choices, mirror)) == choices_size(choices):
-                symmetric_axes.append(index)
+                symmetric_axes.append((index, offset))
         if not groups_to_test and not symmetric_axes:
             return (), ()
         positions = {name: index for index, name in enumerate(reversed(program.scope))}
@@ -85,10 +96,9 @@ def proved_payoff_symmetries(
         frame_index = {position: index for index, position in enumerate(varying)}
         axes = [frame_index[positions[name]] for name in coordinates]
         identity = tuple(range(len(coordinates)))
-        for index in symmetric_axes:
-            proof.step(1 + len(form))
-            if all(powers[axes[index]] % 2 == 0 for powers in form):
-                reflected.append(index)
+        for index, offset in symmetric_axes:
+            if offset == 0 and polynomial_has_reflection(form, axes[index], 0, meter=proof):
+                reflected.append((index, 0))
 
         def preserved(transform: list[int]) -> bool:
             proof.step(2 * len(coordinates))
@@ -123,6 +133,16 @@ def proved_payoff_symmetries(
                     transform[target] = source
                 if preserved(transform):
                     break
+
+        for index, offset in symmetric_axes:
+            if not offset:
+                continue
+            try:
+                invariant = polynomial_has_reflection(form, axes[index], offset, meter=proof)
+            except FloorResourceLimit:
+                continue
+            if invariant:
+                reflected.append((index, offset))
     except OutOfFuel:
         pass
     finally:
@@ -238,7 +258,7 @@ class PayoffRepresentatives:
 
     exchanges: tuple[tuple[int, ...], ...]
     cycles: tuple[tuple[tuple[int, ...], tuple[tuple[int, ...], ...]], ...]
-    reflections: tuple[int, ...] = ()
+    reflections: tuple[CoordinateReflection, ...] = ()
 
     @property
     def has_reuse(self) -> bool:
@@ -250,9 +270,10 @@ class PayoffRepresentatives:
         representatives = list(prefix)
         relative_phases = []
         meter.step(len(self.exchanges) + len(self.cycles) + len(self.reflections))
-        for index in self.reflections:
+        for index, offset in self.reflections:
             if index < len(prefix):
-                representatives[index] = abs(representatives[index])
+                value = representatives[index]
+                representatives[index] = min(value, offset - value)
         for group in self.exchanges:
             past = tuple(index for index in group if index < len(prefix))
             if len(past) > 1:
@@ -272,7 +293,7 @@ class PayoffRepresentatives:
 
 def payoff_representatives(
     generators: Sequence[CoordinatePermutation], dimension: int, *, meter: _Meter,
-    reflections: tuple[int, ...] = (),
+    reflections: tuple[CoordinateReflection, ...] = (),
 ) -> PayoffRepresentatives:
     """Use transposition closures and keep cyclic generators on separate axes."""
     membership = {index: {index} for index in range(dimension)}

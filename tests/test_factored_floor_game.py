@@ -573,6 +573,44 @@ def test_independent_sign_flips_share_payoff_without_losing_original_policy(dire
         assert solved.next_action((x, y)) == ("z", max(zs, key=lambda z: value(x, y, z)))
 
 
+@pytest.mark.parametrize(("bias", "missing", "x_representatives"), [
+    (0, False, 3), (1, False, 6), (0, True, 5),
+])
+def test_shifted_reflections_reuse_payoffs_only_when_support_and_value_agree(bias, missing, x_representatives):
+    from core.cognition.factored_floor_game import prove_floor_turn
+
+    names = ("x", "y", "z")
+    offsets = (25, -9, 44)
+    centered = tuple(MINUS(TIMES(N(2), V(name)), N(offset))
+                     for name, offset in zip(names, offsets, strict=True))
+    a, b, c = (TIMES(axis, axis) for axis in centered)
+    interaction = PLUS(PLUS(TIMES(a, b), TIMES(b, c)), TIMES(a, c))
+    gap = MINUS(PLUS(interaction, TIMES(N(bias), V("x"))), N(100))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(0), TIMES(gap, gap)), names)
+    xs = range(10, 16) if not missing else (10, 11, 13, 14, 15)
+    ys, zs = range(-7, -1), range(19, 26)
+    decisions = tuple(FloorDecision(name, objective, choices) for name, objective, choices in
+                      zip(names, ("max", "min", "max"), (xs, ys, zs), strict=True))
+
+    def value(x, y, z):
+        a, b, c = ((2 * coordinate - offset) ** 2 for coordinate, offset in zip((x, y, z), offsets, strict=True))
+        return -(a * b + b * c + a * c + bias * x - 100) ** 2
+
+    solved = solve_factored_floor_game(decisions, payoff, fuel=500_000)
+    assert solved.unresolved is None
+    assert solved.value == max(min(max(value(x, y, z) for z in zs) for y in ys) for x in xs)
+    assert solved.payoff_evaluations == x_representatives * 3 * 4
+    assert solved.symmetry_reused_rows == len(xs) * len(ys) * len(zs) - solved.payoff_evaluations
+    for x, y in product(xs, ys):
+        assert solved.next_action((x, y)) == ("z", max(zs, key=lambda z: value(x, y, z)))
+
+    open_game = solve_factored_floor_game(decisions, payoff, max_table_entries=1, fuel=500_000)
+    assert open_game.unresolved
+    for proof in (prove_floor_turn(open_game, fuel=500_000),
+                  prove_floor_turn(open_game, fuel=500_000, max_cache_entries=0)):
+        assert proof.reason is None and proof.value == solved.value and proof.next_action == solved.next_action(())
+
+
 def test_only_orbit_payoffs_are_held_when_a_dense_factor_cannot_fit():
     names = ("a", "b", "c")
     a, b, c = map(V, names)
