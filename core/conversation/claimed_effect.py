@@ -31,9 +31,12 @@ that is already supposed to be true.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from core.conversation.request_coverage import protected_reply_material
 
 __all__ = [
     "ClaimedWrite",
@@ -72,45 +75,59 @@ class ClaimedWrite:
     resolved: str
     exists: bool
     sentence: str
+    start: int
+    end: int
 
 
 def _resolve(raw: str) -> Path:
     return Path(raw.strip()).expanduser()
 
 
-def find_unfulfilled_write_claims(reply: Any) -> list[ClaimedWrite]:
-    """Paths the reply claims to have written that do not exist."""
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 
-    text = str(reply or "")
-    if not text.strip():
-        return []
+
+def _write_sentences(text: str, predicate: re.Pattern[str]) -> Iterator[tuple[str, int, int]]:
+    """Keep each report attached to its source interval and outside literal material."""
+    protected = protected_reply_material(text)
+    start = 0
+    for boundary in (*_SENTENCE_BREAK.finditer(text), None):
+        end = boundary.start() if boundary is not None else len(text)
+        raw = text[start:end]
+        offset = start + len(raw) - len(raw.lstrip())
+        sentence = raw.strip()
+        if sentence and not _HYPOTHETICAL_RE.search(sentence) and any(
+            not protected(offset + match.start(), offset + match.end())
+            for match in predicate.finditer(sentence)
+        ):
+            yield sentence, offset, offset + len(sentence)
+        if boundary is not None:
+            start = boundary.end()
+
+
+def _observed_absence(raw: str) -> Path | None:
+    try:
+        resolved = _resolve(raw)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    try:
+        resolved.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return resolved
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return None
+
+
+def find_unfulfilled_write_claims(reply: Any) -> list[ClaimedWrite]:
+    """Independently observed missing paths in an asserted write."""
     unfulfilled: list[ClaimedWrite] = []
-    seen: set[str] = set()
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
-        stripped = sentence.strip()
-        if not stripped or not _WROTE_RE.search(stripped):
-            continue
-        if _HYPOTHETICAL_RE.search(stripped):
-            continue
-        for raw_path in _PATH_RE.findall(stripped):
-            if raw_path in seen:
-                continue
-            seen.add(raw_path)
-            try:
-                resolved = _resolve(raw_path)
-                exists = resolved.exists()
-            except (OSError, ValueError, RuntimeError):
-                # Unreadable path is not proof of a false claim.
-                continue
-            if not exists:
-                unfulfilled.append(
-                    ClaimedWrite(
-                        path=raw_path,
-                        resolved=str(resolved),
-                        exists=False,
-                        sentence=stripped,
-                    )
-                )
+    observed: dict[str, Path | None] = {}
+    for sentence, start, end in _write_sentences(str(reply or ""), _WROTE_RE):
+        for raw_path in dict.fromkeys(_PATH_RE.findall(sentence)):
+            if raw_path not in observed:
+                observed[raw_path] = _observed_absence(raw_path)
+            if (resolved := observed[raw_path]) is not None:
+                unfulfilled.append(ClaimedWrite(raw_path, str(resolved), False, sentence, start, end))
     return unfulfilled
 
 
@@ -139,42 +156,14 @@ def find_unaddressed_write_claims(reply: Any, request: Any) -> list[ClaimedWrite
     about their file.
     """
 
-    text = str(reply or "")
-    if not text.strip():
+    assertions = [part for part in _write_sentences(str(reply or ""), _UNADDRESSED_SUCCESS_RE)
+                  if not _PATH_RE.search(part[0])]
+    if not assertions:
         return []
-    # Per SENTENCE, not per reply. The live case put a definite claim first and
-    # a conditional second — "Haiku creation and file writing are both
-    # successful. Here's the haiku I would have written" — and a whole-text
-    # hypothetical check let the second sentence excuse the first. The two
-    # sentences contradict each other; the definite one is still a false claim.
-    claimed = False
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
-        stripped = sentence.strip()
-        if not stripped or not _UNADDRESSED_SUCCESS_RE.search(stripped):
-            continue
-        if _HYPOTHETICAL_RE.search(stripped):
-            continue
-        claimed = True
-        break
-    if not claimed:
-        return []
-    missing: list[ClaimedWrite] = []
-    for raw_path in _requested_paths(request):
-        try:
-            resolved = _resolve(raw_path)
-            if resolved.exists():
-                continue
-        except (OSError, ValueError, RuntimeError):
-            continue
-        missing.append(
-            ClaimedWrite(
-                path=raw_path,
-                resolved=str(resolved),
-                exists=False,
-                sentence=text.strip()[:200],
-            )
-        )
-    return missing
+    missing = [(raw, resolved) for raw in _requested_paths(request)
+               if (resolved := _observed_absence(raw)) is not None]
+    return [ClaimedWrite(raw, str(resolved), False, sentence, start, end)
+            for sentence, start, end in assertions for raw, resolved in missing]
 
 
 #: "on my Desktop called aura_haiku.txt" is a path a person spelled out in
@@ -211,18 +200,10 @@ def unfulfilled_write_correction(reply: Any, request: Any = "") -> str:
         missing = find_unaddressed_write_claims(reply, request)
     if not missing:
         return ""
-    if len(missing) == 1:
-        target = missing[0].path
-        return (
-            f"Correction: {target} is not there. I said I had written it and I "
-            f"had not — I did not actually run that write, so treat nothing in "
-            f"this reply that depended on it as done."
-        )
-    names = ", ".join(claim.path for claim in missing)
-    return (
-        f"Correction: none of these exist — {names}. I reported writing them and "
-        f"did not, so treat nothing in this reply that depended on them as done."
-    )
+    paths = list(dict.fromkeys(claim.path for claim in missing))
+    if len(paths) == 1:
+        return f"{paths[0]} is not there at the time of the filesystem check."
+    return f"The filesystem check found these paths absent: {', '.join(paths)}."
 
 
 # Every other effect she can claim ("I opened Notes", "The text ORION-7 is now on your clipboard") is read by meaning

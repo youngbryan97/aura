@@ -224,7 +224,7 @@ async def _stabilize_user_facing_reply_part_3(
     )
     return corrected_text, stabilizer_timeout
 
-def _through_the_record(user_message: str, reply_text: Any, refuted: Any = None) -> Any:
+async def _through_the_record(user_message: str, reply_text: Any, refuted: Any = None) -> Any:
     """Her reply checked against what the runtime holds: her senses, her machinery, her numbers, her choices, her
     writes, her actions, her receipts. A sentence the record refutes is taken out; what the record says is kept for her
     turn asked again (core/brain/her_turn_as_asked.py), and nothing is written into her reply in her voice."""
@@ -234,7 +234,7 @@ def _through_the_record(user_message: str, reply_text: Any, refuted: Any = None)
     reply_text = _remove_self_denials_the_record_refutes(reply_text)
     reply_text = _correct_unsourced_self_metrics(reply_text)
     reply_text = _flag_unstable_choice_commitment(user_message, reply_text)
-    reply_text = _correct_unfulfilled_write_claims(reply_text, user_message)
+    reply_text = await _correct_unfulfilled_write_claims(reply_text, user_message)
     # After the path check, so a reply that names a missing file is caught by that instrument first; this one catches
     # the completion claims that name no path and reach no lane with receipts.
     reply_text = _correct_unevidenced_action_claims(reply_text, user_message, refuted)
@@ -253,7 +253,7 @@ async def _through_the_record_off_the_loop(user_message: str, reply_text: Any) -
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.what_her_record_refutes", exc, severity="warning",
                                action="her reply went out without being held against her record")
-    return _through_the_record(user_message, reply_text, refuted)
+    return await _through_the_record(user_message, reply_text, refuted)
 
 
 async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any = None) -> Any:

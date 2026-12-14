@@ -514,9 +514,11 @@ def test_her_reply_and_her_request_are_read_off_her_event_loop(monkeypatch):
         seen.update(reply=reply, asked=asked, thread=threading.current_thread())
         return [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
 
+    async def apply(user_message, reply_text, refuted=None):
+        return user_message, reply_text, refuted
+
     monkeypatch.setattr(refutes, "sentences_her_record_refutes", reads)
-    monkeypatch.setattr(chat_reply_repair, "_through_the_record",
-                        lambda user_message, reply_text, refuted=None: (user_message, reply_text, refuted))
+    monkeypatch.setattr(chat_reply_repair, "_through_the_record", apply)
 
     asked, reply, refuted = asyncio.run(chat_reply_repair._through_the_record_off_the_loop(NOTIFY, f"Okay. {SENT}"))
     assert (seen["reply"], seen["asked"]) == (f"Okay. {SENT}", NOTIFY)

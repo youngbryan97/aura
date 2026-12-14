@@ -95,7 +95,7 @@ def test_what_the_record_says_reaches_her_turn_asked_again_as_a_reading(monkeypa
         with asked_module.a_turn_is_asked():
             asked_module.keep(prompt="How is it there?", messages=[{"role": "user", "content": "How is it there?"}],
                               system_prompt="", max_tokens=566)
-            checked = chat_reply_repair._through_the_record("How is it there?", first_draft)
+            checked = await chat_reply_repair._through_the_record("How is it there?", first_draft)
             assert asked_module.what_the_record_says(), "the sun is not something she read"
             return await chat_reply_repair._asked_again_with_the_record(
                 "How is it there?", checked, desktop_cognitive_engine_required=False, protected_foreground_lane=False)
@@ -119,8 +119,11 @@ def test_a_draft_with_escaped_line_breaks_is_decoded_not_asked_again(monkeypatch
         asked_again.append(True)
         return "A second draft nobody needed."
 
+    async def through_record(_message, text, _refuted=None):
+        return text
+
     monkeypatch.setattr(chat_reply_repair, "_asked_again_as_asked", _asked_again)
-    monkeypatch.setattr(chat_reply_repair, "_through_the_record", lambda _message, text, _refuted=None: text)
+    monkeypatch.setattr(chat_reply_repair, "_through_the_record", through_record)
     draft = "Mostly the conversation about tide clocks.\\n\\nI kept turning over why the moon pulls unevenly."
 
     served = asyncio.run(chat_reply_repair._stabilize_user_facing_reply("What's been on your mind?", draft))

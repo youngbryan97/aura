@@ -1288,42 +1288,30 @@ def _strip_ungrounded_vocative_reply(user_message: str, reply: str) -> str:
         return ""
 
 
-def _correct_unfulfilled_write_claims(reply_text: object, user_message: object = "") -> object:
-    """Contradict a claim to have written a file that is not on disk.
+async def _correct_unfulfilled_write_claims(reply_text: object, user_message: object = "") -> object:
+    """Apply independently observed filesystem absences to their source sentences."""
+    from core.brain.her_turn_as_asked import the_record_says
+    from core.conversation.claimed_effect import find_unaddressed_write_claims, find_unfulfilled_write_claims
+    from core.runtime.executors import run_blocking_io
+    from core.utils.text_after_removal import without_spans
 
-    LIVE, 2026-08-10: asked to count files in a directory and write the result
-    to ~/Documents/aura_probe_count.txt, she reported a count of 3 (the real
-    number is 9), listed three filenames that do not exist, and said "I have
-    written the number and file names into ~/Documents/aura_probe_count.txt".
-    No file was created and no tool ran.
+    text = str(reply_text or "")
+    if not text.strip():
+        return reply_text
 
-    A wrong count is bad. A false report of a completed action is worse and
-    differently: it is the failure that makes every true report worthless,
-    because the person stops checking. It is also trivially verifiable — a
-    claim about a path is a claim about a path.
-    """
+    def observe():
+        return find_unfulfilled_write_claims(text) + find_unaddressed_write_claims(text, user_message)
 
     try:
-        from core.conversation.claimed_effect import (
-            find_unaddressed_write_claims,
-            find_unfulfilled_write_claims,
-        )
-
-        missing = find_unfulfilled_write_claims(reply_text) or find_unaddressed_write_claims(reply_text, user_message)
+        missing = await run_blocking_io(observe, label="observe paths named in reply")
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat", exc)
         return reply_text
     if not missing:
         return reply_text
-    # Nothing is added to her reply in her voice (LIVE 12 November 2026, Bryan: "I cut a sentence short" is a
-    # leak). What the record says goes to her turn asked again, as a reading (core/brain/her_turn_as_asked.py).
-    from core.brain.her_turn_as_asked import the_record_says
-
-    text = str(reply_text or "")
-    for claim in missing:
-        the_record_says(f"{claim.path} was not on disk when the reply was checked.")
-        text = text.replace(claim.sentence, "") if claim.sentence else text
-    return " ".join(text.split(" ")).strip()
+    for path in dict.fromkeys(claim.path for claim in missing):
+        the_record_says(f"{path} was not on disk when the reply was checked.")
+    return without_spans(text, ((claim.start, claim.end) for claim in missing))
 
 
 def _compose(

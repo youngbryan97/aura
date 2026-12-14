@@ -14,12 +14,14 @@ a fenced code block are left as they were written.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
-__all__ = ["closed_up", "without_wrapping_quotes"]
+__all__ = ["closed_up", "without_spans", "without_wrapping_quotes"]
 
 _FENCE = re.compile(r"^[ \t]*(```|~~~)")
 _INNER_RUN = re.compile(r"(?<=\S)[ \t]{2,}")
 _SPACE_BEFORE_MARK = re.compile(r"(?<=\S)[ \t]+(?=[.,;:!?](?:\s|$))")
+_LINE_BREAKS = re.compile(r"[\r\n]+")
 
 
 def closed_up(text: str) -> str:
@@ -48,6 +50,38 @@ def closed_up(text: str) -> str:
             blank = 0
         out.append(line)
     return "\n".join(out).strip("\n")
+
+
+def without_spans(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """Excise source intervals and their adjacent separating space."""
+    joined: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        end += text.startswith(" ", end)
+        if joined and start <= joined[-1][1]:
+            before, after = joined[-1]
+            joined[-1] = (before, max(end, after))
+        else:
+            joined.append((start, end))
+
+    cursor = 0
+    sections = []
+    for start, end in joined:
+        if start > cursor and text[start - 1] == " " and (end == len(text) or text[end] in "\r\n"):
+            start -= 1
+        section = text[cursor:start]
+        if section.endswith(("\r", "\n")) and (following := _LINE_BREAKS.match(text, end)):
+            left = section.rstrip("\r\n")
+            before = section[len(left):]
+            after = following.group()
+            if len(before.splitlines()) >= len(after.splitlines()):
+                end = following.end()
+            else:
+                section = left
+        sections.append(section)
+        cursor = end
+    sections.append(text[cursor:])
+    return "".join(sections).strip("\r\n")
+
 
 
 def without_wrapping_quotes(text: str) -> str:

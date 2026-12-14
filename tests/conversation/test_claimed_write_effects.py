@@ -24,6 +24,7 @@ that is already supposed to be true.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -116,7 +117,7 @@ def test_the_reply_path_applies_the_check() -> None:
     assert "_correct_unfulfilled_write_claims" in inspect.getsource(chat_reply_repair._through_the_record)
 
     with a_turn_is_asked():
-        corrected = str(chat._correct_unfulfilled_write_claims(LIVE_REPLY))
+        corrected = str(asyncio.run(chat._correct_unfulfilled_write_claims(LIVE_REPLY)))
         record = what_the_record_says()
     assert corrected.startswith("There are 3 .py files")
     assert "Correction" not in corrected, "nothing is written into her reply in her voice"
@@ -200,3 +201,44 @@ def test_promises_and_hypotheticals_are_still_ignored(reply: str) -> None:
 
 # Every other effect she can claim ("I opened Notes", "The text ORION-7 is now on your clipboard") is read by
 # meaning against the turn's record: core/epistemics/what_her_record_refutes.py, tests/test_what_her_record_refutes.py.
+
+
+
+def test_reply_review_removes_only_the_missing_write_report(tmp_path, monkeypatch):
+    import threading
+
+    from core.brain.her_turn_as_asked import a_turn_is_asked, what_the_record_says
+    from core.conversation import claimed_effect
+    from interface.routes.chat_reply_shaping import _correct_unfulfilled_write_claims
+
+    observed_on = []
+    find = claimed_effect.find_unfulfilled_write_claims
+
+    def observe(reply):
+        observed_on.append(threading.current_thread())
+        return find(reply)
+
+    monkeypatch.setattr(claimed_effect, "find_unfulfilled_write_claims", observe)
+    path = tmp_path / "absent.txt"
+    report = f"I wrote it to {path}."
+    literal = f'Example: “{report}”\n\n````text\n{report}\n````'
+    with a_turn_is_asked():
+        assert asyncio.run(_correct_unfulfilled_write_claims(f"{report}\n\n{literal}")) == literal
+        assert what_the_record_says() == [f"{path} was not on disk when the reply was checked."]
+    assert observed_on and observed_on[0] is not threading.current_thread()
+
+
+def test_an_unaddressed_report_leaves_the_rest_of_the_reply():
+    from interface.routes.chat_reply_shaping import _correct_unfulfilled_write_claims
+
+    checked = asyncio.run(_correct_unfulfilled_write_claims(HAIKU_REPLY, HAIKU_REQUEST))
+    assert checked == HAIKU_REPLY.split(". ", 1)[1]
+
+
+def test_a_named_output_is_checked_independently_from_other_requested_paths(tmp_path):
+    from interface.routes.chat_reply_shaping import _correct_unfulfilled_write_claims
+
+    target = tmp_path / "written.txt"
+    target.touch()
+    reply = f"I have written the file to {target}."
+    assert asyncio.run(_correct_unfulfilled_write_claims(reply, f"Read {tmp_path / 'input.txt'}.")) == reply
