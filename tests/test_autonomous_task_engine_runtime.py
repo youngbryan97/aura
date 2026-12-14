@@ -48,7 +48,7 @@ class AsyncCallRecorder:
 
 
 @pytest.mark.asyncio
-async def test_task_engine_cognitive_planning_goal_uses_deterministic_plan():
+async def test_task_engine_leaves_an_unbound_planning_goal_open():
     llm = SimpleNamespace(think=AsyncCallRecorder(return_value="[]"))
     kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
 
@@ -60,9 +60,7 @@ async def test_task_engine_cognitive_planning_goal_uses_deterministic_plan():
         context={"matched_tools": ["think"]},
     )
 
-    assert len(plan.steps) == 1
-    assert plan.steps[0].tool == "think"
-    assert plan.steps[0].success_criterion == "response is non-empty"
+    assert plan.steps == [] and plan.context["not_planned"]
     required = await engine.execute_goal(
         "Formulate a self-debug plan for a Python script that encounters a RecursionError during deep tree traversal.",
         context={"requires_grounded_action": True, "requested_by": "aura"},
@@ -710,7 +708,7 @@ async def test_task_engine_rejects_unproven_step_input_bindings(field, dependenc
     ("path", "{{step_result:agent}}", ["agent"], "read_file", "cannot receive"),
     ("content", "{{step_result:agent}}", [], "read_file", "explicit dependency"),
     ("content", "{{previous_result}}", ["agent", "independent"], "read_file", "explicit dependency"),
-    ("content", "{{step_result:agent}}", ["agent"], "think", "observed result"),
+    ("content", "{{step_result:agent}}", ["agent"], "think", "advisory text step"),
 ])
 async def test_task_engine_preflights_bound_fields_before_independent_actions(
     field, reference, dependencies, producer, reason,
@@ -1148,20 +1146,27 @@ async def test_task_engine_execute_alias_delegates_to_execute_goal():
 
 
 @pytest.mark.asyncio
-async def test_task_engine_think_tool_has_deterministic_empty_llm_fallback():
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=""))
+async def test_advisory_text_cannot_execute_or_unlock_a_recovered_task_step():
+    llm = SimpleNamespace(think=AsyncCallRecorder(return_value="Everything is verified."))
     kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
 
     engine = AutonomousTaskEngine(kernel)
 
-    result = await engine._tool_registry["think"](
-        "Formulate a self-debug plan for a failed runtime gate."
-    )
+    engine._persist_plan_state = lambda _plan: True
+    retired = TaskStep("advice", "Suggest a plan", "think", {}, "non-empty", status=StepStatus.SUCCEEDED,
+                       verified=True, raw_result="Everything is verified.")
+    dependent = TaskStep("save", "Save the result", "write_file", {"path": "proof.txt", "content": "supplied text"},
+                         "verified", depends_on=[retired.step_id])
+    plan = TaskPlan("old", "Verify and save the result", [retired, dependent], "trace")
+    assert not (await engine._invoke_tool("think", {"prompt": plan.goal}))["ok"]
+    engine._invoke_tool = AsyncCallRecorder()
+    await engine._execute_plan(plan, None)
 
-    assert result["ok"] is False and result["status"] is SkillStatus.FAILED_RECOVERABLE
-    assert "observable success criteria" in result["method"]
-    assert "root cause" in result["method"]
-    llm.think.assert_awaited()
+    assert dependent.status == StepStatus.SKIPPED
+    assert not await engine._verify_step(retired, {"ok": True, "verified": True})
+    assert not (await engine._synthesize_result(plan, duration=0)).succeeded
+    llm.think.assert_not_awaited()
+    engine._invoke_tool.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1428,7 +1433,7 @@ async def test_task_engine_checks_the_legacy_literal_result_contract():
     passing_step = TaskStep(
         step_id="s1",
         description="Confirm the expected token is present",
-        tool="think",
+        tool="read_test_output",
         args={},
         success_criterion="result contains '1 passed'",
     )
@@ -2017,7 +2022,7 @@ async def test_the_scaffold_is_never_reported_as_a_finding():
     from core.agency.task_commitment_verifier import TaskCommitmentVerifier
 
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
-    scaffold = AutonomousTaskEngine._deterministic_think_fallback("find an obscure fact")
+    scaffold = {"ok": False, "error": "The reasoning lane returned no answer.", "method": "Restate the objective."}
     step = TaskStep(step_id="record", description="Read the exact archived output", tool="read",
                     args={}, success_criterion="any result", status=StepStatus.SUCCEEDED,
                     verified=True, raw_result=scaffold)

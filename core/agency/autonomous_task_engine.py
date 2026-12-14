@@ -43,6 +43,7 @@ from core.runtime.what_runs_before_what import AStep, TheOrder
 from core.skills.action_scope import within_scope
 
 logger = logging.getLogger("Aura.TaskEngine")
+_ADVISORY_TASK_TOOLS = frozenset({"think"})
 
 # ── Data structures ──────────────────────────────────────────────────────────
 
@@ -258,7 +259,8 @@ class TaskPlan:
 
     @property
     def succeeded_steps(self) -> list[TaskStep]:
-        settled = self._settled_ids({step.step_id for step in self.steps if step.status == StepStatus.SUCCEEDED and step.verified})
+        settled = self._settled_ids({step.step_id for step in self.steps
+                                    if step.status == StepStatus.SUCCEEDED and step.verified and step.tool not in _ADVISORY_TASK_TOOLS})
         return [step for step in self.steps if step.step_id in settled]
 
     @property
@@ -411,7 +413,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     MAX_BOUND_RESULT_BYTES = 64 * 1024
     MAX_PERSISTED_ERROR_CHARS = 1200
     TERMINAL_PLAN_STATUSES = frozenset({"succeeded", "failed", "partial", "rejected"})
-    NON_EXECUTING_TOOLS = frozenset({"think"})
+    NON_EXECUTING_TOOLS = _ADVISORY_TASK_TOOLS
     TECHNICAL_FACT_HINTS = (
         "def ",
         "class ",
@@ -734,6 +736,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         payload_context: dict[str, Any] | None = None,
     ) -> Any:
         """Invoke a registered tool with capability enforcement and shadow mode support."""
+        if tool_name in self.NON_EXECUTING_TOOLS:
+            return {"ok": False, "error": "Advisory text cannot execute a task step"}
         origin = _normalize_origin(origin)
 
         # ── Capability Check (Token-based) ──
@@ -1294,14 +1298,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return chain_plan
         if operation_plan := await asyncio.to_thread(self._build_bound_operation_plan, goal, plan_id, context):
             return operation_plan
-        cognitive_plan = self._build_cognitive_planning_fallback_plan(goal, plan_id, context)
-        if cognitive_plan is not None:
-            logger.info(
-                "TaskEngine: recognized cognitive planning objective; using deterministic plan for '%s'",
-                goal[:60],
-            )
-            return cognitive_plan
-
         return await asyncio.to_thread(_not_planned, self, goal, plan_id, context, "no grounded executable plan was found")
 
     @staticmethod
@@ -1506,43 +1502,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         return f"{prefix}{compacted}" if prefix else compacted
 
     @staticmethod
-    def _deterministic_think_fallback(prompt: str) -> dict[str, Any]:
-        """How to go about it, written down because the lane said nothing.
-
-        This is a method, not a result. It says restate the objective, inspect
-        the runtime, reproduce the failure — true of any task and therefore
-        about none of them.
-
-        LIVE 2026-08-29: a background lane was recycled mid-generation and
-        returned empty, so this ran, and the feed reported "Completed 1/1 steps
-        toward 'Find the most obscure fact about distributed systems
-        consensus'. Key finding: Fallback reasoning for: ... 1. Restate the
-        objective ...". A template presented as a discovery, and the plan
-        marked succeeded. Marked now so nothing downstream can mistake it for
-        something she found out.
-        """
-        objective = str(prompt or "").strip()
-        if len(objective) > 220:
-            objective = objective[:217].rstrip() + "..."
-        if not objective:
-            objective = "the requested objective"
-        return {
-            "ok": False,
-            "status": SkillStatus.FAILED_RECOVERABLE,
-            "error": "The reasoning lane returned no answer.",
-            "objective": objective,
-            "method": (
-                "1. Restate the objective and define observable success criteria.\n"
-                "2. Inspect the current runtime, files, logs, receipts, or tool outputs before acting.\n"
-                "3. Reproduce the failure or uncertainty with the smallest safe check available.\n"
-                "4. Identify the owning subsystem and fix the root cause.\n"
-                "5. Add or update regression coverage that would catch the issue if it returns.\n"
-                "6. Run focused validation first, then the relevant integrated gate.\n"
-                "7. Report verified outcomes and preserve artifacts for replay."
-            ),
-        }
-
-    @staticmethod
     async def _report_progress_event(
         on_progress: Callable | None,
         payload: dict[str, Any],
@@ -1612,6 +1571,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             prerequisites = ordering.edges()
             completed_ids = {step.step_id for step in plan.succeeded_steps}
             for step in plan.steps:
+                if step.tool in self.NON_EXECUTING_TOOLS:
+                    raise ValueError("An advisory text step has no verified effect")
                 if step.status == StepStatus.PENDING:
                     self._resolve_step_args(step.args, plan, step, preflight=True)
                     if step.bound_operation_digest:
@@ -2223,7 +2184,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     async def _verify_step(self, step: TaskStep, result: Any) -> bool:
         """Check the result against the execution evidence for this step."""
-        if not result or tool_requires_reconciliation(result):
+        if step.tool in self.NON_EXECUTING_TOOLS or not result or tool_requires_reconciliation(result):
             return False
 
         # A tool result that ANNOUNCES its own failure (even as a plain
@@ -2494,21 +2455,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return {"ok": False, "error": answer.text}
             return {"ok": True, "verified": True, "summary": answer.text, "proof_sha256": receipt["receipt_sha256"]}
 
-        async def _think(prompt: str, **kwargs) -> str | dict[str, Any]:
-            """Use Aura's LLM to reason about something."""
-            llm = self.kernel.organs["llm"].get_instance()
-            raw = await llm.think(
-                prompt,
-                origin="autonomous_task_engine",
-                is_background=True,
-                prefer_tier="tertiary",
-                allow_cloud_fallback=False,
-            )
-            text = str(raw or "").strip()
-            if text:
-                return text
-            return self._deterministic_think_fallback(prompt)
-
         async def _web_search(query: str, **kwargs) -> Any:
             """Search the web for information."""
             try:
@@ -2668,7 +2614,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         _remember.step_output_fields = frozenset({"content"})
         _write_file.result_input_types = {"content": AttributedSourceText}
         _remember.result_input_types = {"content": AttributedSourceText}
-        self._tool_registry["think"] = _think
         self._tool_registry["web_search"] = _web_search
         self._tool_registry["local_reference_search"] = _local_reference_search
         self._tool_registry["run_python"] = _run_python

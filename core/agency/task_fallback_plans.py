@@ -17,7 +17,6 @@ import re
 from typing import Any
 
 from core.agency.task_result_bindings import AttributedSourceText, ResultPort, unique_result_binding
-from core.conversation.word_markers import names_any
 
 
 class _BuildsAPlanWithoutTheModel:
@@ -514,72 +513,6 @@ class _BuildsAPlanWithoutTheModel:
             plan_id=plan_id,
             goal=goal,
             steps=steps,
-            trace_id="",
-            context=dict(context or {}),
-        )
-
-    @staticmethod
-    def _looks_like_cognitive_planning_goal(goal: str) -> bool:
-        lowered = str(goal or "").lower()
-        if not lowered:
-            return False
-        planning_markers = (
-            "formulate",
-            "outline",
-            "draft a plan",
-            "make a plan",
-            "create a plan",
-            "self-debug plan",
-            "debug plan",
-            "diagnose",
-            "triage",
-            "strategy",
-            "approach",
-        )
-        if not any(marker in lowered for marker in planning_markers):
-            return False
-        direct_action_markers = (
-            "edit ",
-            "patch ",
-            "write ",
-            "create file",
-            "run ",
-            "execute ",
-            "install ",
-            "download ",
-            "open ",
-            "click ",
-            "type ",
-        )
-        return not names_any(lowered, direct_action_markers)
-
-    def _build_cognitive_planning_fallback_plan(
-        self,
-        goal: str,
-        plan_id: str,
-        context: dict[str, Any] | None,
-    ) -> TaskPlan | None:
-        from .autonomous_task_engine import (
-            TaskPlan,
-            TaskStep,
-        )
-
-        if self._requires_grounded_action(goal, context):
-            return None
-        if not self._looks_like_cognitive_planning_goal(goal):
-            return None
-        return TaskPlan(
-            plan_id=plan_id,
-            goal=goal,
-            steps=[
-                TaskStep(
-                    step_id=f"{plan_id}_s0",
-                    description="Produce a verifiable diagnostic or execution plan.",
-                    tool="think",
-                    args={"prompt": goal},
-                    success_criterion="response is non-empty",
-                )
-            ],
             trace_id="",
             context=dict(context or {}),
         )
