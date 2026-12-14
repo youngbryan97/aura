@@ -402,6 +402,7 @@
     }
     function came(w) {
       if (w.id !== chosen) return;
+      if (w.event_sequence_restarted) after = 0;
       const saved = last?.saved_checks;
       last = { ...(last || {}), ...w, happened: undefined };
       const n = w.now || {};
@@ -417,7 +418,7 @@
       if (!chosen || chosen === OWN || !visible() || stopped) return;
       writing = '';
       const id = chosen, s = new EventSource(`/api/work/${id}/stream?after=${after}`); source = s;
-      s.addEventListener('seen', (e) => { if (id !== chosen) return; const w = JSON.parse(e.data); const more = w.now && w.now.more; if (w.now) { if (more) writing = writing.slice(0, more[0]) + more[1]; else if (!w.now.is_writing) writing = ''; if (w.now.is_writing) w.now.writing = writing; delete w.now.more; } came(w); });
+      s.addEventListener('seen', (e) => { if (id !== chosen) return; const w = JSON.parse(e.data); if (w.event_sequence_restarted) writing = ''; const more = w.now && w.now.more; if (w.now) { if (more) writing = writing.slice(0, more[0]) + more[1]; else if (!w.now.is_writing) writing = ''; if (w.now.is_writing) w.now.writing = writing; delete w.now.more; } came(w); });
       s.onerror = () => { s.close(); if (source === s) { source = null; clearTimeout(timer); timer = setTimeout(() => { if (id === chosen) { poll(); stream(); } }, 1500); } };
     }
     async function poll() { if (chosen === OWN) return own(); if (!chosen) return; try { came(await get(`/api/work/${chosen}?after=${after}`)); } catch (e) { /* asked again */ } }

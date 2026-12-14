@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
@@ -12,6 +14,36 @@ from core.understanding.workbench import Workbench
 from interface.routes import chat, chat_carrying_out
 
 SESSION = "127.0.0.1:aaaaaaaa:bbbbbbbb"
+
+
+@pytest.mark.asyncio
+async def test_deferred_work_remains_visible_without_its_cached_bench(monkeypatch, tmp_path):
+    import json
+
+    from core.understanding.requests_of_her import UNMET, WORKING
+    from interface.routes import work as routes
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    bench = Workbench()
+    request = ledger.asked("Read the database.", effect="found", conversation=SESSION)
+    request.stands, request.deferred_until = UNMET, 0.0
+    monkeypatch.setattr(routes, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(routes, "get_workbench", lambda: bench)
+    monkeypatch.setattr(routes, "QUIET_S", 0)
+    catalogue = json.loads((await routes.works()).body)["works"]
+    assert [(row["id"], row["progress"], row["can_resume"]) for row in catalogue] == [(request.id, "deferred", True)]
+    restored = routes._the(request.id)
+    assert bench.get(request.id) is None
+
+    async with contextlib.aclosing(routes._as_it_goes(restored, 17)) as stream:
+        first = json.loads((await anext(stream)).split("data: ", 1)[1])
+        assert first["progress"] == "deferred" and first["happened"] == []
+        live = bench.begin(request.id, request.said, request.effect)
+        request.stands = WORKING
+        live.step("Reading the saved source")
+        resumed = json.loads((await anext(stream)).split("data: ", 1)[1])
+        assert resumed["event_sequence_restarted"] is True and resumed["state"] == "going"
+        assert resumed["happened"][-1]["title"] == "Reading the saved source"
 
 
 @pytest.mark.asyncio

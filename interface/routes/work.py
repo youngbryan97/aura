@@ -73,9 +73,11 @@ async def restore_owner_work() -> None:
 
 
 def _work_progress(seen: dict[str, Any], request: WorkRequest) -> None:
-    deferred = request.waiting_for_admission and seen["state"] == "done"
-    seen["progress"] = "deferred" if deferred else request.stands
-    seen["can_resume"] = deferred and request.can_resume_admission(explicit=True)
+    if request.waiting_for_admission and seen["state"] in {"done", "stopped"}:
+        # The durable request can settle after the last saved bench frame.
+        seen.update(state="done", progress="deferred", can_resume=request.can_resume_admission(explicit=True))
+    else:
+        seen.update(progress=request.stands, can_resume=False)
 
 
 def _listed(work: Work) -> dict[str, Any]:
@@ -130,7 +132,7 @@ async def works(_: None = Depends(_require_internal)) -> JSONResponse:
         for project in reversed(ledger.all()):
             if (
                 project.id not in known and _visible(project)
-                and (project.user_held or is_catalogued_program(project))
+                and (project.user_held or project.waiting_for_admission or is_catalogued_program(project))
             ):
                 works.append(_from_project(project))
         return {"works": [_listed(work) for work in works],
@@ -165,11 +167,21 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
     sent, stood, said = "", "", 0.0
     ledger = get_requests_of_her()
     recovered = await _recover_saved_checks(work) if work.saved_checks() is None else None
+    bench = get_workbench()
     while True:
+        current = bench.get(work.id)
+        replaced = current is not None and current is not work
+        if replaced:
+            # A reconstructed view has no event sequence of its own. Follow
+            # the new resident Work once the task resumes under this ID.
+            work, after, sent = current, 0, ""
+            recovered = None
         project = ledger.get(work.id)
         if project is not None and project.removed_at:
             return
         seen = work.seen(after)
+        if replaced:
+            seen["event_sequence_restarted"] = True
         if project is not None:
             _work_progress(seen, project)
             if project.effect in {"program", "program_changed"}:
@@ -184,10 +196,10 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
             if len(writing) > at or at < len(sent):
                 now["more"] = [at, writing[at:]]
         sent = writing or ""
-        stands = json.dumps([work.state, seen.get("progress"), seen.get("can_resume"), seen.get("retention_busy"),
+        stands = json.dumps([seen["state"], seen.get("progress"), seen.get("can_resume"), seen.get("retention_busy"),
                              now.get("what"), now.get("waits"),
                              now.get("reading"), writing is not None])
-        if seen["happened"] or "more" in now or stands != stood or time.monotonic() - said > QUIET_S:
+        if replaced or seen["happened"] or "more" in now or stands != stood or time.monotonic() - said > QUIET_S:
             after = seen["happened"][-1]["n"] if seen["happened"] else after
             stood, said = stands, time.monotonic()
             yield f"event: seen\ndata: {json.dumps(seen, ensure_ascii=False)}\n\n"
@@ -381,7 +393,9 @@ def _the(work_id: str) -> Work:
     work = get_workbench().get(work_id)
     if project is not None and project.removed_at:
         raise HTTPException(status_code=404, detail="no such work")
-    if work is None and project is not None and (project.user_held or project.experiment or project.made.get("page")):
+    if work is None and project is not None and (
+        project.user_held or project.waiting_for_admission or project.experiment or project.made.get("page")
+    ):
         work = _from_project(project)
     if work is None:
         raise HTTPException(status_code=404, detail="no such work")
