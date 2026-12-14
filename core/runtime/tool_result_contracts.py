@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping
 from typing import Any
 
@@ -125,6 +126,26 @@ def tool_result_is_deferred(result: object) -> bool:
             )
         )
     return "background_deferred:" in str(result or "").lower()
+
+
+def undispatched_tool_deferral(result: object) -> bool:
+    """Recognize admission evidence from the executor, never from output prose."""
+    return (
+        isinstance(result, Mapping)
+        and result.get("input_dispatched") is False
+        and result.get("effect_verified") is not True
+        and result.get("ok") is not True
+        and not tool_requires_reconciliation(result)
+        and (result.get("deferred") is True or result.get("status") in ("deferred", "deferred_by_executive"))
+    )
+
+
+def admission_retry_delay(receipt: Mapping[str, object]) -> float:
+    """Use a finite positive delay from an admission receipt, or no automatic retry."""
+    offered = receipt.get("retry_after_s")
+    if isinstance(offered, (int, float)) and not isinstance(offered, bool) and 0 < offered <= sys.float_info.max:
+        return float(offered)
+    return 0.0
 
 
 def _truncate_text(value: Any, limit: int = 1200) -> str:

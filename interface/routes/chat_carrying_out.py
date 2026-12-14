@@ -662,8 +662,11 @@ async def gone_on_with(work_id: str) -> str:
         return "under way"
     if request.user_held or ((work := get_workbench().get(work_id)) is not None and work.state == "held"):
         return "held"
+    if not request.can_resume_admission(explicit=True):
+        return "waiting for the runtime"
     bench = get_workbench().begin(request.id, request.said, request.effect)
-    bench.happened("said", words="Go on with it, until every check of it holds.")
+    bench.happened("said", words="Resume this work." if request.deferred_until is not None
+                   else "Go on with it, until every check of it holds.")
     return "taken up again" if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them) else "not begun"
 
 
@@ -681,6 +684,8 @@ async def tell_what_it_came_to(request: Request) -> None:
     from core.understanding.carriers.turning_to_herself import SAYS
     from core.understanding.steps_of_a_promise import DONE
 
+    if request.deferred_until is not None:
+        return
     message = the_message(request)
     if (request.his and request.conversation != HERSELF and request.stands in {MET, PARTLY}
             and not request.made.get("told")):

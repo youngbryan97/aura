@@ -23,6 +23,7 @@ from core.making.experiment_browser import OFFLINE_CSP
 from core.runtime.lockdep import checked_async_lock
 from core.runtime.task_ownership import drain_owned_awaitable
 from core.understanding import project_lifecycle
+from core.understanding.requests_of_her import Request as WorkRequest
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
 from core.understanding.work_awareness import is_catalogued_program, work_design_identity
@@ -71,6 +72,12 @@ async def restore_owner_work() -> None:
         logger.info("Took up %d interrupted owner requests.", len(taken))
 
 
+def _work_progress(seen: dict[str, Any], request: WorkRequest) -> None:
+    deferred = request.deferred_until is not None and seen["state"] == "done"
+    seen["progress"] = "deferred" if deferred else request.stands
+    seen["can_resume"] = deferred and request.can_resume_admission(explicit=True)
+
+
 def _listed(work: Work) -> dict[str, Any]:
     seen = work.seen(after=10**9)
     seen.pop("happened")
@@ -82,9 +89,9 @@ def _listed(work: Work) -> dict[str, Any]:
     # What she made for herself, with nobody asking for it.
     seen["hers"] = request is not None and request.conversation == "herself"
     if request is not None:
-        seen["progress"] = request.stands
         if request.user_held:
             seen["state"] = "held"
+        _work_progress(seen, request)
     if request is not None and request.effect in {"program", "program_changed"}:
         seen["retention_busy"] = project_lifecycle.project_is_busy(request)
         seen["project"] = {
@@ -139,7 +146,7 @@ async def work_seen(work_id: str, after: int = 0, _: None = Depends(_require_int
     seen = work.seen(after)
     request = get_requests_of_her().get(work.id)
     if request is not None:
-        seen["progress"] = request.stands
+        _work_progress(seen, request)
         if request.effect in {"program", "program_changed"}:
             seen["retention_busy"] = project_lifecycle.project_is_busy(request)
     if seen["saved_checks"] is None:
@@ -164,7 +171,7 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
             return
         seen = work.seen(after)
         if project is not None:
-            seen["progress"] = project.stands
+            _work_progress(seen, project)
             if project.effect in {"program", "program_changed"}:
                 seen["retention_busy"] = project_lifecycle.project_is_busy(project)
         if seen["saved_checks"] is None:
@@ -177,7 +184,8 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
             if len(writing) > at or at < len(sent):
                 now["more"] = [at, writing[at:]]
         sent = writing or ""
-        stands = json.dumps([work.state, seen.get("progress"), seen.get("retention_busy"), now.get("what"), now.get("waits"),
+        stands = json.dumps([work.state, seen.get("progress"), seen.get("can_resume"), seen.get("retention_busy"),
+                             now.get("what"), now.get("waits"),
                              now.get("reading"), writing is not None])
         if seen["happened"] or "more" in now or stands != stood or time.monotonic() - said > QUIET_S:
             after = seen["happened"][-1]["n"] if seen["happened"] else after

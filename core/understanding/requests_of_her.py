@@ -198,6 +198,8 @@ class Request:
     user_held: bool | None = None
     #: Basis of a settled attempt that its carrier says cannot gain by repetition.
     exhausted_basis: str = ""
+    #: A deferred admission may name a retry time. Zero awaits an explicit resumption.
+    deferred_until: float | None = None
     sandbox_progress_frontier: dict[str, CheckRun] = field(default_factory=dict)
     now: str = ""
     opened_at: float = 0.0
@@ -212,6 +214,13 @@ class Request:
         """Identify the current request inputs independently of its latest outcome."""
         basis = (self.effect, self.said, self.added, self.materials, self.theirs)
         return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode()).hexdigest()
+
+    def can_resume_admission(self, *, explicit: bool = False) -> bool:
+        if self.deferred_until is None:
+            return True
+        if self.deferred_until == 0:
+            return explicit
+        return time.time() >= self.deferred_until
 
     def admission_basis(self) -> str:
         """Identify what a saved work acknowledgement actually admitted."""

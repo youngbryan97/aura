@@ -26,7 +26,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import admission_retry_delay, tool_requires_reconciliation, undispatched_tool_deferral
 from core.understanding.acts_held import HeldAct, get_acts_held
 from core.understanding.carrying_out import BY_THE_TURN, CameTo, Tell
 from core.understanding.requests_of_her import HERSELF, Request, Step, get_requests_of_her
@@ -124,7 +124,7 @@ def _to_be_done(request: Request, step: Step) -> str:
     return " and ".join(what_she_undertakes(said, hers=True)) or said
 
 
-async def _take(request: Request, step: Step) -> None:
+async def _take(request: Request, step: Step) -> Mapping[str, Any] | None:
     """Take one step: turn to one part of herself for it, and keep how it then stands."""
     from core.cognition.invoking_herself import Concern, came_of, invoked
     from core.skills.action_scope import within_scope
@@ -158,6 +158,9 @@ async def _take(request: Request, step: Step) -> None:
     started_effect = step.stands == BEGUN and step.reaches
     done, says = _settled_return(returned, effect_started=started_effect)
     measured = None
+    deferral = None if turned is None else turned.deferral
+    if deferral is None and undispatched_tool_deferral(returned):
+        deferral = returned
 
     if done is None:
         # A begun effect without a settled observation must not be retried.
@@ -170,8 +173,8 @@ async def _take(request: Request, step: Step) -> None:
         step.held_act_id = turned.found.id
         step.stands, step.says = WAITS, f"{turned.found.skill} waits for their word, on its card with the code {turned.found.code}"
         logger.info("Request %s: %s waits for their word.", request.id, turned.way)
-    elif turned.deferral is not None:
-        step.stands, step.says = OPEN, ""
+    elif deferral is not None:
+        step.stands, step.says = OPEN, "The runtime deferred this step."
     else:
         measured = done
         if done:
@@ -184,6 +187,7 @@ async def _take(request: Request, step: Step) -> None:
     await ledger.changed(request)
     if measured is not None:
         came_of(turned, measured)
+    return deferral if done is not None else None
 
 
 async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
@@ -193,6 +197,7 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
         request.steps = await steps_of(request)
     pick_up_from(request.steps, waiting=waits)
     taken: list[Step] = []
+    retry_after = None
     # What waits for his word has the rest wait with it, so that an act he is asked about is never done another way.
     while not waits and (step := next((one for one in can_be_taken(request.steps) if one not in taken), None)) is not None:
         if (work := this_work()) is not None:
@@ -202,13 +207,16 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
                 request.added += said
                 await get_requests_of_her().changed(request)
         taken.append(step)
-        await _take(request, step)
+        deferral = await _take(request, step)
+        if deferral is not None:
+            retry_after = admission_retry_delay(deferral)
+            break
         waits = step.stands == WAITS
     parts, ways = as_parts(request.steps), list(dict.fromkeys(step.way for step in taken if step.way))
     # Trying again could do something only where a step was turned to a part of her that did not do it.
-    again = not waits and any(step.tried and not step.says for step in can_be_taken(request.steps))
+    again = retry_after is None and not waits and any(step.tried and not step.says for step in can_be_taken(request.steps))
     made = "\n\n".join(step.says for step in request.steps if step.stands == DONE)
     # What came back can hold somebody's words, so it is kept with the request. What a try came to is logged.
     return CameTo(how=f"{TURNED_TO}{', then '.join(ways)}" if ways else "she turned to nothing", again=again, parts=parts,
                   came_to="; ".join(dict.fromkeys(part.shown_by for part in parts if part.stands != "met")),
-                  made={"what came back": made[:SAYS]}, private=True)
+                  made={"what came back": made[:SAYS]}, private=True, retry_after_s=retry_after)

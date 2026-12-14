@@ -27,6 +27,7 @@ from core.runtime.tool_result_contracts import (
     observed_adapter_return,
     tool_effect_can_be_retried,
     tool_requires_reconciliation,
+    undispatched_tool_deferral,
 )
 from core.utils.task_tracker import get_task_tracker
 
@@ -6173,6 +6174,9 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     "raw_result_type": type(result).__name__,
                 }
 
+            if not invocation_entered:
+                result["input_dispatched"] = False
+
             # A graceful {ok: false} return means the skill itself is healthy —
             # only mark ERROR if the skill threw an unhandled exception (caught above).
             # This prevents "nmap not installed" from permanently bricking sovereign_network.
@@ -6262,6 +6266,9 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                         action="returned skill result after persistent audit logging failed",
                     )
                     self.logger.warning("ORM logging failed: %s", e)
+
+            if undispatched_tool_deferral(result):
+                return result
 
             # 5. Mycelium Reinforcement (Sentient Feedback Loop)
             try:

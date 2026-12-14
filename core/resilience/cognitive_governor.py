@@ -7,6 +7,7 @@ from core.runtime.still_getting_somewhere import (
 from core.utils.task_tracker import get_task_tracker
 import asyncio
 import logging
+import time
 from typing import Callable, Any
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ class CognitiveGovernor:
         self.semaphore = asyncio.Semaphore(max_concurrent_tasks)
         self.base_backoff = base_backoff
         self.circuit_state = "CLOSED"
+        self._recovery_at = 0.0
         self.error_count = 0
         self.max_errors = 3
         
@@ -31,10 +33,11 @@ class CognitiveGovernor:
     ) -> Any:
         """Wraps critical cognitive tasks in a protective execution layer."""
         if self.circuit_state == "OPEN":
-            logger.warning("Circuit OPEN. Rejecting task %s. Falling back to internal state.", task_name)
-            return {"status": "bypassed", "reason": "circuit_open"}
+            return self._deferred()
 
         async with self.semaphore:
+            if self.circuit_state == "OPEN":
+                return self._deferred()
             budget = float(timeout_seconds or 30.0)
             # Work that is still getting somewhere is not work that is stuck.
             #
@@ -108,22 +111,30 @@ class CognitiveGovernor:
                 await self._record_failure()
                 return {"status": "failed", "error": describe_error(e)}
 
+    def _deferred(self) -> dict[str, Any]:
+        result = {"ok": False, "deferred": True, "status": "deferred", "reason": "circuit_open"}
+        if (remaining := self._recovery_at - time.monotonic()) > 0:
+            result["retry_after_s"] = remaining
+        return result
+
     async def _record_failure(self):
         self.error_count += 1
-        if self.error_count >= self.max_errors:
+        if self.error_count >= self.max_errors and self.circuit_state != "OPEN":
             self.circuit_state = "OPEN"
+            cooldown = min(self.base_backoff * 2 ** min(self.error_count, 60), 60.0)
+            self._recovery_at = time.monotonic() + cooldown
             logger.critical("Cognitive Governor tripped! Entering cool-down phase.")
             # Trigger Aura's background reflection or sleep cycle here instead of crashing
-            get_task_tracker().create_task(self._cooldown_recovery())
+            get_task_tracker().create_task(self._cooldown_recovery(cooldown))
 
     def _record_success(self):
         self.error_count = max(0, self.error_count - 1)
         if self.circuit_state == "HALF_OPEN":
             self.circuit_state = "CLOSED"
 
-    async def _cooldown_recovery(self):
+    async def _cooldown_recovery(self, cooldown: float):
         """Asynchronously manages the recovery state without blocking the main loop."""
-        backoff_time = self.base_backoff * (2 ** self.error_count) # Exponential backoff
-        await asyncio.sleep(min(backoff_time, 60.0))
+        await asyncio.sleep(cooldown)
+        self._recovery_at = 0.0
         self.circuit_state = "HALF_OPEN"
         logger.info("Cognitive Governor attempting recovery (HALF_OPEN).")

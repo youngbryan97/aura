@@ -1090,6 +1090,7 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
     """``concern`` considered by her whole mind, and the way it turns to used within the time she has: what came of
     it, for the task to take up and to say what it came to. None where she goes on as she is, or nothing came back."""
     from core.cognition.worked_apart import DeferredWork
+    from core.runtime.tool_result_contracts import undispatched_tool_deferral
 
     began = time.monotonic()
     way, heard = await considered(concern, offered, leaving_out=leaving_out)
@@ -1134,6 +1135,8 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
     took = time.monotonic() - started
     if isinstance(found, DeferredWork):
         return Invoked(concern, way.name, None, took, heard, deferral=found.admission)
+    if undispatched_tool_deferral(found):
+        return Invoked(concern, way.name, found, took, heard, deferral=found)
     if found is not None:
         await asyncio.to_thread(_note_timing, way.name, took, chance, done=True)
     _publish(concern, way.name, found)

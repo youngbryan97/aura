@@ -145,7 +145,7 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
             log_box = await page.locator(".wb-session").bounding_box()
             assert button_box["y"] + button_box["height"] <= log_box["y"]
             assert "1/3 slots" in await page.locator(".wb-budget").inner_text()
-            await page.get_by_text("Why she started it", exact=True).click()
+            await page.get_by_text("Project details", exact=True).click()
             assert await page.get_by_text("Evaluate a local navigation hypothesis.").is_visible()
             await page.click(".wb-switch")
             await page.keyboard.press("Escape")
@@ -159,6 +159,44 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
     # What she changed in her own source is reached from here, and is no page nothing opens (tests/test_the_shipped_inventory_has_no_orphans.py).
     assert seen["changes"] == "/static/what_she_changed.html", seen
     assert seen["focus"] == "one" and seen["after"] == [True, ""] and seen["escaped"], seen
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_deferred_work_can_resume_without_program_checks(tmp_path, engine):
+    api = pytest.importorskip("playwright.async_api")
+    page_file = tmp_path / "deferred.html"
+    page_file.write_text("""<!doctype html><html><body>
+<div id="workbench" class="wb" style="width:820px;height:800px;position:relative"></div><script>
+const work = {id: 'reading', title: 'Read the local collection', state: 'done', progress: 'deferred',
+  can_resume: true, now: {}, happened: [], saved_checks: null};
+window.calls = [];
+window.fetch = async (url, options) => {
+  window.calls.push([url, options?.method]);
+  return {ok: true, json: async () => url === '/api/work' ? {works: [work]} : work};
+};
+window.EventSource = class {
+  addEventListener(kind, handler) {
+    if (kind === 'seen') setTimeout(() => handler({data: JSON.stringify(work)}), 0);
+  }
+  close() {}
+};
+</script><script>""" + (_STATIC / "workbench.js").read_text(encoding="utf-8") + """
+</script><script>mountWorkbench(document.getElementById('workbench'), {});</script></body></html>""", encoding="utf-8")
+
+    async def go():
+        async with api.async_playwright() as started:
+            try:
+                browser = await getattr(started, engine).launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no browser: {exc}")
+            page = await browser.new_page()
+            await page.goto(page_file.as_uri())
+            await api.expect(page.locator(".wb-state")).to_have_text("Deferred")
+            await page.get_by_title("Resume work", exact=True).click()
+            await page.wait_for_function("calls.some(([url, method]) => url === '/api/work/reading/again' && method === 'POST')")
+            await browser.close()
+
+    asyncio.run(go())
 
 
 def test_catalogue_removal_unloads_the_last_project_preview(tmp_path):

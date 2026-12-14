@@ -36,6 +36,43 @@ async def test_work_that_reports_nothing_still_times_out():
 
 
 @pytest.mark.asyncio
+async def test_a_queued_call_checks_the_circuit_again_before_dispatch(monkeypatch):
+    governor = CognitiveGovernor(max_concurrent_tasks=1, base_backoff=0.1)
+    governor.max_errors = 1
+    failing = asyncio.Event()
+    fail = asyncio.Event()
+    recovered = asyncio.Event()
+    cool_down = governor._cooldown_recovery
+
+    async def track_recovery(cooldown):
+        await cool_down(cooldown)
+        recovered.set()
+
+    monkeypatch.setattr(governor, "_cooldown_recovery", track_recovery)
+
+    async def breaks():
+        failing.set()
+        await fail.wait()
+        raise RuntimeError("fixture failure")
+
+    async def next_call():
+        return {"ok": True}
+
+    active = asyncio.create_task(governor.execute_safely("active", breaks))
+    await failing.wait()
+    queued = asyncio.create_task(governor.execute_safely("queued", next_call))
+    await asyncio.sleep(0)
+    fail.set()
+    assert (await active)["status"] == "failed"
+    result = await queued
+    assert result["deferred"] is True and result["reason"] == "circuit_open"
+    assert 0 < result["retry_after_s"] <= 0.2
+    await asyncio.wait_for(recovered.wait(), timeout=2)
+    assert await governor.execute_safely("queued", next_call) == {"ok": True}
+    assert governor.circuit_state == "CLOSED"
+
+
+@pytest.mark.asyncio
 async def test_work_that_keeps_moving_is_given_as_long_again():
     async def playing():
         for _ in range(10):

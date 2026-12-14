@@ -363,6 +363,7 @@ async def test_web_search_skill_initializes_and_accepts_input():
 @pytest.mark.parametrize(("governor_outcome", "adapter_output", "expected"), [
     ("resolved", {"ok": True}, True),
     ("bypassed", {"ok": True}, None),
+    ("deferred", {"ok": True}, None),
     ("timeout", {"ok": True}, None),
     ("resolved", {"status": "completed"}, None),
     ("resolved", {"ok": False, "retryable": False, "error": "fixture failed"}, False),
@@ -391,6 +392,8 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
             captured["timeout_seconds"] = timeout_seconds
             if governor_outcome == "bypassed":
                 return {"status": "bypassed", "reason": "circuit_open"}
+            if governor_outcome == "deferred":
+                return {"ok": False, "deferred": True, "status": "deferred", "retry_after_s": 10.0}
             result = await coroutine(*args, **kwargs)
             if governor_outcome == "timeout":
                 return {"status": "timeout", "error": "Operation took too long"}
@@ -420,6 +423,10 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     }
     engine.instances = {}
     engine._cognitive_governor = _Governor()
+    reinforcement = []
+    engine.orchestrator = SimpleNamespace(
+        mycelium=SimpleNamespace(reinforce=lambda *args, **kwargs: reinforcement.append(kwargs["success"]))
+    )
 
     monkeypatch.setattr(
         "core.capability_engine.ServiceContainer.has",
@@ -434,6 +441,9 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     if governor_outcome == "bypassed":
         assert result["status"] == "bypassed"
         assert result["input_dispatched"] is False
+    elif governor_outcome == "deferred":
+        assert result["deferred"] is True and result["input_dispatched"] is False
+        assert result["retry_after_s"] == 10.0 and reinforcement == []
     elif governor_outcome == "timeout":
         assert result["status"] == "timeout"
         assert result["ok"] is False

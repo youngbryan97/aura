@@ -107,6 +107,7 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
     for request in reversed(get_requests_of_her().all()):
         if (request.removed_at or request.stands == SET_ASIDE or request.conversation == HERSELF
                 or request.effect not in carrying_out.carriers() or carrying_out.is_under_way(request)
+                or not request.can_resume_admission()
                 or carrying_out.is_held(request)):
             continue
         holds = _how_much_holds(request)
@@ -134,6 +135,8 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
             basis = await asyncio.to_thread(carrying_out.retry_basis, request)
             if carrying_out.is_held(request):
                 return CameOf(put_down=True, what="The person paused this work.")
+            if not request.can_resume_admission():
+                return CameOf(put_down=True, what="The runtime deferred this work.")
             if request.exhausted_basis == basis:
                 return CameOf(put_down=True, what="The saved checks already settled these inputs.")
             before = carrying_out.part_outcomes(request.parts)
@@ -142,6 +145,8 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
                 return CameOf(put_down=True, what="Work was still running when its observation window ended.")
             # An interruption carries its own disposition. Changed inputs or
             # changed test sets cannot supply credit for the old objective.
+            if request.deferred_until is not None:
+                return CameOf(put_down=True, what="The runtime deferred this work.")
             if request.stands in {CUT_SHORT, SET_ASIDE}:
                 return CameOf(put_down=True, what="it was put down before it came to anything")
             next_environment, checks_after = await asyncio.to_thread(_program_check_outcomes, request)

@@ -415,7 +415,11 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     from core.cognition.invoking_herself import discoverable_skills, execute_work_inquiry
     from core.cognition.registered_inquiries import inquiry_requested_count, read_registered_inquiries
     from core.conversation.our_shared_past import SharedPastScope
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+    from core.runtime.tool_result_contracts import (
+        admission_retry_delay,
+        tool_requires_reconciliation,
+        undispatched_tool_deferral,
+    )
 
     conversation = request.conversation if request.his else ""
     catalog = discoverable_skills()
@@ -435,6 +439,9 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     if request.materials or request.theirs:
         return _source_unmet("Which parts of the accompanying material should the inquiry use?")
     result = await execute_work_inquiry(capability, registration, source, args, objective=request.whole)
+    if isinstance(result, Mapping) and undispatched_tool_deferral(result):
+        return CameTo("read the requested source", [Part("Read the requested source", "unknown", "The runtime deferred this read.")],
+                      came_to="The runtime deferred this read.", again=False, retry_after_s=admission_retry_delay(result))
     if not isinstance(result, Mapping) or tool_requires_reconciliation(result):
         return _source_unmet("The requested source could not confirm its result.")
     if result.get("ok", result.get("success")) is not True:

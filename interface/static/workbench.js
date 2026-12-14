@@ -115,7 +115,7 @@
     return now + part('Finding out', finding) + ownPriorities(h.priorities || {}) + part('Reflections', thought) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
-  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete' };
+  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete', deferred: 'Deferred' };
   const stateOf = (w) => (w.state === 'done' && PROGRESS[w.progress]) || STATE[w.state] || w.state;
   // A work is named by what it makes once that has a name, and by what was asked until then.
   const nameOf = (w) => (w && (w.name || w.title)) || '';
@@ -139,7 +139,7 @@
         <div class="wb-retention" hidden>
           <div class="wb-project-detail"><span class="wb-storage"></span>
             <details class="wb-purpose" hidden><summary>Project details</summary>
-              <p class="wb-project-description"></p><p class="wb-project-objective"></p>
+              <p class="wb-project-description"></p><p class="wb-project-objective"></p><p class="wb-project-purpose"></p>
             </details>
             <span class="wb-budget" hidden></span></div>
           <button type="button" data-do="keep-project" class="wb-quiet" hidden>Keep</button>
@@ -176,17 +176,20 @@
         remove.textContent = project.deletion_pending ? 'Retry deletion' : 'Delete';
         $('.wb-storage').textContent = [project.sandboxed && temporary ? 'Experiment' : '', bytes, expiry].filter(Boolean).join(' · ');
         const purpose = $('.wb-purpose');
-        const description = $('.wb-project-description'), objective = $('.wb-project-objective');
+        const description = $('.wb-project-description'), objective = $('.wb-project-objective'), motive = $('.wb-project-purpose');
         const about = project.description || '';
         const asked = project.objective || '';
-        if (description.textContent !== about || objective.textContent !== asked) {
+        const why = project.purpose || '';
+        if (description.textContent !== about || objective.textContent !== asked || motive.textContent !== why) {
           purpose.open = false;
           description.textContent = about;
           objective.textContent = asked;
+          motive.textContent = why;
         }
         description.hidden = !about;
         objective.hidden = !asked || about === asked;
-        purpose.hidden = !about && !asked;
+        motive.hidden = !why || why === about || why === asked;
+        purpose.hidden = !about && !asked && !why;
       }
       const t = $('.wb-title'), sub = $('.wb-sub'), name = nameOf(at), asked = at.id === OWN ? 'What she does with nobody asking' : at.name && at.title !== at.name ? at.title : '';
       if (t.textContent !== name) t.textContent = name; if (sub.textContent !== asked) { sub.textContent = asked; sub.title = asked; }
@@ -374,8 +377,14 @@
       if (!going && group && group.el.classList.contains('now')) { group.el.classList.remove('now'); group.el.classList.add('was'); group.icon.innerHTML = icon(w.state === 'done' ? 'done' : 'stop'); group.time.textContent = ''; }
       drawStatus();
     }
-    // A work that ended with some of its checks failing can be gone on with, without anything new asked of it.
-    function drawAgain() { const b = $('[data-do=again]'), w = last, score = checkCount(); if (b) b.hidden = !w || w.state === 'going' || w.state === 'held' || chosen === OWN || !score || score.passing >= score.total; }
+    function drawAgain() {
+      const button = $('[data-do=again]'), work = last, score = checkCount();
+      if (!button) return;
+      const deferred = work?.progress === 'deferred';
+      const canResume = deferred ? work.can_resume : score && score.passing < score.total;
+      button.hidden = !work || work.state === 'going' || work.state === 'held' || chosen === OWN || !canResume;
+      button.title = deferred ? 'Resume work' : 'Go on with it until every check holds';
+    }
     function drawStatus() {
       const w = last, box = $('.wb-status'); if (!w) { box.textContent = ''; return; }
       const n = w.now || {}, now = Date.now() / 1000;

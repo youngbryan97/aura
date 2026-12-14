@@ -238,6 +238,45 @@ def test_after_a_restart_what_was_done_is_not_done_again_and_the_rest_is(her):
     assert [concern.what.split("\n")[0] for concern, _out in her.asked] == ["Work out when to leave", "Remind them"]
 
 
+@pytest.mark.parametrize("retry_after", [None, 300.0])
+def test_admission_deferral_survives_restart_without_undoing_progress(her, monkeypatch, retry_after):
+    from core.agency import what_she_could_do
+    from core.understanding import requests_of_her
+
+    async def send_when_admitted(concern):
+        await concern.begins("reminder", "external_communication")
+        return {"ok": False, "status": "deferred", "input_dispatched": False, "retry_after_s": retry_after}
+
+    her.steps = _read(("Find the time",), ("Send the reminder", 1))
+    her.does = {"Find the time": [("search", OK)], "Send the reminder": [("reminder", send_when_admitted)]}
+    request = _carry(her, _request(her))
+    assert request.stands == PARTLY
+    assert her.came == [("search", True)]
+    assert len(her.asked) == 2
+    assert request.steps[1].stands == OPEN and not request.steps[1].tried
+    assert request.parts[1].shown_by == "The runtime deferred this step."
+    assert not request.exhausted_basis
+
+    her.ledger = RequestsOfHer(her.path)
+    restored = her.ledger.get(request.id)
+    assert restored.deferred_until == request.deferred_until
+    assert restored.can_resume_admission(explicit=True) is (retry_after is None)
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: her.ledger)
+
+    async def carry_on(_request):
+        return None
+
+    assert what_she_could_do.left_unmet(carry_on) == []
+    if retry_after is not None:
+        with monkeypatch.context() as clock:
+            clock.setattr(requests_of_her.time, "time", lambda: restored.deferred_until + 1)
+            assert [option.id for option in what_she_could_do.left_unmet(carry_on)] == ["carry_on:r1"]
+    her.does["Send the reminder"] = [("reminder", {"ok": True, "summary": "sent"})]
+    assert _carry(her, restored).stands == MET
+    assert restored.deferred_until is None
+    assert her.came == [("search", True), ("reminder", True)]
+
+
 def test_it_is_tried_again_only_where_there_may_be_another_way(her):
     request = _request(her)
     request.steps, her.does = [Step("")], {"": [("first", {"ok": False})]}

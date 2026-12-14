@@ -73,6 +73,8 @@ class CameTo:
     #: Whether what its parts are can be somebody's words, which are kept with the request and told to nobody else.
     private: bool = False
     sandbox_progress: MatchedProgress | None = None
+    #: Seconds offered by the admission controller, or zero when it gave no retry time.
+    retry_after_s: float | None = None
 
 
 Tell = Callable[[str], Any]
@@ -223,6 +225,14 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         stands = stands_by(request.parts)
         logger.info("Request %s (%s): %s; %d of %d parts are so.%s", request.id, request.effect, stands,
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
+        request.deferred_until = None
+        if came.retry_after_s is not None:
+            request.deferred_until = time.time() + came.retry_after_s if came.retry_after_s > 0 else 0.0
+            request.exhausted_basis = ""
+            await ledger.changed(request, stands=stands, now="")
+            if (bench := this_work()) is not None:
+                bench.says("The runtime deferred this work. I saved its progress.")
+            return request
         checks = part_outcomes(request.parts)
         advanced = (
             prior_checks is None or basis != prior_basis
@@ -476,6 +486,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
 
     carrier = carrier or carriers().get(request.effect)
     if (carrier is None or request.removed_at or removal_is_preparing(request) or project_edit_is_active(request)
+            or not request.can_resume_admission(explicit=by_them)
             or request.legacy_model_offer or is_under_way(request) or is_held(request)):
         return False
 
