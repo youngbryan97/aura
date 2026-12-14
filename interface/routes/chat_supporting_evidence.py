@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
+from dataclasses import dataclass
 
 from core.conversation.computable_math import complete_arithmetic_term
 from core.conversation.supporting_evidence import record_supporting_reply_evidence
+from core.runtime.errors import record_degradation
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.the_turn_clock import time_for_supporting_read
 
@@ -13,15 +17,31 @@ from core.runtime.the_turn_clock import time_for_supporting_read
 _MARKED_MATH = re.compile(r"\\\((?P<inline>[^\r\n]*?)\\\)|\\\[(?P<display>.*?)\\\]", re.DOTALL)
 
 
-def _arithmetic_questions(request: str) -> tuple[tuple[str, str], ...]:
+@dataclass(frozen=True, slots=True)
+class _FormalSubproblem:
+    source: str
+    notation: str
+    marked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _WrittenSubproblems:
+    arithmetic: tuple[tuple[str, str], ...] = ()
+    formal: tuple[_FormalSubproblem, ...] = ()
+
+
+def _written_subproblems(request: str) -> _WrittenSubproblems:
+    from core.conversation.request_coverage import markdown_fences
     from core.language.typography import quotation_spans
     from core.language.what_she_is_asked_to_do import the_questions_put_to_her
 
     parts = the_questions_put_to_her(request, separate_clauses=True) or []
     if not parts:
-        return ()
-    quoted = quotation_spans(request, include_unclosed=True)
+        return _WrittenSubproblems()
+    quoted = (*quotation_spans(request, include_unclosed=True),
+              *((fence.start, fence.end) for fence in markdown_fences(request)))
     observations = []
+    formal = []
     for match in _MARKED_MATH.finditer(request):
         if any(match.start() < right and left < match.end() for left, right in quoted):
             continue
@@ -29,35 +49,80 @@ def _arithmetic_questions(request: str) -> tuple[tuple[str, str], ...]:
         if (term := complete_arithmetic_term(notation.strip() + " = ?")) is not None:
             expression, value = term
             observations.append((match[0], f"{expression} = {value}."))
+        elif notation.strip():
+            formal.append(_FormalSubproblem(match[0], notation, marked=True))
     for clause in dict.fromkeys(parts if len(parts) > 1 else ()):
-        if (term := complete_arithmetic_term(clause)) is None:
-            continue
         source = clause.rstrip(" ?")
         start = request.find(source)
         if (start < 0 or request.find(source, start + 1) >= 0
                 or any(start < right and left < start + len(source) for left, right in quoted)):
             continue
+        term = complete_arithmetic_term(clause)
+        if term is None:
+            formal.append(_FormalSubproblem(source, clause))
+            continue
         expression, value = term
         observations.append((source, f"{expression} = {value}."))
-    return tuple(observations)
+    return _WrittenSubproblems(tuple(observations), tuple(formal))
 
 
-async def record_arithmetic_support(request: str) -> None:
-    """Carry one or more independently asked calculations into a mixed reply."""
-    if len(request) > 4096 or not any(mark in request for mark in "+-*/%×÷−^"):
+async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) -> None:
+    from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+    from core.cognition.her_ways_of_thinking import mathematics
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.worked_apart import Worked
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    if (admitted := await read_floor_input(problem.notation)) is not None:
+        answer = await work_out_floor_problem(problem.notation, admitted, task="conversation", origin="operator-floor-support")
+        if answer is not None and answer.complete and answer.receipt is not None:
+            record_supporting_reply_evidence(
+                request, producer="floor", source=problem.source, observed=answer.text,
+                scope="The proof is over the stated model and its constraints.",
+                evidence_roots=(answer.receipt["receipt_sha256"],),
+            )
+        return
+    if not problem.marked:
+        return
+    concern = Concern(problem.notation.strip(), "symbolic mathematics", task="conversation", private=True,
+                      has_s=time_for_supporting_read(3.0), no_more_than="pure_compute")
+    began = time.monotonic()
+    answer = await mathematics(concern)
+    if isinstance(answer, Worked) and answer.established:
+        digest = canonical_request_hash({
+            "engine": answer.engine, "asked": answer.asked, "answer": answer.answer, "how": answer.how,
+        })
+        record_supporting_reply_evidence(
+            request, producer=answer.engine, source=problem.source,
+            observed=f"{answer.asked[:1].upper()}{answer.asked[1:]} yielded {answer.answer}. {answer.how}",
+            scope="The result follows from the written mathematical problem. Its application depends on what the equation represents.",
+            evidence_roots=(digest,),
+        )
+        await record_closed_invocation(
+            concern, "working out mathematics exactly", {"receipt_sha256": digest, "status": "checked"},
+            time.monotonic() - began, verified=True,
+        )
+
+
+async def record_computational_support(request: str) -> None:
+    """Carry independent native calculations or proofs into a mixed reply."""
+    if len(request) > 4096 or not any(mark in request for mark in "+-*/%×÷−^="):
         return
     try:
-        observations = await run_interactive_cpu(
-            _arithmetic_questions, request, timeout_s=time_for_supporting_read(2.0),
+        subproblems = await run_interactive_cpu(
+            _written_subproblems, request, timeout_s=time_for_supporting_read(2.0),
         )
-    except TimeoutError:
-        from core.runtime.errors import record_degradation
-
-        record_degradation("chat.arithmetic_support", TimeoutError("the supporting calculation was deferred"),
-                           severity="info", enforce_failure_policy=False)
+    except TimeoutError as exc:
+        record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
         return
-    for source, observed in observations:
+    for source, observed in subproblems.arithmetic:
         record_supporting_reply_evidence(
             request, producer="rational_arithmetic", source=source, observed=observed,
             scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
         )
+    try:
+        async with asyncio.timeout(time_for_supporting_read(5.0)):
+            for problem in subproblems.formal:
+                await _prove_written_subproblem(request, problem)
+    except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+        record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)

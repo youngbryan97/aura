@@ -18697,6 +18697,8 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
 @pytest.mark.parametrize(("request_text", "expected"), [
     ("What is 2400 * 37? How should we plan for spare capacity?", "2400 * 37 = 88800"),
     (r"If the upper bound is \(2.4e3 * 37\), how should we plan for spare capacity?", "2.4e3 * 37 = 88800"),
+    (r"If the constraint is \(3*x + 5 = 17\), how should we plan for spare capacity?", "yielded [4]"),
+    (r"Our sizing problem is \(max x in [0, 22]: x*(22-x)\). How should we plan for spare capacity?", "exact maximum is 121"),
 ])
 async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(monkeypatch, request_text, expected):
     from core.conversation.supporting_evidence import supporting_reply_evidence
@@ -18735,7 +18737,7 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
 
     assert seen and all(expected in support for support in seen)
     payload = json.loads(response.body)
-    assert "88800" in payload["notice"]
+    assert expected in payload["notice"]
     assert payload["response"] == ""
 
 

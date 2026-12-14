@@ -13,6 +13,7 @@ _RECEIPT_KIND = "supporting_reply_evidence"
 
 def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
+    evidence_roots: tuple[str, ...] = (),
 ) -> bool:
     """Bind a native observation and its scope to the request's exact turn."""
     turn, custody = current_turn(), current_turn_evidence_custody()
@@ -25,6 +26,7 @@ def record_supporting_reply_evidence(
         "producer": producer,
         "observation": observed,
         "scope": scope,
+        "evidence_roots": evidence_roots,
     }
     turn.record_receipt(_RECEIPT_KIND, {
         **payload, "observation_sha256": canonical_request_hash(payload),

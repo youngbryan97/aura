@@ -2538,9 +2538,9 @@ async def _run_chat_preflight(
                     evidence_profile=_evidence_profile, native_answer=native_answer,
                 )
             if not _state_native_owner:
-                from interface.routes.chat_supporting_evidence import record_arithmetic_support
+                from interface.routes.chat_supporting_evidence import record_computational_support
 
-                await record_arithmetic_support(_original_user_message)
+                await record_computational_support(_original_user_message)
 
         if not is_benchmark and not _state_native_owner:
             from interface.routes.chat_what_is_asked import begin_what_talk_needs

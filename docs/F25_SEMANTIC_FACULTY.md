@@ -123,6 +123,9 @@ The desktop ingress regression gives Aura a calculation alongside an open
 capacity-planning question. A separately asked calculation and the same
 calculation written with explicit math delimiters both supply the exact
 result to the open turn. The arithmetic establishes no capacity policy.
+The same request shape can carry a checked symbolic equation solution or a
+Floor proof. The handoff retains the proof digest with the result and keeps
+its applicability conditional on the written assumptions and domain.
 An isolated operational self-report test uses the same handoff for observed
 architecture while leaving a second question open. A whole arithmetic request
 still returns its computed answer directly.
