@@ -50,6 +50,8 @@ def tool_result_for_expression(result: Any) -> Any:
     """Preserve the recorded transport outcome while exposing unresolved effect status."""
     if tool_requires_reconciliation(result):
         return {**result, "ok": False, "manual_reconciliation_required": True}
+    if isinstance(result, Mapping) and tool_receipt_is_unconfirmed(result):
+        return {**result, "ok": False, "verification": "unconfirmed"}
     return result
 
 
@@ -58,12 +60,14 @@ def tool_execution_outcome(raw_result: object) -> str:
     from core.runtime.durable_workflow import WorkflowStatus
     from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
 
-    if tool_requires_reconciliation(raw_result):
-        return "unknown:effect_requires_reconciliation"
     if isinstance(raw_result, SkillExecutionResult):
-        raw_result = {"status": raw_result.status.value, "ok": raw_result.ok}
+        raw_result = {"status": raw_result.status, "ok": raw_result.ok, "result": raw_result.output}
     if not isinstance(raw_result, Mapping):
         return "unknown"
+    if tool_requires_reconciliation(raw_result):
+        return "unknown:effect_requires_reconciliation"
+    if tool_receipt_is_unconfirmed(raw_result):
+        return "unknown:effect_unconfirmed"
 
     declared = raw_result.get("status")
     status = str(getattr(declared, "value", declared) or "").strip().casefold()
@@ -109,7 +113,7 @@ def observed_adapter_return(result: object) -> bool | None:
         result = {"status": result.status, "ok": result.ok, "result": result.output}
     if not isinstance(result, Mapping) or result.get("deferred") is True:
         return None
-    if tool_requires_reconciliation(result):
+    if tool_receipt_is_unconfirmed(result):
         return None
 
     declared = result.get("ok")

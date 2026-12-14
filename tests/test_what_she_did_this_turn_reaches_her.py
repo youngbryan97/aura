@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from core.conversation.surface_disposition import WHAT_SHE_DID_THIS_TURN, record_tool_receipt, what_she_did_this_turn
 from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
@@ -122,16 +124,27 @@ def test_one_call_written_by_the_loop_and_by_its_caller_is_one_call():
 
 
 
-def test_unconfirmed_effect_survives_from_tool_result_to_chat():
+@pytest.mark.parametrize("inner", [
+    {"manual_reconciliation_required": True, "input_dispatched": True},
+    {"verification": "unknown:adapter_outcome_lost", "input_dispatched": True},
+])
+def test_unconfirmed_effect_survives_from_tool_result_to_chat(inner):
     import json
 
     from core.conversation.surface_disposition import her_calls_this_turn, turn_tool_receipts
     from core.epistemics.what_her_record_refutes import lines_of_the_turn
-    from core.runtime.tool_result_contracts import tool_execution_outcome
+    from core.runtime.tool_result_contracts import (
+        observed_adapter_return,
+        tool_execution_outcome,
+        tool_result_for_expression,
+    )
     from interface.routes.chat_own_source import _what_the_tools_found
 
-    raw = {"ok": False, "result": {"manual_reconciliation_required": True, "input_dispatched": True}}
+    raw = {"ok": True, "result": inner}
     outcome = tool_execution_outcome(raw)
+    assert outcome.startswith("unknown:")
+    assert observed_adapter_return(raw) is None
+    assert tool_result_for_expression(raw)["ok"] is False
     made = {"id": "call_1", "arguments": {"operation": "submit"}, "returned": json.dumps(raw)}
     with bind_turn_evidence_custody(session_id="s", turn_id="t-unconfirmed"):
         # A second observation of one call can add uncertainty that its first
