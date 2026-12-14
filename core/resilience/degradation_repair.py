@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from core.runtime.a_call_that_failed import FailedCall
+from core.runtime.exception_evidence import is_external_failure
 from core.runtime.task_ownership import (
     close_awaitable,
     create_tracked_task,
@@ -57,7 +59,6 @@ class DegradationRepairRouter:
     """Connect degradation records to resilience and repair systems."""
 
     SELF_MODIFICATION_COOLDOWN_S = 300.0
-    INCIDENT_REPEAT_THRESHOLD = 5
 
     def __init__(
         self,
@@ -179,7 +180,7 @@ class DegradationRepairRouter:
         extra: dict[str, Any],
         action: DegradationRepairAction,
     ) -> None:
-        if not self._should_dispatch_self_modification(record, incident, extra):
+        if not self._should_dispatch_self_modification(record, error, extra):
             action.self_modification_status = "not_eligible"
             return
 
@@ -309,24 +310,24 @@ class DegradationRepairRouter:
     def _should_dispatch_self_modification(
         self,
         record: Any,
-        incident: Any | None,
+        error: BaseException,
         extra: dict[str, Any],
     ) -> bool:
-        if bool(extra.get("repair_requested")):
+        if extra.get("repair_requested") is True:
             return True
         if str(getattr(record, "severity", "")) == "critical":
             return True
-        error_type = str(getattr(record, "error_type", "") or "").lower()
-        subsystem = str(getattr(record, "subsystem", "") or "").lower()
-        action = str(getattr(record, "action", "") or "").lower()
-        if any(token in error_type for token in ("timeout", "runtimeerror", "attributeerror")):
-            return True
-        if any(token in subsystem for token in ("cognitive", "mind_tick", "inference", "desktop", "tool")):
-            return True
-        if "repair" in action or "failed closed" in action:
-            return True
-        occurrence_count = int(getattr(incident, "occurrence_count", 0) or 0)
-        return occurrence_count >= min(2, self.INCIDENT_REPEAT_THRESHOLD)
+        # An ordinary degradation can wake source repair when there is an
+        # actual raised call for that lane to work from. Counters and action
+        # descriptions remain available to runtime recovery and observation.
+        call = getattr(record, "failed_call", None)
+        return (
+            isinstance(call, FailedCall)
+            and error.__traceback__ is not None
+            and getattr(record, "raised_in", None) == (call.module, call.qualname)
+            and call.error_type == f"{type(error).__module__}.{type(error).__qualname__}"
+            and not is_external_failure(call.error_type, call.causes)
+        )
 
     def _schedule_on_owner_loop(self, coro: Any, label: str) -> bool:
         if runtime_shutdown_blocks_new_work(

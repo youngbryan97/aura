@@ -25,6 +25,7 @@ from typing import Any
 
 from core.runtime.a_call_that_failed import FailedCall
 from core.runtime.errors import DegradationRecord, get_degradation_tracker, record_degradation
+from core.runtime.exception_evidence import is_external_failure as _raised_by_the_world
 from core.runtime.executors import submit_blocking_io
 from core.runtime.lockdep import checked_lock
 
@@ -88,37 +89,6 @@ def _how_many_are_kept() -> int:
 #: logged at info). LIVE 16 November 2026 her reaper's NoSuchProcess for a child that exited mid-sweep, recorded at
 #: debug, was heard as a fault every boot.
 _EXPECTED = frozenset({"debug", "info"})
-
-
-def _raised_by_the_world(error_type: str, causes: tuple[str, ...] = ()) -> bool:
-    """Whether the exception was the outside world's: a wait at her edge that ran out, a connection refused or reset, a
-    name or address that did not answer, a certificate or a protocol that failed. Read from the exception's class,
-    found among the modules her process has loaded, never from its words.
-
-    A test in her workspace runs without the network, so such a fault cannot be made again there. LIVE 20 and 21
-    November 2026 her mend of NetworkGateway.request, which raised "URLError: <urlopen error timed out>", stalled four
-    times on "Not mended: its test did not raise what she raised".
-    """
-    import http.client
-    import socket
-    import ssl
-    import urllib.error
-
-    the_worlds = (TimeoutError, ConnectionError, socket.gaierror, ssl.SSLError, urllib.error.URLError,
-                  http.client.HTTPException)
-
-    def the_worlds_class(spelled: str) -> bool:
-        parts = str(spelled or "").split(".")
-        for cut in range(len(parts) - 1, 0, -1):
-            found: Any = sys.modules.get(".".join(parts[:cut]))
-            for name in parts[cut:]:
-                found = getattr(found, name, None)
-            if isinstance(found, type):
-                return issubclass(found, the_worlds)
-        return False
-    # The exception, or any it was raised from: her code's RuntimeError raised while handling a refused connection is
-    # still the world's.
-    return any(the_worlds_class(spelled) for spelled in (error_type, *causes))
 
 
 def hear(record: DegradationRecord) -> None:

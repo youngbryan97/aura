@@ -107,7 +107,7 @@ def test_degradation_router_feeds_resilience_without_engine_available():
     )
 
     assert action.resilience_state == "friction"
-    assert action.self_modification_status == "engine_unavailable"
+    assert action.self_modification_status == "not_eligible"
     assert resilience.failures == [
         {
             "domain": "degradation:router_unit",
@@ -156,6 +156,47 @@ def test_degradation_router_dispatches_critical_repair_with_cooldown():
     assert len(self_modification.calls) == 1
     assert len(autonomous.requests) == 1
     assert self_modification.calls[0]["skill_name"] == "router_unit"
+
+
+def test_ordinary_repair_admission_uses_the_raised_call_not_the_label(monkeypatch):
+    from dataclasses import replace
+
+    from core.runtime.a_call_that_failed import FailedCall
+    from core.runtime.exception_evidence import exception_evidence
+
+    engine = FakeSelfModification()
+    router = DegradationRepairRouter(service_getter=lambda name:
+                                     engine if name == "self_modification_engine" else None)
+    monkeypatch.setattr(router, "_route_to_autonomous_repair", lambda *_: None)
+    record = _record(subsystem="cognitive_desktop", severity="warning")
+    incident = SimpleNamespace(incident_id="repeat", occurrence_count=50)
+    reported = router.route(record=record, error=TimeoutError("needs repair"), incident=incident)
+    assert reported.self_modification_status == "not_eligible"
+    assert engine.calls == []
+
+    record = _record(subsystem="fixture", severity="warning")
+    record.action = "retained the observation"
+    record.raised_in = ("core.fixture", "sample")
+    record.failed_call = FailedCall(
+        "core.fixture", "sample", "core/fixture.py", 2, "builtins.ValueError", "invalid output",
+    )
+    try:
+        raise ValueError("invalid output") from TimeoutError("service deadline")
+    except ValueError as error:
+        causes, codes = exception_evidence(error)
+        external = _record(subsystem="fixture", severity="warning")
+        external.raised_in = record.raised_in
+        external.failed_call = replace(record.failed_call, causes=causes, codes=codes)
+        reported = router.route(record=external, error=error)
+    assert reported.self_modification_status == "not_eligible"
+    assert engine.calls == []
+
+    try:
+        raise ValueError("invalid output")
+    except ValueError as error:
+        reported = router.route(record=record, error=error)
+    assert reported.self_modification_status == "dispatched"
+    assert len(engine.calls) == 1
 
 
 def test_record_degradation_updates_health_incident_and_repair_route(monkeypatch):
