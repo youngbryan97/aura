@@ -292,6 +292,7 @@ class _ClosedBookVerifierRegistry:
             domain=self.domain,
             ok=bool(assessment["proxy_admitted"]),
             checked=checked,
+            reaches_the_answer=assessment["ground_truth_verified"] is True,
             score=float(row.get("score") or 0.0),
             engine="rlc_candidate_quality_proxy_not_ground_truth",
             issues=list(assessment["issues"]),

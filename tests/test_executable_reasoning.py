@@ -326,6 +326,7 @@ async def test_public_verifier_refutation_forces_independent_operation(tmp_path)
                 domain="math",
                 ok=exact,
                 checked=True,
+                reaches_the_answer=exact,
                 score=1.0 if exact else 0.0,
                 engine="test_public_objective",
                 issues=[] if exact else ["public objective refuted candidate"],

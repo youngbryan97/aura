@@ -305,7 +305,14 @@ async def test_sealed_evaluation_cannot_retrieve_prior_answers(tmp_path, monkeyp
     def _forbidden_live_substrate_read():
         raise AssertionError("sealed evaluation read resident substrate state")
 
+    def _forbidden_cache_access():
+        raise AssertionError("sealed evaluation consulted the solved cache")
+
     monkeypatch.setattr(amp, "_read_substrate", _forbidden_live_substrate_read)
+    monkeypatch.setattr(
+        "core.brain.reasoning_solved_cache.get_reasoning_solved_cache", _forbidden_cache_access,
+    )
+    monkeypatch.setattr(amp._calibration, "_felt_trace_for", lambda *_: _forbidden_live_substrate_read())
 
     out = await amp.amplify(
         AmplificationRequest(
@@ -315,7 +322,6 @@ async def test_sealed_evaluation_cannot_retrieve_prior_answers(tmp_path, monkeyp
             sample_budget=3,
             context={
                 "disable_batched_candidates": True,
-                "read_only_evaluation": True,
                 "sealed_evaluation": True,
                 "skip_evidence": True,
             },
@@ -324,6 +330,36 @@ async def test_sealed_evaluation_cannot_retrieve_prior_answers(tmp_path, monkeyp
 
     assert out.answer
     assert "playbooks_injected" not in out.receipt.fallbacks_used
+
+
+@pytest.mark.asyncio
+async def test_sealed_executable_reasoning_does_not_load_learned_steps(monkeypatch):
+    from core.brain import executable_reasoning
+    from core.brain import reasoning_amplifier_v2 as reasoning
+
+    def forbidden_steps():
+        pytest.fail("sealed evaluation consulted learned procedure steps")
+
+    async def derive(**kwargs):
+        assert kwargs["kept_steps"] is None
+
+    monkeypatch.setattr(reasoning, "_flag_on", lambda name: name == "AURA_EXECUTABLE_REASONING")
+    monkeypatch.setattr("core.learning.procedures_from_solved_examples.her_kept_steps", forbidden_steps)
+    monkeypatch.setattr(executable_reasoning, "derive_executable_candidate", derive)
+    amp = ReasoningAmplifierV2(_gen("The answer is 4."), sandbox=object(), verifier=_CheckedPassingVerifier())
+    context = {"sealed_evaluation": True, "enable_executable_reasoning": True}
+    request = AmplificationRequest(objective="What is 2 plus 2?", task_type="math", context=context)
+    assert (await amp.amplify(request)).verified
+    assert context == {"sealed_evaluation": True, "enable_executable_reasoning": True}
+
+
+def test_diagnostic_assessment_cannot_supply_verifier_authority():
+    from core.brain.verifiers.base import VerificationResult
+
+    verdict = VerificationResult(
+        domain="math", ok=True, checked=True, detail={"assessment": {"ground_truth_verified": True}},
+    )
+    assert not ReasoningAmplifierV2._executable_verdict_is_authoritative(verdict)
 
 
 @pytest.mark.asyncio

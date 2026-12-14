@@ -27,13 +27,14 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import wraps
 from typing import Any
 
 from core.brain.generation_provenance import attributed_text, generation_metadata_of
 from core.brain.live_mind_contract import append_text_mutation
+from core.brain.verifiers.base import verifies_answer
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.ReasoningAmplifierV2")
@@ -911,8 +912,12 @@ class ReasoningAmplifierV2:
         start = time.monotonic()
         deadline = start + max(2.0, float(request.time_budget_s))
         fallbacks: list[str] = []
-        read_only_evaluation = bool(request.context.get("read_only_evaluation"))
         sealed_evaluation = bool(request.context.get("sealed_evaluation"))
+        read_only_evaluation = sealed_evaluation or bool(request.context.get("read_only_evaluation"))
+        context = {**request.context, "read_only_evaluation": read_only_evaluation}
+        if sealed_evaluation:
+            context["disable_batched_candidates"] = True
+        request = replace(request, context=context)
 
         # 1. normalize the problem into a structured task model.
         problem = normalize_problem(
@@ -1107,7 +1112,9 @@ class ReasoningAmplifierV2:
         evidence = list(problem.required_evidence) + list(request.context.get("evidence", []) or [])
         source_answer = str(answer or "")
         mutation_receipt: dict[str, Any] = {}
-        calibrated_answer, calibration = self._calibrate(answer, verdict, evidence)
+        calibrated_answer, calibration = self._calibrate(
+            answer, verdict, evidence, include_live_felt=not sealed_evaluation,
+        )
         append_text_mutation(
             mutation_receipt,
             stage="reasoning_amplifier.calibration",
@@ -1450,13 +1457,14 @@ class ReasoningAmplifierV2:
         ):
             return None
         kept_steps = None
-        try:
-            from core.learning.procedures_from_solved_examples import her_kept_steps
+        if not context.get("sealed_evaluation"):
+            try:
+                from core.learning.procedures_from_solved_examples import her_kept_steps
 
-            kept_steps = her_kept_steps()
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            record_degradation("amplifier_v2_kept_steps", exc, severity="warning",
-                               action="programs run without her kept kinds as steps")
+                kept_steps = her_kept_steps()
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                record_degradation("amplifier_v2_kept_steps", exc, severity="warning",
+                                   action="programs run without her kept kinds as steps")
         try:
             from core.brain.executable_reasoning import derive_executable_candidate
 
@@ -1489,19 +1497,8 @@ class ReasoningAmplifierV2:
 
     @staticmethod
     def _executable_verdict_is_authoritative(verdict: Any) -> bool:
-        """Require exact authority when a verifier exposes that distinction."""
-
-        if not bool(getattr(verdict, "ok", False)) or not bool(
-            getattr(verdict, "checked", False)
-        ) or not getattr(verdict, "verification_was_possible", True):
-            return False
-        detail = getattr(verdict, "detail", None)
-        if isinstance(detail, dict) and "assessment" in detail:
-            assessment = detail.get("assessment") or {}
-            return bool(assessment.get("ground_truth_verified"))
-        # A pass is authority over an answer only where the check reached the answer itself
-        # (VerificationResult.reaches_the_answer); a clean audit of the working refutes nothing and confirms nothing.
-        return bool(getattr(verdict, "reaches_the_answer", False))
+        """Apply the same verifier contract as the other reasoning paths."""
+        return verifies_answer(verdict)
 
     async def _deep_path(self, problem, guard_text, sample_budget, deadline, mode, context, fallbacks):
         """Search within the admitted budget and verify any proposed repair."""
@@ -1651,13 +1648,14 @@ class ReasoningAmplifierV2:
             )
         return ""
 
-    def _calibrate(self, answer: str, verdict: Any, evidence: list[str]):
+    def _calibrate(self, answer: str, verdict: Any, evidence: list[str], *, include_live_felt: bool = True):
         gate = self._ensure_calibration()
         report = gate.assess(
             answer,
             verification=verdict,
             evidence=evidence,
             tool_verified=self._executable_verdict_is_authoritative(verdict),
+            include_live_felt=include_live_felt,
         )
         return report.calibrated_answer or answer, report
 
@@ -1870,9 +1868,9 @@ async def amplify_turn(
     memory, evidence provider, substrate) and runs the full pipeline for a turn.
     ``extra_context`` is merged into the request context. Evaluation callers can
     use ``read_only_evaluation`` to retain retrieval while suppressing caches,
-    training captures, preference pairs, and episode writes. A contamination-
-    sensitive benchmark must additionally set ``sealed_evaluation`` to disable
-    reasoning-memory, playbook, cache, and evidence retrieval. ``escalate_generate``
+    training captures, preference pairs, and episode writes. Sealed evaluation
+    also disables retrieval of reasoning memory, learned procedures, evidence
+    and current substrate state. ``escalate_generate``
     may be passed through ``**kw`` to enable the deep-tier verifier-of-last-resort.
     """
     tt = task_type or classify_task_type(objective)

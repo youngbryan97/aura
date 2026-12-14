@@ -183,6 +183,7 @@ class CalibrationGate:
         tool_verified: bool = False,
         known_facts: list[str] | None = None,
         felt: Any | None = None,
+        include_live_felt: bool = True,
     ) -> CalibrationReport:
         evidence_blob = "\n".join(str(e) for e in (evidence or [])).lower()
         known_blob = "\n".join(str(k) for k in (known_facts or [])).lower()
@@ -204,8 +205,10 @@ class CalibrationGate:
         # contested regions lose their nerve (see _apply_felt).
         if felt is not None:
             felt_trace, felt_channel = felt, "supplied"
-        else:
+        elif include_live_felt:
             felt_trace, felt_channel = self._felt_trace_for(answer)
+        else:
+            felt_trace, felt_channel = None, ""
         felt_demotions = 0
         felt_conf: float | None = None
         if felt_trace is not None:
