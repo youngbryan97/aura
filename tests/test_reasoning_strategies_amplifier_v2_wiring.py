@@ -36,11 +36,14 @@ async def test_arithmetic_error_marked_unverified_live():
 
 
 @pytest.mark.asyncio
-async def test_code_query_routes_through_amplifier_v2():
+@pytest.mark.parametrize("with_function_example", [False, True])
+async def test_code_verification_requires_evidence_of_behavior(with_function_example):
     strat = _strategies("```python\ndef f(x):\n    return x + 1\n```")
-    result = await strat.execute("write a function that increments x", strategy=StrategyType.DECOMPOSE)
+    verification_context = {"function_examples": [{"name": "increment", "function": "f", "args": [4], "expected": 5}]}
+    result = await strat.execute("write a function that increments x", strategy=StrategyType.DECOMPOSE,
+                                 verification_context=verification_context if with_function_example else None)
     assert result.metadata.get("amplifier_v2") is True
-    assert result.metadata.get("verified") is True
+    assert result.metadata.get("verified") is with_function_example
 
 
 @pytest.mark.asyncio

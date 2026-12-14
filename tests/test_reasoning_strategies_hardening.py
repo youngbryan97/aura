@@ -101,29 +101,21 @@ async def test_tool_augmented_degradation_does_not_mask_reasoning(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_legacy_consistency_degradation_does_not_mask_vote(monkeypatch):
-    from core.brain import reasoning_amplifier
-
+async def test_consistency_without_verification_uses_one_unmeasured_draft(monkeypatch):
     monkeypatch.setenv("AURA_REASONING_AMPLIFIER_V2", "0")
-    monkeypatch.setattr(
-        reasoning_amplifier,
-        "amplify",
-        lambda _answers: (_ for _ in ()).throw(RuntimeError("amplifier unavailable")),
-    )
-
-    calls = 0
+    calls = []
 
     async def generate(prompt, **_kwargs):
-        nonlocal calls
-        calls += 1
-        return "stable answer" if calls < 3 else "alternate answer"
+        calls.append(prompt)
+        return "A provisional comparison."
 
     result = await ReasoningStrategies(generate).execute(
         "compare two possibilities",
         strategy=StrategyType.CONSISTENCY,
-        bypass_amplifier=True,
     )
 
-    assert result.content in {"stable answer", "alternate answer"}
-    assert result.strategy_used is StrategyType.CONSISTENCY
-    assert result.metadata["samples"] == 3
+    assert calls == ["compare two possibilities"]
+    assert result.content == "A provisional comparison."
+    assert result.strategy_used is StrategyType.DIRECT
+    assert result.metadata["verification_status"] == "unmeasured"
+    assert result.confidence == 0.0

@@ -8,7 +8,7 @@ query characteristics.
 Strategy Selection Rules:
   - DEBATE:       Complex ethical/opinion questions → two perspectives + judge
   - DECOMPOSE:    Multi-step objectives → break into subtasks
-  - CONSISTENCY:  Factual questions → multiple samples → majority vote
+  - CONSISTENCY:  Candidate improvement through evidence-backed verification
   - COMPRESS:     Long context → summarize preserving key facts
   - RECOVER:      Error context → propose recovery plan
   - CONFIDENCE:   Any answer → estimate confidence 0-1
@@ -76,7 +76,7 @@ class StrategyType(Enum):
     DIRECT = auto()       # Pass-through (default)
     DEBATE = auto()       # Multi-perspective reasoning
     DECOMPOSE = auto()    # Task decomposition
-    CONSISTENCY = auto()  # Self-consistency (majority vote)
+    CONSISTENCY = auto()  # Verifier-backed comparison
     CHAIN_OF_THOUGHT = auto()  # Explicit step-by-step
 
 
@@ -861,106 +861,14 @@ class ReasoningStrategies:
             metadata={"step_count": len(steps)}
         )
 
-    async def _consistency(self, query: str, samples: int = 3, **kwargs) -> StrategyResult:
-        """Self-consistency: generate multiple answers and pick the most common."""
-        # Generate multiple samples concurrently
-        coros = [
-            self._generate_text(
-                f"Answer this question concisely and accurately:\n\n{query}",
-                temperature=0.7,
-                **{k: v for k, v in kwargs.items() if k != 'temperature'}
-            )
-            for _ in range(samples)
-        ]
-        
-        answers = await asyncio.gather(*coros)
-        valid_answers = [a for a in answers if a]
-        
-        if not valid_answers:
-            return await self._direct(query, **kwargs)
-        
-        if len(valid_answers) == 1:
-            return StrategyResult(
-                content=valid_answers[0],
-                strategy_used=StrategyType.CONSISTENCY,
-                confidence=0.6,
-                reasoning_steps=["Only one valid sample generated"]
-            )
-
-        # Frontier upgrade — VERIFIER-FILTERED self-consistency: discard sampled paths
-        # that Aura's own deduction engine proves contain a non-sequitur or arithmetic
-        # error, then take the answer the verifier-clean paths converge on. This is what
-        # lifts a base model's accuracy (sample → verify → vote), not a bigger network.
-        amplified = None
-        try:
-            from core.brain.reasoning_amplifier import amplify
-
-            amplified = await amplify(valid_answers)
-            # Adaptive escalation — think LONGER when uncertain: if the verifier-clean
-            # paths haven't converged, spend more compute (up to a cap) drawing fresh
-            # samples until a verified consensus emerges or the budget is exhausted.
-            escalate_cap = int(kwargs.get("max_samples", 7))
-            while (
-                len(valid_answers) < escalate_cap
-                and not (amplified.verified and amplified.agreement >= 0.67)
-            ):
-                extra = await asyncio.gather(*[
-                    self._generate_text(
-                        f"Answer this question concisely and accurately:\n\n{query}",
-                        temperature=0.9,
-                        **{k: v for k, v in kwargs.items() if k not in ('temperature', 'max_samples')},
-                    )
-                    for _ in range(2)
-                ])
-                extra = [a for a in extra if a]
-                if not extra:
-                    break
-                valid_answers.extend(extra)
-                amplified = await amplify(valid_answers)
-        except _REASONING_RECOVERABLE_ERRORS as exc:
-            _record_reasoning_degradation(
-                exc,
-                action="continued consistency reasoning without legacy amplifier consensus",
-                extra={"stage": "consistency_amplify"},
-            )
-
-        if amplified is not None and amplified.answer:
-            return StrategyResult(
-                content=amplified.answer,
-                strategy_used=StrategyType.CONSISTENCY,
-                confidence=amplified.confidence,
-                reasoning_steps=[
-                    f"Sampled {amplified.n} reasoning paths; {amplified.valid_n} were verifier-clean.",
-                    f"Self-consistency agreement: {amplified.agreement:.0%}"
-                    f"{' (verified winner)' if amplified.verified else ''}.",
-                ],
-                metadata={
-                    "samples": amplified.n,
-                    "verifier_clean": amplified.valid_n,
-                    "agreement_ratio": amplified.agreement,
-                    "verified_winner": amplified.verified,
-                },
-            )
-
-        # Fallback (amplifier unavailable): original LLM-consensus path.
-        consensus_prompt = (
-            f"Question: {query}\n\n"
-            f"I generated {len(valid_answers)} different answers:\n\n"
-            + "\n\n".join(f"Answer {i+1}:\n{a}" for i, a in enumerate(valid_answers))
-            + "\n\nWhich answer is most accurate? Provide the best answer, "
-            "incorporating the most consistently mentioned facts across all answers."
-        )
-        best = await self._generate_text(consensus_prompt, **kwargs)
-        if not best:
-            best = valid_answers[0]
-        agreement_ratio = 1.0 if len(set(a.strip()[:50] for a in valid_answers)) == 1 else 0.7
-        return StrategyResult(
-            content=best,
-            strategy_used=StrategyType.CONSISTENCY,
-            confidence=min(0.95, 0.6 + agreement_ratio * 0.3),
-            reasoning_steps=[f"Sample {i+1}: {a[:100]}..." for i, a in enumerate(valid_answers)],
-            metadata={"samples": len(valid_answers), "agreement_ratio": agreement_ratio}
-        )
+    async def _consistency(self, query: str, **kwargs) -> StrategyResult:
+        """Keep a language draft available when the verifier-backed path cannot serve."""
+        kwargs.pop("samples", None)
+        kwargs.pop("max_samples", None)
+        draft = await self._direct(query, **kwargs)
+        draft.metadata["verification_status"] = "unmeasured"
+        draft.confidence = 0.0
+        return draft
 
     async def _chain_of_thought(self, query: str, **kwargs) -> StrategyResult:
         """Explicit chain-of-thought reasoning."""

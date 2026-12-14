@@ -1033,13 +1033,8 @@ class ReasoningAmplifierV2:
                 problem, guard_text, sample_budget, deadline, mode, request.context, fallbacks
             )
 
-        # Verified-answer semantics, fail-closed (July external review): a
-        # verdict of None means the verifier CRASHED or never ran — that is
-        # not a pass. verifier_ok = "the verifier did not object";
-        # verifier_checked = "the verifier actually evaluated something".
-        # Only ok AND checked may ever be presented as *verified*: a vacuous
-        # pass (prose with nothing to evaluate) is unverified by definition.
-        verifier_ok = bool(getattr(verdict, "ok", False)) if verdict is not None else False
+        # Keep any diagnostic from the check. Promotion also requires a
+        # completed check that established the answer itself.
         verifier_checked = bool(getattr(verdict, "checked", False))
         verifier_issues = list(getattr(verdict, "issues", []) or []) if verdict is not None else []
         if verdict is None:
@@ -1057,7 +1052,7 @@ class ReasoningAmplifierV2:
         # evidence that a stronger tier is unnecessary. Escalation now turns
         # on the same conjunction the final verdict uses.
         if (
-            not (verifier_ok and verifier_checked)
+            not self._executable_verdict_is_authoritative(verdict)
             and self._escalate_generate is not None
             and mode in (ReasoningMode.DEEP, ReasoningMode.EXTREME, ReasoningMode.PROOF)
             and time.monotonic() < deadline
@@ -1087,12 +1082,9 @@ class ReasoningAmplifierV2:
                 # "Did not object" includes a verifier that crashed or ran out of
                 # time, and adopting a candidate is treating it as the better
                 # answer. A check that could not run cannot make that case.
-                if bool(getattr(esc_verdict, "ok", False)) and bool(
-                    getattr(esc_verdict, "verification_was_possible", True)
-                ):
+                if self._executable_verdict_is_authoritative(esc_verdict):
                     answer = cand
                     verdict = esc_verdict
-                    verifier_ok = True
                     # verifier_checked MUST be re-read from the escalated verdict.
                     # Leaving it stale carried the *previous* candidate's "yes, I
                     # evaluated something" onto a brand-new answer this verdict may
@@ -1127,7 +1119,7 @@ class ReasoningAmplifierV2:
         evidence = list(problem.required_evidence) + list(request.context.get("evidence", []) or [])
         source_answer = str(answer or "")
         mutation_receipt: dict[str, Any] = {}
-        calibrated_answer, calibration = self._calibrate(answer, verdict, evidence, verifier_ok)
+        calibrated_answer, calibration = self._calibrate(answer, verdict, evidence)
         append_text_mutation(
             mutation_receipt,
             stage="reasoning_amplifier.calibration",
@@ -1142,13 +1134,13 @@ class ReasoningAmplifierV2:
         # PROOF mode refuses to answer unless something ACTUALLY survived
         # verification: a crashed verifier or a vacuous pass (nothing
         # checkable) is not proof. Refusal-on-unverifiable is the feature.
-        if mode is ReasoningMode.PROOF and not (verifier_ok and verifier_checked):
+        if mode is ReasoningMode.PROOF and not self._executable_verdict_is_authoritative(verdict):
             if verdict is None:
                 reason = "the verifier was unavailable"
             elif not verifier_checked:
                 reason = "nothing in the answer was mechanically checkable"
             else:
-                reason = "; ".join(verifier_issues[:2]) or "no verifier-clean candidate"
+                reason = "; ".join(verifier_issues[:2]) or "the check did not establish the answer"
             pre_refusal_answer = calibrated_answer
             calibrated_answer = (
                 f"I can't assert an answer here: it did not survive verification ({reason})."
@@ -1165,6 +1157,29 @@ class ReasoningAmplifierV2:
             )
             fallbacks.append("proof_refused_unverified")
 
+        # Only the "verified" outcome is correctness. A pass beside an engine
+        # that crashed or timed out is a pass from fewer checks than were asked
+        # for, and the receipt already names it verifier_failed or timed_out;
+        # the flag has to agree with the name.
+        verified_pass = self._executable_verdict_is_authoritative(verdict)
+        confidence = round(
+            min(calibration.confidence, 0.98 if verified_pass else 0.55), 4
+        )
+        # A calibration rewrite can replace a checked answer only if the
+        # verifier reaches the rewritten answer itself.
+        delivered_verdict = verdict
+        if verified_pass and calibrated_answer != answer:
+            rewrite_verdict = await self._verify(calibrated_answer, problem, request.context)
+            if self._executable_verdict_is_authoritative(rewrite_verdict):
+                delivered_verdict = rewrite_verdict
+            else:
+                calibrated_answer = answer
+                mutation_receipt.clear()
+                fallbacks.append("retained_verified_answer_after_rewrite")
+        delivered_reached = self._executable_verdict_is_authoritative(delivered_verdict)
+        delivered_confidence = (
+            confidence if delivered_reached else round(min(confidence, 0.55), 4)
+        )
         text_mutations = list(mutation_receipt.get("text_mutations") or [])
         if text_mutations:
             winning_generation_metadata = {
@@ -1175,57 +1190,21 @@ class ReasoningAmplifierV2:
                 "reasoning_text_mutations": text_mutations,
             }
 
-        # Only the "verified" outcome is correctness. A pass beside an engine
-        # that crashed or timed out is a pass from fewer checks than were asked
-        # for, and the receipt already names it verifier_failed or timed_out;
-        # the flag has to agree with the name.
-        verified_pass = (
-            verifier_ok
-            and verifier_checked
-            and bool(getattr(verdict, "verification_was_possible", True))
-        )
-        confidence = round(
-            min(calibration.confidence, 0.98 if verified_pass else 0.55), 4
-        )
-        # CTX2-AMP-002. The verdict was taken on `answer`, and the person is
-        # handed `calibrated_answer`. The durable sinks below already keep the
-        # text that earned the pass; the delivered text was still going out
-        # under it. When the two differ it faces the verifier itself.
-        delivered_verdict = verdict
-        if verified_pass and calibrated_answer != answer:
-            delivered_verdict = await self._verify(calibrated_answer, problem, request.context)
-        delivered_pass = bool(
-            delivered_verdict is not None
-            and getattr(delivered_verdict, "ok", False)
-            and getattr(delivered_verdict, "checked", False)
-            and getattr(delivered_verdict, "verification_was_possible", True)
-        )
-        # Whether that pass reached the delivered answer itself, which is what "verified" claims to the person and
-        # what a checked verifier's authority to replace a draft rests on.
-        delivered_reached = delivered_pass and self._executable_verdict_is_authoritative(delivered_verdict)
-        if verified_pass and not delivered_pass:
-            fallbacks.append("delivered_rewrite_not_verified")
-        delivered_confidence = (
-            confidence if delivered_reached else round(min(confidence, 0.55), 4)
-        )
-
         # 9b. learn from the outcome — memoize wins, queue losses for idle retry.
         # CRITICAL soundness gate: only cache/learn when the verifier ACTUALLY checked
         # (verdict.checked). A vacuous pass (ok=True, checked=False — e.g. prose with no
         # arithmetic to evaluate) must never be cached, or a wrong answer gets served as
         # truth forever. The hard bench caught exactly this poisoning.
         if "solved_cache_hit" not in fallbacks and not read_only_evaluation:
-            learned_pass = verified_pass and self._executable_verdict_is_authoritative(verdict)
-            await asyncio.to_thread(self._amplify_cp126_d45893c2_verification, answer, calibrated_answer, confidence, mode, problem, request, strategy, learned_pass, verifiers_run)
+            await asyncio.to_thread(self._amplify_cp126_d45893c2_verification, answer, calibrated_answer, confidence, mode, problem, request, strategy, verified_pass, verifiers_run)
 
         # 10. record the episode so the next one is wiser.
-        original_reached = self._executable_verdict_is_authoritative(verdict)
-        if not read_only_evaluation and (original_reached or getattr(verdict, "outcome", "") == "contradicted"):
+        if not read_only_evaluation and (verified_pass or getattr(verdict, "outcome", "") == "contradicted"):
             try:
                 self._ensure_memory().record(
                     task_type=problem.task_type,
                     objective=problem.objective,
-                    passed=original_reached,
+                    passed=verified_pass,
                     verifier_issues=verifier_issues,
                 )
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
@@ -1293,7 +1272,7 @@ class ReasoningAmplifierV2:
 
     # ------------------------------------------------------------------ paths
     async def _shallow_path(self, problem, guard_text, sample_budget, deadline, mode, context, fallbacks):
-        """FAST/NORMAL: sample N, verifier-filter, self-consistency."""
+        """Evaluate executable attempts and compare drafts with independent verifiers."""
         from core.brain.executable_reasoning import select_executable_strategies
 
         executable_strategies = select_executable_strategies(
@@ -1350,7 +1329,7 @@ class ReasoningAmplifierV2:
                 # what came before and not to reach it again. What came before was right.
                 fallbacks.append("executable_reasoning_unchecked")
                 break
-            if not passed and candidate_sha256:
+            if getattr(executable_verdict, "outcome", "") == "contradicted" and candidate_sha256:
                 excluded_candidates.append(candidate_sha256)
             if passed:
                 executable_candidates.setdefault(str(executable.candidate), []).append(
@@ -1406,15 +1385,9 @@ class ReasoningAmplifierV2:
             answer = candidates[0]
             verdict = await self._verify(answer, problem, context)
             return answer, 1.0, verdict, len(candidates), "direct"
-        # NORMAL — verifier-filtered self-consistency over the pool.
-        from core.brain.reasoning_amplifier import amplify
-
-        verdicts = await asyncio.gather(*[self._verify(c, problem, context) for c in candidates])
-        clean = [
-            c
-            for c, v in zip(candidates, verdicts, strict=True)
-            if v is not None and bool(getattr(v, "ok", False))
-        ]
+        distinct = tuple(dict.fromkeys(candidates))
+        verdicts = await asyncio.gather(*(self._verify(candidate, problem, context) for candidate in distinct))
+        checked = tuple(zip(distinct, verdicts, strict=True))
         # Harvest the NEGATIVE signal the SFT-only path discards: verified-correct vs
         # verified-wrong candidates for the SAME problem become sound DPO preference pairs
         # (RLVR data, the verifier is the reward). Best-effort; never affects this turn's answer.
@@ -1440,7 +1413,7 @@ class ReasoningAmplifierV2:
                             ),
                             confidence=float(getattr(v, "score", 0.0) or 0.0),
                         )
-                        for c, v in zip(candidates, verdicts, strict=True)
+                        for c, v in checked
                     ],
                     domain=problem.task_type,
                 )
@@ -1450,11 +1423,15 @@ class ReasoningAmplifierV2:
                     exc,
                     severity="debug",
                 )
-        pool = clean or candidates
-        result = await amplify(pool)
-        winner = result.answer or pool[0]
-        verdict = await self._verify(winner, problem, context)
-        return winner, result.agreement, verdict, len(candidates), "self_consistency"
+        for candidate, verdict in checked:
+            if self._executable_verdict_is_authoritative(verdict):
+                return candidate, 0.0, verdict, len(candidates), "verified_candidate"
+        # Preserve a draft for expression when the verifiers leave the task
+        # open. Duplicate generations share the same evidence.
+        draft, verdict = next(((candidate, verdict) for candidate, verdict in checked
+                               if getattr(verdict, "outcome", "") != "contradicted"), checked[0])
+        fallbacks.append("no_independently_verified_candidate")
+        return draft, 0.0, verdict, len(candidates), "provisional_candidate"
 
     async def _derive_executable_candidate(
         self,
@@ -1578,7 +1555,7 @@ class ReasoningAmplifierV2:
             verdict_court = None
 
         if verdict_court is None or not getattr(verdict_court, "answer", ""):
-            fallbacks.append("courtroom_fallback_to_self_consistency")
+            fallbacks.append("courtroom_fallback_to_candidate_verification")
             return await self._shallow_path(problem, guard_text, max(3, sample_budget), deadline, ReasoningMode.NORMAL, context, fallbacks)
 
         answer = verdict_court.answer
@@ -1715,13 +1692,13 @@ class ReasoningAmplifierV2:
             )
         return ""
 
-    def _calibrate(self, answer: str, verdict: Any, evidence: list[str], verifier_ok: bool):
+    def _calibrate(self, answer: str, verdict: Any, evidence: list[str]):
         gate = self._ensure_calibration()
         report = gate.assess(
             answer,
             verification=verdict,
             evidence=evidence,
-            tool_verified=bool(verifier_ok and getattr(verdict, "checked", False)),
+            tool_verified=self._executable_verdict_is_authoritative(verdict),
         )
         return report.calibrated_answer or answer, report
 

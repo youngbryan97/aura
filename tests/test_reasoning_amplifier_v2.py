@@ -111,7 +111,9 @@ async def test_clean_code_is_verified_only_where_a_check_ran_it_on_the_tasks_exa
     answer = "Here is the fix:\n```python\ndef add(a, b):\n    return a + b\n```"
     compiled = await _amp(_gen(answer), tmp_path / "compiled").amplify(
         AmplificationRequest(objective="write an add function", task_type="code", mode=ReasoningMode.NORMAL))
-    assert compiled.answer == answer and not compiled.verified
+    assert compiled.answer.partition("```python")[2] == answer.partition("```python")[2]
+    assert not compiled.verified
+    assert compiled.receipt.promotion_authority == "none"
     examples = [{"name": "mixed signs", "function": "add", "args": [-3, 7], "expected": 4},
                 {"name": "zero", "function": "add", "args": [0, 0], "expected": 0}]
     run = await _amp(_gen(answer), tmp_path / "run").amplify(
@@ -401,7 +403,9 @@ async def test_deep_mode_math_uses_answer_preserving_path(tmp_path):
     out = await amp.amplify(req)
     assert out.receipt.mode == "deep"
     assert "courtroom" not in out.receipt.strategy_used
-    assert "sandbox" in out.receipt.strategy_used or "self_consistency" in out.receipt.strategy_used
+    assert "sandbox" in out.receipt.strategy_used or out.receipt.strategy_used in {
+        "verified_candidate", "provisional_candidate",
+    }
 
 
 @pytest.mark.asyncio
@@ -412,7 +416,38 @@ async def test_deep_mode_prose_uses_courtroom(tmp_path):
                                task_type="architecture", mode=ReasoningMode.DEEP, time_budget_s=20.0)
     out = await amp.amplify(req)
     assert out.receipt.mode == "deep"
-    assert out.receipt.strategy_used in {"courtroom", "self_consistency", "direct"}
+    assert out.receipt.strategy_used in {"courtroom", "verified_candidate", "provisional_candidate", "direct"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("checked_answer", [True, False])
+async def test_candidate_repetition_cannot_outvote_independent_verification(tmp_path, monkeypatch, checked_answer):
+    from unittest.mock import AsyncMock
+
+    from core.brain.verifiers.base import VerificationResult
+
+    amp = _amp(_gen("unused"), tmp_path)
+    problem = SimpleNamespace(objective="Compare the recorded procedure results.", task_type="architecture")
+    candidates = ["First reading.", "Repeated reading.", "Repeated reading.", "Independently checked reading."]
+    monkeypatch.setattr(amp, "_generate_candidates", AsyncMock(return_value=candidates))
+    monkeypatch.setattr("core.brain.executable_reasoning.select_executable_strategies", lambda *_args, **_kwargs: ())
+    verified = []
+
+    async def verify(candidate, *_args):
+        verified.append(candidate)
+        return VerificationResult("architecture", ok=True, checked=True,
+                                  reaches_the_answer=checked_answer and candidate == candidates[-1])
+
+    monkeypatch.setattr(amp, "_verify", verify)
+    fallbacks = []
+    answer, agreement, verdict, count, strategy = await amp._shallow_path(
+        problem, "", 4, time.monotonic() + 5, ReasoningMode.NORMAL, {"read_only_evaluation": True}, fallbacks,
+    )
+    assert count == 4 and agreement == 0.0
+    assert verified == [candidates[0], candidates[1], candidates[-1]]
+    assert answer == candidates[-1 if checked_answer else 0]
+    assert verdict.reaches_the_answer is checked_answer
+    assert strategy == ("verified_candidate" if checked_answer else "provisional_candidate")
 
 
 @pytest.mark.asyncio
@@ -667,7 +702,23 @@ async def test_proof_mode_refuses_on_vacuous_pass(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_rewrite_that_fails_its_own_check_carries_no_verifier_authority(tmp_path):
+async def test_proof_mode_requires_verification_of_the_answer_itself(tmp_path):
+    from core.brain.verifiers.base import VerificationResult
+
+    class _ChecksWorking:
+        async def verify(self, _candidate, **_kwargs):
+            return VerificationResult(domain="generic", ok=True, checked=True, engine="structure")
+
+    amp = _amp_with_verifier(_gen("A well-formed candidate."), _ChecksWorking(), tmp_path)
+    out = await amp.amplify(AmplificationRequest(objective="Establish the result of the recorded task.",
+                                                 task_type="generic", mode=ReasoningMode.PROOF))
+    assert "the check did not establish the answer" in out.answer
+    assert out.verified is False
+    assert out.receipt.promotion_authority == "none"
+
+
+@pytest.mark.asyncio
+async def test_a_rewrite_that_fails_its_own_check_keeps_the_verified_answer(tmp_path):
     from core.brain.verifiers.base import VerificationResult
 
     class _RewritingCalibration:
@@ -678,13 +729,15 @@ async def test_a_rewrite_that_fails_its_own_check_carries_no_verifier_authority(
     class _PassesOnlyTheRaw:
         async def verify(self, candidate, *, task_type=None, context=None):
             raw = str(candidate).strip() == "Raw candidate."
-            return VerificationResult(domain="generic", ok=raw, checked=True, engine="exact")
+            return VerificationResult(domain="generic", ok=raw, checked=True, engine="exact",
+                                      reaches_the_answer=raw)
 
     amp = ReasoningAmplifierV2(_gen("Raw candidate."), verifier=_PassesOnlyTheRaw(),
                                calibration=_RewritingCalibration(),
                                memory=ReasoningMemory(path=tmp_path / "refl.jsonl"))
     out = await amp.amplify(AmplificationRequest(objective="Give a bounded answer", task_type="generic",
                                                  mode=ReasoningMode.FAST))
-    assert out.answer == "Calibrated answer." and out.verified is False
-    assert "delivered_rewrite_not_verified" in out.receipt.fallbacks_used
-    assert out.receipt.promotion_authority == "none"
+    assert out.answer == "Raw candidate." and out.verified is True
+    assert "retained_verified_answer_after_rewrite" in out.receipt.fallbacks_used
+    assert out.receipt.promotion_authority == "checked_verifier"
+    assert not out.text_mutations
