@@ -12599,16 +12599,15 @@ def _refuse_action_beyond_authority(
             return None
         needed = action_effect_scope(target, action, skill_scope, arguments=tool_args)
     except (AttributeError, ImportError, TypeError, ValueError) as exc:
-        logger.debug("Action scope unavailable, no authority verdict: %s", exc)
-        return None
+        logger.warning("Could not establish the capability effect scope: %s", type(exc).__name__)
+        detail = "The action's effect scope could not be established."
+    else:
+        detail = f"'{tool_name}' with action '{action or 'unspecified'}' needs {needed} authority. This turn has {authorised}."
     return {
         "ok": False,
         "status": "refused",
-        "error": (
-            f"'{tool_name}' with action '{action or 'unspecified'}' needs "
-            f"{needed} authority; this turn has {authorised}. Ask for it "
-            "explicitly, or use an action that stays within scope."
-        ),
+        "input_dispatched": False,
+        "error": detail,
         "engine": "capability_engine",
     }
 

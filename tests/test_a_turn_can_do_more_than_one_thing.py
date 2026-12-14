@@ -139,11 +139,11 @@ def test_a_turn_with_no_declared_authority_is_left_alone():
 
 
 def test_the_tool_map_carries_a_working_set():
+    import inspect
+
     from core.brain.llm.runtime_wiring import build_agentic_tool_map
 
     # A sequence and a single name are both accepted; the filter is membership.
-    import inspect
-
     source = inspect.getsource(build_agentic_tool_map)
     assert "wanted" in source
     assert "name != required_skill" not in source
@@ -219,3 +219,16 @@ def test_the_named_set_survives_the_registrys_own_ranking(monkeypatch):
     offered = runtime_wiring.build_agentic_tool_map(wanted, objective="x", max_tools=2)
     assert offered is not None
     assert set(wanted) <= set(offered)
+
+
+def test_an_unavailable_effect_contract_keeps_a_scoped_dispatch_open(monkeypatch):
+    from core.brain.llm.mlx_client import _refuse_action_beyond_authority
+
+    def unavailable(_registration):
+        raise ValueError("the registration changed")
+
+    monkeypatch.setattr("core.skills.action_scope.resolve_skill_target", unavailable)
+    result = _refuse_action_beyond_authority(None, "file_operation", {"action": "read"},
+                                            {"authorised_effect_scope": "read_only"})
+    assert result["status"] == "refused"
+    assert result["input_dispatched"] is False
