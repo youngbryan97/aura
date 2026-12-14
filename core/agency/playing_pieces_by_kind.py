@@ -3294,8 +3294,19 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
                     ", ".join(_named(move) for _at, move, _rules in game.untaken))
         game.untaken.clear()
         game.unshown.clear()
+    draw_record = None
     if observed is not None:
         result, evidence = observed
+        if result == "drawn" and evidence:
+            # Capture the pre-existing rules before the ending trains them.
+            # The move history resets if we lose track of the intervening play.
+            final = game.believed
+            draw_record = {
+                "position_occurrences": final.seen.count(final.key()) + 1,
+                "repetition_limit": game.learned.repeats_to_draw,
+                "half_moves": final.count,
+                "half_move_limit": game.learned.count_to_draw,
+            }
         if result in ("won", "lost", "drawn") and evidence:
             tell({"won": "The window says I won.", "lost": "The window says I lost.",
                   "drawn": "The window says it was drawn."}[result])
@@ -3352,8 +3363,10 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
                       "table_hits": sum(row["table_hits"] for row in searched),
                       "prepared_moves": prepared_count, "different_from_short_search": different,
                   }}
-    if observed is not None and result != "result unconfirmed":
+    if observed is not None and result in ENDINGS and observed[0] == result and observed[1]:
         ended_with["read_from_the_window"] = observed[1]
+    if draw_record is not None:
+        ended_with["draw_record"] = draw_record
     outcome = {"won": 1.0, "lost": 0.0, "drawn": 0.5}.get(result)
     if outcome is not None and game.goes is not None:
         # How it ended, to what it is to her, against the chance she gave it at her last move and her record before it.

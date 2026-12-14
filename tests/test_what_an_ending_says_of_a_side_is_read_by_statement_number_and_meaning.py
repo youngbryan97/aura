@@ -1,11 +1,4 @@
-"""How a two-sided task ended is read from what a window's words say of a side, before endings of two kinds have been
-seen (core/skills/screen_pursuit_what_a_window_says_at_an_end.py): as a statement like one in her record, as a number for
-each side compared on her floor, and by what it means to her inference reader.
-
-LIVE 7 December 2026 she lost to Stockfish, En Croissant read "0-1" and "Black wins" beside the board, and she could not
-read it: every ending her rules had settled was a loss, and words were read only once endings of two kinds had been seen.
-Nothing here is of a board or a game in particular: the worlds are a quiz, a match with a score, a duel and a fleet.
-"""
+"""Terminal observations transfer by grammatical and score relations."""
 from __future__ import annotations
 
 from fractions import Fraction
@@ -18,29 +11,17 @@ import core.skills.screen_pursuit_what_a_window_says_at_an_end as ends
 @pytest.fixture(autouse=True)
 def own_record(tmp_path, monkeypatch):
     monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
-    ends._BORNE_OUT.clear()
 
     def no_model(*_args, **_kwargs):
         raise AssertionError("her model is not asked how it ended")
 
     monkeypatch.setattr("core.cognition.what_things_are.asked_patiently", no_model)
+    monkeypatch.setattr("core.epistemics.what_her_record_refutes.how_far_each_follows", no_model)
 
 
 def _lost(app: str, words: list[str], end: str = "second won", times: int = 2) -> None:
     for _ in range(times):
         ends.noted(app, words, end)
-
-
-def _reader(monkeypatch, table: dict[tuple[str, str], float]) -> list[tuple[str, tuple[str, ...]]]:
-    """Her inference reader, as a table of how far each run bears out each sentence; 0 for what it does not hold."""
-    asked: list[tuple[str, tuple[str, ...]]] = []
-
-    def how_far_each_follows(premise: str, hypotheses: list[str]) -> list[float]:
-        asked.append((premise, tuple(hypotheses)))
-        return [table.get((premise, one), 0.0) for one in hypotheses]
-
-    monkeypatch.setattr("core.epistemics.what_her_record_refutes.how_far_each_follows", how_far_each_follows)
-    return asked
 
 
 QUIZ = ["Team Red", "Team Blue", "Question 1 of 10"]
@@ -108,74 +89,39 @@ def test_which_is_more_is_worked_out_on_her_floor(monkeypatch) -> None:
     assert len(ran) == 3
 
 
-FLEET = ["Your fleet", "Enemy fleet", "Fire"]
+def test_a_predicate_transfers_by_inflection_without_a_model():
+    _lost("quiz", ["Team Blue won!"])
+    assert ends.said("quiz", ["Team Red wins!"], named=QUIZ) == ("first won", "Team Red wins!")
 
 
-def test_a_statement_never_seen_is_read_by_what_it_means_of_the_side_it_names(monkeypatch) -> None:
-    asked = _reader(monkeypatch, {
-        ("Your fleet was destroyed", "Your fleet lost."): 0.95,
-        ("Your fleet was destroyed", "Your fleet won."): -0.9,
-        ("Enemy fleet was sunk", "Enemy fleet lost."): 0.9,
-        ("Enemy fleet was sunk", "Enemy fleet won."): -0.9,
-    })
-    _lost("fleet", ["Your fleet was destroyed", "Play again"])
-    assert ends.said("fleet", ["Enemy fleet was sunk", "Play again"], named=FLEET) == ("first won", "Enemy fleet was sunk")
-    # Her reader was asked what the words bear out; it was not asked who won.
-    assert ("Enemy fleet was sunk", ("Enemy fleet won.", "Enemy fleet lost.", ends.NOBODY)) in asked
+@pytest.mark.parametrize("near", [
+    "Team Red did not win!",
+    "Team Red might win!",
+    "Team Red wins if Team Blue retires.",
+    "“Team Red wins!”",
+])
+def test_a_modified_assertion_cannot_inherit_an_outcome(near):
+    _lost("quiz", ["Team Blue wins!"])
+    assert ends.said("quiz", [near], named=QUIZ) == ("", "")
 
 
-def test_an_ending_no_side_is_named_in_is_read_as_neither_by_what_it_means(monkeypatch) -> None:
-    _reader(monkeypatch, {
-        ("Your fleet was destroyed", "Your fleet lost."): 0.95,
-        ("Both fleets were lost", ends.NOBODY): 0.8,
-    })
-    _lost("fleet", ["Your fleet was destroyed", "Play again"])
-    assert ends.said("fleet", ["Both fleets were lost", "Play again"], named=FLEET)[0] == "drawn"
+def test_an_unestablished_statement_leaves_the_outcome_open():
+    _lost("fleet", ["Your fleet was destroyed"])
+    assert ends.said("fleet", ["Enemy fleet was sunk"],
+                     named=["Your fleet", "Enemy fleet", "Fire"]) == ("", "")
 
 
-def test_her_reader_must_be_surer_than_it_was_of_a_reading_her_record_shows_wrong(monkeypatch) -> None:
-    table = {
-        ("Your fleet was destroyed", "Your fleet lost."): 0.95,
-        # A button's words, seen at her losses, read by her reader as nobody winning: a wrong reading, this sure.
-        ("Play again", ends.NOBODY): 0.6,
-        ("The battle is over", ends.NOBODY): 0.5,
-    }
-    _reader(monkeypatch, table)
-    _lost("fleet", ["Your fleet was destroyed", "Play again"])
-    assert ends.said("fleet", ["The battle is over"], named=FLEET) == ("", "")
-    table[("The battle is over", ends.NOBODY)] = 0.7
-    ends._BORNE_OUT.clear()
-    assert ends.said("fleet", ["The battle is over"], named=FLEET)[0] == "drawn"
-
-
-def test_what_an_ending_is_made_of_and_nothing_more_takes_no_side_by_itself(monkeypatch) -> None:
-    _reader(monkeypatch, {
-        ("Morgana has fallen", "Morgana lost."): 0.9,
-        ("Both wizards have fallen", "Wizards lost."): 0.9,
-        ("Both wizards have fallen", ends.NOBODY): 0.3,
-    })
-    _lost("duel", ["Morgana has fallen"])
-    # "Both wizards" is neither side the window named; what the reader is surest of is said of it, so the run says
-    # nothing, and the weaker reading beside it is not taken instead.
-    assert ends.said("duel", ["Both wizards have fallen"], named=["Morgana", "Elric", "Cast"]) == ("", "")
-
-
-def test_without_her_record_her_reader_reads_nothing(monkeypatch) -> None:
-    _reader(monkeypatch, {("It's a tie", ends.NOBODY): 0.99})
-    assert ends.said("new", ["It's a tie"], named=QUIZ) == ("", "")
-
-
-def test_readings_that_disagree_give_no_ending(monkeypatch) -> None:
-    _reader(monkeypatch, {
-        ("Team Blue wins!", "Team Blue won."): 0.9,
-        ("Final: Team Red 3, Team Blue 1", "Team Red won."): 0.0,
-    })
+def test_conflict_within_a_single_reader_cannot_be_discarded():
     _lost("quiz", ["Team Blue wins!", "Final: Team Red 1, Team Blue 3"])
-    # The statement says the first side won and the numbers say the second did.
+    assert ends.said("quiz", ["Team Red wins!", "Team Blue wins!", "Final: Team Red 3, Team Blue 1"],
+                     named=QUIZ) == ("", "")
+
+
+def test_disagreement_between_statement_and_numbers_keeps_the_outcome_open():
+    _lost("quiz", ["Team Blue wins!", "Final: Team Red 1, Team Blue 3"])
     assert ends.said("quiz", ["Team Red wins!", "Final: Team Red 1, Team Blue 4"], named=QUIZ) == ("", "")
 
 
-def test_where_her_reader_cannot_be_had_the_other_readings_still_read() -> None:
-    # The suite's reader is never loaded (tests/conftest.py): statements and numbers read as before.
-    _lost("quiz", ["Team Blue wins!", "0-1"])
-    assert ends.said("quiz", ["Team Red wins!", "1-0"], named=QUIZ)[0] == "first won"
+@pytest.mark.parametrize("run", ["Home 2, Home 1", "Home 2, 1", "Home and Away 2, Home 1"])
+def test_two_numbers_with_one_or_ambiguous_owners_cannot_be_read_by_position(run):
+    assert ends.numbers_of_two(run, {"home": ("home",), "away": ("away",)}) is None

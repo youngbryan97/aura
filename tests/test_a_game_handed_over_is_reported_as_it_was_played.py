@@ -195,6 +195,7 @@ async def test_confirmed_game_measurements_survive_native_hand_off(monkeypatch):
             "ended": "drawn", "moves": 82, "theirs": 82, "read_from_the_window": "1/2-1/2",
             "acts": {"done": 82, "refused": [], "unsettled": []},
             "eyes_and_hands": {"looks": {"n": 567}, "clicks": {"n": 220}},
+            "draw_record": {"position_occurrences": 3, "repetition_limit": 3, "half_moves": 19, "half_move_limit": 100},
             "confirmed_search": {
                 "moves": 69, "nodes": 49_342_869_924, "table_hits": 5_901_409_257, "prepared_moves": 4,
                 "different_from_short_search": {"move": "c3-e2", "moves": 40, "rank": 38, "depth": 2},
@@ -209,8 +210,10 @@ async def test_confirmed_game_measurements_survive_native_hand_off(monkeypatch):
     report = " ".join(account["paragraphs"])
     for fact in ("82 confirmed moves", "567 looks", "220 clicks", "49,342,869,924 visits",
                  "5,901,409,257", "811 stored checks", "42 of 82 recorded replies", "before the game on 4 turns",
-                 "c3-e2", "38 out of 40 choices"):
+                 "c3-e2", "38 out of 40 choices", "the final position occurred 3 times",
+                 "met the repetition limit I had learned"):
         assert fact in report
+    assert "met the move-count limit" not in report
 
 
 

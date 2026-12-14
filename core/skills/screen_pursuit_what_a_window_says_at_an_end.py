@@ -1,47 +1,9 @@
-"""What an application's window says when a game ends, learned from the games whose end her own rules settled.
+"""Interpret terminal window observations using settled outcomes.
 
-A game can end in ways the board does not show: one side gives up, or its time runs out. Then only the window's words
-say how it ended. Which words say what is learned the way a person learns an application. When a game ends where her
-rules settle how (a side left no move with the piece it keeps safe attacked, a position counted out), the words the
-window newly shows are kept with that ending, by which side won rather than by whether she did, so what she learns as
-one side holds when she plays the other. When a game ends where her rules cannot say, words the window has shown only
-at one kind of ending, every time, are read as saying that one, once endings of more than one kind have been seen: words
-that come up at every ending, a button's, tell none of them apart.
-
-Her model used to read the words and say who won, and her encoder cannot: it puts "Stockfish wins by resignation"
-nearer "Stockfish lost the game" than "Stockfish won the game" (measured 30 November 2026), for winning and losing differ
-by a word it barely weighs. Where nothing below can say, the ending is left unknown rather than guessed. Bryan, 30
-November 2026: a model that reads and decides for her suppresses what she can do.
-
-Nothing here knows a game or an application: words are what a window showed, a side the first to move or the second.
-
-Words that say something of one side can be read before endings of two kinds have been seen, in three ways, and where
-two of them say different endings none is taken. LIVE 7 December 2026 every ending her rules had settled was a loss, and
-"0-1" and "Black wins" went unread when she lost again.
-
-As a statement like one in her record. A run that states something (a clause with a subject and a finite verb, as her
-grammar reads it) of a side the window named as the game began, or of the one reading it ("you"), is about that side: a
-button's words state nothing, and words shown at every ending name nobody in particular. What the run says of that side
-is the rest of it, the side taken out ("{} wins", "{} resigned"), and her record of endings says which ending each such
-statement came with. The same statement of the other side says the other ending, as a person who has only ever seen one
-side win reads the other's win.
-
-As a number for each side. Where a run gives two numbers, each in a part of its own, a number is the side's that its
-part names, or the number's place in the run where no part names one. Which is more is worked out on her floor, and
-what one side's number being more came with is her record's: it is not assumed that more wins.
-
-By what it means. Which of the things the window named a run names is found the way her binder finds a named thing in
-words, and her inference reader reads whether the run bears out that it won, that it lost, or that nobody won. Her record
-says which side each named thing is, and how sure the reader must be: surer than it ever was of a reading her record shows
-wrong, a button's words read as an ending among them.
-
-Measured 7 December 2026 (two-sided worlds of games, matches, quizzes, duels and contests, each ending read after she
-had lost three times, and again with one win among them; right, wrong and unread). On 22 worlds written before any of
-this: 0, 0 and 112 losing every time, where it is now 97, 0 and 15; 44, 7 and 61 with a win, now 100, 0 and 12. Those 22
-were looked at case by case while it was built. On 16 written afterwards and measured once before the changes that
-followed it read 74, 2 and 6, and 76, 0 and 6; now 74, 0 and 8 in both, where it had been 0, 0 and 82, and 32, 0 and 50.
-Where it does no better: draws said in words her reader cannot place ("Jigo", "Double K.O.", "Even stevens!"); a run
-that names both sides ("North pulled South over the line"); a side that is never named ("The motion carries").
+Full statements can transfer across participants and grammatical inflection.
+Two displayed quantities can transfer through an exact ordering calculation.
+Prior observations identify what a statement or quantity means in a given
+application. Conflicting interpretations leave its outcome open.
 """
 from __future__ import annotations
 
@@ -51,7 +13,7 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.WhatAWindowSaysAtAnEnd")
 
-__all__ = ["KEPT", "ENDS", "LOST", "NOBODY", "WON", "noted", "numbers_of_two", "said", "statements_of_a_side"]
+__all__ = ["KEPT", "ENDS", "noted", "numbers_of_two", "said", "statements_of_a_side"]
 
 #: The record she keeps, per application, of the words newly shown at each ending her rules settled.
 KEPT = "what-a-window-says-at-an-end"
@@ -116,93 +78,67 @@ def said(application: str, shown: Iterable[str], *, named: Iterable[str] = ()) -
 
     runs = dict((recall(KEPT) or {}).get(_plain(application)) or {})
     shown, named = list(shown), list(named)
-    # What is said of a side is read first: it says which side, and words that only came up at one kind of ending may
-    # have come up there by chance (a score, a move, seen twice at endings of one kind). It is read three ways: as a
-    # statement like one in her record, as a number for each side, and by what it means. Where two of them say
-    # different endings, none is taken.
-    labels = _labels(named, runs, shown)
-    readings = [reading for reading in (_said_of_a_side(application, runs, shown, named),
-                                        _said_by_numbers(application, runs, shown, labels),
-                                        _said_by_meaning(application, runs, shown, labels, named)) if reading[0]]
-    if len({end for end, _run in readings}) > 1:
-        logger.info("the window in %r is read as different endings (%s): none is taken", application,
-                    "; ".join(f"{run[:40]!r}: {end}" for end, run in readings))
+    labels = _labels_of(named)
+    readings = [
+        *_said_of_a_side(runs, shown, labels),
+        *_said_by_numbers(runs, shown, labels),
+    ]
+    # A repeated literal can distinguish outcomes once the application has
+    # shown more than one kind. Compare it with all other evidence.
+    if len({end for seen in runs.values() for end, n in seen.items() if int(n) > 0}) >= 2:
+        for run in dict.fromkeys(_plain(t) for t in shown):
+            seen = runs.get(run) or {}
+            kinds = [end for end, n in seen.items() if int(n) > 0]
+            if len(kinds) == 1 and int(seen[kinds[0]]) >= SEEN_AT_LEAST:
+                readings.append((kinds[0], run))
+    if len({end for end, _run in readings}) != 1:
+        if readings:
+            logger.info("Conflicting terminal observations in %r: %s", application, readings)
         return "", ""
-    if readings:
-        return readings[0]
-    # Words say which ending it was only where they tell endings apart: until endings of two kinds have been seen, a
-    # button that comes up at every ending is as pure as the words of the result.
-    if len({end for seen in runs.values() for end, n in seen.items() if int(n) > 0}) < 2:
-        return "", ""
-    readings: list[tuple[int, str, str]] = []
-    for run in dict.fromkeys(_plain(t) for t in shown):
-        seen = runs.get(run) or {}
-        kinds = [end for end, n in seen.items() if int(n) > 0]
-        if len(kinds) == 1 and int(seen[kinds[0]]) >= SEEN_AT_LEAST:
-            readings.append((int(seen[kinds[0]]), kinds[0], run))
-    if not readings or len({end for _n, end, _run in readings}) > 1:
-        return "", ""
-    _n, end, run = max(readings)
-    logger.info("the window in %r says %r, which she has seen only at endings where the %s", application, run[:60],
-                end.replace("first", "side that moved first").replace("second", "side that moved second"))
-    return end, run
+    return readings[0]
 
 
 #: The ending of the other side, where one side's win is said of the other.
 _THE_OTHER = {"first won": "second won", "second won": "first won"}
 
 
-def statements_of_a_side(run: str) -> list[tuple[str, str, bool]]:
-    """What a run of words states, and of whom it may state it: for each part of its subject (a subject can be several
-    things set side by side, "Checkmate • White"), the run with that part taken out ("{} is victorious"), the part's
-    words as a name ("white"), and whether the part is the one reading it ("you"). Empty where the run states nothing,
-    or her grammar cannot be had."""
+def statements_of_a_side(run: str) -> list[tuple[tuple, str, bool]]:
+    """Read a finite statement with one explicit subject and complete relations."""
     from core.cognition.what_a_text_says_toward import _SUBJECTS, states_something
     from core.language.english_grammar import LARGE, parse
+    from core.language.typography import quotation_spans
+    from core.runtime.named_referents import name_key
 
     run = _plain(run)
-    # A window's words are often a line with no sentence round it, and the mark that closes it changes how her grammar
-    # reads it: "Red wins" is read as a statement, "Red wins!" as a kind of win. The words are read as shown, and
-    # where they state nothing, without the mark that closes them.
-    for words_read in dict.fromkeys((run, run.rstrip(".!"))):
-        doc = parse(words_read, LARGE) if words_read else None
-        if doc is None:
-            return []
-        for sentence in doc.sents:
-            if not states_something(sentence):
-                continue
-            subject = next((child for child in sentence.root.children if child.dep_ in _SUBJECTS), None)
-            if subject is None:
-                continue
-            parts: list[list] = [[]]
-            for word in sorted(subject.subtree, key=lambda w: w.i):
-                if word.is_punct:
-                    parts.append([])
-                else:
-                    parts[-1].append(word)
-            stated = []
-            for part in (p for p in parts if p):
-                inside = {word.i for word in part}
-                said_of = []
-                for token in doc:
-                    if token.i == part[0].i:
-                        said_of.append("{}" + part[-1].whitespace_)
-                    elif token.i not in inside:
-                        # A number in what is said of the side is a measure that differs from one ending to the next
-                        # ("by 45 points", "by 12 points"): what is said is the same.
-                        said_of.append(("#" if token.like_num else token.text) + token.whitespace_)
-                stated.append(("".join(said_of).strip().casefold(),
-                               " ".join(word.text for word in part if word.pos_ != "DET").casefold(),
-                               any("2" in word.morph.get("Person") for word in part)))
-            return stated
+    if not run or quotation_spans(run) or run.endswith("?"):
+        return []
+    for words in dict.fromkeys((run, run.rstrip(".!"))):
+        doc = parse(words, LARGE)
+        sentences = tuple(doc.sents) if doc is not None else ()
+        if len(sentences) != 1:
+            continue
+        sentence, = sentences
+        if not states_something(sentence):
+            continue
+        root = sentence.root
+        subjects = [word for word in root.children if word.dep_ in _SUBJECTS]
+        if len(subjects) != 1 or any(word.tag_ == "MD" or word.dep_ in {
+            "advcl", "ccomp", "xcomp", "relcl", "parataxis", "mark", "conj", "cc",
+        } for word in sentence):
+            continue
+        subject, = subjects
+        subject_words = tuple(subject.subtree)
+        if any(word.pos_ in {"VERB", "AUX"} or word.is_punct for word in subject_words):
+            continue
+        inside = {word.i for word in subject_words}
+        outside = tuple(word for word in sentence if word.i not in inside and not word.is_punct)
+        positions = {word.i: index for index, word in enumerate(outside)}
+        shape = tuple((word.dep_, word.lemma_.casefold() if word.i == root.i else word.lower_,
+                       positions.get(word.head.i, -1)) for word in outside)
+        identity = name_key(" ".join(word.text for word in subject_words if word.pos_ != "DET"))
+        return [(shape + ((subject.dep_, "", positions[subject.head.i]),), identity,
+                 "2" in subject.morph.get("Person"))]
     return []
-
-
-def _names(named: Iterable[str]) -> set[str]:
-    """The names a window showed: each run of its words, and each with what is set beside a name to say more of it (a
-    number after it, a part in brackets) left off. Keyed as her binder keys a recorded name and a mention of it
-    (core/runtime/named_referents.py)."""
-    return {name for names in _labels_of(named).values() for name in names}
 
 
 def _labels_of(named: Iterable[str]) -> dict[str, tuple[str, ...]]:
@@ -222,170 +158,32 @@ def _labels_of(named: Iterable[str]) -> dict[str, tuple[str, ...]]:
     return labels
 
 
-def _said_of_a_side(application: str, runs: dict[str, Any], shown: list[str], named: Iterable[str]) -> tuple[str, str]:
-    """How the game ended, as a statement newly shown says it of a side the window named (or of the one reading it),
-    read by what the same statement of a side came with in her record of endings. ("", "") where none does."""
-    names = _names(named)
-    if not names:
-        return "", ""
-    learned: dict[str, list[tuple[str, bool, str, int]]] = {}
+def _said_of_a_side(
+    runs: dict[str, Any], shown: list[str], labels: dict[str, tuple[str, ...]],
+) -> list[tuple[str, str]]:
+    """Transfer a full observed assertion between named participants."""
+    aliases = {alias: name for name, values in labels.items() for alias in values}
+    learned: dict[tuple, list[tuple[str, str]]] = {}
     for run, seen in runs.items():
-        kinds = [end for end, n in dict(seen or {}).items() if int(n) > 0]
+        kinds = [end for end, n in seen.items() if int(n) > 0]
         if len(kinds) != 1 or int(seen[kinds[0]]) < SEEN_AT_LEAST:
             continue
-        for says, whom, reader in statements_of_a_side(run):
-            learned.setdefault(says, []).append((whom, reader, kinds[0], int(seen[kinds[0]])))
-    readings: list[tuple[int, str, str]] = []
+        for shape, whom, reader in statements_of_a_side(run):
+            participant = aliases.get(whom, whom)
+            if reader or participant in labels:
+                learned.setdefault(shape, []).append((participant, kinds[0]))
+    readings: list[tuple[str, str]] = []
     for run in dict.fromkeys(_plain(t) for t in shown):
-        for says, whom, reader in statements_of_a_side(run):
-            if not reader and whom not in names:
+        for shape, whom, reader in statements_of_a_side(run):
+            participant = aliases.get(whom, whom)
+            if not reader and participant not in labels:
                 continue
-            for was, was_reader, end, n in learned.get(says, ()):
-                if (reader and was_reader) or (was == whom and reader == was_reader):
-                    readings.append((n, end, run))
-                elif end in _THE_OTHER and (was in names or was_reader) and (whom in names or reader):
-                    # Of two sides, each named or the one reading: the same said of the other is the other ending.
-                    readings.append((n, _THE_OTHER[end], run))
-    if not readings or len({end for _n, end, _run in readings}) > 1:
-        return "", ""
-    _n, end, run = max(readings)
-    logger.info("the window in %r says %r of a side it named, as she has read the same of a side at endings where the "
-                "%s", application, run[:60], end.replace("first", "side that moved first").replace("second",
-                                                                                                  "side that moved second"))
-    return end, run
-
-
-# ── what a run says, read by her inference reader ───────────────────────────────────────────────────────────────────
-#
-# A statement she has never seen at an ending ("White resigns", "Your fleet was destroyed", "It's a tie") has no
-# statement like it in her record to be read by. Its meaning can still be read: which of the things the window named it
-# names is found as her binder finds a named thing in words (core/runtime/named_referents.py), and her reader of what
-# follows from what (core/epistemics/what_her_record_refutes.py) reads whether it bears out that the one it names won,
-# that it lost, or that nobody won. Which side that one is, and how sure the reader must be, come from her record of
-# endings: what the same reader made of the runs seen there, at endings her rules settled.
-
-#: What the three endings say, of one named thing or of none: the sentences what is shown is read against.
-WON, LOST, NOBODY = "{} won.", "{} lost.", "Nobody won."
-
-
-def _the_other_side(side: str) -> str:
-    return {"first": "second", "second": "first"}.get(side, "")
-
-
-def _end_of(side: str, polarity: str) -> str:
-    """The ending a reading says: the named one's side won, the other side did, or neither."""
-    if polarity == "nobody":
-        return "drawn"
-    winner = side if polarity == "won" else _the_other_side(side)
-    return f"{winner} won" if winner else ""
-
-
-def _what_it_bears_out(run: str, labels: dict[str, tuple[str, ...]]) -> list[tuple[str, str, float]] | None:
-    """For a run of words, how far it bears out each thing it names having won, having lost, and nobody having won: (the
-    thing, "won" / "lost" / "nobody", how far, -1 to +1). None where her reader cannot be had."""
-    from core.epistemics.what_her_record_refutes import how_far_each_follows
-    from core.runtime.named_referents import named_referents
-
-    mentioned = list(named_referents(run, labels))
-    asked = [(one, polarity, said.format(one[:1].upper() + one[1:]))
-             for one in mentioned for polarity, said in (("won", WON), ("lost", LOST))]
-    asked.append(("", "nobody", NOBODY))
-    follows = _bears_out(run, tuple(sentence for _one, _polarity, sentence in asked), how_far_each_follows)
-    if follows is None:
-        return None
-    return [(one, polarity, float(far)) for (one, polarity, _sentence), far in zip(asked, follows, strict=True)]
-
-
-_BORNE_OUT: dict[tuple[Any, str, tuple[str, ...]], list[float]] = {}
-
-
-def _bears_out(run: str, sentences: tuple[str, ...], read: Any) -> list[float] | None:
-    """Her reader's reading of a run against sentences, kept: the runs of her record are read again at every ending."""
-    key = (read, run, sentences)
-    if key not in _BORNE_OUT:
-        follows = read(run, list(sentences))
-        if follows is None:
-            return None
-        if len(_BORNE_OUT) > 4 * KEPT_AT_MOST:
-            _BORNE_OUT.clear()
-        _BORNE_OUT[key] = [float(far) for far in follows]
-    return _BORNE_OUT[key]
-
-
-def _labels(named: Iterable[str], runs: dict[str, Any], shown: list[str]) -> dict[str, tuple[str, ...]]:
-    """The things an ending's words could name: what the window named as the game began, what statements in her record
-    and on the window now are made of, and the one reading them."""
-    labels = dict(_labels_of(named))
-    for run in [*runs, *shown]:
-        for _says, whom, reader in statements_of_a_side(run):
-            if whom and not reader:
-                labels.setdefault(whom, (whom,))
-    labels.setdefault("you", ("you",))
-    return labels
-
-
-def _said_by_meaning(application: str, runs: dict[str, Any], shown: list[str], labels: dict[str, tuple[str, ...]],
-                     named: Iterable[str] = ()) -> tuple[str, str]:
-    """How the game ended, as her inference reader reads a newly shown run, where her record says which side the thing it
-    names is and how sure that reader must be. ("", "") where it does not say, or its readings disagree."""
-    settled = [(run, kinds[0]) for run, seen in runs.items()
-               if len(kinds := [end for end, n in dict(seen or {}).items() if int(n) > 0]) == 1
-               and int(seen[kinds[0]]) >= SEEN_AT_LEAST]
-    if not settled:
-        return "", ""
-    # Which side each named thing is: what the reader found surest in each run of her record seen at endings of one
-    # kind, beside that ending. A thing found on both sides is on neither.
-    sides: dict[str, set[str]] = {}
-    for run, end in settled:
-        bears = _what_it_bears_out(run, labels)
-        if bears is None:
-            return "", ""
-        one, polarity, far = max(bears, key=lambda reading: reading[2])
-        if far > 0 and one and end in _THE_OTHER:
-            winner = end.split()[0]
-            sides.setdefault(one, set()).add(winner if polarity == "won" else _the_other_side(winner))
-    side_of = {one: next(iter(found)) for one, found in sides.items() if len(found) == 1}
-    # What the window named as the game began, and the one reading it, can be a side. What an ending's statement is
-    # made of and nothing more ("the game", "both wizards") is a side only where her record says which.
-    can_be_a_side = {*_labels_of(named), "you"}
-
-    def side(one: str) -> str:
-        if one in side_of:
-            return side_of[one]
-        # Another thing named, where every one whose side is known is on one side, is on the other.
-        known = set(side_of.values())
-        return _the_other_side(next(iter(known))) if len(known) == 1 and one in can_be_a_side else ""
-
-    # A run is read as what the reader is surest it bears out, and no more: two near nothing are no reading at all. It
-    # must be surer than the reader ever was of a reading her record shows wrong.
-    def surest(bears: list[tuple[str, str, float]]) -> tuple[str, float]:
-        # Where what it is surest of is said of a thing whose side is not known, the run says nothing: a weaker reading
-        # beside it is not taken instead.
-        one, polarity, far = max(bears, key=lambda reading: reading[2])
-        return _end_of(side(one) if one else "", polarity), far
-
-    # Every run her record holds is read, those seen at endings of more than one kind among them: a button's words that
-    # come up at every ending, read as one ending, are wrong at all the others.
-    wrong = []
-    for run, seen in runs.items():
-        said, far = surest(_what_it_bears_out(run, labels) or [("", "", 0.0)])
-        if said and far > 0 and any(end != said for end, n in dict(seen or {}).items() if int(n) > 0):
-            wrong.append(far)
-    bar = max(wrong, default=0.0)
-    readings: list[tuple[float, str, str]] = []
-    for run in dict.fromkeys(_plain(t) for t in shown):
-        bears = _what_it_bears_out(run, labels)
-        if not bears:
-            continue
-        said, far = surest(bears)
-        if said and far > bar:
-            readings.append((far, said, run))
-    if not readings or len({end for _far, end, _run in readings}) > 1:
-        return "", ""
-    _far, end, run = max(readings)
-    logger.info("the window in %r says %r, which her inference reader reads as an ending where the %s", application,
-                run[:60], end.replace("first", "side that moved first").replace("second", "side that moved second"))
-    return end, run
+            for prior, end in learned.get(shape, ()):
+                if prior == participant:
+                    readings.append((end, run))
+                elif end in _THE_OTHER:
+                    readings.append((_THE_OTHER[end], run))
+    return readings
 
 
 # ── numbers shown for each side, compared on her floor ──────────────────────────────────────────────────────────────
@@ -436,26 +234,26 @@ def numbers_of_two(run: str, labels: dict[str, tuple[str, ...]]) -> tuple[str, t
             numbered.append((part, numbers))
     if len(numbered) != 2 or any(len(numbers) != 1 for _part, numbers in numbered):
         return None
-    whose = []
-    for part, numbers in numbered:
-        named = named_referents(" ".join(word.text for word in part if word not in numbers), labels)
-        whose.append(named[0] if len(named) == 1 else "")
+    references = [named_referents(" ".join(word.text for word in part if word not in numbers), labels)
+                  for part, numbers in numbered]
+    if any(references) and (any(len(matches) != 1 for matches in references) or references[0] == references[1]):
+        return None
     numbers_at = {numbers[0].i for _part, numbers in numbered}
     shape = "".join(("#" if word.i in numbers_at else word.text) + word.whitespace_ for word in doc).strip()
-    if all(whose) and whose[0] != whose[1]:
-        for one in whose:
+    if all(references):
+        keys = (references[0][0], references[1][0])
+        for one in keys:
             for name in sorted(labels.get(one, (one,)), key=len, reverse=True):
                 shape = name_by_role(shape, name=name, role="{}")
-        keys = (whose[0], whose[1])
     else:
         keys = ("#1", "#2")
     return shape.casefold(), keys, (_value(numbered[0][1][0].text), _value(numbered[1][1][0].text))
 
 
-def _said_by_numbers(application: str, runs: dict[str, Any], shown: list[str],
-                     labels: dict[str, tuple[str, ...]]) -> tuple[str, str]:
-    """How the game ended, as a number for each side newly shown says it, where runs of the same shape in her record say
-    what one thing's number being more came with. ("", "") where none does, or they disagree."""
+def _said_by_numbers(
+    runs: dict[str, Any], shown: list[str], labels: dict[str, tuple[str, ...]],
+) -> list[tuple[str, str]]:
+    """Transfer an observed score ordering to scores displayed in the same roles."""
     learned: dict[str, dict[str, set[str]]] = {}
     for run, seen in runs.items():
         kinds = [end for end, n in dict(seen or {}).items() if int(n) > 0]
@@ -495,10 +293,4 @@ def _said_by_numbers(application: str, runs: dict[str, Any], shown: list[str],
             others = {next(iter(ends)) for key, ends in came.items() if key and key != ahead}
             if len(others) == 1 and (end := next(iter(others))) in _THE_OTHER:
                 readings.append((_THE_OTHER[end], run))
-    if not readings or len({end for end, _run in readings}) > 1:
-        return "", ""
-    end, run = readings[0]
-    logger.info("the window in %r shows %r, a number for each side, which her record reads as an ending where the %s",
-                application, run[:60], end.replace("first", "side that moved first").replace("second",
-                                                                                            "side that moved second"))
-    return end, run
+    return readings

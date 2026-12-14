@@ -22,6 +22,24 @@ def observed_board_account(board: Mapping[str, Any]) -> dict[str, Any]:
     report = [
         f"The game ended in a {outcome}. I made {mine:,} confirmed moves and recorded {theirs:,} from the other side.",
     ]
+    draw = board.get("draw_record")
+    if outcome == "draw" and isinstance(draw, Mapping):
+        occurrences, limit = (_count(draw, key) for key in ("position_occurrences", "repetition_limit"))
+        if occurrences is not None and occurrences > 1:
+            repetition = (
+                f"In the play I recorded, the final position occurred {occurrences:,} times, "
+                "with the same side to move and the same movement rights in my record."
+            )
+            if limit and occurrences >= limit:
+                repetition += " That met the repetition limit I had learned for this board."
+            report.append(repetition)
+        half_moves, move_limit = (_count(draw, key) for key in ("half_moves", "half_move_limit"))
+        if move_limit and half_moves is not None and half_moves >= move_limit:
+            report.append(
+                f"I had counted {half_moves:,} half-moves since the last capture or irreversible move. "
+                "That met the move-count limit I had learned."
+            )
+
     hands = board.get("eyes_and_hands")
     if isinstance(hands, Mapping):
         reads = _count(hands.get("looks"), "n")

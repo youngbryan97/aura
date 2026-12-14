@@ -893,10 +893,14 @@ async def what_the_window_says_of_the_end(target_app: str, *, before: str = "", 
         return "", ""
     settled = ("won" if int(by_rules.split(":", 1)[1]) == FIRST else "lost") if by_rules.startswith("won:") else (
         "drawn" if by_rules.startswith("drawn") else "")
-    if settled:
-        noted(target_app, new, by_side(settled, first_is_hers))
-    # Read off the event loop: her grammar and her inference reader may load.
-    end, run = await asyncio.to_thread(said, target_app, new, named=before.split(" / "))
+    def read_and_keep() -> tuple[str, str]:
+        end, run = said(target_app, new, named=before.split(" / "))
+        independently_read = by_side(settled, first_is_hers)
+        if independently_read and (not end or end == independently_read):
+            noted(target_app, new, independently_read)
+        return end, run
+
+    end, run = await asyncio.to_thread(read_and_keep)
     result = for_her(end, first_is_hers)
     return (result, run) if result else ("", "")
 
