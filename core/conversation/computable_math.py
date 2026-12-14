@@ -147,7 +147,7 @@ _WORD_OPERATORS: tuple[tuple[re.Pattern[str], str], ...] = (
 # Lex the complete notation before the AST checks precedence and grouping.
 # Numbers with commas must have complete thousands groups. Decimal points
 # belong to the number only when followed by digits.
-_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+"
+_NUMBER = r"(?:(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"
 _ARITHMETIC_MARKS = r"[+*/%()^-]"
 _ARITHMETIC_EXPRESSION_RE = re.compile(
     rf"(?<![\w./-])(?=(?:[+(\-]\s*)*(?:{_NUMBER}))"
@@ -170,7 +170,7 @@ def _normalize_notation(text: str) -> str:
 
 def _exact_arithmetic(expression: str) -> Fraction | None:
     raw = expression.replace(",", "").strip().replace("^", "**")
-    if not raw or len(raw) > 4096 or not re.fullmatch(r"[0-9. +*/%()\t-]+", raw):
+    if not raw or len(raw) > 4096 or not re.fullmatch(r"[0-9Ee. +*/%()\t-]+", raw):
         return None
     try:
         return evaluate_numeric_term(raw, require_operation=True)
@@ -270,13 +270,22 @@ class _ArithmeticPattern:
         return found
 
 
-def complete_integer_arithmetic(question: str) -> ComputedNumber | None:
-    """Return a result only when the entire request asks for one exact integer."""
+def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
+    """Read the full requested term together with its exact rational value."""
     match = _ArithmeticPattern().search(question, entire_request=True)
     if match is None:
         return None
     value = _exact_arithmetic(match[0])
-    if value is None or value.denominator != 1 or _renderable(value.numerator) is None:
+    return (match[0].strip(), value) if value is not None else None
+
+
+def complete_integer_arithmetic(question: str) -> ComputedNumber | None:
+    """Return a result only when the entire request asks for one exact integer."""
+    term = complete_arithmetic_term(question)
+    if term is None:
+        return None
+    _, value = term
+    if value.denominator != 1 or _renderable(value.numerator) is None:
         return None
     return ComputedNumber(
         value=value.numerator,

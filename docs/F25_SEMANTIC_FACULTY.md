@@ -111,6 +111,22 @@ how often the proposed action leads to the independently observed outcome.
 Use fresh tasks with legitimate ambiguity and replay matched interventions.
 The binder audit and these cross-faculty trials answer different questions.
 
+## Native results inside an open reply
+
+The turn can keep a checked result even when the request also needs
+interpretation or outside evidence. Supporting evidence records its producer,
+source, result and scope under the exact request. The conversation receives
+that evidence and keeps the other questions open. When generation cannot
+serve the turn, the runtime can still show what it established.
+
+The desktop ingress regression gives Aura a calculation alongside an open
+capacity-planning question. A separately asked calculation and the same
+calculation written with explicit math delimiters both supply the exact
+result to the open turn. The arithmetic establishes no capacity policy.
+An isolated operational self-report test uses the same handoff for observed
+architecture while leaving a second question open. A whole arithmetic request
+still returns its computed answer directly.
+
 ## Irony, amusement, and play
 
 The pragmatic reader now retains a separately delivered verbatim echo as

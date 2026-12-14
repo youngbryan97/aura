@@ -283,9 +283,14 @@ def what_the_runtime_held(
             detail = payload.get("detail")
             if payload.get("reason") == "unresolved_capability_inputs" and isinstance(detail, str):
                 return detail
-    if held or not include_tool_observations:
+    if not include_tool_observations:
         return held
-    return _held_source_results(message) or _chat._what_the_tools_found()
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+
+    support = supporting_reply_evidence(message)
+    if held:
+        return f"{support}\n\n{held}" if support and held not in support else support or held
+    return _remaining_evidence(message)
 
 
 async def read_what_the_runtime_held(
@@ -371,9 +376,14 @@ def observed_source_status(message: str) -> str:
 
 
 def _remaining_evidence(message: str) -> str:
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+
     from . import chat as _chat
 
-    return observed_operational_description(message) or _held_source_results(message) or _chat._what_the_tools_found()
+    partial = supporting_reply_evidence(message)
+    identity = observed_operational_description(message)
+    sources = _held_source_results(message) or _chat._what_the_tools_found()
+    return "\n\n".join(part for part in (partial, identity if identity not in partial else "", sources) if part)
 
 
 async def what_a_turn_with_no_reply_returns(

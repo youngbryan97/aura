@@ -81,6 +81,7 @@ def test_architecture_report_retains_known_capabilities_and_reports_unread_regis
 async def test_a_compound_turn_retains_its_architectural_evidence(monkeypatch, other_clause):
     from core.cognition import evidence_relevance
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.supporting_evidence import supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_grounding_evidence
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes.chat_bound_self import run_bound_self_description
@@ -93,12 +94,14 @@ async def test_a_compound_turn_retains_its_architectural_evidence(monkeypatch, o
     assert her.operational_self_questions(question) == ()
     with (bind_shared_past_scope(SharedPastScope("session", "principal", "owner")),
           bind_turn_evidence_custody(session_id="session", turn_id="mixed-identity"),
-          bind_turn(TurnOutcome()) as turn):
+          bind_turn(TurnOutcome(turn_id="mixed-identity")) as turn):
         assert await run_bound_self_description(question) is None
         (evidence,) = turn_grounding_evidence()
         assert "persistent cognitive architecture" in evidence
         (record,) = [item for item in turn.receipts() if item["kind"] == "operational_self_description"]
         assert record["payload"]["description"] in evidence
+        assert supporting_reply_evidence(question) == evidence
+        assert not supporting_reply_evidence(other_clause)
 
 
 def test_compound_identity_is_complete_only_if_every_clause_has_owned_evidence(monkeypatch):
@@ -527,7 +530,10 @@ def test_floor_self_evidence_describes_the_actual_problem_contract():
     assert record.backend == FLOOR_PROBLEM and record.exact_input and record.usable is None
     assert "Runs through the floor backend." in report
     assert "requires an admitted exact problem" in report
-    assert "problem (FloorGameProblem or FloorObservationProblem" in report
+    assert "problem (" in report
+    assert {"FloorDivisibilityProblem", "FloorGameProblem", "FloorObservationProblem"} <= set(
+        report.replace("(", " ").replace(")", " ").split(),
+    )
 
 
 def test_operational_evidence_keeps_its_boundary_and_whole_observations_under_pressure():

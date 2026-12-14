@@ -10,7 +10,7 @@ async def run_bound_self_description(said: str) -> JSONResponse | None:
     from core.conversation.asks_about_the_world import asks_for_sources
     from core.conversation.her_operational_self import read_turn_operational_identity
     from core.conversation.our_shared_past import current_shared_past_scope
-    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, current_turn_evidence_custody, record_turn_grounding
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, current_turn_evidence_custody
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_preflight
@@ -32,7 +32,12 @@ async def run_bound_self_description(said: str) -> JSONResponse | None:
         ],
     }, once=True)
     if not evidence.complete or asks_for_sources(said):
-        record_turn_grounding("Operational identity observed on this turn\n\n" + answer)
+        from core.conversation.supporting_evidence import record_supporting_reply_evidence
+
+        record_supporting_reply_evidence(
+            said, producer="operational_identity", source=said, observed=answer,
+            scope="This is the runtime's observed operation. Other parts of the request may need separate evidence.",
+        )
         return None
     status = "operational_identity_observed"
     custody.record_complete_answer(CompleteRuntimeAnswer(said, answer, status, "observed"))

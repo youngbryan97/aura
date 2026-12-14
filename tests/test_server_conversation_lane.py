@@ -18694,6 +18694,52 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("request_text", "expected"), [
+    ("What is 2400 * 37? How should we plan for spare capacity?", "2400 * 37 = 88800"),
+    (r"If the upper bound is \(2.4e3 * 37\), how should we plan for spare capacity?", "2.4e3 * 37 = 88800"),
+])
+async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(monkeypatch, request_text, expected):
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody, turn_grounding_evidence
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    seen = []
+
+    async def no_cognitive_reply(*_args, **_kwargs):
+        custody = current_turn_evidence_custody()
+        assert custody is not None and custody.complete_answer(request_text) is None
+        support = supporting_reply_evidence(request_text)
+        assert support and support in turn_grounding_evidence()
+        assert not supporting_reply_evidence("How should we plan for spare capacity?")
+        seen.append(support)
+        return None
+
+    async def no_recovery(*_args, **_kwargs):
+        return ""
+
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_cognitive_reply)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", no_cognitive_reply)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_recovery)
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=request_text, session_id="calculation-and-planning"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+
+    assert seen and all(expected in support for support in seen)
+    payload = json.loads(response.body)
+    assert "88800" in payload["notice"]
+    assert payload["response"] == ""
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("problem_kind", ["minimax", "observation"])
 async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(monkeypatch, problem_kind):
     from interface import server as server_module

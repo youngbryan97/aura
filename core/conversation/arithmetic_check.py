@@ -154,7 +154,12 @@ def _resolve(text: str) -> tuple[ArithmeticResult, str] | None:
 
 def requested_arithmetic_result(user_message: Any) -> ArithmeticResult | None:
     """The single correct answer to a computable arithmetic question, if any."""
-    resolved = _resolve(str(user_message or ""))
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+
+    request = str(user_message or "")
+    if supporting_reply_evidence(request, producer="rational_arithmetic"):
+        return None
+    resolved = _resolve(request)
     return resolved[0] if resolved is not None else None
 
 
