@@ -387,6 +387,7 @@ async def replay(
     *,
     local_capabilities: Sequence[Any] = (),
     grade: Callable[[ReplayCase, Turn], tuple[str, list[str]]] = _grade,
+    startup_evidence: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     import httpx
     from fastapi import FastAPI
@@ -394,7 +395,7 @@ async def replay(
     from core.capability_engine import SkillMetadata
     from core.container import ServiceContainer
     from core.knowledge.local_corpus import LocalCorpusStore
-    from core.language.english_grammar import prewarm_english_grammar
+    from core.language.english_grammar import PARSER, prewarm_binding_grammars
     from core.runtime.pending_arguments import PendingArguments
     from core.runtime.turn_outcome import finalize_turn
     from core.skills.action_scope import action_effect_scope, declared_action_name
@@ -503,8 +504,15 @@ async def replay(
     # installing the process guard. The app imports it lazily on the first turn.
     if not callable(chat_registered_binding.run_registered_binding):
         raise RuntimeError("The registered chat reader could not be loaded")
-    if not await asyncio.to_thread(prewarm_english_grammar):
+    # Match the parser preparation used by the signed server. Time spent
+    # loading local assets is startup work, with its own receipt.
+    grammar_began = time.perf_counter()
+    grammars = await asyncio.to_thread(prewarm_binding_grammars)
+    if PARSER not in grammars:
         raise RuntimeError("The installed English parser could not be loaded")
+    if startup_evidence is not None:
+        startup_evidence.update(binding_grammars=list(grammars),
+                                parser_preparation_s=time.perf_counter() - grammar_began)
     sys.addaudithook(record_blocked_io)
     with ExitStack() as patches:
         def release_io_guard() -> None:
@@ -707,12 +715,14 @@ def main() -> int:
                 except (TypeError, KeyError, ValueError) as exc:
                     parser.error(str(exc))
             grade = partial(_grade, include_all=options.audit)
-            rows = asyncio.run(replay(root, cases, documents, token, grade=grade))
+            startup_evidence: dict[str, Any] = {}
+            rows = asyncio.run(replay(root, cases, documents, token, grade=grade, startup_evidence=startup_evidence))
     resolved_totals = Counter(grade for _, grade, _ in _assessed_stages(cases, rows))
     blind_gate = _blind_gate(cases, rows, minimum_exact) if minimum_exact is not None else None
     options.output.write_text(json.dumps({
         "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
         **({"runtime_revision": revision, "seal_commit": options.seal_commit} if revision else {}),
+        "startup": startup_evidence,
         "suite_sha256": digest, "totals": dict(Counter(row["verdict"] for row in rows)), "cases": rows,
         **({"audit": True} if options.audit else {}),
         "resolved_totals": dict(resolved_totals),

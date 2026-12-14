@@ -15,6 +15,11 @@ dispatch boundary. It intercepts external effects, supplies the declared
 local collection, and requires a turn receipt that reports zero model
 generation for each credited stage.
 
+The replay prepares the local grammars using the same function as server
+startup. Its receipt lists the grammars that loaded and the preparation
+time separately from request latency. The frozen first-run v15 receipt
+predates this preparation record.
+
 ## Prepare the suite
 
 1. Use [the existing JSON format](../tests/fixtures/binder_ingress_outside_author_gemini_v3_20261211.json).
