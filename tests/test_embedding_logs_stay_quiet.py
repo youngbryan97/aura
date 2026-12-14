@@ -46,10 +46,29 @@ def _encode_calls_missing_optout(root: Path = _ROOT) -> list[str]:
                     continue
                 if any(kw.arg == "show_progress_bar" for kw in node.keywords):
                     continue
+                # An encoder is always handed what it is to read; a call given nothing but an encoding turns a
+                # string into bytes (``model.encode()`` where ``model`` names a model by its name).
+                if not node.args and all(kw.arg in {"encoding", "errors"} for kw in node.keywords):
+                    continue
                 offenders.append(
                     f"{path.relative_to(root)}:{node.lineno}"
                 )
     return offenders
+
+
+def test_a_string_made_bytes_is_not_an_embedding_call(tmp_path):
+    (tmp_path / "core").mkdir()
+    (tmp_path / "core" / "named.py").write_text(
+        "import hashlib\n"
+        "def where(model: str) -> str:\n"
+        "    return hashlib.sha256(model.encode()).hexdigest()\n"
+        "def also(model: str) -> bytes:\n"
+        "    return model.encode(encoding='utf-8')\n"
+        "def read(model, texts):\n"
+        "    return model.encode(texts)\n",
+        encoding="utf-8",
+    )
+    assert _encode_calls_missing_optout(tmp_path) == ["core/named.py:7"]
 
 
 def test_no_embedding_call_may_print_progress_bars():
