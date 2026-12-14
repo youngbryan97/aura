@@ -2935,3 +2935,24 @@ the observed result.
 
 These checks ran in isolation. The signed-app runtime revision was
 `375f64e5b` when its health and conversation readiness were observed.
+
+### Independent reasoning and repair checks
+
+Foreground reasoning checks a retained or learned answer against the
+current problem before using it as evidence. The same verification
+boundary applies to deeper revisions. A sealed reasoning run isolates
+retained answers, personal memory, live affect and shared execution
+state. A verified result can serve desktop chat when generation comes
+back empty.
+
+The repair scan admits recurring source-located faults from the runtime's
+recorded evidence. A generated diagnosis is optional. Source promotion
+uses its independent sandbox, architecture, boot and policy checks.
+Installing a checked patch leaves runtime recovery to observations from
+the running subsystem. A previous refusal or unsuccessful attempt lets
+another evidenced fault have its turn, and changes to the evaluated
+source or promotion mode reopen the decision.
+
+Controlled tests cover supervised source promotion and the
+rotation through eligible faults. An ordinary autonomous mend passing
+all its live gates remains open.
