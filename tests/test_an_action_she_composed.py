@@ -244,6 +244,28 @@ def test_transpositions_keep_world_identity_and_do_not_use_display_text():
     assert what_it_does(doing, (5,), times) == 10
 
 
+def test_composition_keeps_argument_types_inside_state_coordinates():
+    from core.cognition.an_action_she_composed import _one_plan_for_all
+
+    def convert(state):
+        value, = state
+        return (True,) if type(value) is int else state
+
+    world = World(can_do={"mark": convert}, can_tell={})
+    step = Doing(head="do", value="mark")
+    assert what_it_does(step, (True,), world) == (True,)
+    assert _one_plan_for_all(world, [((1,), (True,))], within=2) == 1
+    repeated = Doing(head="until", parts=(step,))
+    answer, = what_it_does(repeated, (1,), world)
+    assert answer is True
+    assert how_many_acts(repeated, (1,), world) == 2
+
+    label = World(can_do={"read": lambda state: type(state[0][0]).__name__}, can_tell={})
+    read = Doing(head="do", value="read")
+    assert what_it_does(read, ((1,),), label) == "int"
+    assert what_it_does(read, ((True,),), label) == "bool"
+
+
 def test_composition_cannot_upgrade_a_partial_held_out_match_or_an_open_search():
     from core.cognition.an_action_she_composed import _one_plan_for_all
 

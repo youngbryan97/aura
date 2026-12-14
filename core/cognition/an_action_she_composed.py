@@ -69,6 +69,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from core.cognition.procedure import _same_constant
 from core.runtime.what_is_left_to_spend import ABudget, a_budget_of
 
 __all__ = [
@@ -221,7 +222,7 @@ def _follow(doing: Doing, state: Any, world: World, depth: int, budget: ABudget)
                 raise ActionCycle("the repeated action returned to an earlier state")
             next_step = _forecast(doing.parts[0], here, world, depth + 1, budget)
             acts += next_step.acts
-            if next_step.state == here:
+            if _same_constant(next_step.state, here):
                 return _Forecast(here, acts)
             here = next_step.state
     if head == "if it":
@@ -229,7 +230,7 @@ def _follow(doing: Doing, state: Any, world: World, depth: int, budget: ABudget)
         return _forecast(doing.parts[which], state, world, depth + 1, budget)
     if head == "instead":
         first = _forecast(doing.parts[0], state, world, depth + 1, budget)
-        if first.state != state:
+        if not _same_constant(first.state, state):
             return first
         second = _forecast(doing.parts[1], state, world, depth + 1, budget)
         return _Forecast(second.state, first.acts + second.acts)
@@ -332,7 +333,7 @@ def an_action_she_composed(
 def _takes_each_there(doing: Doing, shown: Sequence[tuple[Any, Any]], world: World, trial: ABudget) -> bool:
     for state, wanted in shown:
         try:
-            if _forecast(doing, state, world, 0, trial).state != wanted:
+            if not _same_constant(_forecast(doing, state, world, 0, trial).state, wanted):
                 return False
         # not a failure: a candidate that refuses has not solved it, which is the verdict
         # this search is here to reach.
@@ -360,7 +361,7 @@ def _what_it_was_worth(
     for state, wanted in held_out:
         try:
             forecast = _forecast(doing, state, world, 0, validation)
-            if forecast.state != wanted:
+            if not _same_constant(forecast.state, wanted):
                 return rejected
             fits.append((state, wanted, forecast.acts))
         except (ArithmeticError, KeyError, RecursionError, TypeError, ValueError):
@@ -426,7 +427,7 @@ def _one_plan_for_all(
     names = sorted(world.can_do)
     wanted = tuple(want for _state, want in pairs)
     start = tuple(state for state, _want in pairs)
-    if start == wanted:
+    if _same_constant(start, wanted):
         return 0
     edge = [start]
     seen = _VisitedStates()
@@ -447,7 +448,7 @@ def _one_plan_for_all(
                 if went is None:
                     continue
                 there = tuple(went)
-                if there == wanted:
+                if _same_constant(there, wanted):
                     return length
                 if seen.admit(there, budget):
                     nxt.append(there)
@@ -476,6 +477,13 @@ def _shortest_way_there(
 
 
 def _key(state: Any) -> tuple[type, Any] | None:
+    # Tuple equality can merge different typed states, including operands
+    # that make a primitive or a condition behave differently.
+    if type(state) is tuple:
+        children = tuple(_key(value) for value in state)
+        if None in children:
+            return None
+        return tuple, children
     try:
         hash(state)
     except TypeError:
@@ -497,7 +505,7 @@ class _VisitedStates:
             return True
         if not budget.spend(1 + len(self.unhashed)):
             raise ActionWorkLimit("state comparisons exhausted the computation budget")
-        if any(state == earlier for earlier in self.unhashed):
+        if any(_same_constant(state, earlier) for earlier in self.unhashed):
             return False
         self.unhashed.append(state)
         return True
