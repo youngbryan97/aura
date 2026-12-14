@@ -9,6 +9,8 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,7 @@ from core.runtime.atomic_writer import (
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.hardening import read_bounded_line_tail
+from core.runtime.lockdep import ACQUIRE_BUDGET_S, checked_condition
 
 logger = logging.getLogger("Aura.PostActionReceipt")
 _HOT_LIMIT_FLAG = declare(
@@ -91,7 +94,8 @@ class PostActionReceiptStore:
         self._receipts: dict[str, PostActionReceipt] = {}
         self._lock = threading.RLock()
         # Serialize journal mutations while readers continue to see committed receipts.
-        self._writer_lock = threading.Lock()
+        self._writer_ready = checked_condition("runtime.post_action_receipt.writer_ready")
+        self._writer_active = False
         self._load()
 
     @classmethod
@@ -147,6 +151,20 @@ class PostActionReceiptStore:
             record_degradation("post_action_receipt", exc)
             logger.warning("Failed to read post-action receipts: %s", exc)
 
+    @contextmanager
+    def _journal_write(self) -> Iterator[None]:
+        """Reserve the writer slot without holding a lock during journal I/O."""
+        with self._writer_ready:
+            if not self._writer_ready.wait_for(lambda: not self._writer_active, timeout=ACQUIRE_BUDGET_S):
+                raise TimeoutError("Timed out waiting for the post-action receipt writer")
+            self._writer_active = True
+        try:
+            yield
+        finally:
+            with self._writer_ready:
+                self._writer_active = False
+                self._writer_ready.notify()
+
     def record(self, receipt: PostActionReceipt) -> None:
         """Record and persist a new post-action receipt."""
         stored = _receipt_snapshot(receipt)
@@ -163,7 +181,7 @@ class PostActionReceiptStore:
                 "post-action receipt exceeds maximum serialized size: "
                 f"{len(encoded)} > {self.max_receipt_bytes}"
             )
-        with self._writer_lock:
+        with self._journal_write():
             with self._lock:
                 if stored.receipt_id in self._receipts:
                     raise ValueError(f"duplicate post-action receipt_id: {stored.receipt_id}")
@@ -196,7 +214,7 @@ class PostActionReceiptStore:
         return [_receipt_snapshot(receipt) for receipt in receipts]
 
     def clear(self) -> None:
-        with self._writer_lock:
+        with self._journal_write():
             durable_unlink(self.persist_path, missing_ok=True)
             with self._lock:
                 self._receipts.clear()

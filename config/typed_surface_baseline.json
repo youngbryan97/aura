@@ -382,7 +382,6 @@
   "core/discovery/code_eval.py",
   "core/discovery/evolver.py",
   "core/discovery/expression.py",
-  "core/discovery/frontier_discovery_engine.py",
   "core/drive_engine.py",
   "core/embodiment/__init__.py",
   "core/embodiment/games/nethack/env.py",

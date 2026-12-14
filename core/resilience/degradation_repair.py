@@ -16,6 +16,7 @@ from typing import Any
 
 from core.runtime.a_call_that_failed import FailedCall
 from core.runtime.exception_evidence import is_external_failure
+from core.runtime.lockdep import checked_lock
 from core.runtime.task_ownership import (
     close_awaitable,
     create_tracked_task,
@@ -72,7 +73,7 @@ class DegradationRepairRouter:
             if cooldown_seconds is not None
             else self.SELF_MODIFICATION_COOLDOWN_S
         )
-        self._repair_dispatch_lock = threading.Lock()
+        self._repair_dispatch_lock = checked_lock("runtime.degradation_repair.dispatch")
         self._dispatch_pending: set[tuple[str, ...]] = set()
         self._dispatch_deadlines: dict[tuple[str, ...], float] = {}
         self._owner_loop: asyncio.AbstractEventLoop | None = None

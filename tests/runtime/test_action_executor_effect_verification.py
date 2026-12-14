@@ -810,6 +810,7 @@ def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_
     from threading import Event
 
     import core.runtime.post_action_receipt as receipts
+    from core.runtime.lockdep import assert_no_locks_held
 
     path = tmp_path / "post_action.jsonl"
     store = receipts.PostActionReceiptStore(path)
@@ -824,20 +825,24 @@ def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_
     append = receipts.atomic_append_text
 
     def stalled_append(*args):
+        assert assert_no_locks_held("receipt append", strict=True) == []
         began.set()
         assert release.wait(10)
         append(*args)
 
     monkeypatch.setattr(receipts, "atomic_append_text", stalled_append)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         writer = pool.submit(store.record, second)
         try:
             assert began.wait(5)
             before_sync = pool.submit(store.list_receipts)
             assert before_sync.result(timeout=5) == [first]
+            duplicate = pool.submit(store.record, second)
         finally:
             release.set()
         writer.result(timeout=5)
+        with pytest.raises(ValueError, match="duplicate post-action receipt_id"):
+            duplicate.result(timeout=5)
 
     assert store.list_receipts() == [first, second]
     assert receipts.PostActionReceiptStore(path).list_receipts() == [first, second]

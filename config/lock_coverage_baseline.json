@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 640,
+  "raw_lock_calls": 639,
   "files_with_raw_locks": 402,
-  "files_using_checked_locks": 395,
+  "files_using_checked_locks": 400,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -29,7 +29,7 @@
     "core/agency/capability_token.py": 1,
     "core/agency/decision_preference_learner.py": 2,
     "core/agency/intention_loop.py": 1,
-    "core/agency/parallel_executor.py": 2,
+    "core/agency/parallel_executor.py": 1,
     "core/agency/private_phenomenology.py": 1,
     "core/agency/subjective_choice.py": 2,
     "core/agency/tool_orchestrator.py": 2,
