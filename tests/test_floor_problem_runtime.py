@@ -445,10 +445,10 @@ def test_typed_divisibility_binds_every_axis_and_respects_its_exact_check_budget
     request = FloorProblemRequest.model_validate(data)
     verified = solve_floor_problem(request)
     assert floor_receipt_matches(verified, request)
-    assert verified["status"] == "proved" and verified["checked"] == 7
-    assert not floor_receipt_matches(verified, request.model_copy(update={"space": 6}))
-    limited = solve_floor_problem(request.model_copy(update={"space": 6}))
-    assert limited["status"] == "unresolved" and limited["checked"] == 6
+    assert verified["status"] == "proved" and verified["checked"] == 5
+    assert not floor_receipt_matches(verified, request.model_copy(update={"space": 4}))
+    limited = solve_floor_problem(request.model_copy(update={"space": 4}))
+    assert limited["status"] == "unresolved" and limited["checked"] == 4
 
     data["problem"]["divisor"] = 7
     refuted = solve_floor_problem(FloorProblemRequest.model_validate(data))
@@ -476,7 +476,7 @@ def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
     proved = solve_floor_problem(request)
     assert floor_receipt_matches(proved, request)
     assert proved["status"] == "proved"
-    assert proved["checked"] == 1 + 3 * len(variables)
+    assert proved["checked"] == 1 + 2 * len(variables)
     assert proved["work"] < 50_000
 
     data["problem"]["divisor"] = 7
@@ -486,6 +486,24 @@ def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
     assert refuted["status"] == "refuted"
     assert refuted["counterexample"].keys() == set(variables)
     assert sum(value**3 - value for value in refuted["counterexample"].values()) % 7 == refuted["remainder"] == 6
+
+
+def test_mixed_factorials_remove_coupled_points_from_the_required_grid():
+    x, y = V("x"), V("y")
+    polynomial = TIMES(TIMES(x, MINUS(x, N(1))), TIMES(y, MINUS(y, N(1))))
+    data = {"schema": "aura.floor_problem.v1", "space": 8, "problem": {
+        "kind": "divisibility", "variables": ["x", "y"], "divisor": 4,
+        "polynomial": written_down(build(polynomial, ("x", "y"))),
+    }}
+    proved = solve_floor_problem(FloorProblemRequest.model_validate(data))
+    assert proved["status"] == "proved" and proved["checked"] == 8
+    assert all(x * (x - 1) * y * (y - 1) % 4 == 0 for x in range(-4, 4) for y in range(-4, 4))
+
+    data["space"], data["problem"]["divisor"] = 9, 8
+    refuted = solve_floor_problem(FloorProblemRequest.model_validate(data))
+    assert refuted["status"] == "refuted"
+    x, y = (refuted["counterexample"][name] for name in ("x", "y"))
+    assert x * (x - 1) * y * (y - 1) % 8 == refuted["remainder"] == 4
 
 
 async def test_native_chat_receives_the_divisibility_worker_receipt():
@@ -503,7 +521,7 @@ async def test_native_chat_receives_the_divisibility_worker_receipt():
     with recording_turn("integer-grid-proof", phases_available=()) as turn:
         proved = await _read_native_chat_answer("Is n^3 - n divisible by 6?", None, floor_only=True)
     assert proved is not None and proved.status == "floor_proved"
-    assert "I checked 4 integer assignments." in proved.text
+    assert "I checked 3 integer assignments." in proved.text
     assert "integer combination of those checked values" in proved.text
     assert not turn.model_generation
 

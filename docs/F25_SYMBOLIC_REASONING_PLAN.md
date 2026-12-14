@@ -2640,6 +2640,16 @@ enumeration on 360 signed polynomials and preserved the old check count
 and witnesses. The native chat reply explains why the finite checks
 cover every integer input.
 
+The checker now also uses the factorial product that divides each Newton
+coefficient of an integer polynomial. If that product contains the entire
+divisor, every extension of the index is settled by the same argument.
+This reduces the 32-variable sum modulo 6 to 65 checks and 34,848 metered
+steps. For `x(x − 1)y(y − 1)` modulo 4, the two factors of 2 jointly
+eliminate the mixed point `(2, 2)`, bringing the proof within an
+eight-check budget. With divisor 8 that point remains and refutes the
+claim. A separate 360-case replay of signed polynomials and shifted
+products agreed with complete residue enumeration.
+
 The rolling chat context reads the same withheld-period record as delayed
 learning. Its recent window starts after the last withheld interval at
 admission. Both the in-memory record and the SQLite read require the

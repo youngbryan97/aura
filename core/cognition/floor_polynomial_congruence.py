@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from math import gcd
 from typing import Literal
 
 from core.cognition.floor_classes import OpenFloorProgram
@@ -19,18 +20,29 @@ class PolynomialCongruence:
     remainder: int | None = None
 
 
-def _box(stops: Monomial) -> Iterator[Monomial]:
-    """Visit the lower box lazily, including the sole point of a constant."""
+def _box(stops: Monomial, factorials: list[int], divisor: int, meter: _Meter) -> Iterator[Monomial]:
+    """Visit only Newton indices whose factorial product may survive modulo the divisor."""
     point = [0] * len(stops)
-    while True:
-        yield tuple(point)
-        for axis in reversed(range(len(stops))):
-            point[axis] += 1
-            if point[axis] < stops[axis]:
-                break
-            point[axis] = 0
-        else:
+    axes = [(axis, stop) for axis, stop in enumerate(stops) if stop > 1]
+    modulus_cost = max(1, divisor.bit_length() // 64)
+
+    def visit(depth: int, remaining: int) -> Iterator[Monomial]:
+        if depth == len(axes):
+            yield tuple(point)
             return
+        axis, stop = axes[depth]
+        for coordinate in range(stop):
+            meter.step(modulus_cost if coordinate > 1 else 1)
+            need = remaining if coordinate < 2 else remaining // gcd(remaining, factorials[coordinate])
+            if need == 1:
+                # Further factorials are multiples of this one, so the
+                # whole suffix above this coordinate is already covered.
+                break
+            point[axis] = coordinate
+            yield from visit(depth + 1, need)
+        point[axis] = 0
+
+    yield from visit(0, divisor)
 
 
 def prove_polynomial_divisibility(
@@ -43,6 +55,13 @@ def prove_polynomial_divisibility(
     basis multiplies those coefficients by integer-valued binomials, even for
     negative arguments. Values at coordinates beyond a full residue system
     repeat, since the original coefficients are integers.
+
+    In the falling-factorial basis an integer polynomial has integer
+    coefficients: multiplying (x)_k by x gives (x)_{k+1} + k(x)_k.
+    Thus the Newton coefficient at index alpha is divisible by the
+    product of alpha's factorials. The indices whose product does not
+    absorb the divisor are a lower set, so their grid values determine
+    every remaining coefficient without using any of the skipped points.
     """
     if type(divisor) is not int or divisor <= 0:
         raise ValueError("integer divisibility requires a positive divisor")
@@ -53,6 +72,8 @@ def prove_polynomial_divisibility(
         if form is None:
             return PolynomialCongruence("unresolved", 0)
         terms = {powers: residue for powers, coefficient in form.items() if (residue := coefficient % divisor)}
+        if not terms:
+            return PolynomialCongruence("proved", 0)
         modulus_cost = max(1, divisor.bit_length() // 64)
         # Points on a coordinate plane can omit all terms that vanish on it.
         # Store each monomial only on the axes it uses.
@@ -62,14 +83,22 @@ def prove_polynomial_divisibility(
             occupied = tuple((axis, degree) for axis, degree in enumerate(powers) if degree)
             support = sum(1 << axis for axis, _ in occupied)
             by_support.setdefault(support, []).append((residue, occupied))
+        factorials = [1]
+        max_index = min(divisor - 1, max(max(powers, default=0) for powers in terms))
+        for index in range(1, max_index + 1):
+            meter.step(modulus_cost)
+            residue = factorials[-1] * index % divisor
+            if not residue:
+                break
+            factorials.append(residue)
         # Large boxes cover the small ones in their lower closure. Visiting the
         # larger ones first lets their boundary points do that work once.
         boxes = sorted(
-            {tuple(min(degree + 1, divisor) for degree in powers) for powers in terms},
+            {tuple(min(degree + 1, len(factorials)) for degree in powers) for powers in terms},
             key=lambda box: (sum(box), box), reverse=True,
         )
         for stops in boxes:
-            for point in _box(stops):
+            for point in _box(stops, factorials, divisor, meter):
                 meter.step(1 + len(point))
                 if point in checked:
                     continue
