@@ -853,7 +853,6 @@ async def prepare_capability_handoff(
     """Capture runtime action evidence before the router asks for a reply."""
     from core.brain.inference_gate_living_context import _BuildsTheLivingContext
     from core.conversation.runtime_notice import the_runtimes_notice
-    from core.conversation.surface_disposition import turn_tool_receipts
     from core.utils.injected_blocks import stamp_grounding
 
     visible = _objective_from_messages(messages) or prompt
@@ -875,10 +874,7 @@ async def prepare_capability_handoff(
     remaining = max(0.0, budget_s - (time.monotonic() - started))
     if dispatch.notice:
         return CapabilityHandoff(prepared, remaining, dispatch.notice)
-    calls = dispatch.calls or tuple(
-        row for row in turn_tool_receipts()
-        if row.get("tool") == required_skill and row.get("ok") is True and row.get("observed_content")
-    )
+    calls = dispatch.calls
     if not calls:
         return CapabilityHandoff(
             prepared, remaining, the_runtimes_notice("The runtime found no result for the required capability."),

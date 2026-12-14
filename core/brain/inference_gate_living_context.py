@@ -52,6 +52,35 @@ class _ReadBinding:
         return self.arguments is not None or self.inquiry_scope is not None or self.pending is not None
 
 
+def _prior_bound_read(binding: _ReadBinding) -> tuple[dict[str, Any], ...]:
+    """Reuse a successful reading of the same inputs within this turn."""
+    import json
+
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
+
+    if binding.arguments is None:
+        return ()
+    try:
+        requested = json.dumps(binding.arguments, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        return ()
+    matching = []
+    for receipt in turn_tool_receipts():
+        made = receipt.get("as_made")
+        if (receipt.get("tool") != binding.name or receipt.get("ok") is not True
+                or receipt.get("input_dispatched") is False or tool_receipt_is_unconfirmed(receipt)
+                or not receipt.get("observed_content") or not isinstance(made, dict)):
+            continue
+        try:
+            recorded = json.dumps(made.get("arguments"), sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError):
+            continue
+        if recorded == requested:
+            matching.append(receipt)
+    return tuple(matching)
+
+
 async def _call_the_one(
     name: str, text: str, loop_context: dict[str, Any], *, arguments: dict[str, Any],
 ) -> dict[str, Any]:
@@ -426,6 +455,8 @@ class _BuildsTheLivingContext:
                     "reason": "unproven_capability_request", "candidates": sorted(required),
                     "detail": "The capability readers could not establish an action.",
                 }, action_required=False)
+            if len(native_reads) == 1 and (held := _prior_bound_read(native_reads[0])):
+                return ForegroundDispatch(calls=held)
             pending = remaining_capabilities(required, completed_capability_evidence)
             if required and not pending:
                 logger.info(

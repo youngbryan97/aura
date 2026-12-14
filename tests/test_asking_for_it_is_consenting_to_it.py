@@ -233,7 +233,7 @@ async def test_normal_foreground_dispatch_finds_the_read_from_its_own_contract(m
     http_check = Mock(wraps=check)
     monkeypatch.setattr(
         invoking_herself, "observe_read_arguments",
-        lambda meta, text: (http_check if meta.name == "http_request" else check)(meta, text),
+        lambda meta, text, **options: (http_check if meta.name == "http_request" else check)(meta, text, **options),
     )
     if registration_changes:
         original_map = runtime_wiring.build_agentic_tool_map

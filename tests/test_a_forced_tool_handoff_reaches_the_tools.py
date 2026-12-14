@@ -53,6 +53,36 @@ async def test_handoff_carries_native_evidence_without_requiring_chat_custody(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("prior_query", ["aurora light", "different input"])
+async def test_prior_tool_receipt_must_match_the_current_binding(monkeypatch, prior_query):
+    from core.brain.inference_gate_living_context import _ReadBinding
+    from core.conversation.surface_disposition import record_tool_receipt
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    name = "local_reference_search"
+    registration = object()
+    binding = _ReadBinding(name, registration, {"query": "aurora light"}, "")
+    monkeypatch.setattr("core.brain.inference_gate_living_context._foreground_capabilities",
+                        lambda *args: ([name], (binding,)))
+    prepare = Mock(return_value=None)
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", prepare)
+    with bind_turn_evidence_custody(session_id="s", turn_id="t"):
+        record_tool_receipt(name, ok=True, action="execute", verification="ok", observed_content="Recorded reading.",
+                            as_made={"id": "observe", "arguments": {"query": prior_query}, "returned": "Reading."})
+        result = await prepare_capability_handoff(
+            "Read the local reference about aurora light.", None, required_skill=name, origin="user", budget_s=5,
+        )
+
+    if prior_query == "aurora light":
+        prepare.assert_not_called()
+        assert result.notice is None
+        assert "Recorded reading." in result.messages[0]["content"]
+    else:
+        assert result.notice
+        assert all("Recorded reading." not in message["content"] for message in result.messages)
+
+
+@pytest.mark.asyncio
 async def test_handoff_timeout_does_not_compose_an_answer_to_an_unconfirmed_action(monkeypatch):
     cancelled = asyncio.Event()
 
