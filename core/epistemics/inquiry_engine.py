@@ -49,6 +49,7 @@ _TOLD_ID_PREFIX = "told-claim:"
 #: A question about the world she raised herself, held open until her sources settle it. What follows the prefix is the
 #: digest her knowledge graph files the same question under (KnowledgeGraph.ask_question).
 _WONDERED_ID_PREFIX = "wondered:"
+BELIEF_REVIEW_DOMAIN = "belief_review"
 #: The unknown an open question's possible answers are held under (core/cognition/what_could_still_be.py): every
 #: answer a source told, held at once and weighed by the sources that told it, until a checked answer rules the rest out.
 THE_ANSWER = "the answer"
@@ -439,6 +440,38 @@ class InquiryEngine:
             await off_the_loop(self._save)
         return opened
 
+    async def review_claim_async(self, claim: str) -> OpenQuestion | None:
+        """Review one exact claim using checked evidence or schedule a local inquiry."""
+        claim = " ".join(claim.split())
+        if not claim or len(claim) > 500:
+            return None
+        evidence = await off_the_loop(checked_answer, claim)
+        held = next((q for q in self._questions if (q.question, q.domain) == (claim, BELIEF_REVIEW_DOMAIN)), None)
+        settled = next((q for q in reversed(self._settled)
+                        if (q.question, q.domain) == (claim, BELIEF_REVIEW_DOMAIN)), None)
+        if evidence is not None and evidence.claim_value is not None and evidence.matches(claim):
+            if held is None and settled is not None and settled.answer_evidence == evidence:
+                # A caller may be retrying after an earlier persistence failure.
+                await off_the_loop(self._save, require_durable=True)
+                return settled
+            if held is None:
+                now = time.time()
+                held = OpenQuestion(uuid.uuid4().hex, claim, BELIEF_REVIEW_DOMAIN, 0.5, now, now)
+                self._questions.append(held)
+            if settled is not None:
+                self._settled.remove(settled)
+            self._settle_checked_question(held, evidence)
+            await off_the_loop(self._save, require_durable=True)
+            return held
+        if held is not None:
+            await off_the_loop(self._save, require_durable=True)
+            return held
+        if len(self._questions) >= self.MAX_ACTIVE:
+            return None
+        held, _ = self._open_question(claim, BELIEF_REVIEW_DOMAIN, 0.5)
+        await off_the_loop(self._save, require_durable=True)
+        return held
+
     def _open_question(self, question: str, domain: str, urgency: float) -> tuple[OpenQuestion, bool]:
         question = " ".join(question.split())
         if not question:
@@ -747,7 +780,8 @@ class InquiryEngine:
         q.research_rounds = max(q.research_attempts, q.research_rounds) + 1
         q.last_research_at = time.time()
         q.source_check_pending = retry_check
-        if answer is not None and answer.matches(question):
+        if (answer is not None and answer.matches(question)
+                and (q.domain != BELIEF_REVIEW_DOMAIN or answer.claim_value is not None)):
             self._settle_checked_question(q, answer)
             if q.id.startswith(_WONDERED_ID_PREFIX):
                 await off_the_loop(_answered_where_she_wondered, q.id.removeprefix(_WONDERED_ID_PREFIX), answer.answer)

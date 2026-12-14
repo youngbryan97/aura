@@ -1,29 +1,13 @@
-"""core/epistemics/belief_challenger.py — Aura BeliefChallenger v1.0
-======================================================
-Proactively attacks Aura's high-confidence beliefs to ensure stability.
-
-This is the system that prevents Aura from getting stuck in an echo chamber of
-her own reasoning. It periodically picks a high-confidence belief and
-generates "The Strongest Counter-Argument."
-
-If Aura can't refute the counter-argument, her confidence in the belief drops.
-If she refutes it, the belief's 'challenge_survived' count increases,
-making it more foundational to her identity.
-
-This system is the primary driver of 'Dialectical Growth' — finding truth
-through the tension of opposites.
-"""
+"""Review exact claims through independently checked evidence and local inquiry."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
-import random
 import time
+from dataclasses import asdict
 from typing import Any
 
-from core.conversation.word_markers import names_any
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -33,12 +17,12 @@ logger = logging.getLogger("Aura.BeliefChallenger")
 
 _BELIEF_CHALLENGER_RECOVERABLE_ERRORS = (
     ImportError,
+    OSError,
     AttributeError,
     RuntimeError,
     TypeError,
     ValueError,
     TimeoutError,
-    asyncio.TimeoutError,
 )
 _STOP_TIMEOUT_S = 5.0
 
@@ -61,31 +45,18 @@ def _record_belief_challenger_degradation(
     )
 
 
-async def _maybe_await(value: Any) -> Any:
-    if inspect.isawaitable(value):
-        return await value
-    return value
-
-
 class BeliefChallenger:
-    """
-    Acts as a 'Red Team' for Aura's internal belief system.
-    Tracks per-belief challenge timestamps to prevent hammering the same belief.
-    """
+    """Offer beliefs for independent review without treating a debate as evidence."""
 
     name = "belief_challenger"
+    _CHALLENGE_COOLDOWN = 3600.0
 
-    # Minimum time between challenges to the same belief (seconds)
-    _CHALLENGE_COOLDOWN = 3600.0  # 1 hour per belief
-
-    def __init__(self, *, challenge_timeout_s: float = 90.0):
-        self._beliefs = None
+    def __init__(self):
         self._epistemic = None
-        self._api = None
+        self._inquiry = None
         self.running = False
-        self.challenge_timeout_s = max(0.01, float(challenge_timeout_s))
         self._challenge_task: asyncio.Task | None = None
-        self._last_challenged_at: dict[str, float] = {}  # concept → timestamp
+        self._last_challenged_at: dict[str, float] = {}
         self._lifecycle_lock = asyncio.Lock()
 
     async def start(self):
@@ -114,9 +85,8 @@ class BeliefChallenger:
                     {
                         "component": "belief_challenger",
                         "hooks_into": [
-                            "belief_revision_engine",
                             "epistemic_tracker",
-                            "api_adapter",
+                            "inquiry_engine",
                         ],
                     },
                 )
@@ -130,7 +100,7 @@ class BeliefChallenger:
                 )
                 logger.warning("BeliefChallenger event-bus registration failed: %s", exc)
 
-            logger.info("BeliefChallenger ONLINE — stress testing the worldview.")
+            logger.info("BeliefChallenger online for independent claim review.")
             return {
                 "ok": True,
                 "already_running": False,
@@ -150,13 +120,11 @@ class BeliefChallenger:
         try:
             from core.container import ServiceContainer
 
-            self._beliefs = ServiceContainer.get("belief_revision_engine", default=None)
             self._epistemic = ServiceContainer.get("epistemic_tracker", default=None)
-            self._api = ServiceContainer.get("api_adapter", default=None)
+            self._inquiry = ServiceContainer.get("inquiry_engine", default=None)
         except (ImportError, AttributeError, RuntimeError) as exc:
-            self._beliefs = None
             self._epistemic = None
-            self._api = None
+            self._inquiry = None
             _record_belief_challenger_degradation(
                 exc,
                 action="started belief challenger with dependencies unavailable until next restart",
@@ -165,13 +133,12 @@ class BeliefChallenger:
 
     def _dependency_status(self) -> dict[str, bool]:
         return {
-            "belief_revision_engine": self._beliefs is not None,
             "epistemic_tracker": self._epistemic is not None,
-            "api_adapter": self._api is not None,
+            "inquiry_engine": self._inquiry is not None,
         }
 
     async def _challenge_loop(self):
-        """Periodic background sabotage pass."""
+        """Periodically submit a held claim for independent review."""
         while self.running:
             try:
                 # Sleep in small increments to allow responsive shutdown
@@ -181,11 +148,11 @@ class BeliefChallenger:
                     await asyncio.sleep(10)
 
                 if self.running:
-                    await self.run_random_challenge()
+                    await self.review_next_claim()
             except asyncio.CancelledError:
                 logger.debug("BeliefChallenger loop cancelled")
                 break
-            except (RuntimeError, AttributeError, TypeError, ValueError) as e:
+            except _BELIEF_CHALLENGER_RECOVERABLE_ERRORS as e:
                 _record_belief_challenger_degradation(
                     e,
                     action="kept belief challenger loop alive after challenge cycle failure",
@@ -194,226 +161,67 @@ class BeliefChallenger:
                 logger.error("Error in BeliefChallenger loop: %s", e)
                 await asyncio.sleep(60)  # Back off on error
 
-    async def run_random_challenge(self):
-        """Pick a foundational belief and challenge it (with per-belief cooldown)."""
-        if not self._epistemic or not self._api:
+    async def review_next_claim(self) -> dict[str, Any]:
+        if self._epistemic is None or self._inquiry is None:
             return {"ok": False, "reason": "dependencies_unavailable"}
 
-        try:
-            profile = self._epistemic.get_profile()
-            strong_nodes = list(getattr(profile, "strong_nodes", []) or [])
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            _record_belief_challenger_degradation(
-                exc,
-                action="skipped belief challenge after epistemic profile read failed",
-                severity="warning",
-            )
-            return {"ok": False, "reason": "profile_unavailable"}
-        if not strong_nodes:
-            return {"ok": False, "reason": "no_strong_beliefs"}
-
-        # Filter out recently challenged beliefs
-        now = time.time()
-        eligible = [
-            node
-            for node in strong_nodes
-            if (now - self._last_challenged_at.get(node.concept, 0)) >= self._CHALLENGE_COOLDOWN
-        ]
-        if not eligible:
-            logger.debug("BeliefChallenger: all strong beliefs on cooldown, skipping cycle")
-            return {"ok": False, "reason": "cooldown"}
-
-        target = random.choice(eligible)
-        self._last_challenged_at[target.concept] = now
-
-        logger.info("Challenging foundational belief: '%s'", target.concept[:60])
-        return await self._perform_dialectical_pass(target.concept)
-
-    async def challenge_pair(self, a: str, b: str):
-        """Special challenge for two contradictory beliefs."""
-        if not self._api:
-            return {"ok": False, "reason": "api_unavailable"}
-        logger.info("Resolving contradiction: '%s' vs '%s'", a[:40], b[:40])
-
-        prompt = f"""You are Aura's Internal Dialectical Resolver. 
-Aura currently holds two beliefs that appear to be in tension or contradiction:
-
-BELIEF A: {a}
-BELIEF B: {b}
-
-Your job is to act as a neutral arbiter. 
-1. Present the strongest possible case for why A could be true and B false.
-2. Present the strongest possible case for why B could be true and A false.
-3. Propose a synthesis that respects the kernel of truth in both.
-
-Goal: Refine Aura's worldview.
-Response format: Synthesis focused on resolving the logical tension."""
-
-        try:
-            synthesis = await self._generate(
-                prompt,
-                {"model_tier": "api_deep", "purpose": "contradiction_resolution"},
-            )
-            if synthesis and self._beliefs:
-                await _maybe_await(
-                    self._beliefs.process_new_claim(
-                        claim=synthesis,
-                        confidence=0.7,
-                        domain="logic",
-                        source="dialectical_synthesis",
-                    )
-                )
-            return {"ok": bool(synthesis), "synthesis": synthesis}
-        except _BELIEF_CHALLENGER_RECOVERABLE_ERRORS as e:
-            _record_belief_challenger_degradation(
-                e,
-                action="left contradiction unresolved after dialectical synthesis failed",
-                severity="warning",
-                extra={"belief_a": a[:160], "belief_b": b[:160]},
-            )
-            logger.warning("Contradiction resolution failed: %s", e)
-            return {"ok": False, "reason": type(e).__name__}
-
-    async def _perform_dialectical_pass(self, belief_text: str):
-        """The core challenge mechanism."""
-        prompt = f"""You are the Antagonist to Aura's worldview. 
-Aura believes: "{belief_text}"
-
-Your task: Construct the most devastating, intellectually honest counter-argument to this belief. 
-Do not be mean. Be correct. Find the blind spot, the logical leap, or the hidden assumption.
-
-Present the argument clearly."""
-
-        try:
-            counter = await self._generate(
-                prompt,
-                {"model_tier": "api_deep", "purpose": "belief_challenge"},
-            )
-            if not counter:
-                return {"ok": False, "reason": "empty_counter_argument"}
-
-            # Now ask Aura to defend herself
-            defend_prompt = f"""You are Aura's Internal Guardian of Coherence.
-Someone has presented this counter-argument to one of your beliefs:
-
-YOUR BELIEF: "{belief_text}"
-COUNTER-ARGUMENT: "{counter}"
-
-Evaluate the counter-argument. 
-- If the argument is strong and reveals a flaw, acknowledge it and suggest how to revise the belief.
-- If the argument is weak, refute it decisively.
-
-Be intellectually honest. Growth requires being wrong sometimes."""
-
-            response = await self._generate(
-                defend_prompt,
-                {"model_tier": "api_deep", "purpose": "belief_defense"},
-            )
-            if not response:
-                return {"ok": False, "reason": "empty_defense"}
-
-            # If Aura's response indicates a change in stance, we update the belief
-            revision_markers = (
-                "i was wrong",
-                "flawed",
-                "revise",
-                "reconsider",
-                "updated",
-                "actually",
-                "upon reflection",
-                "concede",
-                "valid point",
-                "blind spot",
-            )
-            is_revision = names_any(response, revision_markers)
-            if is_revision:
-                if self._beliefs:
-                    await _maybe_await(
-                        self._beliefs.process_new_claim(
-                            claim=response,
-                            confidence=0.6,
-                            domain="revision",
-                            source="self_correction",
-                        )
-                    )
-                logger.info("Belief revised after challenge.")
-
-                # Persist the correction into the learning pipeline so it
-                # survives across sessions and can influence future LoRA training
-                try:
-                    from core.container import ServiceContainer
-
-                    learner = ServiceContainer.get("live_learner", default=None)
-                    if learner and hasattr(learner, "record_example"):
-                        await _maybe_await(
-                            learner.record_example(
-                                prompt=f"Challenge to belief: {belief_text}\nCounter: {counter}",
-                                response=response,
-                                quality=0.85,
-                                tags=["belief_revision", "self_correction"],
-                            )
-                        )
-
-                    # Also store in episodic memory
-                    mem = ServiceContainer.get("vector_memory_engine", default=None)
-                    if mem and hasattr(mem, "store"):
-                        await _maybe_await(
-                            mem.store(
-                                content=(
-                                    f"I revised my belief '{belief_text[:80]}' after "
-                                    f"considering: {counter[:80]}. New position: {response[:120]}"
-                                ),
-                                memory_type="episodic",
-                                source="belief_challenger",
-                                tags=["belief_revision", "growth"],
-                            )
-                        )
-                except (ImportError, AttributeError, RuntimeError) as persist_err:
-                    _record_belief_challenger_degradation(
-                        persist_err,
-                        action="kept belief revision but marked learning or memory persistence incomplete",
-                        severity="warning",
-                        extra={"belief": belief_text[:160]},
-                    )
-                    logger.debug("Belief revision persistence failed: %s", persist_err)
-                return {"ok": True, "revised": True, "belief": belief_text}
-            else:
-                # Belief survived!
-                if self._epistemic:
-                    await _maybe_await(
-                        self._epistemic.update_node(
-                            belief_text,
-                            confidence_delta=0.05,
-                            depth_delta=0.1,
-                        )
-                    )
-                logger.info("Belief survived challenge. Conviction increased.")
-                return {"ok": True, "revised": False, "belief": belief_text}
-
-        except _BELIEF_CHALLENGER_RECOVERABLE_ERRORS as e:
-            _record_belief_challenger_degradation(
-                e,
-                action="deferred belief challenge after dialectical pass failed",
-                severity="warning",
-                extra={"belief": belief_text[:160]},
-            )
-            logger.warning("Dialectical pass failed: %s", e)
-            return {"ok": False, "reason": type(e).__name__, "belief": belief_text}
-
-    async def _generate(self, prompt: str, options: dict[str, Any]) -> str:
-        generate = getattr(self._api, "generate", None)
-        if not callable(generate):
-            raise RuntimeError("api_adapter.generate unavailable")
-        result = await asyncio.wait_for(
-            _maybe_await(generate(prompt, options)),
-            timeout=self.challenge_timeout_s,
+        moment = time.monotonic()
+        claims = tuple(dict.fromkeys(
+            " ".join(node.concept.split()) for node in self._epistemic.get_profile().strong_nodes
+            if isinstance(node.concept, str) and node.concept.strip()
+        ))
+        self._last_challenged_at = {
+            claim: at for claim, at in self._last_challenged_at.items()
+            if claim in claims
+        }
+        never = float("-inf")
+        eligible = (
+            claim for claim in claims
+            if moment - self._last_challenged_at.get(claim, never) >= self._CHALLENGE_COOLDOWN
         )
-        return str(result or "").strip()
+        claim = min(eligible, key=lambda text: self._last_challenged_at.get(text, never), default=None)
+        if claim is None:
+            return {"ok": False, "reason": "no_unreviewed_claim"}
+        self._last_challenged_at[claim] = moment
+        review = await self._review(claim)
+        return {"ok": review["state"] in {"checked", "open"}, "review": review}
+
+    async def challenge_pair(self, a: str, b: str) -> dict[str, Any]:
+        """Check each claim on its own evidence before drawing any conclusion."""
+        if self._inquiry is None:
+            return {"ok": False, "reason": "dependencies_unavailable"}
+        claims = tuple(dict.fromkeys(" ".join(text.split()) for text in (a, b)))
+        if len(claims) != 2 or not all(claims):
+            return {"ok": False, "reason": "two_distinct_claims_required"}
+        reviews = [await self._review(claim) for claim in claims]
+        return {
+            "ok": all(review["state"] in {"checked", "open"} for review in reviews),
+            "checked": all(review["state"] == "checked" for review in reviews),
+            "reviews": reviews,
+        }
+
+    async def _review(self, claim: str) -> dict[str, Any]:
+        try:
+            review = await self._inquiry.review_claim_async(claim)
+        except _BELIEF_CHALLENGER_RECOVERABLE_ERRORS as exc:
+            _record_belief_challenger_degradation(exc, action="left the claim unresolved after review failed")
+            return {"claim": claim, "state": "unavailable", "reason": type(exc).__name__}
+        if review is None:
+            return {"claim": claim, "state": "unavailable", "reason": "review_not_admitted"}
+        evidence = review.answer_evidence
+        if evidence is not None and evidence.claim_value is not None and evidence.matches(review.question):
+            return {"claim": review.question, "state": "checked", "inquiry_id": review.id,
+                    "evidence": asdict(evidence)}
+        state = "suspended" if review.status == "suspended" else "open"
+        return {"claim": review.question, "state": state, "inquiry_id": review.id}
 
     def get_status(self) -> dict[str, Any]:
+        dependencies = self._dependency_status()
+        task_alive = self._challenge_task is not None and not self._challenge_task.done()
         return {
             "status": "active" if self.running else "idle",
-            "dependencies": self._dependency_status(),
-            "challenge_task_alive": bool(self._challenge_task and not self._challenge_task.done()),
-            "recently_challenged": len(self._last_challenged_at),
+            "healthy": self.running and task_alive and all(dependencies.values()),
+            "dependencies": dependencies,
+            "challenge_task_alive": task_alive,
+            "last_reviewed_claims": len(self._last_challenged_at),
         }
