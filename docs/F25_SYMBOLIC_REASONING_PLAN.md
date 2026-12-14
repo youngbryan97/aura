@@ -2914,3 +2914,24 @@ tone instructions were removed.
 Escalated integration recovery now requires the initialization method
 to report success. Its event reports that result. It cannot reset the
 caller's escalation counter or mark the foreground lane connected.
+
+### Foreground execution and reuse of observations
+
+The native handoff checks the competing read contracts before applying
+the caller's capability ceiling. A prior result can settle the read
+when its receipt carries the same bound inputs. An earlier invocation
+with different or unreadable inputs leaves the new read open.
+
+Preparation timeouts now carry an undispatched receipt. An interruption
+after the handoff enters execution leaves the outcome unconfirmed. The
+native adapter runs within the remaining handoff budget. Learning from
+a successful call begins after its receipt reaches turn custody.
+
+Chat and Work use the shared outcome classifier before counting or
+retaining inquiry entries. Regression cases exercise a running adapter
+that returns rows and a successful outer envelope with unconfirmed
+inner evidence. Both preserve uncertainty and leave those rows out of
+the observed result.
+
+These checks ran in isolation. The signed-app runtime revision was
+`375f64e5b` when its health and conversation readiness were observed.
