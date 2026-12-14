@@ -1,5 +1,6 @@
 import contextlib
 import hashlib
+import io
 import logging
 import os
 import stat
@@ -7,6 +8,7 @@ import tempfile
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
+from sys import maxsize
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Optional, get_args
 
 from pydantic import Field, ValidationError, model_validator
@@ -18,6 +20,7 @@ from core.runtime.argument_types import (
     PrepositionalOperand,
 )
 from core.runtime.errors import record_degradation
+from core.runtime.file_read_gateway import open_stable_readonly_binary
 from core.skills.base_skill import BaseSkill
 from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -49,7 +52,7 @@ def _read_indexed_text(path: str, first: int | None, last: int | None) -> tuple[
     fragments: list[str] = []
     remaining = _MAX_READ_CHARS
     number, continued, truncated, final_line = 1, False, False, False
-    with open(path, "r", encoding="utf-8", errors="ignore") as stream:
+    with open_stable_readonly_binary(path, max_bytes=maxsize) as (binary, _), io.TextIOWrapper(binary, encoding="utf-8") as stream:
         while chunk := stream.read(_READ_CHUNK_CHARS):
             final_line = not chunk.endswith("\n")
             if truncated or (last is not None and number > last):
@@ -556,7 +559,13 @@ class FileOperationSkill(BaseSkill):
                 # for lines 7-14 to get past a truncated whole-file read got the
                 # same truncated whole file back, twice, and concluded the
                 # section was empty (LIVE 2026-09-21).
-                data, truncated, bounds = await asyncio.to_thread(_read_indexed_text, full_path, params.start_line, params.end_line)
+                try:
+                    data, truncated, bounds = await asyncio.to_thread(_read_indexed_text, full_path, params.start_line, params.end_line)
+                except UnicodeDecodeError:
+                    return {"ok": False, "error": "The requested file is not valid UTF-8 text.", "path": path}
+                except OSError as exc:
+                    return {"ok": False, "error": f"The requested file could not be read as a stable file ({type(exc).__name__}).",
+                            "path": path}
                 result = {"ok": True, "verification": "observed", "content": data, "truncated": truncated, "path": path}
                 if bounds is not None:
                     result["lines"] = bounds

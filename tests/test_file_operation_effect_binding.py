@@ -35,6 +35,19 @@ async def test_file_observations_grade_actual_reads_and_absence(tmp_path):
     assert failed["ok"] is False and "verification" not in failed
 
 
+@pytest.mark.asyncio
+async def test_a_decoding_failure_cannot_supply_observed_text(tmp_path):
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    source = tmp_path / "source.txt"
+    source.write_bytes(b"count: 1\xff2\n")
+
+    result = await skill.execute(FileOpInput(action="read", path=str(source)))
+
+    assert result["ok"] is False and "valid UTF-8" in result["error"]
+    assert "content" not in result and "verification" not in result
+
+
 def _required(*conditions):
     return RequestedEffects(required=tuple(Precondition(key, kind, value) for key, kind, value in conditions))
 
