@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 import core.agency.skill_library as skill_library
+from core.agency.macro_skill import MacroSkill
 from core.agency.skill_library import SkillLibrary
 from core.container import ServiceContainer
 from core.runtime.errors import get_degradation_tracker
@@ -16,6 +17,11 @@ def isolated_skill_library(tmp_path, monkeypatch):
     lib = SkillLibrary()
     lib.data_path = tmp_path / "skills.json"
     lib.skills.clear()
+    declarations = {"web_search": SimpleNamespace(effect_scope="read_only"),
+                    "save_report": SimpleNamespace(effect_scope="state_mutation")}
+    ServiceContainer.register_instance(
+        "capability_engine", SimpleNamespace(registered_skill_snapshot=declarations.get),
+    )
     return lib
 
 
@@ -100,3 +106,41 @@ async def test_skill_library_rejects_orchestrator_without_execute_tool(isolated_
         await lib.execute_skill("probe_skill", {"target": "Aura"})
 
     assert lib.skills["probe_skill"].failures == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("first_outcome", "settled", "reconcile", "can_retry"), [
+    ({"ok": True}, 0, True, False),
+    ({"ok": True, "manual_reconciliation_required": True}, 0, True, False),
+    ({"ok": False, "status": "deferred", "input_dispatched": False}, 0, False, True),
+    ({"ok": True, "effect_verified": True}, 1, True, False),
+])
+async def test_macro_holds_following_steps_until_known_effect(
+    isolated_skill_library, first_outcome, settled, reconcile, can_retry,
+):
+    lib = isolated_skill_library
+    lib.learn_skill(
+        "save_then_read", "Save measurements and read back the report", [],
+        [{"tool_name": "save_report", "arguments": {}},
+         {"tool_name": "web_search", "arguments": {"query": "calibration"}},
+         {"tool_name": "save_report", "arguments": {}}],
+    )
+    calls = []
+
+    async def execute_tool(name, _args):
+        calls.append(name)
+        if len(calls) == 1:
+            return first_outcome
+        return {"ok": False, "status": "deferred", "input_dispatched": False}
+
+    ServiceContainer.register_instance("skill_library", lib)
+    ServiceContainer.register_instance("tool_orchestrator", SimpleNamespace(execute_tool=execute_tool))
+    adapter = MacroSkill(macro_name="save_then_read", description="Keep a report",
+                         parameters=[], effect_scope="state_mutation")
+    result = await adapter.execute({})
+    assert len(calls) == settled + 1
+    assert result["ok"] is False
+    assert result["steps_completed"] == settled
+    assert result["manual_reconciliation_required"] is reconcile
+    assert result["retry_safe"] is can_retry
+    assert lib.skills["save_then_read"].successes == lib.skills["save_then_read"].failures == 0

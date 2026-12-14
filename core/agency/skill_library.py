@@ -14,6 +14,7 @@ This fulfills Phase 22.9 for persistent procedure learning.
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import logging
 import time
@@ -24,6 +25,9 @@ from core.config import config
 from core.container import ServiceContainer
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.service_access import resolve_orchestrator
+from core.runtime.skill_contract import SkillStatus
+from core.runtime.tool_result_contracts import tool_execution_outcome, undispatched_tool_deferral
+from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
 
 logger = logging.getLogger("Aura.SkillLibrary")
 
@@ -90,6 +94,31 @@ class LearnedSkill:
     def reliability(self) -> float:
         total = self.successes + self.failures
         return self.successes / total if total > 0 else 0.5
+
+
+class UnsettledMacroError(RuntimeError):
+    """A macro cannot advance while a prerequisite effect is unverified."""
+
+    def __init__(self, reason: str, *, completed: int, may_have_applied: bool, deferred: bool = False):
+        super().__init__(reason)
+        self.receipt = {
+            "ok": False, "error": reason, "steps_completed": completed,
+            "status": "deferred" if deferred else "success_unverified",
+            "input_dispatched": False if deferred else None,
+            "retry_safe": deferred,
+            "manual_reconciliation_required": may_have_applied,
+        }
+
+
+def _read_only_step(catalog: Any, tool: str, arguments: dict[str, Any]) -> bool:
+    snapshot = getattr(catalog, "registered_skill_snapshot", None)
+    registration = snapshot(tool) if callable(snapshot) else None
+    if registration is None:
+        return False
+    target = resolve_skill_target(registration)
+    action = declared_action_name(target, arguments)
+    scope = action_effect_scope(target, action, registration.effect_scope, arguments=arguments)
+    return scope in {"status", "read_only", "pure_compute"}
 
 
 class SkillLibrary:
@@ -217,6 +246,8 @@ class SkillLibrary:
             raise ValueError(f"Skill '{name}' not found in library.")
 
         skill = self.skills[name]
+        if not skill.steps:
+            raise ValueError(f"Skill '{name}' has no steps to execute.")
 
         # Verify parameters
         missing = [p for p in skill.parameters if p not in kwargs]
@@ -241,12 +272,16 @@ class SkillLibrary:
 
         step_index = 0
         step_name = "preflight"
+        could_repeat_effect = False
+        effect_pending = False
         try:
+            catalog = ServiceContainer.get("capability_engine", default=None)
             for i, step in enumerate(skill.steps):
                 step_index = i + 1
                 step_name = step.tool_name
                 # Resolve template arguments
                 resolved_args = self._resolve_arguments(step.arguments, kwargs)
+                read_only = await asyncio.to_thread(_read_only_step, catalog, step.tool_name, resolved_args)
 
                 logger.info(
                     "Executing skill '%s' step %d/%d: %s",
@@ -258,18 +293,48 @@ class SkillLibrary:
 
                 # We need to dispatch this through the tool orchestrator
                 if hasattr(tool_orchestrator, "execute_tool"):
+                    effect_pending = not read_only
                     result = await tool_orchestrator.execute_tool(step.tool_name, resolved_args)
-                    results.append(result)
                 else:
                     raise RuntimeError("tool_orchestrator lacks execute_tool method")
-                if isinstance(result, dict) and (
-                    result.get("error")
-                    or result.get("success") is False
-                    or result.get("ok") is False
-                ):
-                    raise RuntimeError(
-                        f"tool '{step.tool_name}' returned failure: {result.get('error') or result}"
+
+                outcome = tool_execution_outcome(result)
+                if undispatched_tool_deferral(result) and not could_repeat_effect:
+                    raise UnsettledMacroError(
+                        f"Step {step_index} ({step_name}) is waiting for runtime admission.",
+                        completed=len(results), may_have_applied=False, deferred=True,
                     )
+                if outcome.startswith("unknown"):
+                    raise UnsettledMacroError(
+                        f"Step {step_index} ({step_name}) returned no settled effect.",
+                        completed=len(results), may_have_applied=could_repeat_effect or effect_pending or (
+                            outcome in {"unknown:effect_requires_reconciliation", "unknown:effect_unconfirmed"}
+                        ),
+                    )
+                if outcome != "ok" or isinstance(result, dict) and (
+                    result.get("error") or result.get("success") is False
+                ):
+                    if outcome.startswith("denied:") or isinstance(result, dict) and result.get("input_dispatched") is False:
+                        effect_pending = False
+                    reason = result.get("error") if isinstance(result, dict) else getattr(result, "failure_reason", None)
+                    raise RuntimeError(f"tool '{step.tool_name}' returned failure: {reason or outcome}")
+                if effect_pending and (
+                    not isinstance(result, dict) or result.get("effect_verified") is False
+                    or result.get("transport_succeeded") is False
+                    or result.get("input_dispatched") is False
+                    or result.get("receipt_persisted") is False
+                    or result.get("post_action_receipt_pending") is True
+                    or (result.get("effect_verified") is not True
+                        and result.get("verified") is not True
+                        and result.get("status") != SkillStatus.SUCCESS_VERIFIED)
+                ):
+                    raise UnsettledMacroError(
+                        f"Step {step_index} ({step_name}) did not provide verification of its effect.",
+                        completed=len(results), may_have_applied=True,
+                    )
+                results.append(result)
+                could_repeat_effect |= effect_pending
+                effect_pending = False
 
             # Record success
             skill.successes += 1
@@ -277,6 +342,8 @@ class SkillLibrary:
             self._update_system_health()
             return results
 
+        except UnsettledMacroError:
+            raise
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError, TimeoutError) as e:
             _record_skill_degradation(
                 "skill_library_execution",
@@ -287,6 +354,11 @@ class SkillLibrary:
             skill.failures += 1
             self._save()
             self._update_system_health()
+            if could_repeat_effect or effect_pending:
+                raise UnsettledMacroError(
+                    f"Skill '{name}' stopped at step {step_index} ({step_name}) after an action may have applied.",
+                    completed=len(results), may_have_applied=True,
+                ) from e
             raise RuntimeError(
                 f"Skill '{name}' failed at step {step_index} ({step_name}): {e}"
             ) from e

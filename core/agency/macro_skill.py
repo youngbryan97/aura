@@ -151,6 +151,7 @@ class MacroSkill(BaseSkill):
     async def execute(
         self, params: dict[str, Any], context: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        from core.agency.skill_library import UnsettledMacroError
         from core.container import ServiceContainer
 
         # Arguments first. The check needs nothing but this instance, and
@@ -174,6 +175,8 @@ class MacroSkill(BaseSkill):
 
         try:
             results = await library.execute_skill(self.macro_name, dict(params or {}))
+        except UnsettledMacroError as exc:
+            return exc.receipt
         except (RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
             # execute_skill already counted the failure and recorded the
             # degradation; this turns it into the result shape a tool caller
