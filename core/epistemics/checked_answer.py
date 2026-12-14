@@ -19,20 +19,20 @@ _FLOOR_ADDRESS = "program:floor/"
 _PASSAGE_LIMIT = 9_000
 
 
-def publication_assertions(text: str, *, exact: str = "") -> Iterator[Any]:
+def publication_assertions(text: str, *, exact: str = "", containing: str = "") -> Iterator[Any]:
     """Read source assertions while preserving quotation boundaries."""
     from core.language.english_grammar import parse
     from core.language.typography import quotation_spans
 
     material = normalize("NFC", text)
-    quotations = quotation_spans(material)
+    quotations = quotation_spans(material, include_unclosed=True)
     start = 0
     passage = material[:_PASSAGE_LIMIT]
     # A specific sentence may be wrapped across lines in the source.
     blocks = (passage,) if exact else passage.splitlines(keepends=True)
     for block in blocks:
         offset, start = start, start + len(block)
-        if not block.strip() or (exact and exact not in " ".join(block.split())):
+        if not block.strip() or (exact and exact not in " ".join(block.split())) or (containing and containing not in block):
             continue
         document = parse(block)
         if document is None:
@@ -231,8 +231,60 @@ def _asserted_proposition(question: str) -> str:
     return " ".join(claim.split())
 
 
+def _nominal_clause_shape(sentence: Any) -> tuple | None:
+    """Normalize movement of complete prepositional phrases on one finite predicate.
+
+    Every other token stays in its original order. The dependency arcs
+    identify predicate and nominal attachments, including repeated words.
+    """
+    root = sentence.root
+    words = tuple(word for word in sentence if not word.is_space)
+    subjects = [word for word in root.children if word.dep_ in {"nsubj", "nsubjpass"}]
+    if len(subjects) != 1:
+        return None
+    subject, = subjects
+    named = subject.pos_ == "PROPN" or (
+        subject.pos_ == "NOUN"
+        and any(word.dep_ == "compound" and word.pos_ == "PROPN" for word in subject.children)
+        and any(word.dep_ == "det" and "Def" in word.morph.get("Definite") for word in subject.children)
+    )
+    if (not named or subject.i > root.i or root.pos_ not in {"VERB", "AUX"}
+            or not any("Fin" in word.morph.get("VerbForm") for word in (root, *root.children))
+            or any(word.pos_ == "PRON" or word.tag_ == "MD" or word.dep_ in {
+                "advcl", "advmod", "ccomp", "xcomp", "relcl", "parataxis", "mark", "conj", "cc",
+            } for word in words)):
+        return None
+    movable = []
+    positions: set[int] = set()
+    for phrase in (word for word in root.children if word.dep_ == "prep"):
+        block = tuple(word for word in phrase.subtree if not word.is_space and not word.is_punct)
+        if (len(block) < 2 or block[0] != phrase
+                or tuple(word.i for word in block) != tuple(range(block[0].i, block[-1].i + 1))
+                or any(word.pos_ in {"VERB", "AUX"} or word.dep_ == "neg" for word in block)):
+            return None
+        movable.append(block)
+        positions.update(word.i for word in block)
+
+    if not movable:
+        return None
+    punctuation = {block[-1].i + 1 for block in movable if block[-1].i < root.i}
+    if words and words[-1].text == ".":
+        punctuation.add(words[-1].i)
+    core = tuple(word for word in words if word.i not in positions
+                 and not (word.i in punctuation and word.text in {",", "."}))
+    if any(word.is_punct for word in core):
+        return None
+
+    def description(block: tuple[Any, ...]) -> tuple:
+        ports = {word.i: index for index, word in enumerate(block)}
+        return tuple((word.dep_, word.lower_ if word.pos_ in {"ADP", "DET"} else word.text,
+                      ports.get(word.head.i, -1)) for word in block)
+
+    return description(core), tuple(sorted(description(block) for block in movable))
+
+
 def publication_claim(question: str, material: str) -> tuple[Literal["holds", "refuted"] | None, str]:
-    """Check a whole assertion or its explicit copular complement in the publication."""
+    """Check a whole assertion and its eligible grammatical equivalents."""
     from core.language.english_grammar import parse
 
     if not (claim := _asserted_proposition(question)):
@@ -242,7 +294,8 @@ def publication_claim(question: str, material: str) -> tuple[Literal["holds", "r
     document = parse(claim)
     if document is None:
         return None, ""
-    root = next(iter(document.sents)).root
+    sentence = next(iter(document.sents))
+    root = sentence.root
     subject = next(child for child in root.children if child.dep_ in {"nsubj", "nsubjpass"})
     negatives = tuple(word for word in root.children if word.dep_ == "neg")
     # A finite copula with a named subject and a simple complement has
@@ -258,10 +311,30 @@ def publication_claim(question: str, material: str) -> tuple[Literal["holds", "r
             negative, = negatives
             complement = claim[:negative.idx].rstrip() + claim[negative.idx + len(negative.text):] + "."
     opposing = next(publication_assertions(material, exact=complement), None) if complement else None
-    if supporting is not None and opposing is None:
-        return "holds", assertion
-    if supporting is None and opposing is not None:
-        return "refuted", complement
+    support_quote = assertion if supporting is not None else ""
+    opposition_quote = complement if opposing is not None else ""
+    equivalent = _nominal_clause_shape(sentence)
+    opposite_document = parse(complement) if complement else None
+    opposite = _nominal_clause_shape(next(iter(opposite_document.sents))) if opposite_document is not None else None
+    if ((equivalent is not None and not support_quote or opposite is not None and not opposition_quote)
+            and root.text in material[:_PASSAGE_LIMIT]):
+        for candidate in publication_assertions(material, containing=root.text):
+            quote = " ".join(candidate.text.split())
+            if candidate.root.text != root.text or not quote.endswith("."):
+                continue
+            shape = _nominal_clause_shape(candidate)
+            if shape is None:
+                continue
+            if shape == equivalent and not support_quote:
+                support_quote = quote
+            if shape == opposite and not opposition_quote:
+                opposition_quote = quote
+            if support_quote and opposition_quote:
+                break
+    if support_quote and not opposition_quote:
+        return "holds", support_quote
+    if opposition_quote and not support_quote:
+        return "refuted", opposition_quote
     return None, ""
 
 

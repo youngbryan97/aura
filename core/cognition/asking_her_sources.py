@@ -420,7 +420,7 @@ def _read_page_passages(question: str, text: str, about: str) -> tuple[str, str]
     of_line: list[int] = []
     numbers: list[int] = []
     raw = str(text or "")
-    quotations = quotation_spans(raw)
+    quotations = quotation_spans(raw, include_unclosed=True)
     offset = 0
     for original in raw[:A_PAGE_READ].splitlines(keepends=True):
         start = offset + len(original) - len(original.lstrip())

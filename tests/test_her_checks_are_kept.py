@@ -13,6 +13,14 @@ pytestmark = pytest.mark.unit
 CLAIM = "The Eiffel Tower opened in 1889 in Paris."
 
 
+@pytest.fixture(scope="module", autouse=True)
+def warmed_fact_reader():
+    """Match the installed grammar that the desktop prepares during boot."""
+    from core.language.english_grammar import prewarm_english_grammar
+
+    prewarm_english_grammar()
+
+
 class _Source:
     def __init__(self, name: str, url: str, evidence: str) -> None:
         self.NAME, self.url, self.evidence, self.asked = name, url, evidence, 0

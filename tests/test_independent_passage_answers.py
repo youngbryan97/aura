@@ -54,6 +54,7 @@ def test_an_inquiry_label_is_not_an_admitted_proposition(label):
 @pytest.mark.parametrize("other", [
     "Copper does not conduct electricity. The report states that copper is common.",
     f'The historian wrote, "{CLAIM}." There was no measurement.',
+    f"The publisher quotes an unfinished excerpt. “Here is the rumor. {CLAIM}.",
     "The technician doubted that Dr. Copper conducts electricity. The report was withdrawn.",
     CLAIM,
 ])
@@ -186,3 +187,25 @@ def test_a_passage_with_both_polarities_cannot_vote():
     claim = "The Eiffel Tower is in Paris."
     conflict = claim + " The Eiffel Tower is not in Paris."
     assert checked_passage_answer(claim, (reading(claim, REFERENCE), reading(conflict, PRIMARY))) is None
+
+
+@pytest.mark.parametrize(("claim", "reordered"), [
+    ("The Eiffel Tower opened in 1889 in Paris.", "In Paris, the Eiffel Tower opened in 1889."),
+    ("The Perseverance rover landed on Mars in 2021.", "In 2021, the Perseverance rover landed on Mars."),
+])
+def test_moving_a_complete_clause_adjunct_preserves_the_assertion(claim, reordered):
+    result = checked_passage_answer(claim, (reading(claim, REFERENCE), reading(reordered, PRIMARY)))
+    assert result is not None and result.claim_value == "holds"
+    assert {row.excerpt for row in result.readings} == {claim, reordered}
+
+
+@pytest.mark.parametrize("different", [
+    "In 1889, Paris opened in the Eiffel Tower.",
+    "In Paris, the Eiffel Tower opened near 1889.",
+    "Perhaps in Paris, the Eiffel Tower opened in 1889.",
+    "An old report claimed, ‘In Paris, the Eiffel Tower opened in 1889.’",
+    "The Eiffel Tower in Paris opened in 1889.",
+])
+def test_reordering_cannot_change_argument_binding_or_attribution(different):
+    claim = "The Eiffel Tower opened in 1889 in Paris."
+    assert checked_passage_answer(claim, (reading(claim, REFERENCE), reading(different, PRIMARY))) is None

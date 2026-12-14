@@ -2853,6 +2853,14 @@ claim under the new check. Direct revision and inquiry use the same
 assertion checker, including for an explicit denial. Exact arithmetic
 still replays independently of publications.
 
+The same checker can also recognize a complete assertion when its
+predicate's prepositional phrases move. It compares each attachment
+and operand and retains the publisher's actual wording. Reports,
+uncertainty, and changed attachment do not supply equivalent claims.
+If a capture ends during a quotation, the unfinished span is display
+material only. The regression suite checks both preservation of a
+reordered assertion and rejection of changed roles or attribution.
+
 ### Foreground grammar preparation
 
 The installed dependency parsers now load in the foreground dependency

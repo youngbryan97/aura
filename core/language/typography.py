@@ -43,11 +43,12 @@ def fold_typography(text: object) -> str:
     return str(text or "").translate(_TABLE)
 
 
-def quotation_spans(text: str) -> tuple[tuple[int, int], ...]:
+def quotation_spans(text: str, *, include_unclosed: bool = False) -> tuple[tuple[int, int], ...]:
     """Balanced outer quotations as half-open offsets, including delimiters.
 
     Apostrophes inside words and escaped delimiters are not quote boundaries.
-    Unclosed quotations supply no span; callers must not hide text behind one.
+    Instruction readers use balanced spans. Evidence readers can exclude an
+    unfinished quotation through the end of an observed document.
     """
     pairs = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
     stack: list[tuple[str, int]] = []
@@ -71,4 +72,6 @@ def quotation_spans(text: str) -> tuple[tuple[int, int], ...]:
                 spans.append((start, index + 1))
         elif char in pairs:
             stack.append((pairs[char], index))
+    if include_unclosed and stack:
+        spans.append((stack[0][1], len(text)))
     return tuple(spans)
