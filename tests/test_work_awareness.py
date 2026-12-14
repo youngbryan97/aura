@@ -663,7 +663,8 @@ async def test_saved_project_stays_named_without_its_workbench_session(catalogue
     assert observation.description == own.project_about
 
 
-def test_legacy_project_manifest_supplies_the_name_after_workbench_eviction(catalogue, tmp_path, monkeypatch):
+@pytest.mark.parametrize("measured", [True, False])
+def test_legacy_project_manifest_supplies_the_name_after_workbench_eviction(catalogue, tmp_path, monkeypatch, measured):
     import json
 
     from core.understanding import project_lifecycle
@@ -676,12 +677,16 @@ def test_legacy_project_manifest_supplies_the_name_after_workbench_eviction(cata
     manifest = folder / "program.json"
     manifest.write_text(json.dumps({
         "design": {"name": "Little Virtual Computer", "about": "Run an offline simulator."},
-        "tried": [{"name": "run", "ok": True}, {"name": "debug", "ok": False}, {"name": "step", "ok": True}],
+        "tried": [{"name": "run", "ok": True}, {"name": "step", "ok": True},
+                  {"name": "debug", "ok": False, **({} if measured else {"measured": False})}],
     }))
     monkeypatch.setattr(project_lifecycle, "_known_build_roots", lambda: (root,))
     found = observe_work("Little Virtual Computer", conversation=SESSION, ledger=ledger, bench=Workbench())
     assert found.named[0].description == "Run an offline simulator."
-    assert found.named[0].evidence(details=True)["saved_program_checks"] == {"passing": 2, "total": 3}
+    assert found.named[0].evidence(details=True)["saved_program_checks"] == {
+        "passing": 2, "total": 3, **({} if measured else {"unchecked": 1}),
+    }
+    assert ("1 unchecked" in found.named[0].runtime_summary()) is not measured
 
     manifest.unlink()
     unrelated = tmp_path / "unrelated.json"

@@ -211,7 +211,7 @@ async def _recover_saved_checks(work: Work) -> dict[str, int] | None:
     if request is None or request.effect not in {"program", "program_changed"}:
         return None
     checks = (await asyncio.to_thread(project_lifecycle.saved_project, request)).checks
-    return {"passing": checks.passed, "total": checks.total} if checks is not None else None
+    return checks.evidence() if checks is not None else None
 
 
 def _alike(a: str, b: str) -> int:

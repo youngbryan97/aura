@@ -43,12 +43,18 @@ class PutDown(Exception):
 class SavedProgramChecks:
     passed: int
     total: int
+    unchecked: int = 0
 
     @classmethod
-    def recorded(cls, passed: object, total: object) -> SavedProgramChecks | None:
-        if type(passed) is int and type(total) is int and 0 <= passed <= total:
-            return cls(passed, total)
+    def recorded(cls, passed: object, total: object, unchecked: object = 0) -> SavedProgramChecks | None:
+        if (type(passed) is int and type(total) is int and type(unchecked) is int
+                and passed >= 0 and unchecked >= 0 and passed + unchecked <= total):
+            return cls(passed, total, unchecked)
         return None
+
+    def evidence(self) -> dict[str, int]:
+        return {"passing": self.passed, "total": self.total,
+                **({"unchecked": self.unchecked} if self.unchecked else {})}
 
 
 @dataclass
@@ -103,8 +109,9 @@ class Work:
 
     def tried(self, what: str, results: list[dict[str, Any]]) -> None:
         """What trying it showed."""
-        good = sum(1 for r in results if r.get("ok"))
-        self.happened("tried", title=what, good=good, of=len(results), results=results[:80])
+        good = sum(r.get("ok") is True and r.get("measured") is not False for r in results)
+        unchecked = sum(r.get("measured") is False for r in results)
+        self.happened("tried", title=what, good=good, of=len(results), results=results[:80], unchecked=unchecked)
         logger.info("%s: %s: %d of %d hold.", self.title, what, good, len(results))
 
     def asks(self, words: str, goes_with: str = "") -> None:
@@ -126,15 +133,15 @@ class Work:
     def made(self, what: str, where: str) -> None:
         self.happened("made", title=what, where=where)
 
-    def kept(self, holds: int, of: int) -> None:
+    def kept(self, holds: int, of: int, *, unchecked: int = 0) -> None:
         """What it makes is on disk, as it stands."""
-        self.happened("kept", holds=holds, of=of)
+        self.happened("kept", holds=holds, of=of, unchecked=unchecked)
 
     def saved_checks(self, events: deque[dict[str, Any]] | None = None) -> SavedProgramChecks | None:
         """Read the trial that was saved with the program."""
         for event in reversed(self._happened.copy() if events is None else events):
             if event["what"] == "kept":
-                return SavedProgramChecks.recorded(event.get("holds"), event.get("of"))
+                return SavedProgramChecks.recorded(event.get("holds"), event.get("of"), event.get("unchecked", 0))
         return None
 
     def painted(self, name: str, shows: str) -> None:
@@ -254,7 +261,7 @@ class Work:
         saved = self.saved_checks(events)
         return {"id": self.id, "title": self.title, "kind": self.kind, "state": self.state, "began": self.began,
                 "ended": self.ended, "now": now, "stalled": self.stalled(),
-                "saved_checks": {"passing": saved.passed, "total": saved.total} if saved is not None else None,
+                "saved_checks": saved.evidence() if saved is not None else None,
                 "happened": [row for row in events if row["n"] > after]}
 
 

@@ -382,15 +382,18 @@ async def _as_it_came_out(request: Request, made: Any) -> CameTo:
     request.project_name = made.design.name
     request.project_about = made.design.about
     generic = made.trial.generic
-    broken = [r for r in generic if not r.ok]
-    observed = bool(generic) and not broken
-    detail = ("; ".join(f"{r.name}: {r.why}" for r in broken)[:400] if generic
-              else "No runtime check was recorded.")
-    parts = [Part("it runs, and does what it does when anything is pressed", "met" if observed else "unmet",
-                  f"{len(generic)} ways of trying it hold" if observed else detail)]
-    parts.extend(Part(r.name, "met" if r.ok else "unmet", r.why[:300]) for r in made.page_checks)
-    parts += [Part(r.name, "met" if r.ok else "unmet", ("its test holds" + (", as it was read again and corrected" if r.name in made.corrected else ""))
-                   if r.ok else r.why[:300]) for r in by_rule(made.trial.rules)]
+    missing = [r for r in generic if r.verdict is not True]
+    if any(r.verdict is False for r in missing):
+        run_status = "unmet"
+    else:
+        run_status = "met" if generic and not missing else "unknown"
+    detail = "; ".join(f"{r.name}: {r.why}" for r in missing)[:400] if generic else "No runtime check was recorded."
+    parts = [Part("it runs, and does what it does when anything is pressed", run_status,
+                  f"{len(generic)} ways of trying it hold" if run_status == "met" else detail)]
+    states = {True: "met", False: "unmet", None: "unknown"}
+    parts.extend(Part(r.name, states[r.verdict], r.why[:300]) for r in made.page_checks)
+    parts += [Part(r.name, states[r.verdict], ("its test holds" + (", as it was read again and corrected" if r.name in made.corrected else ""))
+                   if r.verdict is True else r.why[:300]) for r in by_rule(made.trial.rules)]
     where: dict[str, Any] = {"page": str(made.path), "heard": "\n".join(request.added)}
     from core.understanding.requests_of_her import HERSELF
 

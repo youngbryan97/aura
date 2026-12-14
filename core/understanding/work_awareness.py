@@ -80,7 +80,9 @@ class WorkObservation:
         if evidence["awaiting_runtime_admission"]:
             lines.append("A remaining step is waiting for runtime admission.")
         if self.saved_checks is not None and self.saved_checks.total:
-            lines.append(f"Saved program checks — {self.saved_checks.passed} of {self.saved_checks.total} passing.")
+            checks = self.saved_checks
+            remaining = f", {checks.unchecked} unchecked" if checks.unchecked else ""
+            lines.append(f"Saved program checks — {checks.passed} of {checks.total} passing{remaining}.")
         met, unmet, unknown = (
             evidence["requirements_met"], evidence["requirements_unmet"], evidence["requirements_unresolved"],
         )
@@ -108,8 +110,7 @@ class WorkObservation:
                 recorded_objective=_excerpt(request.said, 360),
                 recorded_purpose=_excerpt(request.purpose, 360),
                 recorded_design_description=self.description,
-                saved_program_checks={"passing": self.saved_checks.passed, "total": self.saved_checks.total}
-                if self.saved_checks is not None else None,
+                saved_program_checks=self.saved_checks.evidence() if self.saved_checks is not None else None,
                 requirements_met=sum(part.stands == "met" for part in request.parts),
                 requirements_unmet=sum(part.stands == "unmet" for part in request.parts),
                 requirements_unresolved=sum(part.stands == "unknown" for part in request.parts),

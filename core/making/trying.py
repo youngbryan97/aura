@@ -10,7 +10,7 @@ import bisect
 import json
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +60,15 @@ class Result:
     #: For a test of a rule that failed, what each of the program's own functions was given and gave as it ran: the first
     #: two calls of each and its last, as a person debugging it would print them.
     trace: tuple[str, ...] = ()
+    measured: bool = True
+
+    @property
+    def verdict(self) -> bool | None:
+        return self.ok if self.measured and not self.the_test else None
+
+    def evidence(self) -> dict[str, Any]:
+        return {"name": self.name, "ok": self.verdict is True, "why": self.why,
+                **({"measured": False} if self.verdict is None else {})}
 
 
 #: What nothing runs without.
@@ -98,8 +107,11 @@ def by_rule(results: list[Result]) -> list[Result]:
     out: dict[str, Result] = {}
     for result in results:
         rule = rule_of(result.name)
-        if rule not in out or out[rule].ok and not result.ok:
-            out[rule] = Result(rule, result.ok, result.why, result.broke, result.the_test, result.got)
+        verdict = result.verdict
+        previous = out.get(rule)
+        if (previous is None or verdict is False and previous.verdict is not False
+                or verdict is None and previous.verdict is True):
+            out[rule] = replace(result, name=rule)
     return list(out.values())
 
 

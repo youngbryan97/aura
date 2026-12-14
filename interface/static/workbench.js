@@ -254,7 +254,14 @@
       if (body) { const b = el('div', 'wb-card-in'); d.appendChild(b); let drawn = false; const draw = () => { if (!drawn) { drawn = true; b.innerHTML = typeof body === 'function' ? body() : body; } }; if (open) draw(); d.addEventListener('toggle', () => { if (d.open) draw(); }); } else d.classList.add('bare');
       return d;
     }
-    const checkRow = (r) => `<li class="${r.ok ? 'ok' : 'no'}">${icon(r.ok ? 'ok' : 'no')}<span>${esc(r.name)}${r.why && !r.ok ? `<div class="wb-why">${esc(r.why)}</div>` : ''}${r.trace && r.trace.length && !r.ok ? `<details class="wb-trace"><summary>What it ran</summary><pre class="wb-code">${esc(r.trace.join('\n'))}</pre></details>` : ''}</span></li>`;
+    const uncheckedLabel = (value) => value?.unchecked > 0 ? ` · ${Number(value.unchecked)} unchecked` : '';
+    const checkRow = (r) => {
+      const unchecked = r.measured === false;
+      const state = unchecked ? 'unchecked' : r.ok ? 'ok' : 'no';
+      const detail = r.why && state !== 'ok' ? `<div class="wb-why">${esc(r.why)}</div>` : '';
+      const trace = r.trace?.length && state === 'no' ? `<details class="wb-trace"><summary>What it ran</summary><pre class="wb-code">${esc(r.trace.join('\n'))}</pre></details>` : '';
+      return `<li class="${state}">${icon(unchecked ? 'trouble' : state)}<span>${esc(r.name)}${unchecked ? ' · Unchecked' : ''}${detail}${trace}</span></li>`;
+    };
     const TELLS = {
       step(h) { begun(h.title, h.at); },
       says(h) { const p = el('div', 'wb-says', prose(h.words)); if (/^Kept\b/.test(h.words)) p.classList.add('good'); into().appendChild(p); },
@@ -271,12 +278,16 @@
         into().appendChild(card('code', `${was ? 'Changed' : 'Wrote'} <b>${esc(h.name)}</b>`, `<span class="plus">+${d.added}</span>${d.gone ? ` <span class="minus">−${d.gone}</span>` : ''}`, () => (was ? drawnDiff(d, h.language) : `<pre class="wb-code">${lit(h.code || '', h.language)}</pre>`)));
       },
       tried(h) {
-        const bad = (h.results || []).filter((r) => !r.ok); const before = new Map(checks.map((r) => [r.name, r.ok])); checks = (h.results || []).slice();
-        latestTrial = { passing: h.good, total: h.of };
+        const before = new Map(checks.filter((r) => r.measured !== false).map((r) => [r.name, r.ok]));
+        checks = (h.results || []).slice();
+        const bad = checks.filter((r) => !r.ok || r.measured === false);
+        latestTrial = { passing: h.good, total: h.of, unchecked: h.unchecked };
         drawAgain();
-        const gained = checks.filter((r) => r.ok && before.get(r.name) === false).length, lost = checks.filter((r) => !r.ok && before.get(r.name) === true).length;
-        const c = card('tried', esc(h.title), `${gained ? `<span class="plus">+${gained}</span> ` : ''}${lost ? `<span class="minus">−${lost}</span> ` : ''}<b>${h.good}</b> of ${h.of} hold`, () => `<ul class="wb-checks">${bad.slice(0, 40).map(checkRow).join('')}${bad.length ? '' : '<li class="ok">' + icon('ok') + '<span>Everything it was tried for holds</span></li>'}</ul>`, bad.length > 0 && bad.length < 4);
-        c.classList.toggle('all', !bad.length && h.of > 0); c.querySelector('summary').insertAdjacentHTML('beforeend', `<span class="wb-meter"><i style="width:${h.of ? (100 * h.good) / h.of : 0}%"></i></span>`); into().appendChild(c); drawTabs();
+        const measured = checks.filter((r) => r.measured !== false);
+        const gained = measured.filter((r) => r.ok && before.get(r.name) === false).length;
+        const lost = measured.filter((r) => !r.ok && before.get(r.name) === true).length;
+        const c = card('tried', esc(h.title), `${gained ? `<span class="plus">+${gained}</span> ` : ''}${lost ? `<span class="minus">−${lost}</span> ` : ''}<b>${h.good}</b> of ${h.of} hold${uncheckedLabel(latestTrial)}`, () => `<ul class="wb-checks">${bad.slice(0, 40).map(checkRow).join('')}${bad.length ? '' : '<li class="ok">' + icon('ok') + '<span>Everything it was tried for holds</span></li>'}</ul>`, bad.length > 0 && bad.length < 4);
+        c.classList.toggle('all', h.good === h.of && h.of > 0); c.querySelector('summary').insertAdjacentHTML('beforeend', `<span class="wb-meter"><i style="width:${h.of ? (100 * h.good) / h.of : 0}%"></i></span>`); into().appendChild(c); drawTabs();
       },
       consulted(h) { const said = h.said || [], by = (k) => said.filter((x) => x.source === k).length, link = (w) => { const m = /<(https?:[^>]+)>/.exec(w || ''); return m ? `${esc(w.replace(m[0], ''))}<a href="${esc(m[1])}" target="_blank" rel="noopener noreferrer">${esc(site(m[1]))}</a>` : esc(w); };
         into().appendChild(card('search', 'What her sources say', [by('library') ? `${by('library')} from her library` : '', by('web') ? `${by('web')} from the web` : '', by('her model') ? 'her own model' : ''].filter(Boolean).join(' · '), () => (h.asked || []).map((q) => `<p><b>${esc(q)}</b></p><ul class="wb-plain">${said.filter((x) => x.question === q).map((x) => `<li><span class="wb-why">${esc(x.source)}, ${link(x.where)}</span><div>${esc(x.text)}</div></li>`).join('')}</ul>`).join('') + said.filter((x) => x.source === 'her model').map((x) => `<p><b>Her own model would advise</b></p><div class="wb-says">${prose(x.text)}</div>`).join(''))); },
@@ -358,10 +369,10 @@
         view.className = 'wb-view';
         const score = checkCount();
         const trialLabel = last?.saved_checks && latestTrial?.total
-          ? `<h3>Latest trial · ${latestTrial.passing} of ${latestTrial.total} passing</h3>` : '';
+          ? `<h3>Latest trial · ${latestTrial.passing} of ${latestTrial.total} passing${uncheckedLabel(latestTrial)}</h3>` : '';
         const details = checks.length ? `<ul class="wb-checks">${[...checks].sort((a, b) => a.ok - b.ok).map(checkRow).join('')}</ul>` : '';
         view.innerHTML = score?.total
-          ? `<div class="wb-score">${last?.saved_checks ? 'Saved program' : 'Latest trial'} · <strong>${score.passing}</strong> of ${score.total} passing<span class="wb-meter"><i style="width:${(100 * score.passing) / score.total}%"></i></span></div>${trialLabel}${details}`
+          ? `<div class="wb-score">${last?.saved_checks ? 'Saved program' : 'Latest trial'} · <strong>${score.passing}</strong> of ${score.total} passing${uncheckedLabel(score)}<span class="wb-meter"><i style="width:${(100 * score.passing) / score.total}%"></i></span></div>${trialLabel}${details}`
           : blank('tried', design ? 'Its tests are being written' : 'Nothing tried yet', 'What has to hold of it shows here, and whether it does.');
       }
     }
@@ -408,7 +419,8 @@
       const n = w.now || {};
       for (const h of w.happened || []) { if (h.n > after && (h.what === 'code' || h.what === 'investigated' || h.what === 'tried' || h.what === 'step' || h.what === 'says')) wrote(''); happened(h); }
       if (typeof n.writing === 'string') wrote(n.writing); else if (!('writing' in n)) wrote('');
-      if (saved?.passing !== last.saved_checks?.passing || saved?.total !== last.saved_checks?.total) drawTabs();
+      if (saved?.passing !== last.saved_checks?.passing || saved?.total !== last.saved_checks?.total
+          || saved?.unchecked !== last.saved_checks?.unchecked) drawTabs();
       drawHead(); if ((w.happened || []).length && pinned) requestAnimationFrame(() => down(false));
     }
 

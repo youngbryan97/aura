@@ -611,7 +611,12 @@ def _as_it_goes(request: Request) -> dict[str, Any]:
     told = [row.get("title") or row.get("words") or row.get("why") or (f"{row.get('asked', '')} {row.get('found', '')}".strip()) for row in last]
     for row in reversed(last):
         if row["what"] == "tried":
-            told.append("failing now: " + "; ".join(r["name"] for r in row["results"] if not r["ok"])[:400])
+            failing = [r["name"] for r in row["results"] if r["ok"] is False and r.get("measured") is not False]
+            unchecked = [r["name"] for r in row["results"] if r.get("measured") is False]
+            if failing:
+                told.append("failing now: " + "; ".join(failing)[:400])
+            if unchecked:
+                told.append("still unchecked: " + "; ".join(unchecked)[:400])
             break
     return {"doing_now": seen["now"].get("what") or "", "waiting": seen["stalled"], "lately": [t for t in told if t]}
 

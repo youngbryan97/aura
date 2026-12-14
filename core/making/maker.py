@@ -169,7 +169,12 @@ class Made:
 
     def working(self) -> bool:
         """Whether it runs, and something it was asked for is so."""
-        return not self.trial.breaks() and (not self.trial.rules or any(r.ok for r in self.trial.rules))
+        return (
+            bool(self.trial.generic)
+            and not self.trial.breaks()
+            and all(r.verdict is not None for r in (*self.trial.generic, *self.page_checks))
+            and (not self.trial.rules or any(r.verdict is True for r in self.trial.rules))
+        )
 
 
 def _first_up(text: str) -> str:
@@ -1401,7 +1406,7 @@ class _Maker:
             # What the first few failing tests ran is shown with them, as printed while debugging; the rest are told by why alone.
             shown = {r.name for r in trial.rules if r.trace and not r.ok}
             shown = set(sorted(shown)[:TRACES_SHOWN])
-            self.work.tried(what, [{"name": r.name, "ok": r.ok, "why": r.why, **({"trace": list(r.trace[:8])} if r.name in shown else {})}
+            self.work.tried(what, [{**r.evidence(), **({"trace": list(r.trace[:8])} if r.name in shown else {})}
                                    for r in [*trial.generic, *trial.rules]])
         return trial
 
@@ -1512,8 +1517,8 @@ class _Maker:
 
     def _note_sandbox_run(self, trial: Trial, environment: str, candidate: str) -> None:
         checks = tuple(
-            (result.name, result.ok) for result in trial.rules
-            if not result.the_test and not result.broke and result.name not in trial.hollow
+            (result.name, verdict) for result in trial.rules
+            if (verdict := result.verdict) is not None and not result.broke and result.name not in trial.hollow
         )
         if not checks or len({name for name, _ in checks}) != len(checks):
             return
@@ -2291,8 +2296,10 @@ class _Maker:
                 logger.warning("%s could not be used on its page: %s", self.design.name, why, exc_info=True)
                 detail = f"It could not be used on its page as it ends ({type(why).__name__})."
                 self.work.trouble(detail)
-                return [Result("it was checked on its final page", False, detail)]
-            self.work.tried("How finished it looks, as it ends", [{"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[digest]])
+                result = Result("it was checked on its final page", False, detail, measured=False)
+                self.work.tried("How finished it looks, as it ends", [result.evidence()])
+                return [result]
+            self.work.tried("How finished it looks, as it ends", [r.evidence() for r in self._in_page[digest]])
         return list(self._in_page[digest])
 
     async def _screens(self, design: Design | None = None) -> list[Any]:
@@ -3053,11 +3060,12 @@ class _Maker:
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),
                   "check_engine": stood["engine"],
-                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in tried],
+                  "tried": [r.evidence() for r in tried],
                   # What mending it has found and tried, and where it stood, kept with it: going on with it begins from them.
                   "mending": {"diagnosed": self._diagnosed, "tried": {name: tries[-3:] for name, tries in self._tried_for.items()}, "stood": stood}}
         await asyncio.to_thread(governed, "write_text", self.folder / "program.json", json.dumps(record, indent=1, ensure_ascii=False))
-        self.work.kept(sum(1 for r in tried if r.ok), len(tried))
+        self.work.kept(sum(r.verdict is True for r in tried), len(tried),
+                       unchecked=sum(r.verdict is None for r in tried))
         if self.when_kept is not None:
             self.when_kept(path)
         return path
@@ -3291,7 +3299,7 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
     on_its_page = await maker.on_its_page(html) if html is not None else []
     path = await maker.kept(page_html=html, page_checks=on_its_page)
     checks = [*maker.trial.generic, *on_its_page, *maker.trial.rules]
-    finished = bool(checks) and not maker.trial.failing() and all(r.ok for r in on_its_page)
+    finished = bool(checks) and all(r.verdict is True for r in checks)
     if finished:
         # Said where it is so, and only then: what was asked is done, and the work stops here.
         work.says(f"Finished: all {len(checks)} of its checks hold.")

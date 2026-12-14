@@ -977,9 +977,17 @@ async def test_the_saved_page_and_work_use_the_final_page_checks(tmp_path, monke
     assert rendered[0] != rendered[1] == made.path.read_text()
     assert len(made.page_checks) == 1 and not made.page_checks[0].ok
     record = json.loads((tmp_path / "program.json").read_text())
-    assert {"name": made.page_checks[0].name, "ok": False, "why": made.page_checks[0].why} in record["tried"]
+    assert record["tried"][-1] == {
+        "name": made.page_checks[0].name, "ok": False, "why": made.page_checks[0].why,
+        **({"measured": False} if browser_unavailable else {}),
+    }
+    saved = build.work.seen()["saved_checks"]
+    assert saved.get("unchecked", 0) == int(browser_unavailable)
     came = await building._as_it_came_out(request, made)
-    assert {part.what: part.stands for part in came.parts}[made.page_checks[0].name] == "unmet"
+    states = {part.what: part.stands for part in came.parts}
+    assert states[made.page_checks[0].name] == ("unknown" if browser_unavailable else "unmet")
+    assert made.working() is not browser_unavailable
+    assert not any(row.get("words", "").startswith("Finished:") for row in build.work.seen()["happened"])
 
 
 def test_a_tool_is_run_with_no_network_and_no_writing_outside(tmp_path):

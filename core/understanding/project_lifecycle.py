@@ -172,7 +172,10 @@ def _read_build_record(path: Path, identity: StableFileIdentity) -> SavedProject
     tried = manifest.get("tried")
     checks = None
     if isinstance(tried, list) and all(isinstance(row, dict) and type(row.get("ok")) is bool for row in tried):
-        checks = SavedProgramChecks(sum(row["ok"] for row in tried), len(tried))
+        checks = SavedProgramChecks(
+            sum(row["ok"] and row.get("measured") is not False for row in tried), len(tried),
+            sum(row.get("measured") is False for row in tried),
+        )
     return SavedProject(
         str(design.get("name") or manifest.get("title") or "")[:120],
         str(design.get("about") or "")[:300],

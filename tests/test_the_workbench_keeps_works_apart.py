@@ -243,3 +243,45 @@ window.it = mountWorkbench(document.getElementById('workbench'), {wide: true});
             await browser.close()
 
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_unchecked_final_checks_are_visible_without_becoming_failures(tmp_path, engine):
+    api = pytest.importorskip("playwright.async_api")
+    source = (_STATIC / "workbench.js").read_text(encoding="utf-8")
+    fixture = _PAGE.replace(
+        "happened: rows(id, 3).filter((r) => r.n > after)",
+        """
+        saved_checks: { passing: 1, total: 2, unchecked: 1 },
+        happened: [{
+          n: 1, at: 1, what: 'tried', title: 'Final page checks', good: 1, of: 2, unchecked: 1,
+          results: [
+            { name: 'It loads', ok: true },
+            { name: 'It can be used', ok: false, measured: false, why: 'Browser did not respond.' },
+          ],
+        }].filter((r) => r.n > after)
+        """,
+    )
+    path = tmp_path / "workbench.html"
+    path.write_text(fixture % source, encoding="utf-8")
+
+    async def go():
+        async with api.async_playwright() as started:
+            try:
+                browser = await getattr(started, engine).launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no browser: {exc}")
+            try:
+                page = await browser.new_page()
+                await page.goto(path.as_uri())
+                await page.click("[data-work=two]")
+                await page.click("[data-tab=checks]")
+                await page.locator(".wb-score").filter(has_text="1 unchecked").wait_for()
+                unchecked = page.locator(".wb-view .wb-checks li.unchecked")
+                assert await unchecked.count() == 1
+                assert "Browser did not respond." in await unchecked.inner_text()
+                assert await page.locator(".wb-view .wb-checks li.no").count() == 0
+            finally:
+                await browser.close()
+
+    asyncio.run(go())
