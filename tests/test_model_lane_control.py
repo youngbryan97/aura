@@ -915,12 +915,6 @@ async def test_a_reloadable_model_only_defers_restoration_after_verified_evictio
     controller = _controller(tmp_path, alive)
     resident = _owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 459)
     observed = [resident, cache]
-    decision = await controller.reserve(
-        LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0,
-                  request_id="candidate-after-cache"),
-        observations=observed,
-    )
-    assert decision.evict_owner_ids == (cache.owner_id,)
 
     async def evict(owner: LaneOwnerObservation, _reason: str) -> bool:
         assert owner.owner_id == cache.owner_id
@@ -929,10 +923,21 @@ async def test_a_reloadable_model_only_defers_restoration_after_verified_evictio
         observed.remove(cache)
         return True
 
-    terminal = await controller.prepare(
-        decision, evict=evict, observe=lambda: list(observed), reclaim=lambda *_args: False,
-        timeout_s=0.3,
-    )
+    # A model held inside a process registers its release there, and is evicted by a reservation of that process.
+    register_model_lane_owner_adapter(cache.owner_id, evict=evict)
+    try:
+        decision = await controller.reserve(
+            LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0,
+                      request_id="candidate-after-cache"),
+            observations=observed,
+        )
+        assert decision.evict_owner_ids == (cache.owner_id,)
+        terminal = await controller.prepare(
+            decision, evict=evict, observe=lambda: list(observed), reclaim=lambda *_args: False,
+            timeout_s=0.3,
+        )
+    finally:
+        unregister_model_lane_owner_adapter(cache.owner_id)
     next_claim = LaneClaim(
         owner_id="other-model", model_path="/m/qwen-1.5b-reflex", request_gb=1.0,
         request_id="independent-reservation",
