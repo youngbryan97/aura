@@ -229,9 +229,32 @@ class TaskPlan:
     status: str = "pending"
     final_result: str | None = None
 
+    def _dependency_order(self) -> TheOrder:
+        order = TheOrder(self.plan_id)
+        for step in self.steps:
+            if not step.step_id:
+                raise ValueError("A step has no identifier")
+            order.add(AStep(step.step_id, requires=tuple(step.depends_on)))
+        return order
+
+    def _settled_ids(self, candidates: set[str]) -> set[str]:
+        if not candidates:
+            return set()
+        try:
+            order = self._dependency_order()
+            needed = order.edges()
+            settled: set[str] = set()
+            for key in order.sequence():
+                if key in candidates and needed[key] <= settled:
+                    settled.add(key)
+        except ValueError:
+            return set()
+        return settled
+
     @property
     def succeeded_steps(self) -> list[TaskStep]:
-        return [s for s in self.steps if s.status == StepStatus.SUCCEEDED and s.verified]
+        settled = self._settled_ids({step.step_id for step in self.steps if step.status == StepStatus.SUCCEEDED and step.verified})
+        return [step for step in self.steps if step.step_id in settled]
 
     @property
     def all_complete(self) -> bool:
@@ -245,9 +268,7 @@ class TaskPlan:
         "no more work to do" but wrong for "the goal was achieved": a plan
         that skipped its load-bearing step did not succeed.
         """
-        return bool(self.steps) and all(
-            s.status == StepStatus.SUCCEEDED and s.verified for s in self.steps
-        )
+        return bool(self.steps) and len(self.succeeded_steps) == len(self.steps)
 
     @property
     def any_failed(self) -> bool:
@@ -1572,18 +1593,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         on_progress: Callable | None,
     ) -> None:
         """Execute all steps, respecting dependencies and handling failures."""
-        ordering = TheOrder(plan.plan_id)
         try:
-            for step in plan.steps:
-                if not step.step_id:
-                    raise ValueError("A step has no identifier")
-                ordering.add(AStep(step.step_id, requires=tuple(step.depends_on)))
+            ordering = plan._dependency_order()
             ordering.sequence()
             prerequisites = ordering.edges()
+            completed_ids = {step.step_id for step in plan.succeeded_steps}
             for step in plan.steps:
                 if step.status == StepStatus.PENDING:
                     self._resolve_step_args(step.args, plan, step, preflight=True)
                 elif step.status == StepStatus.SUCCEEDED and step.verified:
+                    if step.step_id not in completed_ids:
+                        raise ValueError(f"Retained step {step.step_id!r} lacks a verified prerequisite")
                     self._check_retained_step_inputs(plan, step)
             if missing := self._plan_argument_errors(plan):
                 raise ValueError("Required tool fields are missing: " + "; ".join(missing))
@@ -1616,7 +1636,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         })
         plan.status = "running"
         self._persist_plan_state(plan)
-        completed_ids: set[str] = {step.step_id for step in plan.succeeded_steps}
 
         max_iterations = max(1, len(plan.steps) + 1)
         for _iteration in range(max_iterations):
@@ -1827,7 +1846,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         return resolved
 
     def _check_retained_step_inputs(self, plan: TaskPlan, step: TaskStep) -> None:
-        """A recovered success must still have the inputs it actually consumed."""
+        """A recovered success needs its original observation and any bound inputs."""
+        result = step.raw_result
+        # The persisted display string can contain ordinary fault descriptions from a verified read.
+        if not result or (isinstance(result, dict) and self._tool_result_is_failure(result)) or tool_requires_reconciliation(result):
+            raise ValueError(f"Retained step {step.step_id!r} lacks a successful observation")
         if step.result_bindings or step.observed_input_digests:
             current: dict[str, str] = {}
             self._resolve_step_args(step.args, plan, step, input_digests=current)
@@ -2301,17 +2324,19 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     async def _synthesize_result(self, plan: TaskPlan, duration: float) -> TaskResult:
         """Report the work recorded by the task engine."""
         plan.completed_at = time.time()
-        verified_steps: list[TaskStep] = []
+        candidates: set[str] = set()
         lost_dependency = ""
         for step in plan.succeeded_steps:
-            if not step.raw_result or (isinstance(step.raw_result, dict) and self._tool_result_is_failure(step.raw_result)):
-                continue
             try:
                 self._check_retained_step_inputs(plan, step)
             except ValueError as exc:
                 lost_dependency = lost_dependency or str(exc)
                 continue
-            verified_steps.append(step)
+            candidates.add(step.step_id)
+        verified = plan._settled_ids(candidates)
+        if verified != candidates and not lost_dependency:
+            lost_dependency = "A retained step lacks a verified prerequisite result"
+        verified_steps = [step for step in plan.steps if step.step_id in verified]
         total = len(plan.steps)
         completed = len(verified_steps)
         if plan.status not in {"failed", "aborted", "rejected"}:

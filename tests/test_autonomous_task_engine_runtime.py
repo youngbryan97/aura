@@ -653,7 +653,8 @@ async def test_scheduler_records_verified_prerequisites_and_uses_registered_effe
     observe.effect_scope = "read_only"
     engine.register_tool("measure_panel", observe)
     steps = [
-        TaskStep("previous", "Load a source", "measure_panel", {}, "observed", status=StepStatus.SUCCEEDED, verified=True),
+        TaskStep("previous", "Load a source", "measure_panel", {}, "observed", status=StepStatus.SUCCEEDED,
+                 verified=True, raw_result={"ok": True, "measured": 1}),
         TaskStep("current", "Measure the panel", "measure_panel", {}, "measured", depends_on=["previous"], parallel_safe=True),
     ]
 
@@ -703,6 +704,49 @@ async def test_task_engine_validates_the_dependency_graph_before_any_step(step_i
     assert plan.status == "failed"
     assert all(step.status == StepStatus.SKIPPED for step in steps)
     engine._execute_step_with_retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ancestor_verified", "reason"), [(False, "lacks a verified prerequisite"),
+                                                            (True, "lacks a successful observation")])
+async def test_recovered_success_with_an_unverified_ancestor_cannot_unlock_a_step(ancestor_verified, reason):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._execute_step_with_retry = AsyncCallRecorder()
+    engine._persist_plan_state = lambda _plan: True
+    steps = [
+        TaskStep("report", "Report the result", "report", {}, "observed", depends_on=["compute"]),
+        TaskStep("compute", "Use the measurement", "compute", {}, "observed", depends_on=["measure"],
+                 status=StepStatus.SUCCEEDED, verified=True, raw_result=7),
+        TaskStep("measure", "Measure the source", "measure", {}, "observed", status=StepStatus.SUCCEEDED,
+                 verified=ancestor_verified, raw_result={"ok": False}),
+    ]
+    plan = TaskPlan("run", "Use a checked measurement", steps, "trace")
+    recovered = TaskPlan.from_runtime_dict(plan.to_runtime_dict())
+
+    await engine._execute_plan(recovered, None)
+
+    engine._execute_step_with_retry.assert_not_awaited()
+    assert recovered.steps[0].status == StepStatus.SKIPPED and reason in recovered.steps[0].error
+    result = await engine._synthesize_result(recovered, duration=0)
+    assert not result.succeeded and result.steps_completed == 0
+
+
+@pytest.mark.asyncio
+async def test_summary_checks_transitive_results_in_dependency_order():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    steps = [
+        TaskStep("compute", "Use the measurement", "compute", {}, "observed", depends_on=["measure"],
+                 status=StepStatus.SUCCEEDED, verified=True, raw_result=7),
+        TaskStep("measure", "Measure the source", "measure", {}, "observed",
+                 status=StepStatus.SUCCEEDED, verified=True, raw_result={"ok": False}),
+    ]
+    plan = TaskPlan("run", "Use a checked measurement", steps, "trace")
+    result = await engine._synthesize_result(plan, duration=0)
+    assert not result.succeeded and result.steps_completed == 0
+
+    steps[1].raw_result = engine._compact_tool_result({"summary": "The device failed three tests."})
+    result = await engine._synthesize_result(TaskPlan("checked", plan.goal, steps, "trace"), duration=0)
+    assert result.succeeded and result.steps_completed == 2
 
 
 @pytest.mark.asyncio
@@ -1580,6 +1624,7 @@ async def test_task_engine_execute_plan_resumes_from_completed_steps():
         success_criterion="result contains 'context'",
         status=StepStatus.SUCCEEDED,
         verified=True,
+        raw_result={"ok": True, "content": "uses the retained context"},
     )
     step_pending = TaskStep(
         step_id="plan-resume_s1",
