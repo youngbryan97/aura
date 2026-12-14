@@ -17,6 +17,7 @@ import contextvars
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED, render_affect_observation
@@ -136,13 +137,9 @@ async def _call_the_one(
     # LIVE 17 November at 07:34, the summary of system_proprioception was her "draft", the reply check read it as cut
     # off, two retries without the reading degraded, and the person got "I couldn't get to an answer I'd stand behind".
     # Her model reads the call and its result after the person's message (surface_disposition.her_calls_this_turn).
-    if ok and isinstance(raw, dict) and raw.get("ok") is True:
-        # A request this capability served is one of its meanings from now on (core/intent/capability_by_meaning.py).
-        from core.brain.requests_by_meaning import served
-
-        await asyncio.to_thread(served, text, name)
     return {
         "content": "",
+        "capability_served": name if ok and isinstance(raw, dict) and raw.get("ok") is True else None,
         "tool_calls": [{
             "id": call_id, "tool": name, "args": args, "ok": ok,
             "effect_observed": _tool_effect_observed(raw),
@@ -194,7 +191,10 @@ def _native_read_bindings(
 def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[str], tuple[_ReadBinding, ...]]:
     """Resolve complete native read contracts before widening to semantic discovery."""
     from core.intent.asks_for_a_computation import asks_for_a_computation
-    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+    from core.language.what_she_is_asked_to_do import (
+        the_acts_asked_of_her,
+        the_questions_put_to_her,
+    )
     from core.phases.response_contract import derive_capability_set
 
     plausible = _native_read_bindings(text, required_skill)
@@ -286,10 +286,9 @@ class _BuildsTheLivingContext:
         timeout_s: float,
         tools: dict[str, Any],
         observed_read: _ReadBinding | None = None,
-        on_execution_start: Callable[[], None] | None = None,
+        on_execution_start: Callable[[str], None] | None = None,
     ) -> dict[str, Any] | None:
         from core.brain.llm.mlx_client import _tool_arguments_schema_error
-        from core.brain.llm_health_router_waiting import _await_while_it_is_working
         from core.cognition.invoking_herself import (
             bind_observed_read_arguments,
             bind_skill_arguments,
@@ -309,7 +308,7 @@ class _BuildsTheLivingContext:
         instruction = foreground_instruction(text)
         engine = ServiceContainer.get("capability_engine", default=None)
         previous = capabilities_run_this_turn()
-        budget = _tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(text)))
+        budget = min(timeout_s, _tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(text))))
         deadline = time.monotonic() + budget
 
         def bind() -> tuple[str | None, Any, dict[str, Any] | None, str]:
@@ -375,13 +374,11 @@ class _BuildsTheLivingContext:
         if remaining <= 0:
             raise TimeoutError("foreground capability budget ended during input binding")
         if on_execution_start is not None:
-            on_execution_start()
-        return await _await_while_it_is_working(
-            _call_the_one(one, text, context, arguments=arguments),
-            budget_s=remaining,
-            user_facing=True,
-            person_is_waiting=True,
-        )
+            on_execution_start(one)
+        # This lane runs a bounded native call. A model's first-token wait
+        # cannot establish that the adapter has made any progress.
+        async with asyncio.timeout(remaining):
+            return await _call_the_one(one, text, context, arguments=arguments)
 
     async def _tool_grounded_answer(
         self,
@@ -451,6 +448,7 @@ class _BuildsTheLivingContext:
         if not text:
             return ForegroundDispatch()
         action_required = bool(required_skill) or bound_reads_only
+        executing = ""
         if bound_reads_only:
             from core.conversation.our_shared_past import current_shared_past_scope
             from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -465,9 +463,9 @@ class _BuildsTheLivingContext:
                     "detail": "The runtime needs the request from this conversation before it can run a capability.",
                 })
 
-        def mark_execution_started() -> None:
-            nonlocal action_required
-            action_required = True
+        def mark_execution_started(name: str) -> None:
+            nonlocal executing
+            executing = name
 
         try:
             from core.brain.llm.runtime_wiring import build_agentic_tool_map
@@ -619,33 +617,39 @@ class _BuildsTheLivingContext:
         except asyncio.CancelledError:
             # Stop belongs to the whole turn, including its fallback path.
             raise
-        except TimeoutError as exc:
-            record_degradation(
-                "inference_gate.tool_grounded_answer",
-                exc,
-                severity="info",
-                action="recorded an unconfirmed capability handoff",
-                enforce_failure_policy=False,
-            )
-            if action_required:
-                return ForegroundDispatch(notice=the_runtimes_notice("The capability timed out. The runtime could not confirm its outcome."))
-            return ForegroundDispatch()
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             # Named, like every other handler in this file. A bare `except
             # Exception` here also swallowed KeyboardInterrupt-adjacent and
             # programming errors — a NameError in the tool loop would have been
             # recorded as "the tool loop failed" and answered around, so the
             # defect would never surface as a defect.
+            timed_out = isinstance(exc, TimeoutError)
             record_degradation(
                 "inference_gate.tool_grounded_answer",
                 exc,
-                severity="warning",
-                action="recorded an unconfirmed capability handoff",
+                severity="info" if timed_out else "warning",
+                action="recorded an unconfirmed capability handoff" if executing else "left the capability undispatched",
                 enforce_failure_policy=False,
             )
-            if action_required:
-                return ForegroundDispatch(notice=the_runtimes_notice("The capability failed to return a result. Its outcome could not be confirmed."))
-            return ForegroundDispatch()
+            if executing:
+                from core.runtime.turn_outcome import AlreadyFinalized, current_turn
+
+                if (turn := current_turn()) is not None:
+                    try:
+                        turn.record_receipt("capability_dispatch_unconfirmed", {
+                            "reason": "timeout" if timed_out else "execution_interrupted",
+                            "tool": executing,
+                        })
+                    except AlreadyFinalized:
+                        pass
+                interrupted = "timed out" if timed_out else "failed to return a result"
+                return ForegroundDispatch(notice=the_runtimes_notice(
+                    f"The capability {interrupted}. The runtime could not confirm its outcome."
+                ))
+            detail = "Capability preparation timed out before dispatch." if timed_out else "Capability preparation failed before dispatch."
+            return cls._foreground_not_dispatched({
+                "reason": "capability_preparation_interrupted", "input_dispatched": False, "detail": detail,
+            }, action_required=action_required)
 
         if not isinstance(result, dict):
             return ForegroundDispatch()
@@ -666,8 +670,9 @@ class _BuildsTheLivingContext:
             # the fallback that reports what the tools found had nothing to
             # report.
             observed = str(call.get("observed_content") or _what_a_tool_returned(call.get("result")))
-            record_tool_receipt(
-                str(call.get("tool") or call.get("name") or "tool"),
+            name = str(call.get("tool") or call.get("name") or "tool")
+            recorded = record_tool_receipt(
+                name,
                 ok=call.get("ok") is True,
                 action="execute",
                 object_ref=str(call.get("args") or "")[:200],
@@ -678,6 +683,16 @@ class _BuildsTheLivingContext:
                 as_made={"id": str(call.get("id") or ""), "arguments": dict(call.get("args") or {}),
                          "returned": str(call.get("result") or "")},
             )
+            if recorded and call.get("ok") is True and result.get("capability_served") == name:
+                from core.brain.requests_by_meaning import served
+                from core.utils.task_tracker import get_task_tracker
+
+                try:
+                    get_task_tracker().bounded_track(
+                        partial(asyncio.to_thread, served, text, name), name="learn_served_capability",
+                    )
+                except RuntimeError as exc:
+                    record_degradation("capability_by_meaning", exc, action="kept the completed capability receipt")
         return ForegroundDispatch(calls=called)
 
     @staticmethod

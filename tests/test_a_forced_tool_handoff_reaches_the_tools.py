@@ -273,11 +273,102 @@ async def test_foreground_preparation_times_out_without_blocking_chat_or_dispatc
             assert observations[0][0] != loop_thread and observations[0][1] is turn
             result = await asyncio.wait_for(pending, timeout=2)
             assert not release.is_set()
-            assert result.calls == () and "timed out" in result.notice.lower()
+            assert result.calls == () and "timed out before dispatch" in result.notice.lower()
+            (held,) = [row["payload"] for row in turn.receipts() if row["kind"] == "capability_not_dispatched"]
+            assert held["reason"] == "capability_preparation_interrupted"
+            assert held["input_dispatched"] is False
             dispatch.assert_not_awaited()
             tool_map.assert_not_called()
         finally:
             release.set()
+
+
+@pytest.mark.asyncio
+async def test_completed_read_reaches_custody_while_learning_waits(monkeypatch):
+    import threading
+
+    from core.brain.inference_gate import InferenceGate
+    from core.brain.inference_gate_living_context import _ReadBinding
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    name = "file_operation"
+    request = "Read /tmp/notes.txt"
+    arguments = {"action": "read", "path": "/tmp/notes.txt"}
+    registration = object()
+    execute = AsyncMock(return_value={"ok": True, "summary": "Here are the notes."})
+    engine = SimpleNamespace(skills={name: registration}, execute=execute)
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *_args, **_kwargs: engine)
+    monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", lambda *_: None)
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", lambda *_, **__: {name: {}})
+    monkeypatch.setattr("core.brain.inference_gate._tools_within_reach", lambda tools, _: (tools, ()))
+    monkeypatch.setattr("core.brain.inference_gate_living_context._foreground_capabilities",
+                        lambda *_: ([name], (_ReadBinding(name, registration, arguments, ""),)))
+    loop = asyncio.get_running_loop()
+    learning_started = asyncio.Event()
+    release = threading.Event()
+
+    def blocked_learning(said, learned_name):
+        assert (said, learned_name) == (request, name)
+        loop.call_soon_threadsafe(learning_started.set)
+        release.wait(5)
+
+    monkeypatch.setattr("core.brain.requests_by_meaning.served", blocked_learning)
+    with bind_turn_evidence_custody(session_id="owner-test", turn_id="learning") as custody:
+        try:
+            async with asyncio.timeout(3):
+                result = await InferenceGate.dispatch_foreground_capability(None, visible=request, timeout_s=3)
+            await asyncio.wait_for(learning_started.wait(), 2)
+            assert result.notice is None
+            assert result.calls[0]["ok"] is True and result.calls[0]["args"] == arguments
+            (receipt,) = custody.receipts()
+            assert receipt["as_made"]["arguments"] == arguments
+            assert "Here are the notes." in receipt["observed_content"]
+            assert not release.is_set()
+            execute.assert_awaited_once()
+        finally:
+            release.set()
+
+
+@pytest.mark.asyncio
+async def test_native_adapter_timeout_preserves_uncertainty_under_owned_turn(monkeypatch):
+    from core.brain.inference_gate import InferenceGate
+    from core.brain.inference_gate_living_context import _ReadBinding
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    name = "file_operation"
+    registration = object()
+    returned = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def adapter(*_args, **_kwargs):
+        try:
+            await returned.wait()
+        finally:
+            cancelled.set()
+
+    execute = AsyncMock(side_effect=adapter)
+    engine = SimpleNamespace(skills={name: registration}, execute=execute)
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *_args, **_kwargs: engine)
+    monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", lambda *_: None)
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", lambda *_, **__: {name: {}})
+    monkeypatch.setattr("core.brain.inference_gate._tools_within_reach", lambda tools, _: (tools, ()))
+    monkeypatch.setattr("core.brain.inference_gate_living_context._foreground_capabilities",
+                        lambda *_: ([name], (_ReadBinding(name, registration, {"action": "read", "path": "/tmp/notes.txt"}, ""),)))
+    with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="owner-test", turn_id="adapter-timeout"):
+        try:
+            async with asyncio.timeout(2):
+                result = await InferenceGate.dispatch_foreground_capability(
+                    None, visible="Read /tmp/notes.txt", timeout_s=0.5,
+                )
+        finally:
+            returned.set()
+        assert cancelled.is_set()
+        assert result.calls == () and "could not confirm" in result.notice.lower()
+        assert not [row for row in turn.receipts() if row["kind"] == "capability_not_dispatched"]
+        (held,) = [row["payload"] for row in turn.receipts() if row["kind"] == "capability_dispatch_unconfirmed"]
+        assert held == {"reason": "timeout", "tool": name}
+        execute.assert_awaited_once()
 
 
 @pytest.mark.asyncio
