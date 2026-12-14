@@ -138,7 +138,7 @@ def test_a_project_that_passes_records_nothing(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_repair_scan_reports_unlocated_faults_and_failed_diagnosis_separately(tmp_path, monkeypatch):
+async def test_repair_scan_admits_located_faults_without_consulting_the_model(tmp_path, monkeypatch):
     import time
 
     from core.self_modification.error_intelligence import ErrorEvent, ErrorIntelligenceSystem
@@ -150,18 +150,20 @@ async def test_repair_scan_reports_unlocated_faults_and_failed_diagnosis_separat
     engine.logger_system.recent_errors = [supported, unknown, supported, unknown]
 
     async def unavailable(pattern):
-        assert pattern.events[0].file_path == "core/x.py"
-        return {"ok": False}
+        pytest.fail("the discovery scan should not depend on a diagnosis")
 
     monkeypatch.setattr(engine.diagnostics, "diagnose_pattern", unavailable)
-    assert await engine.find_bugs_to_fix() == []
+    candidate, = await engine.find_bugs_to_fix()
+    assert candidate["sample_event"] is supported
+    assert candidate["diagnosis"]["observation"]["file_path"] == "core/x.py"
+    assert candidate["diagnosis"]["hypotheses"] == []
     scan = engine.get_status()["last_repair_scan"]
     assert scan["patterns"] == 2 and scan["eligible"] == 1 and scan["diagnosed"] == 0
     assert scan["without_diagnosis"] == 1 and scan["blocked"] == {"no_source_location": 1}
 
 
 @pytest.mark.asyncio
-async def test_project_findings_keep_their_scope_when_source_lines_collide(tmp_path, monkeypatch):
+async def test_project_findings_keep_their_scope_when_source_lines_collide(tmp_path):
     import time
 
     from core.self_modification.error_intelligence import ErrorEvent, ErrorIntelligenceSystem
@@ -185,13 +187,9 @@ async def test_project_findings_keep_their_scope_when_source_lines_collide(tmp_p
     store.recent_errors[0].observation_kind = None
     store.recent_errors[0].context["classification"] = "observed_project_failure"
 
-    async def diagnose(pattern):
-        assert pattern.occurrences == 2
-        assert all(event is runtime for event in pattern.events)
-        return {"ok": True, "hypotheses": [{"root_cause": "fixture"}]}
-
-    monkeypatch.setattr(engine.diagnostics, "diagnose_pattern", diagnose)
-    assert len(await engine.find_bugs_to_fix()) == 1
+    candidate, = await engine.find_bugs_to_fix()
+    assert candidate["pattern"].occurrences == 2
+    assert all(event is runtime for event in candidate["pattern"].events)
     scan = engine.get_status()["last_repair_scan"]
     assert scan["patterns"] == 3
     assert scan["eligible"] == 1
@@ -199,7 +197,7 @@ async def test_project_findings_keep_their_scope_when_source_lines_collide(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_repair_scan_recovers_recent_observations_after_restart_without_double_counting(tmp_path, monkeypatch):
+async def test_repair_scan_recovers_recent_observations_after_restart_without_double_counting(tmp_path):
     from core.self_modification.error_intelligence import ErrorIntelligenceSystem
 
     async def observe(engine):
@@ -213,12 +211,7 @@ async def test_repair_scan_recovers_recent_observations_after_restart_without_do
     current = ErrorIntelligenceSystem(None, str(tmp_path))
     await observe(current)
 
-    async def diagnose(pattern):
-        assert pattern.occurrences == 2
-        assert len({event.timestamp for event in pattern.events}) == 2
-        return {"ok": True, "hypotheses": [{"root_cause": "fixture evidence"}]}
-
-    monkeypatch.setattr(current.diagnostics, "diagnose_pattern", diagnose)
-    findings = await current.find_bugs_to_fix()
-    assert len(findings) == 1
+    candidate, = await current.find_bugs_to_fix()
+    assert candidate["pattern"].occurrences == 2
+    assert len({event.timestamp for event in candidate["pattern"].events}) == 2
     assert current.get_status()["last_repair_scan"]["observations"] == 2

@@ -53,3 +53,25 @@ async def test_the_fix_comes_from_the_router_as_code(monkeypatch):
 def test_the_repair_module_never_thinks_through_the_brain():
     source = (Path(code_repair.__file__)).read_text(encoding="utf-8")
     assert "self.brain.think(" not in source
+
+
+@pytest.mark.asyncio
+async def test_the_proposer_has_the_observed_fault_without_a_model_diagnosis(tmp_path, monkeypatch):
+    source = "def value():\n    return 1\n"
+    (tmp_path / "example.py").write_text(source, encoding="utf-8")
+    observation = {"file_path": "example.py", "line_number": 2, "error_type": "ValueError", "occurrences": 3}
+    fixer = code_repair.CodeFixGenerator(None, str(tmp_path))
+
+    async def ast_summary(_path):
+        return {}
+
+    async def propose(file_path, line_number, context, evidence):
+        assert (file_path, line_number) == ("example.py", 2)
+        assert evidence == {"observed_fault": observation, "proposed_explanations": []}
+        return "def value():\n    return 2\n"
+
+    monkeypatch.setattr(fixer.analyzer, "analyze_file", ast_summary)
+    monkeypatch.setattr(fixer, "_generate_fix_code", propose)
+    candidate = await fixer.generate_fix("example.py", 2, {"observation": observation})
+    assert candidate is not None and candidate.confidence == "low"
+    assert (tmp_path / "example.py").read_text(encoding="utf-8") == source

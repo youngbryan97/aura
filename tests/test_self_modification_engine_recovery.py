@@ -63,6 +63,7 @@ async def test_shadow_ast_proposal_does_not_mutate_source_before_safe_apply(tmp_
     sample_event = SimpleNamespace(
         file_path="core/example.py",
         line_number=1,
+        error_type="NameError",
         error_message="name 'asyncio' is not defined",
     )
     bug = {

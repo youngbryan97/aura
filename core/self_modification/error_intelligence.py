@@ -783,54 +783,50 @@ class ErrorIntelligenceSystem:
         self.logger_system.log_execution(skill_name, goal, result, duration)
     
     async def find_bugs_to_fix(self) -> list[dict[str, Any]]:
-        """Find bugs that should be fixed autonomously.
-        
-        Returns:
-            List of bugs with diagnoses, sorted by priority
-
-        """
-        # Analyze recent errors
+        """Admit observed runtime faults for repair evaluation in priority order."""
         observations = await asyncio.to_thread(self.logger_system.repair_evidence, 200)
         patterns = self.analyzer._cluster_errors(observations)
-        
-        fixable = []
+        candidates = []
         blocked: dict[str, int] = defaultdict(int)
         for pattern in patterns:
             blocker = self.analyzer.repair_blocker(pattern)
-            if blocker is None:
-                fixable.append(pattern)
-            else:
+            if blocker is not None:
                 blocked[blocker] += 1
-        
-        # Generate diagnoses
-        bugs_with_diagnosis: list[dict[str, Any]] = []
-        for pattern in fixable:
-            diagnosis = await self.diagnostics.diagnose_pattern(pattern)
-            if diagnosis.get("ok") and diagnosis.get("hypotheses"):
-                bugs_with_diagnosis.append({
-                    "pattern": pattern,
-                    "diagnosis": diagnosis,
-                    "priority": self._calculate_priority(pattern)
-                })
-        
-        # Sort by priority
-        bugs_with_diagnosis.sort(key=lambda x: x["priority"], reverse=True)
-        
+                continue
+            event = next(event for event in pattern.events if event.file_path and event.line_number)
+            observed = {
+                "fingerprint": pattern.fingerprint,
+                "file_path": event.file_path,
+                "line_number": event.line_number,
+                "error_type": event.error_type,
+                "error_message": event.error_message[:800],
+                "occurrences": pattern.occurrences,
+            }
+            candidates.append({
+                "pattern": pattern,
+                "sample_event": event,
+                "diagnosis": {
+                    "summary": f"{event.error_type} at {event.file_path}:{event.line_number}",
+                    "observation": observed,
+                    "hypotheses": [],
+                },
+                "priority": self._calculate_priority(pattern),
+            })
+        candidates.sort(key=lambda candidate: candidate["priority"], reverse=True)
         self._last_repair_scan = {
             "observed_at": time.time(),
             "observations": len(observations),
             "patterns": len(patterns),
-            "eligible": len(fixable),
-            "diagnosed": len(bugs_with_diagnosis),
-            "without_diagnosis": len(fixable) - len(bugs_with_diagnosis),
+            "eligible": len(candidates),
+            "diagnosed": 0,
+            "without_diagnosis": len(candidates),
             "blocked": dict(sorted(blocked.items())),
         }
         logger.info(
-            "Repair evidence scan: %d recent patterns, %d eligible for diagnosis, %d diagnosed candidates. "
-            "Blocked by: %s",
-            len(patterns), len(fixable), len(bugs_with_diagnosis), dict(blocked),
+            "Repair evidence scan: %d recent patterns, %d candidates admitted for evaluation. Blocked by: %s",
+            len(patterns), len(candidates), dict(blocked),
         )
-        return bugs_with_diagnosis
+        return candidates
     
     def _calculate_priority(self, pattern: ErrorPattern) -> float:
         """Calculate fix priority.

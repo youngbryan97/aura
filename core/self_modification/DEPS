@@ -25,6 +25,7 @@ include_rules = [
     "+core.governance",
     "+core.governance_context",
     "+core.knowledge",
+    "+core.llm.llm_guard",  # Delimit untrusted repair evidence at the model boundary.
     "+core.memory",
     "+core.ops",
     "+core.perception",

@@ -399,12 +399,7 @@ class AutonomousSelfModificationEngine:
     # ========================================================================
 
     async def diagnose_current_bugs(self) -> list[dict[str, Any]]:
-        """Analyze current bugs and generate diagnoses.
-
-        Returns:
-            List of bugs with diagnoses, sorted by priority
-
-        """
+        """Read the observed runtime faults eligible for repair evaluation."""
         logger.info("Diagnosing current bugs...")
 
         bugs = await self.error_intelligence.find_bugs_to_fix()
@@ -417,7 +412,7 @@ class AutonomousSelfModificationEngine:
 
         pattern = bug.get("pattern")
         events = list(getattr(pattern, "events", ()) or ())
-        event = events[0] if events else None
+        event = bug.get("sample_event") or (events[0] if events else None)
         file_path = str(getattr(event, "file_path", "") or "")
         source_sha256 = "missing"
         if file_path:
@@ -432,7 +427,6 @@ class AutonomousSelfModificationEngine:
             "line_number": getattr(event, "line_number", None),
             "error_type": str(getattr(event, "error_type", "") or ""),
             "error_message": str(getattr(event, "error_message", "") or ""),
-            "diagnosis": bug.get("diagnosis"),
             "source_sha256": source_sha256,
         }
         return hashlib.sha256(
@@ -452,7 +446,7 @@ class AutonomousSelfModificationEngine:
         diagnosis = bug["diagnosis"]
 
         # Get sample event
-        sample_event = pattern.events[0]
+        sample_event = bug.get("sample_event") or pattern.events[0]
 
         if any(getattr(event, "is_project_observation", False) for event in pattern.events):
             logger.info("Project test evidence has no authority to change Aura's runtime source")
@@ -464,7 +458,7 @@ class AutonomousSelfModificationEngine:
         logger.info("Proposing fix for %s:%d", sample_event.file_path, sample_event.line_number)
 
         # Issue 91: Shadow AST Wiring (Zero-token repair attempt)
-        if "is not defined" in sample_event.error_message.lower():
+        if getattr(sample_event, "error_type", None) == "NameError":
             logger.info("Drafting zero-token AST repair proposal...")
             path = self.code_base / sample_event.file_path
             shadow_proposal = await self.shadow_healer.propose_repair(
@@ -974,12 +968,12 @@ class AutonomousSelfModificationEngine:
                 return {"success": True, "bugs_found": 0, "fixes_applied": taken, "mending_started": mended,
                         "disposition": "no_error_pattern_candidates"}
 
-            logger.info("Found %d fixable bugs", len(bugs))
+            logger.info("Found %d observed faults eligible for repair evaluation", len(bugs))
 
             # Step 2: Select top priority bug
             top_bug = bugs[0]
             logger.info("Targeting bug: %s", top_bug["pattern"].fingerprint)
-            repair_decision_key = self._repair_decision_key(top_bug)
+            repair_decision_key = await asyncio.to_thread(self._repair_decision_key, top_bug)
 
             prior_decision = self._last_repair_decision
             if (
