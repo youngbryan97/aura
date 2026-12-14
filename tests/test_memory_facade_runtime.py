@@ -1332,6 +1332,31 @@ async def test_legacy_query_reads_committed_records_with_exact_metadata_and_cust
 
 
 @pytest.mark.asyncio
+async def test_memory_query_fills_open_slots_from_admitted_legacy_stores(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    scope = SharedPastScope("garden", "owner", "owner")
+
+    def row(identity, at, *, principal="owner"):
+        return {"id": identity, "content": f"Fern observation {identity}", "metadata": {
+            "timestamp": at, "principal_id": principal, "principal_surface": "owner", "session_id": "garden",
+        }}
+
+    facade = MemoryFacade()
+    monkeypatch.setattr(facade, "_search_gateway_records", AsyncCallFixture([row("committed", 40)]))
+    facade._vector = SimpleNamespace(search_similar=lambda _query, *, limit: [row("vector", 30)])
+    facade._semantic = SimpleNamespace(search_memories=lambda _query, limit: [
+        row("semantic", 20), row("semantic", 80, principal="visitor"), row("committed", 120),
+    ])
+    facade._cold = SimpleNamespace(search=lambda _query, limit: [row("archive", 10)])
+    with bind_shared_past_scope(scope):
+        assert [entry["id"] for entry in await facade.query_memory("fern", limit=4)] == [
+            "committed", "vector", "semantic", "archive",
+        ]
+        assert [entry["metadata"]["timestamp"] for entry in await facade.query_memory("fern", limit=4)] == [40, 30, 20, 10]
+
+
+@pytest.mark.asyncio
 async def test_facade_does_not_deliver_episode_text_from_its_stale_vector_copy(monkeypatch):
     facade = MemoryFacade()
     stale = {"id": "old-vector", "content": "Superseded answer",

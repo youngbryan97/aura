@@ -1993,17 +1993,22 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             None if filter_key else semantic_query, limit, admits=admitted, times=times,
         )
 
-        def combine(legacy: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            candidates = {(str(item.get("id") or ""), str(item.get("content") or item.get("text") or "")): item
-                          for item in (*legacy, *committed)}
-            return self._filter_vector_records(
-                list(candidates.values()), filter_key=filter_key, filter_value=filter_value, limit=limit,
-                admits=admitted,
-            )
+        retained: dict[tuple[str, str], dict[str, Any]] = {}
 
+        def retain(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            # Admission must precede coalescing. A matching ID in a different
+            # transcript cannot suppress the admitted version of that record.
+            for record in self._filter_vector_records(
+                records, filter_key=filter_key, filter_value=filter_value, limit=len(records), admits=admitted,
+            ):
+                key = str(record.get("id") or ""), str(record.get("content") or record.get("text") or "")
+                retained.setdefault(key, record)
+            return sorted(retained.values(), key=lambda item: self._interaction_time(item["metadata"]), reverse=True)[:limit]
+
+        result = retain(committed)
         if self.vector:
             try:
-                results = await asyncio.to_thread(
+                observed = await asyncio.to_thread(
                     self._query_vector_memory_sync,
                     semantic_query or query,
                     filter_key=filter_key,
@@ -2011,37 +2016,36 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     limit=limit,
                     admits=admitted,
                 )
-                if results:
-                    return combine(results)
-            except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                record_degradation('memory_facade', e)
-                logger.error("MemoryFacade.query_memory via vector failed: %s", e)
+                result = retain(observed)
+            except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+                record_degradation("memory_facade", exc)
+                logger.error("MemoryFacade.query_memory via vector failed: %s", exc)
 
-        if self.semantic and hasattr(self.semantic, "search_memories"):
+        if len(result) < limit and self.semantic and hasattr(self.semantic, "search_memories"):
             try:
-                raw_results = await asyncio.to_thread(
+                observed = await asyncio.to_thread(
                     self.semantic.search_memories,
                     semantic_query or query,
                     self.candidate_pool(limit),
                 )
-                return combine(list(raw_results or []))
-            except (OSError, ConnectionError, TimeoutError) as e:
-                record_degradation('memory_facade', e)
-                logger.error("MemoryFacade.query_memory via semantic failed: %s", e)
+                result = retain(list(observed or []))
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation("memory_facade", exc)
+                logger.error("MemoryFacade.query_memory via semantic failed: %s", exc)
 
-        if self.cold and hasattr(self.cold, "search"):
+        if len(result) < limit and self.cold and hasattr(self.cold, "search"):
             try:
-                raw_results = await asyncio.to_thread(
+                observed = await asyncio.to_thread(
                     self.cold.search,
                     semantic_query or query,
                     self.candidate_pool(limit),
                 )
-                return combine(list(raw_results or []))
-            except (OSError, RuntimeError, TypeError, ValueError) as e:
-                record_degradation("memory_facade", e)
-                logger.error("MemoryFacade.query_memory via cold store failed: %s", e)
+                result = retain(list(observed or []))
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation("memory_facade", exc)
+                logger.error("MemoryFacade.query_memory via cold store failed: %s", exc)
 
-        return combine([])
+        return result
 
     def log_event(self, event: Any) -> bool:
         """Lightweight event logger (Sync wrapper for fire-and-forget)."""
