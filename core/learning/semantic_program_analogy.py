@@ -23,7 +23,7 @@ def program_relation_graph(program: Program) -> Graph:
         relations.append(Relation(f"operation:{instruction.op}",
                                   tuple(registers[arg] for arg in instruction.args)
                                   + (registers[program.n_inputs + index],), order=2))
-    relations.append(Relation("result", (registers[-1],), order=3))
+    relations.append(Relation("result", (registers[program.result_register],), order=3))
     return Graph(name=program.sha(), relations=tuple(relations))
 
 

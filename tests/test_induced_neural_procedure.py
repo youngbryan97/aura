@@ -72,6 +72,15 @@ def test_lowering_is_a_generic_program_interface() -> None:
     assert "expected" in encoded and receipt["expected_output_available"] is False
 
 
+@pytest.mark.parametrize("slot", [0, 1])
+def test_an_induced_input_projection_reports_its_selected_register(slot):
+    inputs = (8, 19)
+    learned = ProcedureInducer().induce([TaskInstance(inputs, inputs[slot])]).program
+    assert learned is not None and not learned.instructions
+    result = execute_induced_program(learned, (17, 3))
+    assert result.composition.semantic_result == {result.lowered.output_register: (17, 3)[slot]}
+
+
 def test_liveness_allocator_reuses_dead_input_registers() -> None:
     program = Program(
         4,

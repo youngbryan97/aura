@@ -74,10 +74,7 @@ def _last_uses(program: Program) -> dict[int, int]:
             raise ValueError("induced procedure is not a forward SSA program")
         for index in instruction.args:
             last[index] = ordinal
-    terminal = program.n_inputs + len(program.instructions) - 1
-    if not program.instructions:
-        terminal = 0
-    last[terminal] = len(program.instructions)
+    last[program.result_register] = len(program.instructions)
     return last
 
 
@@ -169,12 +166,7 @@ def lower_induced_program(
             }
         )
 
-    output_virtual = (
-        program.n_inputs + len(program.instructions) - 1
-        if program.instructions
-        else 0
-    )
-    output_register = allocation[output_virtual]
+    output_register = allocation[program.result_register]
     document = {
         "schema": PUBLIC_TYPED_WORKFLOW_SCHEMA,
         "initial": initial,

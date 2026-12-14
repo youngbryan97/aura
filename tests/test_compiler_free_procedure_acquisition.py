@@ -219,6 +219,22 @@ def test_an_arity_mismatch_is_refused():
     assert not outcome.found and "arity" in outcome.refusal
 
 
+def test_induction_requires_the_observed_result_type():
+    example = TaskInstance((1,), True)
+    assert not ProcedureInducer(max_depth=1).induce([example]).found
+    learned = ProcedureInducer().induce([TaskInstance((1,), 1)]).program
+    assert learned is not None and accuracy(learned, [example]) == 0.0
+
+
+def test_induction_counts_undefined_candidates_against_its_work_budget():
+    outcome = ProcedureInducer(max_evaluations=3).induce([
+        TaskInstance(((1, 2),), 4),
+        TaskInstance(((3, 5),), 7),
+    ])
+    assert not outcome.found and "evaluation budget" in outcome.refusal
+    assert outcome.bank_size == 1
+
+
 # ---------------------------------------------------------------------------
 # This is a rig, and it says so
 # ---------------------------------------------------------------------------

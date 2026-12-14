@@ -179,6 +179,17 @@ class Program:
 
     n_inputs: int
     instructions: tuple[Instruction, ...]
+    projection: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.projection is not None and (
+            self.instructions or type(self.projection) is not int or not 0 <= self.projection < self.n_inputs
+        ):
+            raise ValueError("an input projection must name one existing input register")
+
+    @property
+    def result_register(self) -> int:
+        return self.projection if self.projection is not None else self.n_inputs + len(self.instructions) - 1
 
     def run(self, inputs: Sequence[Any]) -> Any:
         registers: list[Any] = list(inputs)
@@ -188,7 +199,7 @@ class Program:
             if any(isinstance(a, _Undefined) for a in args):
                 return _UNDEFINED
             registers.append(primitive.fn(*args))
-        return registers[-1]
+        return registers[self.result_register]
 
     @property
     def depth(self) -> int:
@@ -200,16 +211,16 @@ class Program:
             names.append(
                 f"{instruction.op}({', '.join(names[i] for i in instruction.args)})"
             )
-        return names[-1]
+        return names[self.result_register]
 
     def sha(self) -> str:
-        payload = json.dumps(
-            {
-                "n_inputs": self.n_inputs,
-                "instructions": [[i.op, list(i.args)] for i in self.instructions],
-            },
-            sort_keys=True,
-        )
+        body: dict[str, Any] = {
+            "n_inputs": self.n_inputs,
+            "instructions": [[i.op, list(i.args)] for i in self.instructions],
+        }
+        if self.projection is not None and self.projection != self.n_inputs - 1:
+            body["projection"] = self.projection
+        payload = json.dumps(body, sort_keys=True)
         return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
@@ -218,6 +229,7 @@ class Program:
             "depth": self.depth,
             "sha": self.sha(),
             "instructions": [[i.op, list(i.args)] for i in self.instructions],
+            **({"projection": self.projection} if self.projection is not None else {}),
         }
 
 
@@ -272,9 +284,14 @@ class InductionOutcome:
 class ProcedureInducer:
     """Bottom-up enumerative synthesis over the fixed primitive set."""
 
-    def __init__(self, *, max_depth: int = 4, max_bank: int = 40_000) -> None:
+    def __init__(
+        self, *, max_depth: int = 4, max_bank: int = 40_000, max_evaluations: int = 4_000_000,
+    ) -> None:
         self.max_depth = max(1, int(max_depth))
         self.max_bank = max(64, int(max_bank))
+        if type(max_evaluations) is not int or max_evaluations < 1:
+            raise ValueError("induction needs a positive evaluation budget")
+        self.max_evaluations = max_evaluations
 
     def induce(
         self, support: Sequence[TaskInstance], *, max_depth: int | None = None
@@ -285,7 +302,7 @@ class ProcedureInducer:
         if any(len(item.inputs) != n_inputs for item in support):
             return InductionOutcome(None, refusal="support instances disagree on arity")
 
-        target = [item.output for item in support]
+        target = _behaviour_key([item.output for item in support])
         depth_limit = self.max_depth if max_depth is None else max(1, int(max_depth))
 
         # Level 0: the inputs themselves. A program is a value vector over the
@@ -294,21 +311,21 @@ class ProcedureInducer:
         seen: set[str] = set()
         for slot in range(n_inputs):
             values = [item.inputs[slot] for item in support]
-            program = Program(n_inputs, ())
-            program = Program(n_inputs, (Instruction("head", (slot,)),)) if False else program
+            program = Program(n_inputs, (), projection=slot)
             key = _behaviour_key(values)
             if key in seen:
                 continue
             seen.add(key)
-            bank.append((values, _IdentityProgram(n_inputs, slot)))
-            if values == target:
+            bank.append((values, program))
+            if key == target:
                 return InductionOutcome(
-                    _IdentityProgram(n_inputs, slot),
+                    program,
                     programs_considered=len(bank),
                     bank_size=len(bank),
                 )
 
         considered = len(bank)
+        remaining = self.max_evaluations
         level_start = 0
         for _ in range(depth_limit):
             level_end = len(bank)
@@ -318,7 +335,17 @@ class ProcedureInducer:
                 # same program is rebuilt at every depth.
                 index_pool = range(level_end)
                 for arg_indices in itertools.product(index_pool, repeat=primitive.arity):
-                    if all(i < level_start for i in arg_indices):
+                    # Even an undefined candidate uses resources. Bank size
+                    # alone did not bound work on large incompatible banks.
+                    already_considered = all(i < level_start for i in arg_indices)
+                    cost = 1 if already_considered else len(support)
+                    if remaining < cost:
+                        return InductionOutcome(
+                            None, refusal="evaluation budget expired before a fit",
+                            programs_considered=considered, bank_size=len(bank) + len(new_entries),
+                        )
+                    remaining -= cost
+                    if already_considered:
                         continue
                     considered += 1
                     values = []
@@ -340,7 +367,7 @@ class ProcedureInducer:
                         continue  # observational equivalence
                     seen.add(key)
                     program = _compose(bank, arg_indices, primitive, n_inputs)
-                    if values == target:
+                    if key == target:
                         return InductionOutcome(
                             program,
                             programs_considered=considered,
@@ -367,23 +394,6 @@ class ProcedureInducer:
         )
 
 
-class _IdentityProgram(Program):
-    """`in_k` — the input itself, with no instructions."""
-
-    def __new__(cls, n_inputs: int, slot: int) -> "_IdentityProgram":
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "n_inputs", n_inputs)
-        object.__setattr__(obj, "instructions", ())
-        object.__setattr__(obj, "_slot", slot)
-        return obj
-
-    def run(self, inputs: Sequence[Any]) -> Any:
-        return inputs[self._slot]  # type: ignore[attr-defined]
-
-    def describe(self) -> str:
-        return f"in{self._slot}"  # type: ignore[attr-defined]
-
-
 def _compose(
     bank: list[tuple[list[Any], Program]],
     arg_indices: tuple[int, ...],
@@ -395,8 +405,8 @@ def _compose(
     arg_registers: list[int] = []
     for index in arg_indices:
         sub = bank[index][1]
-        if isinstance(sub, _IdentityProgram):
-            arg_registers.append(sub._slot)  # type: ignore[attr-defined]
+        if not sub.instructions:
+            arg_registers.append(sub.result_register)
             continue
         offset = n_inputs + len(instructions)
         for instruction in sub.instructions:
@@ -423,7 +433,7 @@ def accuracy(program: Program, instances: Sequence[TaskInstance]) -> float:
             predicted = program.run(item.inputs)
         except (TypeError, ValueError, IndexError, ZeroDivisionError):
             continue
-        if predicted == item.output:
+        if _behaviour_key((predicted,)) == _behaviour_key((item.output,)):
             hits += 1
     return hits / len(instances)
 

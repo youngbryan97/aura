@@ -222,7 +222,7 @@ class ContextualProgramRanker(nn.Module):
                               if operation_spans is not None else TokenSpan(0, features.shape[0]))
                     register_keys.append(node + self._span_identity(
                         anchor, device=features.device, dtype=features.dtype))
-            scores.append(self.score(torch.cat((registers[-1], whole))).squeeze(-1)
+            scores.append(self.score(torch.cat((registers[program.result_register], whole))).squeeze(-1)
                           + binding_score)
         return torch.stack(scores)
 

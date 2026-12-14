@@ -115,9 +115,10 @@ def semantic_program_structural_key(program: Program) -> tuple[Any, ...] | None:
     if (
         not isinstance(program, Program)
         or type(program.n_inputs) is not int or program.n_inputs < 1
-        or not program.instructions
     ):
         return None
+    if not program.instructions:
+        return program.n_inputs, ("input", program.result_register), ()
     keys: list[tuple[Any, ...]] = [("input", index) for index in range(program.n_inputs)]
     dependencies: list[set[int]] = []
     for instruction in program.instructions:
@@ -161,6 +162,7 @@ def semantic_program_polynomial_key(program: Program, *, max_terms: int = 4096) 
     if type(max_terms) is not int or max_terms < 1:
         raise ValueError("polynomial term allowance must be positive")
     if (semantic_program_structural_key(program) is None
+            or not program.instructions
             or program.n_inputs > 64 or len(program.instructions) > 128
             or any(i.op not in {"add", "sub", "mul", "neg"} for i in program.instructions)):
         return None
@@ -604,7 +606,7 @@ def _compile_body(program: Program, input_types: tuple[str, ...]) -> Any:
         registers.append(name)
         register_types.append(signature[1])
         bindings.append((name, expression))
-    body = V(registers[-1])
+    body = V(registers[program.result_register])
     for name, value in reversed(bindings):
         body = LET(name, value, body)
     return body
@@ -618,6 +620,8 @@ def _compile_closed_body(program: Program, inputs: tuple[SemanticValue, ...]) ->
     # Materialize only registers any instruction reads. Every instruction
     # remains strict, including an unused result whose computation can fail.
     needed = {index for instruction in program.instructions for index in instruction.args if index < len(inputs)}
+    if program.result_register < len(inputs):
+        needed.add(program.result_register)
     for index in sorted(needed, reverse=True):
         body = LET(f"register_{index}", _floor_value(inputs[index]), body)
     return build(body)
@@ -627,7 +631,7 @@ def compile_open_integer_program_to_floor(program: Program, input_keys: tuple[st
     """Lower a typed integer procedure for diagnostics over caller-declared domains."""
     from core.cognition.floor_classes import OpenFloorProgram
 
-    if len(input_keys) != program.n_inputs or not program.instructions:
+    if len(input_keys) != program.n_inputs or not input_keys:
         raise ValueError("open semantic floor compilation requires matching inputs and a program")
     _require_complete_floor()
     names = tuple(f"register_{index}" for index in range(program.n_inputs))
@@ -725,8 +729,8 @@ def compile_source_independent_program_to_floor(
     hash of that immutable provenance.
     """
 
-    if not isinstance(program, Program) or not program.instructions:
-        raise TypeError("semantic procedure compilation requires a non-empty Program")
+    if not isinstance(program, Program) or type(program.n_inputs) is not int or program.n_inputs < 1:
+        raise TypeError("semantic procedure compilation requires a Program with inputs")
     if not isinstance(public_inputs, tuple) or len(public_inputs) != program.n_inputs:
         raise ValueError("semantic procedure public inputs are invalid")
     if not (

@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.learning.procedure_induction import Instruction, Program
+from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
 from core.learning.semantic_graph_counterexamples import (
     controlled_counterfactual_inputs,
     counterfactual_inputs,
@@ -35,6 +35,25 @@ def test_same_current_answer_leads_to_a_different_probe():
     assert question.compatible_methods(observed_result=99) == ()
     assert question.to_dict()["observed_result"] is None
     assert question.to_dict()["correctness_authority"] is False
+
+
+def test_induced_projections_to_different_inputs_remain_distinct_through_floor_probes():
+    learner = ProcedureInducer()
+    examples = ((3, 7), (12, 4))
+    projections = [learner.induce(
+        [TaskInstance(values, values[slot]) for values in examples],
+    ).program for slot in range(2)]
+    left, right = projections
+    assert left is not None and right is not None
+    assert left != right and left.sha() != right.sha()
+    assert [left.result_register, right.result_register] == [0, 1]
+
+    question, = plan_program_inquiries(
+        {"left": left, "right": right}, [(2, 2), (12, 17)], fuel=100_000,
+    )
+    assert question.inputs == (12, 17)
+    assert question.compatible_methods(observed_result=12) == ("left",)
+    assert question.compatible_methods(observed_result=17) == ("right",)
 
 
 def test_duplicate_method_does_not_change_question_information():
