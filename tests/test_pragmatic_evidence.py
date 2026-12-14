@@ -6,7 +6,7 @@ from core.cognition import semantic_runtime
 from core.cognition.concept_handle import ConceptRegistry
 from core.cognition.semantic_development import SemanticDevelopment
 from core.language.contextual_usage import MeaningFeedback, UsageCue, UsageEvent, UsageRelation
-from core.language.pragmatic_evidence import compare_pragmatic_context
+from core.language.pragmatic_evidence import compare_pragmatic_context, scope_usage_evidence
 
 
 def _event(source, text, *, at, relations=(), referents=(), cues=()):
@@ -49,6 +49,20 @@ def test_one_event_can_carry_independent_claim_and_environment_observation():
     result = compare_pragmatic_context(bundled, (), as_of=10)
     assert result["incongruent"] == 1
     assert result["comparisons"][0]["context_source_id"] == "sensor"
+
+
+def test_a_report_of_a_sensor_reading_needs_the_sensors_own_record_to_establish_state():
+    claim = _relation("speaker", "open", at=10)
+    reading = _relation("sensor", "closed", at=11, kind="observation")
+    focal = _event("speaker", "The door is open", at=10, relations=(claim,))
+    reported = _event("report", "The sensor saw it closed", at=11, relations=(reading,))
+    witness = _event("sensor", "Door state sample", at=11, relations=(reading,))
+    (unverified,) = scope_usage_evidence((claim.proposition,), focal, (reported,), as_of=11)
+    assert unverified.status == "reported_only"
+    assert unverified.observations == ()
+    (verified,) = scope_usage_evidence((claim.proposition,), focal, (reported, witness), as_of=11)
+    assert verified.status == "observed_false"
+    assert verified.observations == (("sensor", False, 11, "closed"),)
 
 
 def test_nonexclusive_or_different_scope_does_not_forge_contradiction():

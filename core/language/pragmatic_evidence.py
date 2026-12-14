@@ -56,7 +56,7 @@ def scope_usage_evidence(
     as_of: float,
     admitted_observations: Collection[UsageRelation] | None = None,
 ) -> tuple[ScopedUsageEvidence, ...]:
-    """Use retained evidence at the cutoff, optionally under a narrower admission."""
+    """Use source-owned observations at the cutoff, with optional stricter admission."""
     if not math.isfinite(as_of) or as_of < focal.observed_at:
         raise ValueError("pragmatic context cannot precede the focal event")
     wanted = dict.fromkeys(propositions)
@@ -73,8 +73,9 @@ def scope_usage_evidence(
         for relation in event.relations:
             if relation.observed_at > as_of:
                 continue
-            if (relation.kind == "observation" and admitted_observations is not None
-                    and (relation.source_id != event.source_id or relation not in admitted_observations)):
+            if (relation.kind == "observation"
+                    and (relation.source_id != event.source_id
+                         or (admitted_observations is not None and relation not in admitted_observations))):
                 continue
             proposition = relation.proposition
             if relation.kind == "observation" and relation.exclusive and relation.polarity:
