@@ -3029,3 +3029,15 @@ directory and explicit program inputs. The isolated runner exercised all ten
 installed languages and denied a read of an unrelated test file. Process
 containment for the full app and an ordinary live autonomous mend remain
 open evidence requirements.
+
+An implicit pursuit can reach a checked Floor proof or retain an exact goal
+for local inquiry. It defers when the timing check is unavailable. The local
+inquiry test reopens its journal in a fresh engine and checks the answer
+before the pursuit records completion.
+
+The belief register now checks complete numeric equalities before updating
+the graph and recalculates the verdict when loading stored beliefs. A test
+starts with an incorrect retained equality, rejects a repeated assertion
+and confirms the correction after restart. Logical inconsistency supplies
+the exact statements for independent inquiry. The statements keep their
+prior standing while the evidence is unresolved.
