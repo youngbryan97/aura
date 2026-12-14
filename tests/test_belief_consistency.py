@@ -89,7 +89,7 @@ def test_governance_consistent_report_no_event_bump():
 
 # ── SymbolicBridge exact-solver routing ───────────────────────────────────
 
-def test_belief_engine_demotes_weaker_side_of_conflict():
+def test_belief_engine_reports_a_conflict_without_choosing_a_side():
     from core.epistemics.belief_revision import Belief, BeliefRevisionEngine
 
     eng = BeliefRevisionEngine.__new__(BeliefRevisionEngine)
@@ -97,12 +97,10 @@ def test_belief_engine_demotes_weaker_side_of_conflict():
         Belief(id="b1", content="I am sovereign", confidence=0.95, domain="self", source="axiom"),
         Belief(id="b2", content="I am not sovereign", confidence=0.7, domain="self", source="conversation"),
     ]
-    eng.check_belief_consistency()
-    weaker = next(b for b in eng.beliefs if b.content == "I am not sovereign")
-    stronger = next(b for b in eng.beliefs if b.content == "I am sovereign")
-    assert weaker.confidence < 0.7                       # demoted
-    assert stronger.confidence == 0.95                   # stronger side untouched
-    assert "logical_conflict" in weaker.supporting_evidence
+    report = eng.check_belief_consistency()
+    assert not report["consistent"] and report["kernel_certified"]
+    assert [belief.confidence for belief in eng.beliefs] == [0.95, 0.7]
+    assert all(belief.revision == 0 for belief in eng.beliefs)
 
 
 def test_symbolic_bridge_prove_logic_valid():

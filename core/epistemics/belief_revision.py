@@ -149,6 +149,15 @@ class Belief:
     evidence_count: float = 1.0
     revision: int = 0
     last_decay: float = 0.0
+    arithmetic_verdict: str = ""
+
+    def use_arithmetic_verdict(self, verdict: str) -> None:
+        from core.epistemics.what_she_has_verified import SUPPORTED
+
+        self.arithmetic_verdict = verdict
+        if verdict:
+            self.confidence = float(verdict == SUPPORTED)
+            self.evidence_count = 1.0
 
 
 class BeliefRevisionEngine:
@@ -310,9 +319,13 @@ class BeliefRevisionEngine:
         """Load state from disk."""
         if self.db_path.exists():
             try:
+                from core.epistemics.what_she_has_verified import computed
+
                 data = json.loads(self.db_path.read_text(encoding="utf-8"))
                 self.self_model = data.get("self_model", self.self_model)
                 self.beliefs = [Belief(**b) for b in data.get("beliefs", [])]
+                for belief in self.beliefs:
+                    belief.use_arithmetic_verdict(computed(belief.content))
                 if not self.beliefs:
                     self.seed_core_beliefs()
                 logger.info("Loaded %d beliefs and self-model.", len(self.beliefs))
@@ -388,17 +401,8 @@ class BeliefRevisionEngine:
                 logger.error("Belief revision cycle failed: %s", e)
                 backoff = min(backoff * 2, 600.0)  # Exponential backoff, cap at 10 min
 
-    def check_belief_consistency(
-        self, *, min_confidence: float = 0.6, resolve: bool = True
-    ) -> dict[str, Any]:
-        """Run the natural-deduction prover over current beliefs and act on conflicts.
-
-        Detects when Aura holds a proposition and its negation (or a chained
-        modus-ponens conflict) at high confidence, surfaces it to deduction
-        governance, and — when ``resolve`` — applies epistemic humility: the
-        lower-confidence belief in each conflict loses confidence so the
-        contradiction is driven toward resolution instead of sitting unaddressed.
-        """
+    def check_belief_consistency(self, *, min_confidence: float = 0.6) -> dict[str, Any]:
+        """Report conflicts in the current propositional representation."""
         try:
             from core.reasoning.belief_consistency import check_beliefs
             from core.reasoning.deduction_governance import record_belief_inconsistency
@@ -408,42 +412,24 @@ class BeliefRevisionEngine:
                 min_confidence=min_confidence,
             )
             record_belief_inconsistency(report)
-            if resolve and not report.consistent and report.contradictions:
-                self._resolve_logical_conflicts(report.contradictions)
             return report.to_dict()
         except _BELIEF_REVISION_RECOVERABLE_ERRORS as exc:
             record_degradation("belief_revision", exc)
-            return {"consistent": True, "error": repr(exc)}
+            return {"consistent": None, "error": type(exc).__name__}
 
-    def _resolve_logical_conflicts(self, contradictions: list[tuple[str, str]]) -> None:
-        """Dampen the weaker side of each detected logical conflict.
-
-        Closing the deduction loop: a contradiction is not merely logged — the
-        lower-confidence conflicting belief is demoted (×0.6) and flagged for the
-        BeliefChallenger, so an inconsistent self-model is actively revised.
-        """
-        by_content = {b.content.strip().lower(): b for b in self.beliefs}
-        for affirm, deny in contradictions:
-            sides = []
-            for text in (affirm, deny):
-                for part in str(text).split(" + "):
-                    b = by_content.get(part.strip().lower())
-                    if b is not None:
-                        sides.append(b)
-            if len(sides) < 2:
-                continue
-            weaker = min(sides, key=lambda b: b.confidence)
-            old = weaker.confidence
-            weaker.confidence = max(0.05, weaker.confidence * 0.6)
-            weaker.last_updated = time.time()
-            weaker.revision += 1
-            self._mirror_claim_to_atomspace(weaker)
-            if "logical_conflict" not in weaker.supporting_evidence:
-                weaker.supporting_evidence.append("logical_conflict")
-            logger.warning(
-                "[Beliefs] demoting weaker side of logical conflict: \"%s\" %.2f→%.2f",
-                weaker.content, old, weaker.confidence,
-            )
+    async def _review_logical_conflict(self) -> None:
+        report = await asyncio.to_thread(self.check_belief_consistency)
+        claims = report.get("minimal_core")
+        if not claims or not report.get("kernel_certified"):
+            return
+        try:
+            inquiry = ServiceContainer.get("inquiry_engine", default=None)
+            if inquiry is None:
+                return
+            for claim in dict.fromkeys(claims):
+                await inquiry.review_claim_async(claim)
+        except _BELIEF_REVISION_RECOVERABLE_ERRORS as exc:
+            _record_belief_revision_degradation(exc, action="kept the conflict open after inquiry failed")
 
     def _kernel_equivalent(self, claim: str, belief: Belief) -> bool:
         """Kernel-certified semantic dedupe (Lean's simp discipline, live).
@@ -520,6 +506,8 @@ class BeliefRevisionEngine:
         Integrates a new claim using Bayesian-lite weighted averaging.
         Source reliability: axiom=1.0, tool=0.8, conversation=0.6, self_reflection=0.7.
         """
+        from core.epistemics.what_she_has_verified import computed, key_of
+
         claim = " ".join(str(claim or "").split())
         if not claim:
             return {"ok": False, "reason": "empty_claim"}
@@ -533,9 +521,16 @@ class BeliefRevisionEngine:
 
         weighted_conf = max(0.0, min(1.0, float(confidence) * reliability))
         norm_claim = claim.strip().lower()
+        verdict = computed(claim)
+        arithmetic_key = key_of(claim) if verdict else None
 
         for b in self.beliefs:
-            if b.content.strip().lower() == norm_claim or self._kernel_equivalent(claim, b):
+            if arithmetic_key is not None:
+                matches = key_of(b.content) == arithmetic_key
+            else:
+                matches = not b.arithmetic_verdict and (b.content.strip().lower() == norm_claim
+                                                        or self._kernel_equivalent(claim, b))
+            if matches:
                 # PLN revision: evidence-weighted merge. The prior carries its
                 # accumulated evidence mass; the new observation carries the
                 # source's reliability as its mass. Confirmations accumulate,
@@ -545,14 +540,18 @@ class BeliefRevisionEngine:
                 revised = TruthValue(b.confidence, max(b.evidence_count, 1e-6)).revise(
                     TruthValue(weighted_conf, max(reliability, 1e-6))
                 )
+                previous = b.confidence
                 b.confidence = revised.strength
                 b.evidence_count = revised.count
+                b.use_arithmetic_verdict(verdict)
                 b.last_updated = time.time()
                 b.revision += 1
                 if source not in b.supporting_evidence:
                     b.supporting_evidence.append(source)
                 self._mirror_claim_to_atomspace(b)
                 await self._async_save()
+                if previous < 0.6 <= b.confidence and not verdict:
+                    await self._review_logical_conflict()
                 return {"ok": True, "updated": True, "belief_id": b.id}
 
         # New belief
@@ -565,14 +564,13 @@ class BeliefRevisionEngine:
             supporting_evidence=[source],
             evidence_count=max(reliability, 1e-6),
         )
+        new_b.use_arithmetic_verdict(verdict)
         self.beliefs.append(new_b)
         self._mirror_claim_to_atomspace(new_b)
         await self._async_save()
         logger.info("New belief [%s]: %s (Conf: %.2f)", source, claim, weighted_conf)
-        # A new belief that contradicts an existing high-confidence one is a
-        # logical inconsistency in the self-model — run the deduction prover and
-        # surface any X ∧ ¬X conflict to governance for revision (logs + metric).
-        self.check_belief_consistency()
+        if new_b.confidence >= 0.6 and not verdict:
+            await self._review_logical_conflict()
         return {"ok": True, "updated": False, "belief_id": new_b.id}
 
     async def update_from_conversation(self, user_input: str, response: str):
@@ -746,7 +744,7 @@ class BeliefRevisionEngine:
         moment = time.time() if now is None else now
         moved = 0
         for belief in self.beliefs:
-            if belief.source == "axiom":
+            if belief.arithmetic_verdict or belief.source == "axiom":
                 # Axioms are held by construction, not by evidence, so there is
                 # nothing for time to erode.
                 continue
@@ -783,7 +781,8 @@ class BeliefRevisionEngine:
         summary = f"IDENTITY: {self.self_model['identity']}\n"
         summary += "BELIEFS:\n"
         for b in self_beliefs[-5:]:  # Last 5 major beliefs
-            summary += f"- {b.content} (Conf: {b.confidence:.2f})\n"
+            qualification = f"Exact arithmetic: {b.arithmetic_verdict}" if b.arithmetic_verdict else f"Conf: {b.confidence:.2f}"
+            summary += f"- {b.content} ({qualification})\n"
         return summary
 
 

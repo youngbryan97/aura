@@ -208,20 +208,25 @@ def test_eviction_invalidates_derived_support():
     assert space.get_tv(b).count == space.get_tv(c).count == 0
 
 
-def test_contradiction_revision_reaches_the_canonical_graph(monkeypatch):
+@pytest.mark.asyncio
+async def test_computed_correction_reaches_the_canonical_graph(monkeypatch, tmp_path):
     from core.epistemics.belief_revision import Belief, BeliefRevisionEngine
+    from core.epistemics.what_she_has_verified import CONTRADICTED
     from core.knowledge.atomspace import assert_claim
     space = AtomSpace()
     monkeypatch.setattr("core.knowledge.atomspace.get_atomspace", lambda: space)
-    engine = BeliefRevisionEngine()
-    belief = Belief("b1", "the lamp is on", .8, "world", "tool_result")
-    opposite = Belief("b2", "the lamp is not on", .9, "world", "tool_result")
-    engine.beliefs = [belief, opposite]
+    engine = BeliefRevisionEngine(db_path=str(tmp_path / "beliefs.json"))
+    belief = Belief("b1", "17 * 23 + 4 = 396", .8, "world", "tool_result")
+    engine.beliefs = [belief]
     engine._mirror_claim_to_atomspace(belief)
     atom, _ = assert_claim(space, belief.content, TruthValue(), source="test-shape", stimulate=False)
-    engine._resolve_logical_conflicts([(belief.content, opposite.content)])
+    assert space.get_tv(atom).strength == pytest.approx(.8)
+    await engine.process_new_claim("17*23+4=396", "world", "axiom", 1.0)
     assert belief.revision == 1
-    assert space.get_tv(atom).strength == pytest.approx(.48)
+    assert space.get_tv(atom).strength == 0.0
+    await engine.process_new_claim(belief.content, "world", "conversation", 1.0)
+    restored, = BeliefRevisionEngine(db_path=str(engine.db_path)).beliefs
+    assert restored.confidence == 0.0 and restored.arithmetic_verdict == CONTRADICTED
 
 
 def test_shared_state_envelope_carries_invalidation_and_recomputed_version():

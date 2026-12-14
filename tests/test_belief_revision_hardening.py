@@ -63,6 +63,25 @@ async def test_process_new_claim_clamps_confidence_and_updates_existing(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_conflicting_beliefs_become_separate_exact_inquiries(monkeypatch, tmp_path):
+    from core.epistemics import inquiry_engine
+
+    monkeypatch.setattr(inquiry_engine, "_default_db_path", lambda: tmp_path / "inquiries.json")
+    inquiry = inquiry_engine.InquiryEngine()
+    monkeypatch.setattr("core.epistemics.belief_revision.ServiceContainer.get", lambda *args, **kwargs: inquiry)
+    engine = BeliefRevisionEngine(db_path=str(tmp_path / "beliefs.json"))
+    engine.beliefs = []
+    claims = {"The specimen is hydrated", "The specimen is not hydrated"}
+    for claim in sorted(claims):
+        await engine.process_new_claim(claim, "world", "tool_result", 1.0)
+
+    restored = inquiry_engine.InquiryEngine()
+    assert {q.question for q in restored._questions} == claims
+    assert all(q.answer_evidence is None for q in restored._questions)
+    assert all(b.confidence == 0.8 for b in engine.beliefs)
+
+
+@pytest.mark.asyncio
 async def test_start_is_idempotent_when_event_bus_registration_fails(monkeypatch, tmp_path):
     class BrokenBus:
         async def publish(self, event: str, payload: dict):
