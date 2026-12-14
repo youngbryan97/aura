@@ -185,3 +185,58 @@ async def test_her_account_of_a_game_is_held_to_what_her_steps_and_the_game_reco
     (_objective, told, steps), = held
     assert told.startswith("I'm looking at an empty white screen")
     assert steps[0] == receipts[0] and steps[-1]["effect_evidence"] == record
+
+
+
+@pytest.mark.asyncio
+async def test_confirmed_game_measurements_survive_native_hand_off(monkeypatch):
+    async def pursued(**_kwargs):
+        return _result_of({
+            "ended": "drawn", "moves": 82, "theirs": 82, "read_from_the_window": "1/2-1/2",
+            "acts": {"done": 82, "refused": [], "unsettled": []},
+            "eyes_and_hands": {"looks": {"n": 567}, "clicks": {"n": 220}},
+            "confirmed_search": {
+                "moves": 69, "nodes": 49_342_869_924, "table_hits": 5_901_409_257, "prepared_moves": 4,
+                "different_from_short_search": {"move": "c3-e2", "moves": 40, "rank": 38, "depth": 2},
+            },
+            "rules_checked": {"answers": 811, "missing": 3, "spurious": 44}, "foresaw": [42, 82],
+        })
+
+    monkeypatch.setattr(pursuit, "pursue_on_screen", pursued)
+    result = await ComputerUseSkill()._pursue_on_screen(json.dumps({"goal": "play a game", "success_when": "x"}))
+    account = result["action_account"]
+    assert account["outcome"] == "draw"
+    report = " ".join(account["paragraphs"])
+    for fact in ("82 confirmed moves", "567 looks", "220 clicks", "49,342,869,924 visits",
+                 "5,901,409,257", "811 stored checks", "42 of 82 recorded replies", "before the game on 4 turns",
+                 "c3-e2", "38 out of 40 choices"):
+        assert fact in report
+
+
+
+@pytest.mark.asyncio
+async def test_verified_game_completion_answers_without_generation(monkeypatch):
+    from core.skills import watching_along
+    from interface.routes import chat, chat_capability_inventory
+
+    paragraphs = ["I drew the game.", "I checked my moves against the board.", "Search followed possible replies."]
+    result = {
+        "ok": True, "played": True, "steps_requested": 1, "steps_completed": 1,
+        "receipts": [{"index": 1, "ok": True, "effect_verified": True, "action": "pursue_on_screen",
+                      "effect_evidence": "pursuit_reached_goal;moves=82;outcome=goal_reached",
+                      "result": {"action_account": {"outcome": "draw", "paragraphs": paragraphs}}}],
+    }
+
+    async def executed(*args, **kwargs):
+        return result
+
+    async def generated(*args, **kwargs):
+        pytest.fail("The verified game account was sent to generation.")
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", executed)
+    monkeypatch.setattr(watching_along, "her_turn", generated)
+    response = await chat._execute_desktop_objective_from_chat(
+        "Open En Croissant and play a game of chess against Stockfish.", cognitive_reply="",
+    )
+    assert response["status"] == "desktop_objective_completed"
+    assert response["response"].split("\n\n") == paragraphs

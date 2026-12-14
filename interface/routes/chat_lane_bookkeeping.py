@@ -524,9 +524,17 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         ActionEpisode,
         is_action_episode_question,
         select_action_episode,
+        select_observed_episode,
     )
-    if not is_action_episode_question(user_message):
-        return None
+
+    retrospective = is_action_episode_question(user_message)
+    reference = None
+    if not retrospective:
+        from core.language.action_outcome import past_action_reference
+
+        reference = await asyncio.to_thread(past_action_reference, user_message)
+        if reference is None:
+            return None
     scope = current_shared_past_scope()
     host = scope.desktop_host if scope is not None and scope.session_id == session_id and scope.principal_id else None
     recent_exchanges = await _chat_memory_state._recent_completed_conversation_exchanges(
@@ -540,7 +548,8 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         episode = ActionEpisode.from_dict(exchange.get("action_episode"))
         if episode is not None:
             episodes.append(episode)
-    episode = select_action_episode(user_message, episodes)
+    episode = (await asyncio.to_thread(select_observed_episode, reference, episodes)
+               if reference else select_action_episode(user_message, episodes))
     return episode if episode is not None and episode.authority_proven else None
 
 
@@ -561,7 +570,7 @@ async def _resolve_action_episode_projection(
 
     return (
         action_episode_grounding(episode),
-        str(action_episode_reply(user_message, episode) or "").strip(),
+        str(action_episode_reply(user_message, episode, bound=True) or "").strip(),
     )
 
 

@@ -648,6 +648,13 @@ async def _execute_desktop_objective_from_chat(
             told = await _what_her_steps_leave(objective, told, result.get("receipts"))
             return {"ok": False, "status": "desktop_objective_needs_person", "response": told, "result": result}
     if result.get("played"):
+        from core.conversation.action_episode import recorded_action_account
+
+        if result.get("steps_requested") == 1 and _verified_desktop_task_result(result)[0]:
+            _outcome, account = recorded_action_account(result)
+            if account:
+                return {"ok": True, "status": "desktop_objective_completed",
+                        "response": "\n\n".join(account), "result": result}
         # A game played on their screen: how it went is hers to tell, in her own turn, from the game's record, as a
         # person tells how a game went. LIVE 21 November 2026 the record was served as her reply ("Played a game: 20
         # move(s) of mine and 20 of theirs; it ended over", then every line she had said as she played, again). Handed

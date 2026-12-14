@@ -88,3 +88,50 @@ def action_outcome_question(text: str) -> ActionOutcomeQuestion:
         asks_about_failure=asks_failure,
         referential=bool(_REFERENTIAL_RE.search(normalized)),
     )
+
+
+def past_action_reference(text: str) -> tuple[frozenset[str], frozenset[str]] | None:
+    """Read a single past, second-person event in an interrogative clause."""
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+
+    if quotation_spans(text):
+        return None
+    document = parse(text)
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) != 1:
+        return None
+    root = sentences[0].root
+    if any(token.dep_ == "parataxis" or (token.dep_ in {"conj", "advcl"} and token.pos_ == "VERB")
+           for token in document):
+        return None
+    subjects = [child for child in root.children if child.dep_ == "nsubj"]
+    if len(subjects) != 1 or "2" not in subjects[0].morph.get("Person"):
+        return None
+    if not any(child.dep_ in {"aux", "auxpass"} and child.i < subjects[0].i for child in root.children):
+        return None
+
+    def past_for_aura(verb):
+        children = tuple(verb.children)
+        if any(child.dep_ == "neg" or child.tag_ == "MD" for child in children):
+            return False
+        return any(child.dep_ == "nsubj" and "2" in child.morph.get("Person") for child in children) and (
+            "Past" in verb.morph.get("Tense")
+            or any(child.dep_ == "aux" and "Past" in child.morph.get("Tense") for child in children)
+        )
+
+    if any(child.dep_ == "neg" for child in root.children):
+        return None
+    events = [verb for verb in (root, *(child for child in root.children if child.dep_ == "ccomp"))
+              if past_for_aura(verb)]
+    if len(events) != 1:
+        return None
+    event = events[0]
+    inside = set(event.subtree)
+    targets = frozenset(" ".join(token.text.casefold() for token in chunk if token.dep_ != "det")
+                        for chunk in document.noun_chunks if chunk.root in inside and chunk.root.pos_ != "PRON")
+    result_terms = {
+        chunk.root.lemma_.casefold() for chunk in document.noun_chunks
+        if chunk.root in inside and chunk.root.dep_ in {"dobj", "attr", "pobj"}
+    }
+    return targets, frozenset({event.lemma_.casefold(), *result_terms})

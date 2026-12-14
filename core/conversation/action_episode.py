@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from core.language.action_outcome import action_outcome_question
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 __all__ = [
     "ActionEpisode",
@@ -86,7 +87,7 @@ def _receipt_refs(result: Mapping[str, Any]) -> tuple[str, ...]:
         if not isinstance(receipt, Mapping):
             continue
         for key in (
-            "receipt_id", "tool_receipt_id", "governance_receipt_id",
+            "durable_receipt_id", "receipt_id", "tool_receipt_id", "governance_receipt_id",
             "action_id", "execution_id",
         ):
             value = _text(receipt.get(key), limit=160)
@@ -116,6 +117,8 @@ class ActionEpisode:
     authority_kind: str = ""
     authority_proven: bool = False
     authority_reason: str = ""
+    observed_outcome: str = ""
+    account: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -156,7 +159,34 @@ class ActionEpisode:
             authority_kind=_text(value.get("authority_kind"), limit=120),
             authority_proven=value.get("authority_proven") is True,
             authority_reason=_text(value.get("authority_reason"), limit=200),
+            observed_outcome=_text(value.get("observed_outcome"), limit=100),
+            account=_paragraphs(value.get("account")),
         )
+
+
+def _paragraphs(value: object) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(part for raw in value if isinstance(raw, str) and (part := _text(raw, limit=_MAX_DETAIL_CHARS)))
+
+
+def recorded_action_account(result: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """Read observations from independently checked step receipts."""
+    receipts = result.get("receipts")
+    if not isinstance(receipts, list):
+        return "", ()
+    accounts = []
+    for item in receipts:
+        step = _mapping(item)
+        if step.get("ok") is not True or step.get("effect_verified") is not True:
+            continue
+        payload = _mapping(step.get("result"))
+        if tool_requires_reconciliation(step):
+            continue
+        account = _mapping(payload.get("action_account"))
+        if paragraphs := _paragraphs(account.get("paragraphs")):
+            accounts.append((_text(account.get("outcome"), limit=100), paragraphs))
+    return accounts[0] if len(accounts) == 1 else ("", ())
 
 
 def action_episode_from_execution(
@@ -169,8 +199,6 @@ def action_episode_from_execution(
     authority_reason: str = "",
 ) -> ActionEpisode | None:
     """Build an episode from a governed capability result."""
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
-
     outer = _mapping(execution)
     if not outer:
         return None
@@ -190,6 +218,7 @@ def action_episode_from_execution(
     failure_kind, failure_detail = ("", "")
     if not succeeded:
         failure_kind, failure_detail = _first_detail(outer, result)
+    outcome_label, account = recorded_action_account(result) if authority_proven and succeeded else ("", ())
     return ActionEpisode(
         objective=_text(objective, limit=_MAX_OBJECTIVE_CHARS),
         capability=_text(capability, limit=120),
@@ -198,7 +227,7 @@ def action_episode_from_execution(
         failure_kind=failure_kind,
         failure_detail=failure_detail,
         summary=_text(
-            outer.get("response") or result.get("summary"),
+            result.get("evidence") or result.get("summary"),
             limit=_MAX_SUMMARY_CHARS,
         ),
         steps_completed=_nonnegative_int(result.get("steps_completed")),
@@ -208,6 +237,8 @@ def action_episode_from_execution(
         authority_kind=_text(authority_kind, limit=120),
         authority_proven=authority_proven is True,
         authority_reason=_text(authority_reason, limit=200),
+        observed_outcome=outcome_label,
+        account=account,
     )
 
 
@@ -240,6 +271,31 @@ def select_action_episode(
     return max(scored, key=lambda item: item[:3])[3]
 
 
+def select_observed_episode(
+    reference: tuple[frozenset[str], frozenset[str]], episodes: Iterable[ActionEpisode],
+) -> ActionEpisode | None:
+    """Bind a named past event to an exact recorded outcome, or leave it open."""
+    from core.language.english_grammar import parse
+
+    targets, predicates = reference
+    matched = []
+    for episode in episodes:
+        if not episode.authority_proven or not episode.account or episode.observed_outcome not in predicates:
+            continue
+        document = parse(episode.objective)
+        if document is None:
+            continue
+        names = {
+            " ".join(token.text.casefold() for token in chunk if token.dep_ != "det")
+            for chunk in document.noun_chunks
+        }
+        # The stated outcome is not sufficient to identify which event occurred.
+        identity = targets - {episode.observed_outcome}
+        if identity and identity <= names:
+            matched.append(episode)
+    return matched[0] if len(matched) == 1 else None
+
+
 def is_action_episode_question(text: str) -> bool:
     """Whether ``text`` asks about the outcome of an earlier action."""
 
@@ -264,6 +320,7 @@ def action_episode_grounding(episode: ActionEpisode) -> str:
         lines.append(f"steps: {episode.steps_completed}/{episode.steps_requested} completed")
     if episode.evidence_refs:
         lines.append(f"evidence_refs: {', '.join(episode.evidence_refs)}")
+    lines.extend(f"observed: {paragraph}" for paragraph in episode.account)
     lines.append("[END PRIOR ACTION EPISODE]")
     return "\n".join(lines)
 
@@ -284,7 +341,7 @@ def _causal_detail(value: str) -> str:
     return detail
 
 
-def action_episode_reply(question: str, episode: ActionEpisode) -> str | None:
+def action_episode_reply(question: str, episode: ActionEpisode, *, bound: bool = False) -> str | None:
     """Project an exact prior-action answer without probabilistic re-interpretation.
 
     The episode is already the verified reduction of the executor receipts.
@@ -296,8 +353,10 @@ def action_episode_reply(question: str, episode: ActionEpisode) -> str | None:
     if not episode.authority_proven:
         return None
     relation = action_outcome_question(question)
-    if not relation.asks_about_outcome:
+    if not relation.asks_about_outcome and not bound:
         return None
+    if episode.account and not relation.asks_about_failure:
+        return "\n\n".join(episode.account)
     if relation.asks_about_failure:
         if episode.succeeded:
             return "That attempt did not fail; it completed successfully."

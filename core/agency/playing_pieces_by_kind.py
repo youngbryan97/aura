@@ -1909,7 +1909,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 # The input may have taken effect. Reconcile it with the next settled reading before trying again.
                 break
         if made:
-            await _record_confirmed_move(game, move, act, session)
+            await _record_confirmed_move(game, move, act, session, search=found)
             if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
                 _judged(game, here, move, found)
             mine = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)
@@ -2890,8 +2890,15 @@ async def _send_move(seat: Seat, click: Click, picture: Any, move: Move, wait_s:
     return True
 
 
-async def _record_confirmed_move(game: _Game, move: Move, act: int, session: BoardSession | None) -> None:
-    game.did.settled(act, ACCEPTED, known_by="the board matched the move after my input was sent")
+async def _record_confirmed_move(game: _Game, move: Move, act: int, session: BoardSession | None,
+                                 *, search: Any = None) -> None:
+    accepted = game.did.settled(act, ACCEPTED, known_by="the board matched the move after my input was sent")
+    if accepted and search is not None:
+        accounting = getattr(search, "accounting", None) or {}
+        game.did.acts[act]["search"] = {
+            "nodes": search.nodes, "table_hits": accounting.get("tt_hits", 0),
+            "basis": search.by, "short_comparison": accounting.get("small_solver"),
+        }
     game.made += 1
     game.waiting_since = monotonic_time()
     if session is not None:
@@ -3321,11 +3328,24 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
         tell(f"It's a draw ({ended.split(':', 1)[-1].strip()}).")
     if game.foreseeable:
         logger.info("she foresaw %d of their %d answers", game.foreseen, game.foreseeable)
+    observed_search = [(act["what"], act["search"]) for act in game.did.acts
+                       if act["stage"] == ACCEPTED and "search" in act]
+    searched = [row for _move, row in observed_search if row["nodes"] > 0]
+    prepared_count = sum(row["basis"] in {"worked out ahead", "worked out ahead, checked"}
+                         for _move, row in observed_search)
+    different = next((
+        {"move": move, **comparison} for move, row in observed_search if row["nodes"] > 0
+        and (comparison := row["short_comparison"]) and comparison["rank"] > 1
+    ), None)
     ended_with = {"ended": result, "moves": game.made, "theirs": game.theirs, "learned": game.learned,
                   "foresaw": (game.foreseen, game.foreseeable), "final": game.believed, "last_move": game.last_followed,
                   "acts": game.did.as_record(), "held": game.held,
                   # Every position she held before the last, for what the window says of how the game ended.
-                  "positions": list(game.earlier)}
+                  "positions": list(game.earlier), "confirmed_search": {
+                      "moves": len(searched), "nodes": sum(row["nodes"] for row in searched),
+                      "table_hits": sum(row["table_hits"] for row in searched),
+                      "prepared_moves": prepared_count, "different_from_short_search": different,
+                  }}
     if observed is not None and result != "result unconfirmed":
         ended_with["read_from_the_window"] = observed[1]
     outcome = {"won": 1.0, "lost": 0.0, "drawn": 0.5}.get(result)

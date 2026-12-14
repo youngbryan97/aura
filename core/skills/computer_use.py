@@ -1866,6 +1866,9 @@ end tell
         # moves, how many did what she expected, and how it ended.
         made = len(moves)
         game = result.get("handed_over") or {}
+        from core.agency.board_execution_account import observed_board_account
+
+        account = observed_board_account(game) if result.get("completed") and game else {}
         lines = [str(line) for line in result.get("said_along_the_way") or []]
         if game:
             # A game played by its own player is reported as that player saw it, with what she said as she played,
@@ -1936,6 +1939,7 @@ end tell
             "goal": goal,
             "outcome": outcome,
             "handed_over": game,
+            **({"action_account": account} if account else {}),
             **({"board_input": board_input} if isinstance(board_input, dict) else {}),
             "said_along_the_way": lines,
             "cycles": result.get("cycles"),

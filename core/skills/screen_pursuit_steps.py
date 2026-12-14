@@ -216,7 +216,8 @@ def _pursue_on_screen_result(
 
         result["handed_over"] = {key: played[key] for key in (
             "ended", "moves", "theirs", "closed", "resume_target", "moves_before_resume", "the_moves",
-            "first_was_hers", "acts", "settings_set", "on_a_clock",
+            "first_was_hers", "acts", "settings_set", "on_a_clock", "read_from_the_window",
+            "foresaw", "rules_checked", "eyes_and_hands", "confirmed_search",
         ) if key in played}
         if played.get("ended") not in GAME_OVER:
             result["completed"] = False

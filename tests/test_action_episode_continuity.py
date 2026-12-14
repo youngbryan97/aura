@@ -342,3 +342,107 @@ async def _committed(*_args, **_kwargs) -> str:
 
 async def _committed_exchange(**_kwargs) -> str:
     return "committed"
+
+
+
+@pytest.mark.asyncio
+async def test_a_named_past_outcome_gets_one_complete_verified_account(monkeypatch, tmp_path):
+    from core.conversation.persistence import ConversationPersistence
+    from core.language.action_outcome import past_action_reference
+    from interface.routes import chat_common, chat_lane_bookkeeping, chat_memory_state
+
+    paragraphs = [
+        "The game ended in a draw after 82 of my moves.",
+        "I read the board from its window and clicked the squares I played.",
+        "I checked my movement rules against the choices the board offered.",
+        "My search reused stored results for billions of visits.",
+        "I anticipated 42 of the other side's 82 replies.",
+    ]
+    executed = {"ok": True, "response": "My mood led me to victory.", "result": {"receipts": [
+        {"ok": True, "effect_verified": True,
+         "result": {"action_account": {"outcome": "draw", "paragraphs": paragraphs}}},
+        {"ok": False, "effect_verified": False,
+         "result": {"action_account": {"outcome": "win", "paragraphs": ["An unconfirmed result."]}}},
+    ]}}
+    episode = action_episode_from_execution(
+        "Play a game of chess against Stockfish in En Croissant.",
+        executed, capability="desktop_task", authority_proven=True,
+    )
+    unrelated = action_episode_from_execution(
+        "Play against Salmon in another window.", executed, capability="desktop_task", authority_proven=True,
+    )
+
+    db_path = tmp_path / "draw.db"
+    writer = ConversationPersistence(db_path)
+    session_id = writer.start_session()
+    for index, played in enumerate((episode, unrelated)):
+        writer.record_exchange(played.objective, "Game played.", origin="desktop_ui", cid=f"game-{index}",
+                               session_id=session_id, exchange_metadata={"action_episode": played.to_dict()})
+    monkeypatch.setattr(chat_common, "_conversation_log", [])
+    reader = ConversationPersistence(db_path)
+    monkeypatch.setattr(chat_memory_state.ServiceContainer, "get", staticmethod(
+        lambda name, default=None: reader if name == "persistence" else default,
+    ))
+
+    question = "Do you realize you got a draw with Stockfish"
+    grounding, answer = await chat_lane_bookkeeping._resolve_action_episode_projection(question, session_id=session_id)
+    assert answer.split("\n\n") == paragraphs
+    assert all(line in grounding for line in paragraphs)
+    assert "mood" not in answer and "unconfirmed" not in answer
+    assert past_action_reference("Do you think you can beat Stockfish?") is None
+    assert past_action_reference("Do you realize you got a draw with Stockfish, and will you play again?") is None
+    assert await chat_lane_bookkeeping._resolve_action_episode_projection(
+        "Do you realize you drew with Komodo in En Croissant?", session_id=session_id,
+    ) == ("", "")
+
+
+
+@pytest.mark.asyncio
+async def test_chat_delivers_the_whole_grounded_episode_on_the_first_request(monkeypatch):
+    import json
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from starlette.requests import Request
+
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_memory_state
+
+    session = f"action-account-{uuid4().hex}"
+    question = "Do you realize you got a draw with Stockfish"
+    episode = ActionEpisode(
+        objective="Play chess against Stockfish in En Croissant.",
+        capability="desktop_task", status="completed", succeeded=True, authority_proven=True,
+        observed_outcome="draw", account=(
+            "The game ended in a draw.", "I read the window.",
+            "I tested possible moves with my learned rules.", "I reused prior search results.",
+            "I checked the actual replies against my forecasts.",
+        ),
+    )
+    monkeypatch.setattr(chat_memory_state, "_conversation_log", [{
+        "id": "played", "session_id": session, "timestamp": datetime.now(UTC).isoformat(), "status": "complete",
+        "user": episode.objective, "aura": "I finished the game.",
+        "metadata": {"action_episode": episode.to_dict()},
+    }])
+
+    async def fail_if_generated(*args, **kwargs):
+        pytest.fail("Chat went to model fallback with an exact episode available.")
+
+    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", fail_if_generated)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    request = Request({
+        "type": "http", "method": "POST", "path": "/api/chat", "scheme": "http",
+        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+        "headers": [
+            (b"host", b"127.0.0.1:8000"), (b"origin", b"http://127.0.0.1:8000"),
+            (b"x-aura-surface", b"desktop-ui"), (b"x-aura-require-cognitiveengine", b"required"),
+            (b"x-idempotency-key", session.encode()),
+        ],
+    })
+    response = await chat.api_chat(chat.ChatRequest(message=question, session_id=session), request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] == "verified_action_episode"
+    assert payload["response"].split("\n\n") == list(episode.account)
+    contract = payload["live_turn_contract"]
+    assert contract["answer_delivery_proven"] and contract["foreground_model_generation_count"] == 0
