@@ -9,9 +9,38 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, NewType
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 AttributedSourceText = NewType("AttributedSourceText", str)
+
+
+class ObservedFileText(BaseModel):
+    """A complete text observation from a governed file read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    path: str
+    text: str
+
+
+def observed_file_text(result: Any) -> ObservedFileText:
+    """Remove display line numbers only from a complete file reading."""
+    if (not isinstance(result, Mapping) or result.get("ok") is not True or result.get("verification") != "observed"
+            or result.get("truncated") is not False or "lines" in result):
+        raise ValueError("a complete file reading is required")
+    content, path = result.get("content"), result.get("path")
+    if not isinstance(content, str) or not isinstance(path, str) or not path:
+        raise ValueError("the file reading has no observed path or text")
+    lines = content.split("\n")
+    decoded = []
+    for number, line in enumerate(lines, start=1):
+        if not line and number == len(lines):
+            decoded.append("")
+            break
+        prefix = f"{number:04d}: "
+        if not line.startswith(prefix):
+            raise ValueError("the file reading's line sequence is incomplete")
+        decoded.append(line[len(prefix):])
+    return ObservedFileText(path=path, text="\n".join(decoded))
 
 
 @dataclass(frozen=True, slots=True)

@@ -702,6 +702,14 @@ captured governed file call with their computed answers. With proof admission
 deferred, the write stayed pending and the plan retained its resume ID.
 These tests used the real proof worker and intercepted the destination write.
 
+The task engine can also obtain the problem itself from a governed file read.
+The file reader checks the source while reading and preserves a complete
+text observation. After a saved plan is reloaded, the proof step receives
+that observation through a typed input and the report step receives the
+proof through a separate port. The isolated recovery test calculated a
+maximum of 90 and captured the resulting write request without rereading
+the file. A file without a complete formal problem produced no write.
+
 Recovered Work steps and native task plans recheck their prerequisites
 transitively. Task commitments close from verified execution evidence.
 Offered drafts, source landings, and completed investigations can establish

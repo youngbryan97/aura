@@ -20,10 +20,12 @@ from core.agency.safety_registry import get_safety_registry
 from core.agency.task_recovery import current_task_scope
 from core.agency.task_result_bindings import (
     AttributedSourceText,
+    ObservedFileText,
     ResultBinding,
     ResultPort,
     checked_floor_source_text,
     local_corpus_source_text,
+    observed_file_text,
     output_digest,
     search_source_text,
 )
@@ -2452,14 +2454,23 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """Register the core tool set that the engine can always use."""
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
 
-        async def _prove_floor(problem: str) -> dict[str, Any]:
+        async def _prove_floor(problem: str | ObservedFileText) -> dict[str, Any]:
             """Compile the admitted goal again and hand the observation to the shared proof worker."""
             from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
 
+            from core.runtime.chat_delivery_journal import canonical_request_hash
+
+            roots = frozenset()
+            origin = "task-floor-request"
+            if isinstance(problem, ObservedFileText):
+                roots = frozenset({"file-reading:" + canonical_request_hash(problem.model_dump())})
+                origin, problem = "task-floor-file", problem.text
+            if not isinstance(problem, str):
+                return {"ok": False, "error": "The proof needs a supplied problem or an observed text file"}
             admitted = await read_floor_input(problem)
             if admitted is None:
                 return {"ok": False, "error": "No complete integer problem could be bound"}
-            answer = await work_out_floor_problem(problem, admitted, task="task_engine", origin="task-floor-request")
+            answer = await work_out_floor_problem(problem, admitted, task="task_engine", origin=origin, source_roots=roots)
             if answer is None:
                 return {"ok": False, "error": "No proof was established for the admitted input"}
             receipt = answer.receipt or {}
@@ -2575,8 +2586,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         async def _read_file(path: str, **kwargs) -> Any:
             """Read through the same bounded, governed capability as other file work."""
             result = await _governed_file_operation({"action": "read", "path": path}, **kwargs)
-            if isinstance(result, Mapping) and result.get("truncated") is True:
-                return {**result, "ok": False, "verified": False, "error": "The file read exceeded its output budget"}
+            if isinstance(result, Mapping) and result.get("ok") is True:
+                if result.get("path") != path:
+                    return {"ok": False, "error": "The file observation belongs to a different path"}
+                if result.get("truncated") is True:
+                    return {**result, "ok": False, "verified": False, "error": "The file read exceeded its output budget"}
             return result
 
         async def _remember(
@@ -2622,7 +2636,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         _local_reference_search.effect_scope = "read_only"
         _local_reference_search.result_ports = {"source_text": ResultPort(AttributedSourceText, local_corpus_source_text)}
         _read_file.effect_scope = "read_only"
+        _read_file.result_ports = {"file_text": ResultPort(ObservedFileText, observed_file_text)}
         _prove_floor.effect_scope = "read_only"
+        _prove_floor.result_input_types = {"problem": ObservedFileText}
         _prove_floor.result_ports = {"source_text": ResultPort(AttributedSourceText, checked_floor_source_text)}
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})

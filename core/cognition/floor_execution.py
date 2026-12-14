@@ -40,7 +40,7 @@ class FloorAnswer:
 
 
 async def work_out_floor_problem(
-    message: str, admitted: FloorTurnInput, *, task: str, origin: str,
+    message: str, admitted: FloorTurnInput, *, task: str, origin: str, source_roots: frozenset[str] = frozenset(),
 ) -> FloorAnswer | None:
     """Use the same checked computation for conversational and retained work."""
     if admitted.source_sha256 != hashlib.sha256(message.encode()).hexdigest():
@@ -61,7 +61,7 @@ async def work_out_floor_problem(
     try:
         request = FloorProblemRequest.model_validate_json(admitted.data)
         observation = ObservedFloorProblem(
-            request, frozenset({origin + ":" + admitted.source_sha256}),
+            request, source_roots | {origin + ":" + admitted.source_sha256},
         )
         concern = Concern(message, "integer decision proof", task=task, private=True,
                           problems={FLOOR_PROBLEM: {"observation": observation}})

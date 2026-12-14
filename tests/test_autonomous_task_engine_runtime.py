@@ -515,6 +515,62 @@ async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("contains_problem", [True, False])
+async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(monkeypatch, tmp_path, contains_problem):
+    from core.agency.task_recovery import current_task_scope
+    from core.cognition import invoking_herself
+    from core.skills.file_operation import FileOperationSkill
+
+    file_skill = FileOperationSkill()
+    file_skill.root_dir = str(tmp_path)
+    form = file_skill.input_model
+    registration = SimpleNamespace(name=file_skill.name, enabled=True, skill_class=type(file_skill),
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="state_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
+    source = tmp_path / "measurements.txt"
+    source.write_text("max x in [0, 19]: x*(19-x)\n" if contains_problem else "A note without a complete problem.\n",
+                      encoding="utf-8")
+    goal = f"Read {source} and solve it and then save the result to proof.txt."
+    reads, writes = [], []
+
+    async def dispatch(name, arguments, **_kwargs):
+        assert name == file_skill.name
+        if arguments["action"] == "read":
+            reads.append(arguments["path"])
+            return await file_skill.execute(arguments)
+        assert arguments["action"] == "write"
+        writes.append(arguments)
+        return {"ok": True, "verified": True}
+
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = lambda _plan: True
+    plan = await engine._decompose_goal(goal, "compute", None)
+    assert [step.tool for step in plan.steps] == ["read_file", "prove_floor", "write_file"]
+    assert plan.steps[1].result_bindings == {"problem": ResultBinding("compute_s0", "file_text")}
+    assert plan.steps[2].result_bindings == {"content": ResultBinding("compute_s1", "source_text")}
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    assert plan.steps[0].status == StepStatus.SUCCEEDED
+    plan.status = "interrupted"
+    plan.context["task_scope"] = current_task_scope()
+    resumed = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    engine._active_plans[resumed.plan_id] = resumed
+
+    settled = await engine.execute_goal(goal, context={"resume_plan_id": resumed.plan_id})
+
+    assert settled.succeeded is contains_problem and settled.plan_id == plan.plan_id
+    assert reads == [str(source)]
+    if contains_problem:
+        written, = writes
+        assert written["path"] == "proof.txt"
+        assert "exact maximum is 90" in written["content"]
+    else:
+        assert writes == []
+
+
+@pytest.mark.asyncio
 async def test_a_deferred_floor_proof_leaves_its_dependent_write_pending(monkeypatch):
     from core.cognition.worked_apart import DeferredWork
 
