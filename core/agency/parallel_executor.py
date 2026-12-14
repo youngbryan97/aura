@@ -15,13 +15,14 @@ provenance the autonomy layer uses to decide what to do next.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from core.runtime.errors import record_degradation
-from core.skills.fluid_executor import ExecutionReceipt, FluidExecutor, Step
+from core.skills.fluid_executor import ExecutionReceipt, FluidExecutor, Step, _read_decision
 
 logger = logging.getLogger("Aura.ParallelExecutor")
 
@@ -148,19 +149,21 @@ class ParallelExecutor:
         refused: list[ARefusal] = []
         for task in tasks:
             try:
-                said = await self._may_run(task)
+                said = self._may_run(task)
+                if inspect.isawaitable(said):
+                    said = await said
             except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
                 record_degradation("parallel_executor", exc)
                 allowed.append(task)
                 continue
             if said is None:
                 allowed.append(task)
-            elif said:
+                continue
+            approved, reason = _read_decision(said)
+            if approved:
                 allowed.append(task)
             else:
-                refused.append(
-                    ARefusal(goal=task.goal, reason=getattr(said, "reason", "") or "refused")
-                )
+                refused.append(ARefusal(goal=task.goal, reason=reason or "refused"))
         return allowed, refused
 
     async def run(self, tasks: list[ParallelTask]) -> SwarmReceipt:
@@ -232,7 +235,7 @@ async def _governance_says(task: ParallelTask) -> Any:
         return None
     if decision is None:
         return None
-    return decision if WillClient.is_approved(decision) else _NotAllowed(decision)
+    return True if WillClient.is_approved(decision) else _NotAllowed(decision)
 
 
 @dataclass(frozen=True)
@@ -240,6 +243,7 @@ class _NotAllowed:
     """A falsy answer that still carries why."""
 
     decision: Any
+    allowed = False
 
     def __bool__(self) -> bool:
         return False

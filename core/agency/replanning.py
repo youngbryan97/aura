@@ -29,6 +29,7 @@ from core.agency.deliberate_action import (
     Expectation,
     deliberate,
 )
+from core.capabilities.post_action_verifier import VerificationOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -77,14 +78,24 @@ def learn_from_the_run(receipt: Any) -> None:
     Blocking (it writes what she learned); called off the event loop."""
     opens = what_opens_what()
     done: list[str] = []
+    measured = False
     for result in getattr(receipt, "steps", ()) or ():
         name = str(getattr(result, "name", "") or "")
-        if not name:
+        if not name or getattr(result, "blocked", False):
             continue
-        worked = bool(getattr(result, "ok", False) and getattr(result, "verified", False))
+        worked = getattr(result, "ok", None) is True and getattr(result, "verified", None) is True
+        rejected = (
+            getattr(result, "action_completed", None) is True and getattr(result, "ok", None) is False
+            and getattr(result, "verification_outcome", None) == VerificationOutcome.MISMATCH
+        )
+        if not worked and not rejected:
+            continue
         opens.she_tried(name, holding=done, it_worked=worked)
+        measured = True
         if worked:
             done.append(name)
+    if not measured:
+        return
     try:
         from core.runtime.what_she_learned import remember
 

@@ -25,7 +25,7 @@ from typing import Any, Awaitable, Callable
 
 from core.agency.parallel_executor import ParallelExecutor, ParallelTask, SwarmReceipt
 from core.runtime.errors import record_degradation
-from core.skills.fluid_executor import ExecutionReceipt, FluidExecutor, Step
+from core.skills.fluid_executor import STOPPED_BY_THEM, ExecutionReceipt, FluidExecutor, Step
 
 logger = logging.getLogger("Aura.GoalPursuit")
 
@@ -144,6 +144,14 @@ class GoalPursuitEngine:
                 return outcome
 
             pending = receipt.tasks if isinstance(receipt, SwarmReceipt) else [receipt]
+            if any(item.outcome == STOPPED_BY_THEM for item in pending):
+                outcome.reason = "stopped by the user"
+                return outcome
+            refused = isinstance(receipt, SwarmReceipt) and bool(receipt.refused)
+            if refused or any(item.outcome == "blocked_by_governance" or any(step.blocked for step in item.steps)
+                              for item in pending):
+                outcome.reason = "blocked by governance"
+                return outcome
             if any(item.outcome == "awaiting_verification" for item in pending):
                 outcome.deferred = True
                 outcome.reason = "action completed; effect observation unavailable"

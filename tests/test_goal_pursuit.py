@@ -1,6 +1,8 @@
 """Tests for autonomous goal pursuit (the orchestrator over fluid + parallel)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from core.agency.goal_pursuit import GoalPursuitEngine
@@ -107,3 +109,59 @@ async def test_no_replan_returns_not_completed():
     out = await eng.pursue("ship it", [Step("broken", _noop, verify="bad", max_retries=2)])
     assert not out.completed and not out.deferred and out.attempts == 1
     assert out.receipts and not out.receipts[0].completed
+
+
+@pytest.mark.asyncio
+async def test_a_policy_refusal_stops_optional_steps_and_replanning():
+    attempts = []
+
+    async def must_not_dispatch():
+        attempts.append("dispatched")
+        pytest.fail("The pursuit continued after a policy refusal.")
+
+    engine = GoalPursuitEngine(executor=FluidExecutor(
+        gateway=SimpleNamespace(approve=lambda _name: {"allowed": False, "reason": "policy refused"}),
+    ))
+    outcome = await engine.pursue(
+        "inspect the result",
+        [Step("optional inspection", must_not_dispatch, optional=True), Step("next path", must_not_dispatch)],
+        replan=lambda _receipt: pytest.fail("A refusal triggered an alternative route."),
+    )
+
+    assert outcome.reason == "blocked by governance"
+    assert not outcome.completed and not attempts
+    receipt, = outcome.receipts
+    assert receipt.outcome == "blocked_by_governance"
+    result, = receipt.steps
+    assert result.blocked
+
+
+@pytest.mark.asyncio
+async def test_a_user_stop_ends_follow_through(monkeypatch):
+    async def stopped(*_args, **_kwargs):
+        return SimpleNamespace(stopped=True)
+
+    monkeypatch.setattr("core.skills.fluid_executor.a_word_in", stopped)
+    outcome = await _engine().pursue(
+        "continue the plan", [Step("initial step", _noop)],
+        replan=lambda _receipt: pytest.fail("A stopped pursuit started another plan."),
+    )
+    assert not outcome.completed and outcome.reason == "stopped by the user"
+    assert outcome.attempts == 1 and not outcome.receipts[0].steps
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", [
+    {"allowed": False, "reason": "policy refused"},
+    {"allowed": "false", "reason": "unreadable decision"},
+])
+async def test_parallel_refusal_cannot_trigger_an_alternative_route(verdict):
+    engine = GoalPursuitEngine(parallel=ParallelExecutor(
+        may_run=lambda _task: verdict,
+    ))
+    outcome = await engine.pursue(
+        "look up the items", [ParallelTask("look up the first item", [Step("read", _noop)])], parallel=True,
+        replan=lambda _receipt: pytest.fail("A refused task triggered a new plan."),
+    )
+    assert not outcome.completed and outcome.reason == "blocked by governance"
+    assert outcome.receipts[0].refused_count == 1

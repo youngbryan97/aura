@@ -217,13 +217,11 @@ def _read_decision(decision: Any) -> tuple[bool, str]:
     truthy, so a refusal from it read as approval. A mapping is checked for the
     key before the object is fallen back to.
     """
+    if type(decision) is bool:
+        return decision, ""
     if isinstance(decision, Mapping):
-        allowed = bool(decision.get("allowed", False))
-        return allowed, str(decision.get("reason", "") or "")
-    allowed_attr = getattr(decision, "allowed", None)
-    if allowed_attr is not None:
-        return bool(allowed_attr), str(getattr(decision, "reason", "") or "")
-    return bool(decision), str(getattr(decision, "reason", "") or "")
+        return decision.get("allowed") is True, str(decision.get("reason", "") or "")
+    return getattr(decision, "allowed", None) is True, str(getattr(decision, "reason", "") or "")
 
 
 @invariant("agency.action_completion_is_not_verification", scope="agency",
@@ -620,14 +618,15 @@ class FluidExecutor:
                 receipt.outcome = "awaiting_verification"
                 receipt.elapsed_s = time.monotonic() - started
                 return receipt
+            if result.blocked:
+                receipt.outcome = "blocked_by_governance"
+                receipt.elapsed_s = time.monotonic() - started
+                logger.info("[Fluid] run '%s' halted: step blocked by governance.", goal)
+                return receipt
             if step.optional:
                 consecutive_no_progress = 0
                 continue
             consecutive_no_progress += 1
-            if result.blocked:
-                receipt.elapsed_s = time.monotonic() - started
-                logger.info("[Fluid] run '%s' halted: step blocked by governance.", goal)
-                return receipt
             if consecutive_no_progress >= self.stall_window:
                 receipt.stalled = True
                 receipt.elapsed_s = time.monotonic() - started

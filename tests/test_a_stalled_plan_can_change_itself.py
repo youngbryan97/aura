@@ -107,9 +107,11 @@ async def test_a_repair_names_a_step_that_really_failed():
         graph=_Store(),
     )
     assert repair is not None
-    assert repair.kind == DROP
+    assert repair.kind == RETRY
     assert repair.step == "fill the form"
-    assert [s.name for s in repair.plan] == ["open the page", "submit"]
+    assert [s.name for s in repair.plan] == ["open the page", "fill the form", "submit"]
+    omitted = apply_repair(DROP, plan, repair.step)
+    assert [s.name for s in omitted] == ["open the page", "submit"]
 
 
 @pytest.mark.asyncio

@@ -12,11 +12,15 @@ from types import SimpleNamespace
 import pytest
 
 import core.agency.replanning as replanning
+from core.capabilities.post_action_verifier import VerificationOutcome
 from core.cognition.what_having_it_lets_her_do import WhatOpensWhat
 
 
 def _run(*steps: tuple[str, bool]) -> SimpleNamespace:
-    return SimpleNamespace(steps=[SimpleNamespace(name=name, ok=worked, verified=worked) for name, worked in steps],
+    return SimpleNamespace(steps=[SimpleNamespace(
+        name=name, ok=worked, verified=worked, action_completed=True,
+        verification_outcome=VerificationOutcome.MATCH if worked else VerificationOutcome.MISMATCH,
+    ) for name, worked in steps],
                            verified_progress=sum(worked for _name, worked in steps))
 
 
@@ -52,3 +56,13 @@ def test_nothing_is_offered_where_she_has_never_seen_the_step_open(opens) -> Non
     plan = [SimpleNamespace(name="write the file"), SimpleNamespace(name="make the folder")]
     options = replanning._repairs(plan, "write the file", [])
     assert all(one.name != replanning.FIRST_WHAT_IT_WAITS_FOR for one in options)
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_a_denial_or_missing_measurement_cannot_become_a_learned_prerequisite(opens, blocked):
+    replanning.learn_from_the_run(SimpleNamespace(steps=[SimpleNamespace(
+        name="write the file", ok=False, verified=False, blocked=blocked, action_completed=not blocked,
+        verification_outcome=VerificationOutcome.UNAVAILABLE,
+    )]))
+    replanning.learn_from_the_run(_run(("make the folder", True), ("write the file", True)))
+    assert opens.what_opens("write the file") == ()
