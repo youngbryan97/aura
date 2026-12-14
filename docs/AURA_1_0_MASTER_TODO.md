@@ -9639,6 +9639,44 @@ needs her 27B free (her app down, or her app's own influence trials).
         on one 3.5 MB script. Open: an app that shares its name with another is read only while it runs; a handler
         defined in another file of the app is not followed; keys kept in a set and read each frame are left to her
         reader of a world's code; and a compiled app's published source is not looked up.
+      - Her board reader asks a rule in the names its page gives things, reads the deed a sentence before gave a kind,
+        and judges a word her dictionary has only with the word before it as the two (12 December, F25). A sentence
+        that gives a name ("eight rows (called ranks)") is read by its grammar for the thing named and the name given,
+        and a rule is asked again in those names of a sentence that says all of it
+        (core/language/what_a_text_calls_things.py); a name given to some of a kind, picked out by a clause, an
+        adjective or a phrase, names no kind. A clause whose subject is "the" and a verb the sentence before gave a kind
+        is said of that kind's deed, and words after a colon with no verb say more of the clause the colon ends. On
+        Wikipedia's Chess the rook's "along a row or a column" now follows from its page at 0.997, where it followed at
+        0.027, and the knight's L at 0.975, where no clause bore it out above 0.13. Measured on the three keys' 71
+        games, library and web, each arm in one process: Chess alone changed. Wikipedia's reads its six kinds where it
+        read four, and her library's copy, which lost the sentence that names ranks and files, reads five. No other
+        game read a kind more or fewer, and no false kind came or went: right kinds went from 54 to 55 in the library
+        and from 48 to 50 on the web, and false kinds stayed at 11 and 13. Once a name for some of a kind was left
+        unread, names read fell from 51 on 38 articles to 18 on 15, and from 31 to 12 where her encoder read in both
+        runs; that also leaves "horizontal rows are called ranks" unread, since her grammar cannot tell an adjective
+        every row has from one that picks some out. At the final head, with what follows, Xiangqi's web page also reads
+        its soldier, 51 right kinds on the web. Four games read in that run while her model lanes were refused (F15,
+        12 December) lost a course or gained a kind, and read as before once read again with her encoder. "Passant"
+        was read as a kind of piece; her dictionary has it only as "en passant", a capture, and judges it as that.
+        Paired with the token before it, "king" met a quote mark, and her dictionary's search for '"_king', a key
+        below its second noun, stepped back into the file's header for good: Tafl games sat in it for 25 minutes. The
+        search now ends (core/language/what_a_word_names.py), and Tafl reads in 168 s, where it read in 162.
+        Where it does no better: Armenian draughts, Chaturanga, Fanorona and Tafl read no kind that moves, as before,
+        and 14 to 16 articles in each arm were read without her encoder, which her resource governor would not load
+        (3.1 GB) beside the resident model. A noun with any sense that has a body still passes. Neither her encoder
+        nor her entailment reader can tell which sense a sentence uses: "taking a diagonal step" lies 0.433 from the
+        stair and 0.432 from the act, and no sense of "step" follows from it above 0.07. Capablanca's "step", Kyoto
+        shogi's "name" and Dameo's "bottom" stay, and a key of 34 more games is sealed for a reader that can tell.
+        Her lookup took an engine's hits by what was popular where it did not know a word: "What are the rules of
+        Kōnane?" was answered with a dictionary's page on "rule", and a class name in a program's code with
+        Microsoft's home page. A hit now answers only where its title or address has a word asked, and every word
+        asked that her English does not know; where none does, the next engine is asked (core/skills/looking_it_up.py).
+        Open: a compiled app's published source is still not found. From this machine on 12 December every engine but
+        one refused or failed a search for a name in its code, and that one now answers such a name with nothing,
+        where it answered with the wrong pages; Chess.app carries no address of its source. A handler defined in
+        another script is still not followed. Of 2,045 handlers given by a name their script does not declare, 2 have
+        a name longer than two letters that another script declares at its top level, and 370 are imported by
+        minified modules, where following them reaches code as minified.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
