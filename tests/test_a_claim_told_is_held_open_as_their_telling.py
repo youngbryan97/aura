@@ -3,6 +3,7 @@ settling it scores how often that person is right (core/epistemics/inquiry_engin
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from threading import Lock
 from types import SimpleNamespace
 
@@ -47,9 +48,32 @@ def test_the_same_claim_from_someone_else_is_the_same_question_with_a_second_tel
     engine = _engine(tmp_path)
     first = engine.hear_a_claim("The ferry leaves at nine.", "Sam")
     again = engine.hear_a_claim("The  ferry leaves at nine.", "Sam")
-    other = engine.hear_a_claim("the ferry leaves at nine.", "Ana")
+    other = engine.hear_a_claim("The ferry leaves at nine.", "Ana")
     assert first is again is other
     assert sorted(t["where"] for t in first.told) == sorted([a_person("Sam"), a_person("Ana")])
+
+
+def test_a_legacy_case_fold_cannot_score_a_teller_against_a_different_claim(tmp_path):
+    engine = _engine(tmp_path)
+    upper = "US limits apply to every package."
+    lower = "Us limits apply to every package."
+    legacy = engine.hear_a_claim(upper, "Sam")
+    legacy.id = "told-claim:" + hashlib.sha256(upper.lower().encode()).hexdigest()[:16]
+    legacy.told[0]["digest"] = hashlib.sha256(f"Sam\n{upper}".encode()).hexdigest()
+    legacy.told.append({**legacy.told[0], "where": a_person("Ana"), "address": "conversation:Ana",
+                        "digest": hashlib.sha256(f"Ana\n{lower}".encode()).hexdigest()})
+    engine._save()
+    restored = _engine(tmp_path)
+    restored._load()
+
+    the_lower = restored.hear_a_claim(lower, "Ana")
+    the_upper = restored.hear_a_claim(upper, "Sam")
+    assert the_upper.id == legacy.id and the_lower.id != the_upper.id
+    proof = AnswerEvidence(upper, "The measured limit applies.",
+                           (Reading("library:checked", "test-digest"),), claim_value="holds")
+    restored._settle_checked_question(the_upper, proof)
+    assert restored._reliability_record() == {a_person("Sam"): [1, 1]}
+    assert restored.get_active_question() is the_lower
 
 
 def test_each_further_claim_from_one_person_is_worth_less_to_check(tmp_path):

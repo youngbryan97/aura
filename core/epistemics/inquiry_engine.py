@@ -31,7 +31,7 @@ from core.epistemics.checked_answer import (
     checked_passage_answer,
     published_library_reading,
 )
-from core.epistemics.what_she_has_verified import SourceReading, her_verified_facts
+from core.epistemics.what_she_has_verified import SourceReading, her_verified_facts, key_of
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.background_policy import (
     background_activity_allowed,
@@ -262,6 +262,10 @@ def _address_identity(address: str) -> str:
 
 def _shares_source(first: dict[str, str], second: dict[str, str]) -> bool:
     return any(first.get(key) and first[key] == second.get(key) for key in ("address", "digest"))
+
+
+def _teller_digest(teller: str, proposition: str) -> str:
+    return hashlib.sha256(f"{teller}\n{proposition}".encode()).hexdigest()
 
 
 def told_answer(q: OpenQuestion, answer: str, came_from: str, reliability: float, *, where: str = "",
@@ -528,13 +532,17 @@ class InquiryEngine:
         if not claim or len(claim) > 500:
             return None
         where, record = a_person(by), self._reliability_record()
-        identity = f"{_TOLD_ID_PREFIX}{hashlib.sha256(claim.lower().encode()).hexdigest()[:16]}"
+        proposition = key_of(claim)
+        identity = f"{_TOLD_ID_PREFIX}{hashlib.sha256(proposition.encode()).hexdigest()}"
+        # A pending row from an earlier schema can retain its identity where
+        # the complete proposition matches, even if its old hash had folded case.
+        q = next((held for held in self._questions if held.domain == "told_claim"
+                  and key_of(held.question) == proposition), None)
         waiting = sum(
             1 for held in self._questions
-            if held.id != identity and any(t.get("where") == where for t in held.told)
+            if held is not q and any(t.get("where") == where for t in held.told)
         )
         teaches = how_much_a_check_would_teach(record, where, waiting=waiting)
-        q = self._get_by_id(identity)
         if q is None:
             if len(self._questions) >= self.MAX_HELD:
                 return None
@@ -546,7 +554,7 @@ class InquiryEngine:
             q.last_active = time.time()
         told_answer(
             q, HOLDS, f"{by} said so", reliability_of(record, where)[0], where=where, address=f"conversation:{by}",
-            digest=hashlib.sha256(f"{by}\n{claim}".encode()).hexdigest(),
+            digest=_teller_digest(by, proposition),
         )
         self._allocate_research_slots()
         return q
@@ -625,6 +633,14 @@ class InquiryEngine:
                 where = telling.get("where", "")
                 if not where or where == MODEL or any(_shares_source(telling, item) for item in basis):
                     continue
+                if q.domain == "told_claim":
+                    address = telling.get("address", "")
+                    teller = address.removeprefix("conversation:")
+                    if teller == address or where != a_person(teller) or telling.get("digest") not in {
+                        _teller_digest(teller, key_of(q.question)),
+                        _teller_digest(teller, q.question),
+                    }:
+                        continue
                 right, of = (record.get(where) or [0, 0])[:2]
                 record[where] = [right + (telling.get("answer") == checked), of + 1]
         q.status = "settled"
