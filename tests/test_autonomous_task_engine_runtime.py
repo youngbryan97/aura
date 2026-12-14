@@ -54,6 +54,77 @@ class AsyncCallRecorder:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("check_refutes", [False, True])
+async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(monkeypatch, tmp_path, check_refutes):
+    from core.cognition import invoking_herself
+    from core.learning.observed_procedure import (
+        APPLICATION_SCHEMA,
+        ARTIFACT_SCHEMA,
+        EXAMPLES_SCHEMA,
+    )
+    from core.skills.file_operation import FileOperationSkill
+
+    file_skill = FileOperationSkill()
+    file_skill.root_dir = str(tmp_path)
+    form = file_skill.input_model
+    registration = SimpleNamespace(name=file_skill.name, enabled=True, skill_class=type(file_skill),
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="state_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
+
+    async def dispatch(name, arguments, **_context):
+        assert name == file_skill.name
+        if arguments["action"] == "read":
+            return await file_skill.execute(arguments)
+        # The write gateway is tested separately. Capture the actual
+        # bytes sent to it and use them as the next task's source.
+        assert arguments["action"] == "write" and arguments["path"] == "procedure.json"
+        (tmp_path / "procedure.json").write_text(arguments["content"], encoding="utf-8")
+        return {"ok": True, "verified": True}
+
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+    llm = SimpleNamespace(think=AsyncCallRecorder(side_effect=AssertionError("Native chain used a model")))
+    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
+
+    def engine():
+        result = AutonomousTaskEngine(kernel)
+        result._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+        result._persist_plan_state = AsyncCallRecorder(return_value=True)
+        return result
+
+    examples = tmp_path / "examples.json"
+    examples.write_text(json.dumps({
+        "schema": EXAMPLES_SCHEMA,
+        "support": [{"inputs": [4, 5], "output": 9}, {"inputs": [3, -2], "output": 1}],
+        "checks": [{"inputs": [2, 17], "output": 20 if check_refutes else 19},
+                   {"inputs": [-7, 3], "output": -4}],
+    }), encoding="utf-8")
+    acquired = await engine().execute_goal(f"Read {examples} and derive it and then save the result to procedure.json.")
+    procedure = tmp_path / "procedure.json"
+    assert acquired.succeeded is not check_refutes, acquired.summary
+    if check_refutes:
+        assert "refutes the frozen procedure" in acquired.summary
+        assert not procedure.exists()
+        return
+    assert "Derived add(in0, in1)" in acquired.summary
+    artifact = json.loads(procedure.read_text(encoding="utf-8"))
+    assert artifact["schema"] == ARTIFACT_SCHEMA
+    inputs = tmp_path / "apply.json"
+    application = {"schema": APPLICATION_SCHEMA, "artifact": artifact, "inputs": [73, -11]}
+    inputs.write_text(json.dumps(application), encoding="utf-8")
+    executed = await engine().execute_goal(f"Read {inputs} and apply it.")
+    assert executed.succeeded, executed.summary
+    assert "computed 62" in executed.summary
+
+    artifact["examples"]["checks"][0]["output"] = 10
+    inputs.write_text(json.dumps(application), encoding="utf-8")
+    rejected = await engine().execute_goal(f"Read {inputs} and apply it.")
+    assert not rejected.succeeded
+    assert "procedure receipt does not match" in rejected.summary
+    llm.think.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_task_engine_leaves_an_unbound_planning_goal_open():
     llm = SimpleNamespace(think=AsyncCallRecorder(return_value="[]"))
     kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})

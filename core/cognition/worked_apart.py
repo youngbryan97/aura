@@ -51,6 +51,8 @@ class Worked:
         """Whether a consumer can use this result as a settled computation."""
         if self.engine == "floor":
             return self.evidence is not None and self.answer in ("proved", "refuted")
+        if self.engine == "observed_procedure":
+            return self.evidence is not None and self.answer == "checked"
         return bool(self.answer.strip()) and (
             self.evidence is None or self.evidence.get("status") in ("proved", "refuted")
         )
@@ -399,12 +401,24 @@ def _floor(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     return request.problem.kind, outcome.disposition, "checked by the integer Floor", receipt
 
 
+def _observed_procedure(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    from core.learning.observed_procedure import work_observed_procedure
+
+    text, path, apply = given["text"], given["path"], given["apply"]
+    if not isinstance(text, str) or not isinstance(path, str) or type(apply) is not bool:
+        raise ValueError("A procedure needs a complete observed text source and an operation.")
+    status, summary, receipt = work_observed_procedure(text, path, apply=apply)
+    operation = "apply the checked procedure" if apply else "derive a procedure from observed examples"
+    return operation, status, summary, receipt
+
+
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
+    "observed_procedure": _observed_procedure,
 }
 
 
