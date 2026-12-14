@@ -304,7 +304,10 @@ def test_what_her_turn_is_given_of_a_request_carries_each_part_of_it_that_is_not
     monkeypatch.setattr(surface_disposition, "record_tool_receipt", lambda name, **how: receipts.append(how))
     monkeypatch.setattr("core.conversation.turn_evidence_custody.record_turn_grounding", lambda text: None)
     request = RequestsOfHer(tmp_path / "r.json").asked("A vocabulary app", effect="program", conversation="c")
-    request.parts = [Part("it starts", "met"), Part(COUNTS, "unmet", "its count stays at 0")]
+    request.parts = [
+        Part("it starts", "met"), Part(COUNTS, "unmet", "its count stays at 0"),
+        Part("it can export", "unknown", "an export has yet to be checked"),
+    ]
     chat._recorded("Could you finish it?", {"how_it_stands": request.account()}, request=request)
     assert receipts[0]["not_so"] == [COUNTS]
 

@@ -163,7 +163,8 @@ def retry_basis(request: Request) -> str:
 
 
 def part_outcomes(parts: list[Part]) -> tuple[tuple[str, bool], ...]:
-    return tuple((part.what, part.stands == MET) for part in parts)
+    """Compare only requirements with an established disposition."""
+    return tuple((part.what, part.stands == MET) for part in parts if part.stands in {MET, UNMET})
 
 
 async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: RequestsOfHer | None = None) -> Request:

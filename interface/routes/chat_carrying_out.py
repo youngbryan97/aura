@@ -63,7 +63,7 @@ def _recorded(
     # What this turn did is what it records, and that is seen where it is done: the work begun is under way, the question is
     # held, the account is read from the ledger. What the work comes to is its own, told when it ends. Recorded as only
     # asserted, every turn that began a work ended "requested_effect_observed_but_unconfirmed", a fault (LIVE 28 November 2026).
-    not_so = [part.what for part in request.parts if part.stands != "met"] if request is not None else []
+    not_so = [part.what for part in request.parts if part.stands == "unmet"] if request is not None else []
     record_tool_receipt(
         ORIGIN, ok=ok, effect_observed=ok and not read_only, mirror_to_turn=not read_only,
         action="read_work_record" if read_only else ORIGIN,

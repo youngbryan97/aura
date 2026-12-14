@@ -764,15 +764,16 @@ async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection
 
 
 @pytest.mark.asyncio
-async def test_work_retry_requires_progress_on_the_same_checks(tmp_path):
+@pytest.mark.parametrize(("first", "second", "missing"), [
+    (("met", "unmet", "unmet", "unmet"), ("unmet", "met", "met", "met"), ["a"]),
+    (("met", "unknown", "unmet", "unmet"), ("met", "met", "unmet", "unmet"), ["c", "d"]),
+])
+async def test_work_retry_requires_progress_on_the_same_checks(tmp_path, first, second, missing):
     from core.understanding.carrying_out import CameTo, carry_out
 
     ledger = RequestsOfHer(tmp_path / "requests.json")
     request = ledger.asked("Verify the technical constraints.", effect="found", conversation="owner")
-    runs = iter([
-        [Part("a", "met"), Part("b", "unmet"), Part("c", "unmet"), Part("d", "unmet")],
-        [Part("a", "unmet"), Part("b", "met"), Part("c", "met"), Part("d", "met")],
-    ])
+    runs = iter([Part(name, state) for name, state in zip("abcd", run, strict=True)] for run in (first, second))
 
     async def attempt(_request, _tell):
         return CameTo("compared the observations", parts=next(runs))
@@ -780,7 +781,7 @@ async def test_work_retry_requires_progress_on_the_same_checks(tmp_path):
     await carry_out(request, attempt, tell=lambda _: None, ledger=ledger)
     assert len(request.tries) == 2
     assert request.exhausted_basis == request.retry_basis()
-    assert [part.what for part in request.missing()] == ["a"]
+    assert [part.what for part in request.missing()] == missing
 
 
 def test_work_catalogue_resolves_labels_before_loading_project_manifests(tmp_path, monkeypatch):
