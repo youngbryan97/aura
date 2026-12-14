@@ -59,6 +59,29 @@ async def test_concurrency_is_bounded():
 
 
 @pytest.mark.asyncio
+async def test_overlapping_batches_share_capacity_but_keep_their_own_receipts():
+    active = peak = 0
+
+    async def track():
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0.025)
+        finally:
+            active -= 1
+
+    def batch(prefix, size):
+        return [ParallelTask(f"{prefix}-{index}", [Step(f"observe-{index}", track)]) for index in range(size)]
+
+    runner = ParallelExecutor(max_concurrency=2, executor_factory=_factory, may_run=lambda _task: True)
+    one, several = await asyncio.gather(runner.run(batch("one", 1)), runner.run(batch("several", 4)))
+    assert one.completed_count == 1 and several.completed_count == 4
+    assert peak == 2 and active == 0
+    assert one.peak_concurrency == 1 and several.peak_concurrency == 2
+
+
+@pytest.mark.asyncio
 async def test_one_task_timeout_does_not_kill_others():
     async def _slow():
         await asyncio.sleep(5.0)

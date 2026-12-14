@@ -91,6 +91,12 @@ class SwarmReceipt:
         }
 
 
+@dataclass(slots=True)
+class _BatchActivity:
+    active: int = 0
+    peak: int = 0
+
+
 class ParallelExecutor:
     """Fan out independent goals as concurrent, bounded, isolated fluid loops."""
 
@@ -106,15 +112,12 @@ class ParallelExecutor:
         self.per_task_timeout_s = float(per_task_timeout_s)
         self._executor_factory = executor_factory or (lambda: FluidExecutor())
         self._may_run = may_run or _governance_says
-        self._active = 0
-        self._peak = 0
-        self._active_lock = asyncio.Lock()
+        self._capacity = asyncio.Semaphore(self.max_concurrency)
 
-    async def _run_one(self, task: ParallelTask, sem: asyncio.Semaphore) -> ExecutionReceipt:
-        async with sem:
-            async with self._active_lock:
-                self._active += 1
-                self._peak = max(self._peak, self._active)
+    async def _run_one(self, task: ParallelTask, activity: _BatchActivity) -> ExecutionReceipt:
+        async with self._capacity:
+            activity.active += 1
+            activity.peak = max(activity.peak, activity.active)
             try:
                 executor = self._executor_factory()
                 try:
@@ -129,8 +132,7 @@ class ParallelExecutor:
                     record_degradation("parallel_executor", exc)
                     return ExecutionReceipt(goal=task.goal, completed=False, stalled=False)
             finally:
-                async with self._active_lock:
-                    self._active -= 1
+                activity.active -= 1
 
     async def _partition(
         self, tasks: list[ParallelTask]
@@ -182,11 +184,9 @@ class ParallelExecutor:
         if not tasks:
             return receipt
         started = time.monotonic()
-        self._active = 0
-        self._peak = 0
-        sem = asyncio.Semaphore(self.max_concurrency)
+        activity = _BatchActivity()
         results = await asyncio.gather(
-            *[self._run_one(t, sem) for t in tasks],
+            *(self._run_one(task, activity) for task in tasks),
             return_exceptions=True,
         )
         for task, res in zip(tasks, results, strict=True):
@@ -196,7 +196,7 @@ class ParallelExecutor:
                 if isinstance(res, BaseException):
                     record_degradation("parallel_executor", res)
                 receipt.tasks.append(ExecutionReceipt(goal=task.goal, completed=False, stalled=False))
-        receipt.peak_concurrency = self._peak
+        receipt.peak_concurrency = activity.peak
         receipt.elapsed_s = time.monotonic() - started
         logger.info(
             "[Parallel] %d tasks → %d completed, %d stalled, %d failed, %d refused "
