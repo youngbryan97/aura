@@ -83,6 +83,19 @@ async def test_autonomous_repair_executor_respects_dedupe_cooldown():
     assert executor.stats["cooldown"] == 1
 
 
+def test_repair_fingerprint_tracks_source_when_the_call_is_available():
+    from dataclasses import replace
+
+    request = AutonomousRepairRequest(
+        subsystem="fixture", error_type="RuntimeError", error_message="first report",
+        source_call=("core.fixture", "first", "builtins.RuntimeError"),
+    )
+    assert request.fingerprint == replace(request, error_message="later report").fingerprint
+    assert request.fingerprint != replace(
+        request, source_call=("core.fixture", "second", "builtins.RuntimeError"),
+    ).fingerprint
+
+
 @pytest.mark.asyncio
 async def test_adaptive_immune_patch_adapter_schedules_autonomous_repair():
     engine = FakeSelfModificationEngine()

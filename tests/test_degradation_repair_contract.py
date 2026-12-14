@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -167,7 +168,7 @@ def test_ordinary_repair_admission_uses_the_raised_call_not_the_label(monkeypatc
     engine = FakeSelfModification()
     router = DegradationRepairRouter(service_getter=lambda name:
                                      engine if name == "self_modification_engine" else None)
-    monkeypatch.setattr(router, "_route_to_autonomous_repair", lambda *_: None)
+    monkeypatch.setattr(router, "_route_to_autonomous_repair", lambda *_, **__: None)
     record = _record(subsystem="cognitive_desktop", severity="warning")
     incident = SimpleNamespace(incident_id="repeat", occurrence_count=50)
     reported = router.route(record=record, error=TimeoutError("needs repair"), incident=incident)
@@ -197,6 +198,48 @@ def test_ordinary_repair_admission_uses_the_raised_call_not_the_label(monkeypatc
         reported = router.route(record=record, error=error)
     assert reported.self_modification_status == "dispatched"
     assert len(engine.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_repair_admission_coalesces_a_source_fault_without_hiding_other_faults(monkeypatch):
+    from core.runtime.a_call_that_failed import FailedCall
+
+    started, release = threading.Event(), threading.Event()
+
+    class BlockingEngine(FakeSelfModification):
+        def on_error(self, error, context, skill_name=None, goal=None):
+            super().on_error(error, context, skill_name, goal)
+            if str(error) == "first report":
+                started.set()
+                assert release.wait(5)
+
+    def source_record(function):
+        record = _record(severity="critical")
+        record.failed_call = FailedCall("core.fixture", function, "core/fixture.py", 2,
+                                        "builtins.RuntimeError", "route failed")
+        return record
+
+    engine = BlockingEngine()
+    router = DegradationRepairRouter(service_getter=lambda name:
+                                     engine if name == "self_modification_engine" else None)
+    routed = []
+    monkeypatch.setattr(router, "_route_to_autonomous_repair", lambda *_, source_call: routed.append(source_call))
+    source = source_record("first")
+    pending = asyncio.create_task(asyncio.to_thread(router.route, record=source,
+                                                    error=RuntimeError("first report")))
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        duplicate = await asyncio.to_thread(router.route, record=source, error=RuntimeError("later report"))
+        assert duplicate.self_modification_status == "dispatch_pending"
+        other = router.route(record=source_record("second"), error=RuntimeError("different fault"))
+        assert other.self_modification_status == "dispatched"
+    finally:
+        release.set()
+        first = await pending
+    assert first.self_modification_status == "dispatched"
+    assert router.route(record=source, error=RuntimeError("recurrence")).self_modification_status == "cooldown"
+    assert [called[1] for called in routed] == ["second", "first"]
+    assert len(engine.calls) == 2
 
 
 def test_record_degradation_updates_health_incident_and_repair_route(monkeypatch):

@@ -72,7 +72,9 @@ class DegradationRepairRouter:
             if cooldown_seconds is not None
             else self.SELF_MODIFICATION_COOLDOWN_S
         )
-        self._last_self_modification_dispatch: dict[str, float] = {}
+        self._repair_dispatch_lock = threading.Lock()
+        self._dispatch_pending: set[tuple[str, ...]] = set()
+        self._dispatch_deadlines: dict[tuple[str, ...], float] = {}
         self._owner_loop: asyncio.AbstractEventLoop | None = None
         self._owner_loop_lock = threading.RLock()
 
@@ -184,19 +186,14 @@ class DegradationRepairRouter:
             action.self_modification_status = "not_eligible"
             return
 
-        key = f"{getattr(record, 'subsystem', 'unknown')}:{getattr(record, 'error_type', '')}"
-        now = time.time()
-        last = self._last_self_modification_dispatch.get(key, 0.0)
-        if now - last < self._cooldown_seconds:
-            action.self_modification_status = "cooldown"
-            action.notes.append(f"cooldown_remaining_s:{round(self._cooldown_seconds - (now - last), 1)}")
-            return
-
         engine = self._get_service("self_modification_engine")
         if engine is None or not hasattr(engine, "on_error"):
             action.self_modification_status = "engine_unavailable"
             return
 
+        call = getattr(record, "failed_call", None)
+        source_call = call.fingerprint if isinstance(call, FailedCall) else None
+        key = ("source", *source_call) if source_call else ("subsystem", action.subsystem, type(error).__qualname__)
         context = {
             "subsystem": getattr(record, "subsystem", "unknown"),
             "severity": getattr(record, "severity", "degraded"),
@@ -209,6 +206,8 @@ class DegradationRepairRouter:
             "extra": extra,
         }
         repair_error = error if isinstance(error, Exception) else RuntimeError(context["error_message"])
+        if not self._reserve_dispatch(key, action):
+            return
         try:
             engine.on_error(
                 repair_error,
@@ -220,11 +219,29 @@ class DegradationRepairRouter:
             action.self_modification_status = f"dispatch_failed:{type(exc).__name__}"
             logger.debug("Self-modification routing failed: %s", exc)
             return
+        else:
+            action.self_modification_dispatched = True
+            action.self_modification_status = "dispatched"
+            self._route_to_autonomous_repair(record, error, incident, extra, context, action, source_call=source_call)
+        finally:
+            with self._repair_dispatch_lock:
+                self._dispatch_pending.remove(key)
+                if action.self_modification_dispatched:
+                    self._dispatch_deadlines[key] = time.monotonic() + self._cooldown_seconds
 
-        self._last_self_modification_dispatch[key] = now
-        action.self_modification_dispatched = True
-        action.self_modification_status = "dispatched"
-        self._route_to_autonomous_repair(record, error, incident, extra, context, action)
+    def _reserve_dispatch(self, key: tuple[str, ...], action: DegradationRepairAction) -> bool:
+        with self._repair_dispatch_lock:
+            now = time.monotonic()
+            self._dispatch_deadlines = {held: until for held, until in self._dispatch_deadlines.items() if until > now}
+            if key in self._dispatch_pending:
+                action.self_modification_status = "dispatch_pending"
+                return False
+            if key in self._dispatch_deadlines:
+                action.self_modification_status = "cooldown"
+                action.notes.append(f"cooldown_remaining_s:{round(self._dispatch_deadlines[key] - now, 1)}")
+                return False
+            self._dispatch_pending.add(key)
+            return True
 
     def _route_to_adaptive_immunity(
         self,
@@ -282,6 +299,8 @@ class DegradationRepairRouter:
         extra: dict[str, Any],
         context: dict[str, Any],
         action: DegradationRepairAction,
+        *,
+        source_call: tuple[str, str, str] | None,
     ) -> None:
         try:
             from core.resilience.autonomous_repair_executor import (
@@ -298,6 +317,7 @@ class DegradationRepairRouter:
                 occurrence_count=int(getattr(incident, "occurrence_count", 0) or 0),
                 goal=f"Repair degradation in {getattr(record, 'subsystem', 'unknown')}",
                 context={**context, "extra": extra},
+                source_call=source_call,
             )
             decision = get_autonomous_repair_executor().enqueue_background(request)
             action.autonomous_repair_status = str(decision.get("status", "unknown"))

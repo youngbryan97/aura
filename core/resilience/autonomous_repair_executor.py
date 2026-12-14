@@ -44,10 +44,12 @@ class AutonomousRepairRequest:
     incident_id: str = ""
     occurrence_count: int = 0
     created_at: float = field(default_factory=lambda: time.time())
+    source_call: tuple[str, str, str] | None = None
 
     @property
     def fingerprint(self) -> str:
-        payload = f"{self.subsystem}|{self.error_type}|{self.error_message[:180]}"
+        payload = (repr(self.source_call) if self.source_call is not None
+                   else f"{self.subsystem}|{self.error_type}|{self.error_message[:180]}")
         return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()[:16]
 
     def to_dict(self) -> dict[str, Any]:
