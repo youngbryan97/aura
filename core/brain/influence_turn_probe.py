@@ -18,7 +18,8 @@ channels measure a value this module chose.
 What it does NOT do is pretend to be a person. The origin is its own
 (``desktop_influence_probe``), the turn carries no conversation history, and
 the campaign that calls it is admitted only when nothing is in the foreground
-— so the model time it takes is time nobody was waiting for. The lesion around
+— so the model time it takes is time nobody was waiting for. The turn is
+marked a measurement, so what it was worth is not read into what she has met. The lesion around
 it is ContextVar-scoped, so a turn running beside it is never served by a
 lesioned faculty.
 
@@ -121,6 +122,7 @@ async def run_probe_turn(prompt: str, *, timeout_s: float = 90.0, max_tokens: in
     measured, and recording it as a zero divergence is what made three weeks of
     this campaign worthless.
     """
+    from core.brain.aura_persona import as_a_measurement
     from core.brain.types import ThinkingMode
     from core.container import ServiceContainer
 
@@ -129,13 +131,14 @@ async def run_probe_turn(prompt: str, *, timeout_s: float = 90.0, max_tokens: in
         raise TurnProbeUnavailableError("cognitive_engine_not_registered")
 
     frames = advisory_frames(prompt)
-    thought = await engine.think(
-        prompt,
-        context=probe_context(frames, max_tokens=max_tokens),
-        mode=ThinkingMode.FAST,
-        origin=PROBE_ORIGIN,
-        timeout_s=timeout_s,
-    )
+    with as_a_measurement():
+        thought = await engine.think(
+            prompt,
+            context=probe_context(frames, max_tokens=max_tokens),
+            mode=ThinkingMode.FAST,
+            origin=PROBE_ORIGIN,
+            timeout_s=timeout_s,
+        )
     text = str(getattr(thought, "content", "") or "")
     if not text.strip():
         raise TurnProbeUnavailableError("the probe turn produced no text")

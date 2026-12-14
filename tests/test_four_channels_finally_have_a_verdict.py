@@ -297,6 +297,40 @@ def test_the_health_report_shows_the_substrate_count():
     assert shown["what_this_means"]
 
 
+def test_the_probe_turn_is_a_measurement_and_the_turn_after_it_is_not():
+    """LIVE 14 December 2026: the probe's turns were read as turns she lived, and the reading ran every arm out of time.
+
+    Learning skips a turn marked a measurement (core/brain/cognitive_engine_thinking_loop.py), and the probe's turn
+    never was. The marker is held for the probe's turn alone: the job that calls it goes on in the same task.
+    """
+    import asyncio
+
+    from core.brain.aura_persona import as_measured, this_turn_is_a_measurement
+    from core.brain.influence_turn_probe import run_probe_turn
+    from core.container import ServiceContainer
+
+    seen: list[bool] = []
+
+    class _Watches:
+        async def think(self, *_args, **_kwargs):
+            seen.append(this_turn_is_a_measurement())
+            return SimpleNamespace(content="a reply with words in it")
+
+    async def the_job() -> None:
+        await run_probe_turn("anything")
+        seen.append(this_turn_is_a_measurement())
+
+    ServiceContainer.register("cognitive_engine", _Watches())
+    try:
+        asyncio.run(the_job())
+    finally:
+        ServiceContainer.register("cognitive_engine", None)
+
+    assert seen == [True, False]
+    history = [{"role": "user", "content": "an earlier message"}, {"role": "user", "content": "asked"}]
+    assert as_measured(history) == history, "outside the probe's turn, a turn keeps its history"
+
+
 def test_the_lesion_is_still_held_inside_the_probe_turn():
     """The property the whole apparatus rests on, and the cheapest to lose.
 

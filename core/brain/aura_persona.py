@@ -14,8 +14,10 @@ Source DNA:
   Alita (Battle Angel) → Earnest warrior heart, moral absolutes, fierce protection, innocent wonder
 """
 
+import contextlib
 import contextvars
 import json
+from collections.abc import Iterator
 from typing import Any
 
 from core.runtime.flags import FlagKind, declare
@@ -127,6 +129,22 @@ def leave_out(parts: Any, *, measurement: bool = True) -> frozenset[str]:
     _LEFT_OUT.set(kept)
     _MEASURED.set(bool(measurement))
     return kept
+
+
+@contextlib.contextmanager
+def as_a_measurement() -> Iterator[None]:
+    """Mark the turn run inside this block as a measurement of her, and nothing after it.
+
+    Like ``leave_out``, it keeps the turn out of what she has met and has it meet its question with no history
+    (``as_measured``). Unlike it, it leaves every part of the prompt in, for a measurement of the prompt as she has
+    it. Her influence probe asks one fixed question three times an hour and was read as three turns she lived: live
+    on 14 December 2026 the reading took up to 51 s of each arm's 90, and at 12:09 to 12:12 every arm ran out.
+    """
+    marked = _MEASURED.set(True)
+    try:
+        yield
+    finally:
+        _MEASURED.reset(marked)
 
 
 def left_out() -> frozenset[str]:
