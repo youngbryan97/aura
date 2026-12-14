@@ -309,7 +309,7 @@ class InHerWorkspace:
                 await gateway.write_text_async(self.workspace / path, text, source="mending_a_fault_of_hers")
 
     async def run(self, tests: Sequence[str], sources: Mapping[str, str], *,
-                  forcings: Path | None = None) -> tuple[dict[str, bool], str]:
+                  forcings: Path | None = None, retain_passing_nodes: bool = False) -> tuple[dict[str, bool], str]:
         """``tests`` run on ``sources``; with ``forcings``, once for each of its plans in one session
         (core/self_modification/forcing_session.py), whose verdicts are in its own file."""
         if not tests:
@@ -329,7 +329,8 @@ class InHerWorkspace:
             await self._write(sources)
             code, text = await _governed_run(
                 ["nice", "-n", "10", sys.executable, str(witness_program), "-q", "-rA", "-p", "no:cacheprovider",
-                 *plugin, *tests], cwd=self.workspace, env=env, timeout=_RUN_SECONDS, effect="compute")
+                 "-p", "no:randomly", *plugin, *tests], cwd=self.workspace, env=env, timeout=_RUN_SECONDS,
+                effect="compute")
             verdicts = await asyncio.to_thread(_trial_verdicts, receipt, code)
         finally:
             try:
@@ -338,8 +339,10 @@ class InHerWorkspace:
                 await asyncio.to_thread(scratch.cleanup)
         results = {}
         for test in tests:
-            inside = [ok for node, ok in verdicts.items() if node == test or node.split("::")[0] == test]
-            results[test] = bool(inside) and all(inside)
+            inside = {node: ok for node, ok in verdicts.items() if node == test or node.partition("::")[0] == test}
+            results[test] = bool(inside) and all(inside.values())
+            if retain_passing_nodes and not results[test]:
+                results.update({node: True for node, ok in inside.items() if ok})
         failures = text[text.find("= FAILURES ="):] if "= FAILURES =" in text else text[-4000:]
         if not verdicts and forcings is None:
             failures = "The repair trial did not return complete pytest evidence.\n" + failures
@@ -508,8 +511,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         named = [test for test in named if test != reproduction.test and not (keeps is not None and test == keeps.test)]
         if not named:
             return []
-        passed, _ = await runner.run(named, sources)
-        return [test for test in named if passed.get(test)]
+        passed, _ = await runner.run(named, sources, retain_passing_nodes=True)
+        return [test for test, ok in passed.items() if ok]
 
     held: list[str] | None = None
 
@@ -696,6 +699,18 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
         ["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None,
         timeout=30.0, effect="compute",
     )
+    gate_source = offer.get("gates_source") or offer.get("asked_again_on")
+    if head_status == 0 and head.strip() and head.strip() == offer.get("gates_commit") and gate_source == record.base:
+        rejected = next(
+            (name for name, gate in offer["gates"].items()
+             if isinstance(gate, Mapping) and gate.get("passed") is False and gate.get("finished") is True),
+            None,
+        )
+        if rejected is not None:
+            return await _stop(
+                record, f"{rejected} already rejected this draft on the current source",
+                offer["gates"][rejected].get("tail", ""), by_design=True,
+            )
     file = fault.call.file
     before_status, before = await _governed_run(
         ["git", "-c", "core.fsmonitor=false", "show", f"{record.base}:{file}"], cwd=workspace, env=None,

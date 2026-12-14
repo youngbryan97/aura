@@ -2989,6 +2989,16 @@ Controlled tests cover supervised source promotion and the
 rotation through eligible faults. An ordinary autonomous mend passing
 all its live gates remains open.
 
+On 14 December the signed runtime repeatedly checked an unchanged
+board-conversation draft on the same source revision. Its completed
+test gate rejected the change because the conversation path returned
+no value. Repair trials now retain passing pytest nodes even when a
+sibling in the same file fails. A draft already rejected by a finished
+gate on the exact offered commit and base retains that verdict and
+waits for relevant source changes. A changed base can still reach
+the gates. The signed run exposed the failure and the isolated tests
+cover the changed admission path.
+
 ### Capability observations during startup
 
 The signed runtime on `1e6ad533f` recorded a 3.67-second catalog

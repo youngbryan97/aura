@@ -141,6 +141,28 @@ def test_a_draft_another_gate_refused_is_still_asked_again(her_source, monkeypat
     assert said["why"] == "her draft asked of her gates again" and asked
 
 
+def test_a_finished_gate_is_not_retried_for_the_same_rejected_draft_and_source(her_source, monkeypatch):  # noqa: F811
+    record = _refused_draft(her_source, [])
+    record.offer.update(
+        gates={"tests": {"passed": False, "finished": True, "tail": "a guarded result changed"}},
+        gates_commit=record.offer["commit"],
+        asked_again_on=record.base,
+    )
+    work._write_now(record)
+
+    async def taken(*_args):
+        raise AssertionError("ran the same rejected draft again")
+
+    monkeypatch.setattr(mending, "_taken_and_loaded", taken)
+    result = asyncio.run(mending._her_draft_asked_again(record, record.workspace, fault=None))
+    assert result["status"] == work.STALLED
+    assert result["why"] == "tests already rejected this draft on the current source"
+    kept = work.load(record.slug)
+    assert kept.stalled_on == record.base
+    assert kept.offer == record.offer
+    assert kept.last_check["evidence"] == "a guarded result changed"
+
+
 # Round seven of the red team (22 November 2026) wrote three counterexamples the outside check really returned, each of
 # which this writer turned into a test that failed on the code before the draft, or kept a crash as a requirement.
 _ROUND_SEVEN = {

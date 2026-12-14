@@ -974,7 +974,7 @@ def take_it_herself(slug: str) -> dict[str, Any]:
         record.status, record.quiet_passes = WORKING, 0
         record.said.append({"words": f"My own yes asked the gates first, and {failed} failed:\n"
                                      f"{gates[failed]['tail']}", "at": time.time()})
-        record.offer = {**record.offer, "gates": gates, "gates_commit": checked_commit}
+        record.offer = {**record.offer, "gates": gates, "gates_commit": checked_commit, "gates_source": head}
         _write_now(record)
         logger.warning("her draft for '%s' did not pass %s; it is hers to mend", record.goal[:60], failed)
         return {"ok": False, "why": f"{failed} failed", "gates": gates}

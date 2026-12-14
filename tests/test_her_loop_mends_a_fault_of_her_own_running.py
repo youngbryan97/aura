@@ -147,6 +147,8 @@ async def test_repair_trials_require_a_normal_pass_of_every_pytest_phase(tmp_pat
     targets = [f"test_candidate.py::test_{name}" for name in names]
     verdicts, _ = await InHerWorkspace(tmp_path, {}).run(targets, {})
     assert verdicts == {target: name == "genuine_pass" for target, name in zip(targets, names, strict=True)}
+    retained, _ = await InHerWorkspace(tmp_path, {}).run(["test_candidate.py"], {}, retain_passing_nodes=True)
+    assert retained == {"test_candidate.py": False, "test_candidate.py::test_genuine_pass": True}
 
 
 def test_the_lines_ranked_are_the_raise_first_then_its_function():
