@@ -842,9 +842,7 @@ async def test_response_generation_downshifts_on_thermal_pressure(monkeypatch, r
 @pytest.mark.asyncio
 async def test_response_generation_executes_required_search_before_answering(monkeypatch):
     state = AuraState()
-    state.cognition.current_objective = (
-        "Search the web for current NASA Europa page and tell me source title only."
-    )
+    state.cognition.current_objective = "What is the title of the current NASA Europa page?"
     state.cognition.current_origin = "desktop_ui"
     state.cognition.current_mode = CognitiveMode.REACTIVE
     state.response_modifiers["matched_skills"] = ["web_search"]
@@ -886,7 +884,7 @@ async def test_response_generation_executes_required_search_before_answering(mon
     assert capability.calls
     skill_name, params, context = capability.calls[0]
     assert skill_name == "web_search"
-    assert params["query"] == "current NASA Europa page"
+    assert params["query"] == "What is the title of the current NASA Europa page"
     assert params["retain"] is False
     assert context["effect_scope"] == "read_only_external_io"
     assert new_state.response_modifiers["last_skill_ok"] is True
@@ -896,7 +894,7 @@ async def test_response_generation_executes_required_search_before_answering(mon
 
 
 @pytest.mark.asyncio
-async def test_response_generation_preserves_source_definition_search_tail(monkeypatch):
+async def test_response_generation_leaves_directed_search_to_ingress(monkeypatch):
     state = AuraState()
     state.cognition.current_objective = (
         "Please search the web for one current NASA page about Europa. "
@@ -940,12 +938,8 @@ async def test_response_generation_preserves_source_definition_search_tail(monke
         },
     )
 
-    assert capability.calls
-    _, params, _ = capability.calls[0]
-    assert "one current NASA page about Europa" in params["query"]
-    assert "what NASA says Europa is" in params["query"]
-    assert "Tell me the source title" not in params["query"]
-    assert new_state.response_modifiers["last_skill_ok"] is True
+    assert not capability.calls
+    assert "required_search_evidence_executed" not in new_state.response_modifiers
 
 
 def test_required_search_cleaner_uses_original_request_inside_repair_prompt():
@@ -971,9 +965,7 @@ def test_required_search_cleaner_uses_original_request_inside_repair_prompt():
 @pytest.mark.asyncio
 async def test_response_generation_required_search_uses_service_container_fallback(monkeypatch):
     state = AuraState()
-    state.cognition.current_objective = (
-        "Search the web for current NASA Europa page and tell me source title only."
-    )
+    state.cognition.current_objective = "What is the title of the current NASA Europa page?"
     state.cognition.current_origin = "desktop_ui"
     state.cognition.current_mode = CognitiveMode.REACTIVE
     state.response_modifiers["matched_skills"] = ["web_search"]
@@ -1034,9 +1026,7 @@ async def test_response_generation_required_search_uses_service_container_fallba
 @pytest.mark.asyncio
 async def test_response_generation_repairs_false_search_inability_after_evidence(monkeypatch):
     state = AuraState()
-    state.cognition.current_objective = (
-        "Search the web for one current NASA page about Europa, then answer with the source title and one sentence."
-    )
+    state.cognition.current_objective = "What is Europa according to NASA's current page?"
     state.cognition.current_origin = "desktop_ui"
     state.cognition.current_mode = CognitiveMode.REACTIVE
     state.response_modifiers["matched_skills"] = ["web_search"]
@@ -1101,9 +1091,7 @@ async def test_response_generation_answers_from_search_evidence_when_cortex_fail
     receipt_key,
 ):
     state = AuraState()
-    state.cognition.current_objective = (
-        "Search the web for one current NASA page about Europa, then answer with the source title and one sentence."
-    )
+    state.cognition.current_objective = "What is Europa according to NASA's current page?"
     state.cognition.current_origin = "desktop_ui"
     state.cognition.current_mode = CognitiveMode.REACTIVE
     state.response_modifiers["matched_skills"] = ["web_search"]
@@ -1481,9 +1469,14 @@ async def test_response_generation_treats_prefixed_user_origin_as_foreground(mon
 @pytest.mark.asyncio
 async def test_full_phase_uses_the_dated_transcript_admitted_by_the_reply_path(monkeypatch):
     import time
+    from contextvars import ContextVar
+    from threading import get_ident
 
     from core.utils.injected_blocks import stamp_runtime_payload
 
+    turn_scope = ContextVar("test_prompt_assembly_turn_scope")
+    turn_scope.set("admitted turn")
+    loop_thread = get_ident()
     for flag in ("AURA_TESTING", "AURA_AGI_MAX_TASKS", "AURA_PROOF_RUN"):
         monkeypatch.delenv(flag, raising=False)
     state = AuraState()
@@ -1495,6 +1488,8 @@ async def test_full_phase_uses_the_dated_transcript_admitted_by_the_reply_path(m
     assembled = []
 
     def build(_state, request, **kwargs):
+        assert get_ident() != loop_thread
+        assert turn_scope.get() == "admitted turn"
         assembled.append(kwargs)
         return [{"role": "system", "content": "context"},
                 *kwargs.get("conversation_history", []), {"role": "user", "content": request}]

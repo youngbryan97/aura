@@ -4722,7 +4722,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 )
             else:
                 system_prompt = self._build_system_prompt(new_state)
-                messages = ContextAssembler.build_messages(new_state, objective)
+                messages = await asyncio.to_thread(ContextAssembler.build_messages, new_state, objective)
                 if messages and messages[0].get("role") == "system":
                     base_system = str(messages[0].get("content") or "").strip()
                     messages[0]["content"] = (

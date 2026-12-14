@@ -1539,19 +1539,14 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
 
                     serving["model_path"] = get_brainstem_path()
 
-                def _assemble(
+                async def _assemble(
                     history: list[dict[str, Any]] | None,
                     note: str | None,
                 ) -> list[dict[str, str]]:
-                    if history is None:
-                        return ContextAssembler.build_messages(state, objective, **serving)
-                    return ContextAssembler.build_messages(
-                        state,
-                        objective,
-                        conversation_history=history,
-                        history_note=note,
-                        **serving,
-                    )
+                    view = {} if history is None else {"conversation_history": history, "history_note": note}
+                    # A cold catalog or entailment reader can block. Copy the
+                    # same turn scope for the first read and every rebuild.
+                    return await asyncio.to_thread(ContextAssembler.build_messages, state, objective, **view, **serving)
 
                 await bind_unified_context_to_state(state, objective)
                 runtime_context = kwargs.get("context")
@@ -1568,7 +1563,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
 
                     reached = await asyncio.to_thread(reached_history_for_turn, runtime_context)
                     delivered_history, delivered_note = reached.messages, reached.note
-                messages = _assemble(delivered_history, delivered_note)
+                messages = await _assemble(delivered_history, delivered_note)
             contract = await asyncio.to_thread(
                 build_response_contract, state,
                 objective,
@@ -1584,7 +1579,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     runtime_context=kwargs.get("context") if isinstance(kwargs.get("context"), dict) else {},
                 )
                 if search_executed:
-                    messages = _assemble(delivered_history, delivered_note)
+                    messages = await _assemble(delivered_history, delivered_note)
                     contract = await asyncio.to_thread(
                         build_response_contract, state,
                         objective,
@@ -1597,7 +1592,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     router=container.get("llm_router") if hasattr(container, "get") else None,
                     origin=origin, tier=state.response_modifiers.get("model_tier", "primary"),
                 ):
-                    messages = _assemble(delivered_history, delivered_note)
+                    messages = await _assemble(delivered_history, delivered_note)
             if (
                 contract.reason != "ordinary_dialogue"
                 and messages
