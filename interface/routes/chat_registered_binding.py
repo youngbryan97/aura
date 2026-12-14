@@ -42,7 +42,7 @@ from interface.routes.chat_file_binding import (
     read_file_operation,
     run_bound_file_operation,
 )
-from interface.routes.chat_floor_analysis import FileProofRequest, run_bound_file_proof
+from interface.routes.chat_floor_analysis import FileComputationRequest, run_bound_file_computation
 from interface.routes.chat_inquiry_clarification import (
     BindingClarification,
     InquiryReading,
@@ -218,7 +218,8 @@ def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
     return readings
 
 
-def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationReading], ...]] | FileProofRequest | None:
+def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationReading], ...]] | FileComputationRequest | None:
+    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses, result_consumer
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
@@ -250,8 +251,13 @@ def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationR
         if not identified and len(readings) == 1 and len(clauses.parts) == 2 and not clauses.denied:
             source_clause, source = readings[0]
             if ((source.name, source.operation, source.effect_scope) == (FileOperationSkill.name, "read", "read_only")
-                    and result_consumer(part, predicate="solve") is not None):
-                return FileProofRequest(source_clause, source)
+                    and (consumer := result_consumer(part)) is not None):
+                if consumer.predicate == "solve":
+                    return FileComputationRequest(source_clause, source)
+                matching = [adapter for transform, adapter in OBSERVED_PROCEDURE_TRANSFORMS
+                            if transform.predicate == consumer.predicate]
+                if len(matching) == 1:
+                    return FileComputationRequest(source_clause, source, matching[0])
         if len(identified) != 1:
             return None
         readings.append((part, identified[0]))
@@ -269,8 +275,8 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
         record_latency("binding", time.monotonic() - began)
     if group is None:
         return None
-    if isinstance(group, FileProofRequest):
-        return await run_bound_file_proof(said, group, budget_s=_MAX_GROUP_SECONDS)
+    if isinstance(group, FileComputationRequest):
+        return await run_bound_file_computation(said, group, budget_s=_MAX_GROUP_SECONDS)
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.runtime.turn_outcome import current_turn
     from interface.routes.chat_no_reply import no_reply_response

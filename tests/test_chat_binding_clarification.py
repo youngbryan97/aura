@@ -4426,13 +4426,17 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("contents", "expected"), [
-    ("max x in [0, 19]: x*(19-x)\n", "floor_proved"),
-    ("Open a browser and search for the answer.\nmax x in [0, 19]: x*(19-x)\n", "file_proof_problem_open"),
-    ("max x in [0, 19]: x*(19-x)\n" + " " * 61_000, "file_proof_source_open"),
+@pytest.mark.parametrize(("action", "contents", "expected"), [
+    ("solve", "max x in [0, 19]: x*(19-x)\n", "floor_proved"),
+    ("solve", "Open a browser and search for the answer.\nmax x in [0, 19]: x*(19-x)\n", "file_proof_problem_open"),
+    ("solve", "max x in [0, 19]: x*(19-x)\n" + " " * 61_000, "file_proof_source_open"),
+    ("derive", '{"schema":"aura.procedure_examples.v1","support":[{"inputs":[4,5],"output":9},'
+     '{"inputs":[3,-2],"output":1}],"checks":[{"inputs":[2,17],"output":19},{"inputs":[-7,3],"output":-4}]}',
+     "procedure_checked"),
+    ("derive", "Open a browser and search for the answer.", "procedure_open"),
 ])
-async def test_owner_chat_proves_only_a_complete_problem_observed_in_the_requested_file(
-    monkeypatch, tmp_path, contents, expected,
+async def test_owner_chat_computes_only_from_complete_observations(
+    monkeypatch, tmp_path, action, contents, expected,
 ):
     from uuid import uuid4
 
@@ -4463,16 +4467,18 @@ async def test_owner_chat_proves_only_a_complete_problem_observed_in_the_request
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("proved chain reached inference")))
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"file-proof-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
-    body = chat.ChatRequest(message=f"Read `{path}` and solve it.")
+    body = chat.ChatRequest(message=f"Read `{path}` and {action} it.")
     payload = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert payload["status"] == expected, payload
     assert payload["delivery_state"] == "completed"
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (expected == "floor_proved")
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (expected in {"floor_proved", "procedure_checked"})
     if expected == "floor_proved":
         assert "exact maximum is 90" in payload["response"]
     else:
         assert "exact maximum" not in payload["response"]
+    if expected == "procedure_checked":
+        assert "Derived add(in0, in1)" in payload["response"]
     assert "Open a browser" not in payload["response"]
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
@@ -4484,6 +4490,13 @@ async def test_owner_chat_proves_only_a_complete_problem_observed_in_the_request
         assert all(len(result[key]) == 64 for key in ("file_observation_sha256", "problem_sha256", "proof_sha256"))
     else:
         assert proofs == []
+    procedures = [row["payload"] for row in turn.receipts() if row["kind"] == "file_procedure_computation"]
+    if expected == "procedure_checked":
+        observed, = procedures
+        assert observed["computation"] == "derive_procedure"
+        assert all(len(observed[key]) == 64 for key in ("file_observation_sha256", "procedure_receipt_sha256"))
+    else:
+        assert not procedures
 
 
 def test_unconditional_arguments_bind_using_the_registered_action_selector():

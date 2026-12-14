@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText
+from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText, ResultTransform
 from core.cognition.worked_apart import DeferredWork, worked_apart
 
 
@@ -31,6 +31,14 @@ async def derive_procedure(source: ObservedFileText) -> dict[str, Any]:
 async def apply_procedure(source: ObservedFileText) -> dict[str, Any]:
     """Reverify an explicitly provided computation before executing fresh inputs."""
     return await _work(source, apply=True)
+
+
+OBSERVED_PROCEDURE_TRANSFORMS = (
+    (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples."),
+     derive_procedure),
+    (ResultTransform("apply", "source", "Reverify and run the supplied procedure on the observed inputs."),
+     apply_procedure),
+)
 
 
 def checked_procedure_text(result: Any) -> AttributedSourceText:
