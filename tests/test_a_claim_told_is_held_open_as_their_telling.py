@@ -59,12 +59,16 @@ def test_each_further_claim_from_one_person_is_worth_less_to_check(tmp_path):
     assert engine.hear_a_claim("Someone new says this.", "Ana").urgency == pytest.approx(1.0)
 
 
-def test_only_as_many_are_held_as_her_inquiries_hold_and_the_least_worth_checking_give_way(tmp_path):
+def test_overflow_claims_give_up_a_research_slot_and_keep_their_evidence(tmp_path):
     engine = _engine(tmp_path)
     for i in range(InquiryEngine.MAX_ACTIVE + 3):
         engine.hear_a_claim(f"Claim number {i} is true.", "Sam")
-    assert len(engine._questions) == InquiryEngine.MAX_ACTIVE
-    assert engine.hear_a_claim("A first claim from someone else.", "Ana") is not None
+    assert engine.get_status()["active_questions"] == InquiryEngine.MAX_ACTIVE
+    assert engine.get_status()["queued_questions"] == 3
+    newcomer = engine.hear_a_claim("A first claim from someone else.", "Ana")
+    assert newcomer.status == "open"
+    assert engine.get_status()["queued_questions"] == 4
+    assert all(q.told for q in engine._questions)
 
 
 def test_settling_the_claim_scores_the_person_who_told_it(tmp_path):

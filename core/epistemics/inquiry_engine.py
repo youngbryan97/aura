@@ -154,7 +154,7 @@ class OpenQuestion:
     provisional_answer: str = ""
     confidence: float = 0.0
     research_attempts: int = 0
-    status: str = "open"          # "open", "forming", "settled", "suspended"
+    status: str = "open"          # "open", "forming", "contested", "queued", "settled", "suspended"
     # How many times this question came up in conversation
     conversation_references: int = 0
     answer_evidence: AnswerEvidence | None = None
@@ -367,6 +367,7 @@ class InquiryEngine:
 
     name = "inquiry_engine"
     MAX_ACTIVE = 7
+    MAX_HELD = 50
     MAX_RESEARCH_ATTEMPTS = 5
     RESEARCH_INTERVAL = 600
 
@@ -489,7 +490,8 @@ class InquiryEngine:
         if held is not None:
             await off_the_loop(self._save, require_durable=True)
             return held
-        if len(self._questions) >= self.MAX_ACTIVE:
+        if (len(self._questions) >= self.MAX_HELD
+                or proposition and sum(map(self._researchable, self._questions)) >= self.MAX_ACTIVE):
             return None
         held, _ = self._open_question(question, domain, 0.5)
         await off_the_loop(self._save, require_durable=True)
@@ -502,6 +504,8 @@ class InquiryEngine:
         for existing in self._questions:
             if (existing.question, existing.domain) == (question, domain):
                 return existing, False
+        if len(self._questions) >= self.MAX_HELD:
+            raise ValueError("The inquiry journal has no space for a new question.")
 
         now = time.time()
         opened = OpenQuestion(
@@ -509,7 +513,7 @@ class InquiryEngine:
             opened_at=now, last_active=now,
         )
         self._questions.append(opened)
-        self._trim_to_max()
+        self._allocate_research_slots()
         logger.info("New inquiry: [%s] %s", domain, question[:80])
         return opened, True
 
@@ -532,6 +536,8 @@ class InquiryEngine:
         teaches = how_much_a_check_would_teach(record, where, waiting=waiting)
         q = self._get_by_id(identity)
         if q is None:
+            if len(self._questions) >= self.MAX_HELD:
+                return None
             now = time.time()
             q = OpenQuestion(identity, claim, "told_claim", teaches, now, now)
             self._questions.append(q)
@@ -542,8 +548,8 @@ class InquiryEngine:
             q, HOLDS, f"{by} said so", reliability_of(record, where)[0], where=where, address=f"conversation:{by}",
             digest=hashlib.sha256(f"{by}\n{claim}".encode()).hexdigest(),
         )
-        self._trim_to_max()
-        return q if self._get_by_id(identity) is q else None
+        self._allocate_research_slots()
+        return q
 
     async def hear_a_claim_async(self, claim: str, by: str) -> OpenQuestion | None:
         """``hear_a_claim`` on the event loop, with the record written off it."""
@@ -563,14 +569,16 @@ class InquiryEngine:
         q = self._get_by_id(identity)
         now = time.time()
         if q is None:
+            if len(self._questions) >= self.MAX_HELD:
+                return None
             q = OpenQuestion(identity, question, "wondered", 0.0, now, now)
             self._questions.append(q)
         q.conversation_references += 1
         q.last_active = now
         raised = q.conversation_references
         q.urgency = max(q.urgency, raised / (raised + 1.0))
-        self._trim_to_max()
-        return q if self._get_by_id(identity) is q else None
+        self._allocate_research_slots()
+        return q
 
     async def wonder_async(self, question: str) -> OpenQuestion | None:
         """``wonder`` on the event loop, with the record written off it."""
@@ -622,6 +630,7 @@ class InquiryEngine:
         q.status = "settled"
         self._questions.remove(q)
         self._settled = [*self._settled[-49:], q]
+        self._allocate_research_slots()
 
     def _researchable(self, q: OpenQuestion) -> bool:
         return (q.status in {"open", "forming", "contested"}
@@ -689,9 +698,10 @@ class InquiryEngine:
 
     async def _research_once(self) -> None:
         await self._reconcile_verified_disputes()
+        self._allocate_research_slots()
         q = min(
             (q for q in self._questions if self._researchable(q)),
-            key=lambda item: (item.last_research_at, -item.urgency),
+            key=self._research_order,
             default=None,
         )
         if q is not None:
@@ -732,7 +742,7 @@ class InquiryEngine:
         existing = {q.id for q in self._questions}
         now = time.time()
         for identity, dispute in current.items():
-            if len(self._questions) >= self.MAX_ACTIVE:
+            if len(self._questions) >= self.MAX_HELD or sum(map(self._researchable, self._questions)) >= self.MAX_ACTIVE:
                 break
             if identity in existing or len(dispute.claim) > 500:
                 continue
@@ -818,6 +828,7 @@ class InquiryEngine:
                 q.suspension_reason = "The independent sources did not establish a checked answer."
             else:
                 q.suspension_reason = "The research budget ended with source observations unavailable."
+        self._allocate_research_slots()
         await off_the_loop(self._save)
 
     # ─── Seeding ─────────────────────────────────────────────────────────────
@@ -832,7 +843,8 @@ class InquiryEngine:
             if q.answer_evidence is not None and q.answer_evidence.matches(q.question)
         }
         seeded = 0
-        available = min(5, self.MAX_ACTIVE - sum(q.status != "suspended" for q in self._questions))
+        available = min(5, self.MAX_HELD - len(self._questions),
+                        self.MAX_ACTIVE - sum(map(self._researchable, self._questions)))
         for gap in gaps:
             if seeded >= available:
                 break
@@ -847,16 +859,19 @@ class InquiryEngine:
 
     # ─── Helpers ─────────────────────────────────────────────────────────────
 
-    def _trim_to_max(self):
-        """Keep only MAX_ACTIVE questions. Suspend lowest-urgency ones."""
-        if len(self._questions) <= self.MAX_ACTIVE:
-            return
-        sorted_q = sorted(self._questions, key=lambda q: (q.status != "suspended", q.urgency), reverse=True)
-        keep    = sorted_q[:self.MAX_ACTIVE]
-        suspend = sorted_q[self.MAX_ACTIVE:]
-        for q in suspend:
-            q.status = "suspended"
-        self._questions = keep
+    @staticmethod
+    def _research_order(question: OpenQuestion) -> tuple[float, float, float]:
+        return question.last_research_at, -question.urgency, question.opened_at
+
+    def _allocate_research_slots(self) -> None:
+        """Fit pending inquiries to the research budget while retaining the rest."""
+        pending = sorted((q for q in self._questions if q.status == "queued" or self._researchable(q)),
+                         key=self._research_order)
+        for index, q in enumerate(pending):
+            if index >= self.MAX_ACTIVE:
+                q.status = "queued"
+            elif q.status == "queued":
+                q.status = "open"
 
     def _get_by_id(self, question_id: str) -> OpenQuestion | None:
         return next((q for q in self._questions if q.id == question_id), None)
@@ -890,7 +905,7 @@ class InquiryEngine:
         if not question_text:
             raise ValueError("question text is required")
         status = str(payload.get("status", "open") or "open").lower()
-        if status not in {"open", "forming", "settled", "suspended", "contested"}:
+        if status not in {"open", "forming", "settled", "suspended", "contested", "queued"}:
             status = "open"
         opened_at = _clamp(payload.get("opened_at", time.time()), low=0.0, high=time.time(), default=time.time())
         last_active = _clamp(payload.get("last_active", opened_at), low=opened_at, high=time.time(), default=opened_at)
@@ -1069,6 +1084,7 @@ class InquiryEngine:
                     extra={"path": str(self._db_path)},
                 )
                 logger.debug("Skipped invalid active inquiry: %s", exc)
+        self._allocate_research_slots()
         for qd in data.get("settled", []):
             try:
                 restored = self._restore_question(qd)
@@ -1088,6 +1104,7 @@ class InquiryEngine:
         active = [q for q in self._questions if self._researchable(q)]
         return {
             "active_questions": len(active),
+            "queued_questions": sum(q.status == "queued" for q in self._questions),
             "suspended_questions": sum(q.status == "suspended" for q in self._questions),
             "settled":          sum(q.answer_evidence is not None and q.answer_evidence.matches(q.question) for q in self._settled),
             "most_urgent":      max(active, key=lambda q: q.urgency).question[:60] if active else None,

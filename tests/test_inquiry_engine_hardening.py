@@ -509,6 +509,59 @@ async def test_scheduler_visits_questions_in_each_researchable_state(tmp_path, m
 
 
 @pytest.mark.asyncio
+async def test_queued_goal_restores_and_enters_a_released_research_slot(tmp_path, monkeypatch):
+    engine = _blank_engine(tmp_path)
+    for index in range(engine.MAX_ACTIVE):
+        await engine.open_question_async(f"Where was sensor {index} calibrated?", "test", urgency=0.8)
+
+    goal = "Which replacement cable fits the microscope?"
+    pending = await engine.investigate_goal_async(goal)
+    assert pending.status == "queued"
+    restored = _blank_engine(tmp_path)
+    restored._load()
+    held = restored._get_by_id(pending.id)
+    assert held is not None and held.question == goal and held.status == "queued"
+
+    # An existing investigation reaches the end of its research budget.
+    admitted = restored.get_active_question()
+    admitted.research_rounds = restored.MAX_RESEARCH_ATTEMPTS - 1
+
+    async def local_sources(_question):
+        return ()
+
+    monkeypatch.setattr("core.epistemics.inquiry_engine.read_local_sources", local_sources)
+    await restored._research_question(admitted)
+    assert admitted.status == "suspended" and held.status == "open"
+
+    restarted = _blank_engine(tmp_path)
+    restarted._load()
+    assert restarted._get_by_id(pending.id).status == "open"
+    assert restarted._get_by_id(admitted.id).status == "suspended"
+    assert restarted.get_status()["active_questions"] == engine.MAX_ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_an_unserved_inquiry_gets_a_read_before_higher_urgency_retries(tmp_path, monkeypatch):
+    engine = _blank_engine(tmp_path)
+    monkeypatch.setattr(engine, "MAX_ACTIVE", 2)
+    higher = [await engine.open_question_async(f"Where is reading {index} kept?", "test", 1.0) for index in range(2)]
+    waiting = await engine.open_question_async("Which cable fits the microscope?", "test", 0.1)
+    assert waiting.status == "queued"
+    sought = []
+
+    async def local_sources(question):
+        sought.append(question)
+        return ()
+
+    monkeypatch.setattr("core.epistemics.inquiry_engine.read_local_sources", local_sources)
+    for _ in range(3):
+        await engine._research_once()
+
+    assert sought == [q.question for q in (*higher, waiting)]
+    assert waiting.research_rounds == 1
+
+
+@pytest.mark.asyncio
 async def test_startup_seeding_saves_once_and_off_the_loop(tmp_path, monkeypatch):
     from threading import get_ident
     from types import SimpleNamespace

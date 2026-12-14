@@ -200,6 +200,8 @@ class GoalPlanner:
                 held = await inquiry.investigate_goal_async(goal)
                 if held is None:
                     return StepActionResult(False, "The exact goal could not be held for local investigation.", deferred=True)
+                if held.status == "queued":
+                    return StepActionResult(False, f"Inquiry {held.id} is queued for a local research slot.", deferred=True)
                 if held.status == "suspended":
                     return StepActionResult(False, f"Inquiry {held.id} paused. {held.suspension_reason}", deferred=True)
                 evidence = held.answer_evidence if held.status == "settled" else None
