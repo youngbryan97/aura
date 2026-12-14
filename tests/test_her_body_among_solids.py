@@ -195,6 +195,30 @@ def test_walking_off_witnessed_support_falls_to_the_next_surface():
     assert ys[-1] == 330.0
 
 
+def test_a_lateral_impulse_can_leave_support_with_gravity_in_any_orientation():
+    start = np.array([100.0, 200.0])
+    upper = (np.array([100.0, 215.0]), (120.0, 10.0))
+    lower = (np.array([350.0, 290.0]), (600.0, 10.0))
+    for axes in ([0, 1], [1, 0]):
+        scene = _scene(_wall(*((center[axes], np.array(size)[axes]) for center, size in (upper, lower))),
+                       start=tuple(start[axes]), paths={"impulse": lambda t: np.array([min(t, 0.5) * 240, 0.0])[axes]})
+        scene.support_gravity = tuple(np.array([0.0, 600.0])[axes])
+        coordinates = _her_path(scene, Plan(held=((0.0, ""),), presses=((0.0, "impulse"),)))[:2]
+        assert coordinates[axes[0]][-1] == 220.0
+        assert coordinates[axes[1]][0] == 200.0
+        assert coordinates[axes[1]][-1] == 275.0
+
+
+def test_a_measured_jump_does_not_add_gravity_a_second_time():
+    floor = ((100.0, 215.0), (400.0, 10.0))
+    scene = _scene(_wall(floor), paths={"jump": _jump})
+    plan = Plan(held=((0.0, ""),), presses=((0.0, "jump"),))
+    expected = _her_path(scene, plan)
+    scene.support_gravity = (0.0, 600.0)
+
+    np.testing.assert_array_equal(_her_path(scene, plan)[1], expected[1])
+
+
 def test_a_nearby_box_does_not_establish_ground_support():
     mine = _thing(1, 0, 100.0, 180.0, *SIZE)
     floor = _thing(2, 5, 100.0, 215.0, 120.0, 10.0)

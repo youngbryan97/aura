@@ -648,8 +648,21 @@ def _her_path_among_solids(scene: _Scene, plan: Plan) -> _BodyPath:
     previous = 0.0
     going = scene.going
     presses = [(at, scene.paths[press]) for at, press in plan.presses if press in scene.paths]
+    gravity = scene.support_gravity
+    offsets = None
+    if presses:
+        offsets = np.zeros((len(times), 2))
+        for at, path in presses:
+            first = int(np.searchsorted(times, at))
+            for index in range(first, len(times)):
+                dx, dy = path(float(times[index]) - at)
+                # A measured displacement along the pull can already
+                # include gravity. Orthogonal motion can compose with it.
+                if gravity is not None and dx * gravity[0] + dy * gravity[1] != 0.0:
+                    gravity = None
+                offsets[index, 0] += dx
+                offsets[index, 1] += dy
     carried = (0.0, 0.0)
-    gravity = scene.support_gravity if not presses else None
     fall = (0.0, 0.0)
     for index, when in enumerate(times):
         key = next(key for start, key in reversed(plan.held) if start <= when - STEP_S / 2 or start == 0.0)
@@ -680,12 +693,8 @@ def _her_path_among_solids(scene: _Scene, plan: Plan) -> _BodyPath:
                 fall = tuple(0.0 if axis in landed else speed + gravity[axis] * step
                              for axis, speed in enumerate(fall))
         x, y = _within(x, y, scene.bounds)
-        if presses:
-            meant = [0.0, 0.0]
-            for at, path in presses:
-                if when >= at:
-                    dx, dy = path(float(when) - at)
-                    meant[0], meant[1] = meant[0] + dx, meant[1] + dy
+        if offsets is not None:
+            meant = offsets[index]
             if meant[0] != carried[0] or meant[1] != carried[1]:
                 before = (x, y)
                 x, y, _stopped = _moved_against(scene.solids, (x, y), (meant[0] - carried[0], meant[1] - carried[1]))
