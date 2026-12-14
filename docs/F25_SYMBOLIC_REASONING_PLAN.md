@@ -3084,6 +3084,14 @@ frontier exhausted without rerunning a predicate. The report distinguishes
 already checked candidates, unresolved computations and receipts for
 new belief updates.
 
+The 21 historical proofs also had matching measured outcomes and an
+existing scientific observation apiece. Their discovery records lacked
+the receipt link. After proving the claim again, the current engine can
+link that earlier outcome by its exact claim and hypothesis identity.
+Replaying a copy of the live rows restored all 21 links, preserved each
+original outcome receipt and added zero trials to those hypotheses.
+The same isolated run committed the 19 newly reached proofs.
+
 Generated command-line trials use macOS Seatbelt to restrict user-data reads,
 network and writes. Each trial gets a minimal environment, a writable case
 directory and explicit program inputs. The isolated runner exercised all ten

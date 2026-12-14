@@ -1164,13 +1164,16 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
         report = await asyncio.to_thread(engine.run_discovery_cycle, max_time_s=6.0)
         proven = list(report.proven)
         supported = list(report.supported)
-        if not proven and not supported:
+        if not proven and not supported and not report.commitments_recovered:
             return
-        headline = proven[0].statement if proven else supported[0].statement
+        example = proven[0] if proven else supported[0] if supported else None
+        summary = (f"Proved {len(proven)} new law(s), found evidence for {len(supported)} pattern(s), "
+                   f"and added {report.committed} law(s) to belief.")
+        if report.commitments_recovered:
+            summary += f" Rechecked and recorded {report.commitments_recovered} earlier proof(s)."
         self._emit_feed(
             "Frontier Discovery",
-            f"Proved {len(proven)} new law(s), found evidence for {len(supported)} pattern(s), "
-            f"and added {report.committed} law(s) to belief. Example: {headline}",
+            summary + (f" Example: {example.statement}" if example is not None else ""),
             category="Discovery",
         )
         committed = next((conjecture for conjecture in proven if conjecture.committed), None)

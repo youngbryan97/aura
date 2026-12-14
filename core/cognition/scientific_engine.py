@@ -255,6 +255,73 @@ class ScientificEngine:
             return retained
         return None
 
+    def record_verified_observation(self, claim: str, *, prior_confidence: float, note: str) -> str | None:
+        """Project one exact verifier observation, including after an interrupted projection."""
+        from core.cognition.outcome_ledger import get_outcome_ledger
+
+        with self._lock:
+            with connecting(self._connect()) as conn:
+                row = conn.execute(
+                    _HYPOTHESES + " WHERE claim=? AND predicted_observable=? AND expected=? "
+                    "ORDER BY updated_at DESC LIMIT 1",
+                    (claim, "verifier_holds", 1.0),
+                ).fetchone()
+            if row is None:
+                hypothesis_id = self.form_hypothesis(
+                    claim, predicted_observable="verifier_holds", expected=1.0, prior_confidence=prior_confidence,
+                )
+                experiment = None
+            else:
+                hypothesis = self._hypothesis(row)
+                hypothesis_id, experiment = hypothesis.hypothesis_id, hypothesis.receipt_id
+                self._cache[hypothesis_id] = hypothesis
+            if experiment:
+                if self.observe(hypothesis_id, 1.0, note=note, experiment_id=experiment) is not None:
+                    return experiment
+                if row is not None and hypothesis.trials:
+                    return self._link_legacy_verifier_observation(hypothesis, experiment, note)
+                if get_outcome_ledger().receipt_status(experiment) == "pending":
+                    return None
+            experiment = self.run_experiment(hypothesis_id)
+            if experiment and self.observe(hypothesis_id, 1.0, note=note, experiment_id=experiment) is not None:
+                return experiment
+        return None
+
+    def _link_legacy_verifier_observation(self, h: Hypothesis, experiment: str, note: str) -> str | None:
+        """Attach a matching historical receipt to its existing observation without applying it again."""
+        from core.cognition.outcome_ledger import get_outcome_ledger
+
+        if h.trials != 1 or h.supports != 1 or len(h.evidence) != 1:
+            return None
+        saved, = h.evidence
+        if (saved.get("receipt_id") not in (None, experiment) or saved.get("observed") != 1.0
+                or saved.get("note") != note):
+            return None
+        receipt = get_outcome_ledger().measured_observation(
+            experiment, expected_subject=("experiment", f"experiment:{h.claim}"),
+            expected_source=("hypothesis", h.hypothesis_id),
+        )
+        if (receipt is None or receipt.observed != 1.0 or receipt.expected != h.expected
+                or receipt.context.get("predicted_observable") != h.predicted_observable
+                or receipt.context.get("notes") != [note]):
+            return None
+        if saved.get("receipt_id") == experiment:
+            return experiment
+        evidence = [{**saved, "receipt_id": experiment}]
+        with connecting(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT evidence_json FROM hypotheses WHERE hypothesis_id=? AND receipt_id=? AND trials=1",
+                (h.hypothesis_id, experiment),
+            ).fetchone()
+            if row is None or json.loads(row[0] or "[]") != h.evidence:
+                return None
+            conn.execute("UPDATE hypotheses SET evidence_json=? WHERE hypothesis_id=?",
+                         (json.dumps(evidence), h.hypothesis_id))
+            conn.execute("INSERT OR IGNORE INTO applied_experiments VALUES (?)", (experiment,))
+        h.evidence = evidence
+        return experiment
+
     def observe(
         self, hypothesis_id: str, observed: float, *, note: str = "",
         experiment_id: str | None = None, require_experiment: bool = False,

@@ -182,6 +182,52 @@ def test_a_failed_predicate_is_unresolved_without_a_counterexample():
     assert verdict.counterexample is None and verdict.trials == 1
 
 
+@pytest.mark.parametrize("already_observed", [False, True])
+def test_rechecks_retained_proof_and_recovers_legacy_scientific_projection(tmp_path, monkeypatch, already_observed):
+    import json
+    import sqlite3
+
+    from core.cognition import outcome_ledger
+    from core.cognition.scientific_engine import ScientificEngine
+
+    frontier = str(tmp_path / "fde.db")
+    hypotheses = str(tmp_path / "science.db")
+    outcomes = str(tmp_path / "outcomes.db")
+    engine = FrontierDiscoveryEngine(db_path=frontier, commit_enabled=False, max_candidates=1)
+    proof, = engine.run_discovery_cycle().proven
+    ledger = outcome_ledger.OutcomeLedger(db_path=outcomes)
+    monkeypatch.setattr(outcome_ledger, "_ledger", ledger)
+    monkeypatch.setattr(ledger, "_distribute_credit", lambda _: None)
+    science = ScientificEngine(db_path=hypotheses)
+    hyp = science.form_hypothesis(proof.statement, predicted_observable="verifier_holds", expected=1.0)
+    legacy = science.run_experiment(hyp)
+    note = "frontier_discovery:modular_identity"
+    assert legacy and ledger.resolve(legacy, 1.0, note=note) is not None
+    with sqlite3.connect(outcomes) as db:
+        db.execute("UPDATE outcome_receipts SET context_json=? WHERE receipt_id=?",
+                   (json.dumps({"predicted_observable": "verifier_holds", "notes": [note]}), legacy))
+    if already_observed:
+        with sqlite3.connect(hypotheses) as db:
+            db.execute("UPDATE hypotheses SET trials=1,supports=1,evidence_json=? WHERE hypothesis_id=?",
+                       (json.dumps([{"observed": 1.0, "expected": 1.0, "note": note}]), hyp))
+
+    engine = FrontierDiscoveryEngine(db_path=frontier, scientific_engine=science, max_candidates=1)
+    recovered = engine.run_discovery_cycle()
+    assert recovered.commitments_recovered == 1
+    observed = science.get(hyp)
+    assert observed is not None and observed.trials == 1
+    assert (observed.receipt_id == legacy) is already_observed
+    assert observed.evidence[0]["receipt_id"] == observed.receipt_id
+    with sqlite3.connect(frontier) as db:
+        assert db.execute("SELECT receipt_id FROM discoveries WHERE statement=?", (proof.statement,)).fetchone()[0]
+
+    reopened = ScientificEngine(db_path=hypotheses)
+    receipt = reopened.record_verified_observation(
+        proof.statement, prior_confidence=0.97, note=note,
+    )
+    assert receipt == observed.receipt_id and reopened.get(hyp).trials == 1
+
+
 # ── integer-sequence law discovery (SUPPORTED only — finite data is no proof) ─
 def test_sequence_law_finds_squares(engine):
     c = engine.discover_sequence_law([i * i for i in range(10)])
@@ -217,6 +263,13 @@ class _FakeSci:
         assert experiment_id == f"rcpt-{hyp_id}"
         self.observed.append((hyp_id, observed, note))
         return hyp_id
+
+    def record_verified_observation(self, claim, *, prior_confidence, note):
+        hyp_id = self.form_hypothesis(
+            claim, predicted_observable="verifier_holds", expected=1.0, prior_confidence=prior_confidence,
+        )
+        experiment = self.run_experiment(hyp_id)
+        return experiment if self.observe(hyp_id, 1.0, note=note, experiment_id=experiment) else None
 
 
 def test_proven_law_commits_into_belief_substrate(tmp_path):

@@ -141,6 +141,7 @@ class DiscoveryReport:
     notes: list[str] = field(default_factory=list)
     known_refutations: int = 0
     unresolved: int = 0
+    commitments_recovered: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -152,6 +153,7 @@ class DiscoveryReport:
             "not_novel": self.not_novel,
             "known_refutations": self.known_refutations,
             "unresolved": self.unresolved,
+            "commitments_recovered": self.commitments_recovered,
             "committed": self.committed,
             "budget_s": self.budget_s,
             "notes": self.notes[:12],
@@ -244,6 +246,7 @@ class FrontierDiscoveryEngine:
         self._sample_trials = int(sample_trials)
         self._commit_enabled = bool(commit_enabled)
         self._lock = threading.RLock()
+        self._last_recovery: PropositionIdentity | None = None
 
         # Novelty: an embedding archive so a rediscovery of a known law is not
         # re-announced as new. In-memory by default (mirrors the rest of Aura).
@@ -320,18 +323,7 @@ class FrontierDiscoveryEngine:
         except (sqlite3.Error, OSError) as exc:
             record_degradation("frontier_schema", exc)
 
-    def _already_known(self, statement: str) -> bool:
-        try:
-            with connecting(self._connect()) as conn:
-                row = conn.execute(
-                    "SELECT 1 FROM discoveries WHERE statement = ? LIMIT 1", (statement,)
-                ).fetchone()
-            return row is not None
-        except (sqlite3.Error, OSError) as exc:
-            record_degradation("frontier_known", exc, severity="debug")
-            return False
-
-    def _persist(self, c: Conjecture) -> None:
+    def _persist(self, c: Conjecture) -> bool:
         try:
             with connecting(self._connect()) as conn:
                 conn.execute(
@@ -345,23 +337,35 @@ class FrontierDiscoveryEngine:
                         c.provenance, c.receipt_id, c.created_at,
                     ),
                 )
-                if c.receipt_id:
+                if c.receipt_id is not None:
                     conn.execute(
                         "UPDATE discoveries SET receipt_id=? WHERE statement=? AND formal_form=? "
                         "AND status=? AND receipt_id IS NULL",
                         (c.receipt_id, c.statement, c.formal_form, c.status.value),
                     )
+                row = conn.execute(
+                    "SELECT receipt_id FROM discoveries WHERE statement=? AND formal_form=? AND status=?",
+                    (c.statement, c.formal_form, c.status.value),
+                ).fetchone()
                 conn.commit()
+                if row is None:
+                    return False
+                c.receipt_id = row[0]
+                return True
         except (sqlite3.Error, OSError) as exc:
             record_degradation("frontier_persist", exc)
+            return False
 
-    def _discovery_history(self) -> tuple[set[PropositionIdentity], set[PropositionIdentity]] | None:
+    def _discovery_history(self) -> tuple[dict[PropositionIdentity, bool], set[PropositionIdentity]] | None:
         """Read the completed frontier once, including results of earlier processes."""
         try:
             with connecting(self._connect()) as conn:
-                retained = set(conn.execute(
-                    "SELECT domain, formal_form FROM discoveries WHERE status = 'proven'"
-                ))
+                retained = {
+                    (domain, formal): committed for domain, formal, committed in conn.execute(
+                        "SELECT domain, formal_form, MAX(receipt_id IS NOT NULL) "
+                        "FROM discoveries WHERE status = 'proven' GROUP BY domain, formal_form"
+                    )
+                }
                 refuted = set(conn.execute(
                     "SELECT domain, formal_form FROM frontier_refutations WHERE verifier_revision=?",
                     (_RESIDUE_CHECK_REVISION,),
@@ -518,20 +522,21 @@ class FrontierDiscoveryEngine:
         self._emit_metric("frontier_discovery_cycle_total")
         logger.info(
             "[FrontierDiscovery] cycle examined=%d proven=%d supported=%d refuted=%d committed=%d "
-            "known=%d known_refutations=%d unresolved=%d in %.2fs (%s)",
+            "recovered=%d known=%d known_refutations=%d unresolved=%d in %.2fs (%s)",
             report.candidates_examined, len(report.proven), len(report.supported), report.refuted, report.committed,
-            report.not_novel, report.known_refutations, report.unresolved,
+            report.commitments_recovered, report.not_novel, report.known_refutations, report.unresolved,
             report.finished_at - report.started_at, ", ".join(report.notes) or "frontier exhausted",
         )
         return report
 
     def _advance_frontier(
         self, generators: Sequence[CandidateFamily],
-        history: tuple[set[PropositionIdentity], set[PropositionIdentity]],
+        history: tuple[dict[PropositionIdentity, bool], set[PropositionIdentity]],
         deadline: float, report: DiscoveryReport,
     ) -> None:
         retained, refuted = history
         newly_refuted = []
+        pending = {}
         rounds = itertools.zip_longest(*(generator for _, generator in generators))
         frontier = (
             (domain, item) for batch in rounds
@@ -545,6 +550,8 @@ class FrontierDiscoveryEngine:
             key = domain, formal
             if key in retained:
                 report.not_novel += 1
+                if self._commit_enabled and not retained[key]:
+                    pending[key] = candidate
                 continue
             if key in refuted:
                 report.known_refutations += 1
@@ -564,10 +571,20 @@ class FrontierDiscoveryEngine:
                 newly_refuted.append((*key, _RESIDUE_CHECK_REVISION, c.counterexample, c.trials))
             elif c.status in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED):
                 self._record_discovery(c, report)
-                retained.add(key)
+                retained[key] = c.committed
             else:
                 report.unresolved += 1
         self._keep_refutations(newly_refuted)
+        if pending and time.monotonic() < deadline:
+            key = min(pending, key=lambda item: (self._last_recovery is not None and item <= self._last_recovery, item))
+            self._last_recovery = key
+            statement, formal, predicate, cases, plan = pending[key]
+            checked = self._evaluate_candidate(
+                statement=statement, formal_form=formal, predicate=predicate,
+                cases=cases, exhaustive=True, domain=key[0], provenance="structured", falsification_plan=plan,
+            )
+            if self._governance_ok(checked) and self._commit_to_mind(checked):
+                report.commitments_recovered += 1
 
     def _is_novel_and_record(self, c: Conjecture) -> bool:
         try:
@@ -582,12 +599,9 @@ class FrontierDiscoveryEngine:
         else:
             report.supported.append(c)
             self._emit_metric("frontier_discovery_supported_total")
-        self._persist(c)
-        if self._commit_enabled and self._governance_ok(c):
+        if self._persist(c) and self._commit_enabled and self._governance_ok(c):
             if self._commit_to_mind(c):
-                c.committed = True
                 report.committed += 1
-                self._persist(c)
 
     # ── governance ─────────────────────────────────────────────────────────
     def _governance_ok(self, c: Conjecture) -> bool:
@@ -626,10 +640,8 @@ class FrontierDiscoveryEngine:
     def _commit_to_mind(self, c: Conjecture) -> bool:
         """Fold a survivor into Aura's beliefs via the ScientificEngine + a receipt.
 
-        form_hypothesis registers the claim with an observable and expected value;
-        run_experiment opens an Outcome-Ledger receipt; observe resolves it and revises
-        the belief (which the ScientificEngine publishes into ``world_state``). The
-        A structural proof establishes the proposition for the full declared domain.
+        The scientific engine settles the verifier's observation. A structural
+        proof establishes the proposition for the full declared domain.
         Samples remain in the discovery record with their tested coverage.
         """
         if c.status is not EpistemicStatus.PROVEN or not c.exhaustive:
@@ -638,22 +650,17 @@ class FrontierDiscoveryEngine:
         if sci is None:
             return False
         try:
-            hyp_id = sci.form_hypothesis(
-                c.statement,
-                predicted_observable="verifier_holds",
-                expected=1.0,
-                prior_confidence=c.confidence,
+            experiment = sci.record_verified_observation(
+                c.statement, prior_confidence=c.confidence, note=f"frontier_discovery:{c.domain}",
             )
-            experiment = sci.run_experiment(hyp_id)
-            if not experiment or sci.observe(
-                hyp_id, observed=1.0, note=f"frontier_discovery:{c.domain}", experiment_id=experiment,
-            ) is None:
+            if not experiment:
                 return False
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        except (RuntimeError, AttributeError, TypeError, ValueError, OSError, sqlite3.Error) as exc:
             record_degradation("frontier_commit_sci", exc, severity="warning")
             return False
-        c.receipt_id = self._emit_discovery_receipt(c, experiment) or c.receipt_id
-        return True
+        c.receipt_id = self._emit_discovery_receipt(c, experiment) or experiment
+        c.committed = self._persist(c) and c.receipt_id is not None
+        return c.committed
 
     def _emit_discovery_receipt(self, c: Conjecture, experiment: str) -> Optional[str]:
         try:
@@ -779,11 +786,11 @@ class FrontierDiscoveryEngine:
                                 if check.status == "proved" else "a complete polynomial divisibility proof"),
         )
         if c.status is EpistemicStatus.PROVEN and self._commit_enabled:
-            if not self._already_known(c.statement) and self._governance_ok(c):
-                self._persist(c)
-                if self._commit_to_mind(c):
-                    c.committed = True
-                    self._persist(c)
+            with self._lock:
+                if self._persist(c):
+                    c.committed = c.receipt_id is not None
+                    if not c.committed and self._governance_ok(c):
+                        self._commit_to_mind(c)
         return {"verdict": c.to_dict(), "rendered": self.render(c)}
 
     # ── the assertion gate (anti-hallucination) ─────────────────────────────

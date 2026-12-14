@@ -664,6 +664,17 @@ class OutcomeLedger:
             return receipt
         return None
 
+    def receipt_status(self, receipt_id: str) -> str | None:
+        """Read the settlement state without resolving the receipt."""
+        with self._lock:
+            if receipt_id in self._pending:
+                return "pending"
+        with connecting(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT status FROM outcome_receipts WHERE receipt_id=?", (receipt_id,),
+            ).fetchone()
+        return str(row[0]) if row is not None else None
+
     def add_resolution_observer(
         self, observer: "Callable[[OutcomeReceipt], None]"
     ) -> None:
