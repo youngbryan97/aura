@@ -261,8 +261,8 @@ async def test_denied_reach_does_not_complete_goal():
         async def get(self, url):
             return SimpleNamespace(ok=False, reason="denied", body_preview="")
 
-    step = GoalPlanner(reach=Reach())._reach_step("fetch https://example.com")
-    step.max_retries = 0
+    step, = await GoalPlanner(reach=Reach()).plan("fetch https://example.com")
+    assert step.approach == "reach"
     result = await executor().run_step(step)
     assert not result.ok and not result.verified
 

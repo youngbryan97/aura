@@ -24,13 +24,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
 
 from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
 from core.skills.fluid_executor import Step, StepActionResult
+
+if TYPE_CHECKING:
+    from core.skills.http_request import HttpRequestInput
 
 logger = logging.getLogger("Aura.GoalPlanner")
 
@@ -79,31 +82,23 @@ class GoalPlanner:
         return await self.plan(goal, avoid=avoid)
 
     def classify(self, goal: str, *, avoid: Sequence[str] = ()) -> str:
-        """Which approach fits this goal, skipping any that have already failed.
+        """Which approach fits this goal and remains available after earlier attempts."""
+        return self._read_approach(goal, avoid)[0]
 
-        ``avoid`` names approaches that were just tried and did not work. A goal
-        classifies the same way every time it is read, so re-planning after a
-        stall produced a byte-identical plan and the pursuit stalled again in
-        exactly the same place — which is why the engine's replan budget was
-        worth nothing even once it was wired.
-
-        Routing past a dead approach is what makes a second attempt a different
-        attempt. The order is a preference ranking, so skipping one falls to the
-        next most direct way of getting the same goal done.
-        """
+    def _read_approach(self, goal: str, avoid: Sequence[str]) -> tuple[str, HttpRequestInput | None]:
         g = str(goal or "").strip()
         if not g:
-            return "none"
+            return "none", None
         blocked = {str(kind).strip().lower() for kind in avoid or ()}
 
-        def _usable(kind: str) -> bool:
-            return kind not in blocked
+        if self._reach is not None and (request := self._bound_reach_input(g)) is not None:
+            return ("none", None) if "reach" in blocked else ("reach", request)
 
         try:
             from core.brain.tool_augmented_reasoning import looks_computational
 
-            if looks_computational(g) and _usable("computational"):
-                return "computational"
+            if looks_computational(g) and "computational" not in blocked:
+                return "computational", None
         except (ImportError, RuntimeError) as exc:
             logger.debug(
                 "%s unavailable (%s: %s); the computational route was not considered for this goal",
@@ -116,8 +111,8 @@ class GoalPlanner:
         try:
             from core.agency.desktop_planner import is_desktop_goal
 
-            if is_desktop_goal(g) and _usable("desktop"):
-                return "desktop"
+            if is_desktop_goal(g) and "desktop" not in blocked:
+                return "desktop", None
         except (ImportError, RuntimeError) as exc:
             logger.debug(
                 "%s unavailable (%s: %s); the desktop route was not considered for this goal",
@@ -125,18 +120,25 @@ class GoalPlanner:
                 type(exc).__name__,
                 exc,
             )
-        lower = g.lower()
-        if (
-            self._reach is not None
-            and any(w in lower for w in ("fetch ", "http", "webhook", "api ", "look up at "))
-            and _usable("reach")
-        ):
-            return "reach"
         # Reasoning is the universal fallback: side-effect-free and always
         # applicable. If even that has been tried and failed, there is no
         # different attempt left to make, and saying so is better than handing
         # back the plan that just failed.
-        return "reasoning" if _usable("reasoning") else "none"
+        return ("reasoning" if "reasoning" not in blocked else "none"), None
+
+    @staticmethod
+    def _bound_reach_input(goal: str) -> HttpRequestInput | None:
+        from core.cognition.what_each_input_is import bind_exact_operation_request
+        from core.skills.http_request import HttpRequestInput
+
+        proof, _ = bind_exact_operation_request(HttpRequestInput, goal, eligible={"get"}, action_selector="method")
+        if proof is None or not proof.ready or proof.given.keys() - {"url", "method"}:
+            return None
+        try:
+            request = HttpRequestInput.model_validate(proof.given, strict=True, extra="forbid")
+        except ValueError:
+            return None
+        return request if request.method == "GET" else None
 
     async def plan(self, goal: str, *, avoid: Sequence[str] = ()) -> list[Step]:
         message = str(goal or "")
@@ -151,7 +153,7 @@ class GoalPlanner:
             return _tagged([Step("read the integer problem", deferred, max_retries=0)], "floor")
         if admitted is not None:
             return [] if "floor" in avoid else _tagged([self._floor_step(message, admitted)], "floor")
-        kind = await asyncio.to_thread(self.classify, goal, avoid=avoid)
+        kind, request = await asyncio.to_thread(self._read_approach, goal, avoid)
         if kind == "none":
             return []
         if kind == "computational":
@@ -168,8 +170,8 @@ class GoalPlanner:
             if "reasoning" in {str(k).strip().lower() for k in avoid or ()}:
                 return []
             return _tagged([self._reason_step(goal)], "reasoning")   # fall back if unparseable
-        if kind == "reach":
-            return _tagged([self._reach_step(goal)], kind)
+        if request is not None:
+            return _tagged([self._reach_step(goal, request)], kind)
         return _tagged([self._reason_step(goal)], kind)
 
     # ── sub-planners ──────────────────────────────────────────────────────
@@ -261,25 +263,24 @@ class GoalPlanner:
                 return StepActionResult(False, str(exc))
         return Step(name="reason", action=_act, verify="always_true")
 
-    def _reach_step(self, goal: str) -> Step:
-        # Extract a URL if present; otherwise this is a no-op governed step.
-        import re
-
-        m = re.search(r"https?://\S+", goal)
-        url = m.group(0) if m else ""
-
+    def _reach_step(self, goal: str, request: HttpRequestInput) -> Step:
         async def _act() -> StepActionResult:
-            if not url or self._reach is None:
-                self._emit(goal, "reach", "")
-                return StepActionResult(False, "no governed reach target available")
             try:
-                result = await self._reach.get(url)
-                self._emit(goal, "reach", result.body_preview[:200] if result.ok else f"blocked/{result.reason}")
-                return StepActionResult(bool(result.ok), str(result.reason or ""))
+                from core.capabilities.post_action_verifier import VerificationResult
+
+                result = await self._reach.get(request.url)
+                if not result.ok or result.method != request.method or not 200 <= result.status < 300:
+                    self._emit(goal, "reach", "")
+                    return StepActionResult(False, result.reason or "The gateway did not observe a successful read.")
+                self._emit(goal, "reach", result.body_preview[:200])
+                return StepActionResult(True, assessment=VerificationResult(
+                    "http_read", {"url": request.url}, True,
+                    evidence=f"Observed {result.method} {result.status} from {result.url}",
+                ))
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("goal_planner", exc)
                 return StepActionResult(False, str(exc))
-        return Step(name="reach", action=_act, verify="always_true")
+        return Step(name="reach", action=_act, max_retries=0)
 
 
 _instance: GoalPlanner | None = None

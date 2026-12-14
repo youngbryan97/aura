@@ -1,6 +1,8 @@
 """Tests for the goal planner (goal text → executable plan)."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from core.agency.goal_planner import GoalPlanner
@@ -78,11 +80,26 @@ async def test_reach_plan_uses_governed_gateway():
     gw = ReachGateway(policy=ReachPolicy(read_hosts=frozenset({"api.example.com"})), http=_FakeHttp())
     captured = []
     planner = GoalPlanner(reach=gw, on_result=lambda g, k, a: captured.append((k, a)))
-    assert planner.classify("fetch https://api.example.com/status") == "reach"
+    assert await asyncio.to_thread(planner.classify, "fetch https://api.example.com/status") == "reach"
     steps = await planner.plan("fetch https://api.example.com/status")
     receipt = await _executor().run("reach", steps)
-    assert receipt.completed
+    assert receipt.completed and receipt.verification_complete
+    assert receipt.steps[0].detail == "Observed GET 200 from https://api.example.com/status"
     assert captured and captured[0][0] == "reach" and "service ok" in captured[0][1]
+    assert await planner.plan("fetch https://api.example.com/status", avoid=("reach",)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("goal", [
+    'Review the phrase "fetch https://api.example.com/status".',
+    "Do not fetch https://api.example.com/status",
+    "Fetch https://api.example.com/status and decide what to tell the team",
+    "Send a HEAD request to https://api.example.com/status",
+    "Send a GET request to https://api.example.com/status with a timeout of 5 seconds",
+])
+async def test_reach_requires_a_complete_get_supported_by_its_gateway(goal):
+    planner = GoalPlanner(reach=object())
+    assert all(step.approach != "reach" for step in await planner.plan(goal))
 
 
 @pytest.mark.asyncio
