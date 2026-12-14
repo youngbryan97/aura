@@ -52,11 +52,16 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, Sequence
 
 from core.runtime.errors import record_degradation
 from core.runtime.sqlite_support import connecting
+
+if TYPE_CHECKING:
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.floor_polynomial_congruence import FixedPolynomialDivisor
 
 logger = logging.getLogger("Aura.FrontierDiscovery")
 
@@ -101,6 +106,36 @@ class ResidueCandidate:
 
 
 CandidateFamily = tuple[str, Iterable[ResidueCandidate]]
+
+
+@lru_cache(maxsize=16)
+def _integer_polynomial(expression: str) -> tuple[OpenFloorProgram | None, FixedPolynomialDivisor | None]:
+    from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor
+    from core.cognition.the_floor_she_stands_on import _Meter
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    program = compile_open_integer_expression(expression.replace("^", "**"), scope=("n",))
+    fixed = fixed_polynomial_divisor(program, meter=_Meter(50_000, integer_bits=12_000)) if program is not None else None
+    return program, fixed
+
+
+def _polynomial_candidate(
+    statement: str, formal: str, modulus: int, program: OpenFloorProgram, fixed: FixedPolynomialDivisor | None,
+) -> ResidueCandidate:
+    from core.cognition.the_floor_she_stands_on import run
+
+    def predicate(n: int) -> bool:
+        return run(program.code, (n,)) % modulus == 0
+
+    if fixed is None:
+        return ResidueCandidate(statement, formal, predicate, range(modulus), f"checking all residues mod {modulus}")
+    witness = fixed.counterexample(modulus)
+    outcome = (
+        FalsificationOutcome(EpistemicStatus.PROVEN, fixed.checked, True)
+        if witness is None else FalsificationOutcome(EpistemicStatus.REFUTED, fixed.checked, True, witness[0])
+    )
+    plan = f"the exact fixed divisor {fixed.divisor} on the integer lattice"
+    return ResidueCandidate(statement, formal, predicate, range(modulus), plan, outcome)
 
 
 @dataclass
@@ -423,43 +458,27 @@ class FrontierDiscoveryEngine:
     def _modular_identity_candidates(self) -> Iterable[ResidueCandidate]:
         """Yield candidate congruences n**k ≡ n (mod m).
 
-        For a polynomial in n, ``n**k mod m`` depends only on ``n mod m``, so checking a
-        full residue system ``0..m-1`` is *exhaustive* — surviving it is a real proof.
-        The generator enumerates a bounded (k, m) grid; the falsifier keeps the survivors
-        (which include genuine theorems like n**3≡n mod 6, n**5≡n mod 30, n**7≡n mod 42).
+        Every modulus shares the same fixed divisor and measured points for a given power.
         """
         for k in range(2, 10):
+            program, fixed = _integer_polynomial(f"n^{k} - n")
+            if program is None:
+                continue
             for m in range(2, 61):
                 statement = f"For every integer n, n^{k} ≡ n (mod {m})."
                 formal = f"(n**{k} - n) % {m} == 0  ∀ n"
-                def _pred(n: int, _k: int = k, _m: int = m) -> bool:
-                    return pow(n % _m, _k, _m) == (n % _m)
-                yield ResidueCandidate(statement, formal, _pred, range(m), f"checking all residues mod {m}")
+                yield _polynomial_candidate(statement, formal, m, program, fixed)
 
     def _polynomial_divisibility_candidates(self) -> Iterable[ResidueCandidate]:
         """Share one lattice computation across the moduli for each polynomial."""
-        from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor
-        from core.cognition.the_floor_she_stands_on import _Meter, run
-        from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
-
         for label in ("n^3 - n", "n^2 - n", "n^5 - n", "n^2 + n"):
-            program = compile_open_integer_expression(label.replace("^", "**"), scope=("n",))
+            program, fixed = _integer_polynomial(label)
             if program is None:
                 continue
-            fixed = fixed_polynomial_divisor(program, meter=_Meter(50_000, integer_bits=12_000))
             for m in range(2, 31):
                 statement = f"For every integer n, {m} divides {label}."
                 formal = f"({label}) % {m} == 0  ∀ n"
-                def _pred(n: int, _code=program.code, _m: int = m) -> bool:
-                    return run(_code, (n,)) % _m == 0
-                if fixed is not None and fixed.divisor % m == 0:
-                    yield ResidueCandidate(
-                        statement, formal, _pred, range(m),
-                        f"the exact fixed divisor {fixed.divisor} on the integer lattice",
-                        FalsificationOutcome(EpistemicStatus.PROVEN, fixed.checked, True),
-                    )
-                else:
-                    yield ResidueCandidate(statement, formal, _pred, range(m), f"checking all residues mod {m}")
+                yield _polynomial_candidate(statement, formal, m, program, fixed)
 
     def _check_candidate(self, domain: str, candidate: ResidueCandidate) -> Conjecture:
         outcome = candidate.proof

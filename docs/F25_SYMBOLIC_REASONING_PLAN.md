@@ -3092,6 +3092,14 @@ Replaying a copy of the live rows restored all 21 links, preserved each
 original outcome receipt and added zero trials to those hypotheses.
 The same isolated run committed the 19 newly reached proofs.
 
+The two structured discovery families now share one exact integer-lattice
+GCD for each polynomial. Every modulus that divides it has a proof.
+Every incompatible modulus has a concrete counterexample among the
+points already evaluated. The 588 candidate verdicts agreed with
+separate full-residue checks. The shared computation evaluated nine
+polynomials at 55 points. Separate checks evaluated 1,966 points before
+proof or the first counterexample.
+
 Generated command-line trials use macOS Seatbelt to restrict user-data reads,
 network and writes. Each trial gets a minimal environment, a writable case
 directory and explicit program inputs. The isolated runner exercised all ten

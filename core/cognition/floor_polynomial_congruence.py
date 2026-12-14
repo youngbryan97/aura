@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import product
 from math import gcd
 from typing import Literal
@@ -25,6 +25,15 @@ class PolynomialCongruence:
 class FixedPolynomialDivisor:
     divisor: int
     checked: int
+    values: tuple[tuple[Monomial, int], ...] = field(repr=False)
+
+    def counterexample(self, modulus: int) -> Monomial | None:
+        """Return a measured point that rules out an incompatible divisor."""
+        if type(modulus) is not int or modulus <= 0:
+            raise ValueError("integer divisibility requires a positive divisor")
+        if self.divisor % modulus == 0:
+            return None
+        return next(point for point, value in self.values if value % modulus)
 
 
 def fixed_polynomial_divisor(program: OpenFloorProgram, *, meter: _Meter) -> FixedPolynomialDivisor | None:
@@ -41,27 +50,27 @@ def fixed_polynomial_divisor(program: OpenFloorProgram, *, meter: _Meter) -> Fix
         if form is None:
             return None
         if not form:
-            return FixedPolynomialDivisor(0, 0)
+            return FixedPolynomialDivisor(0, 0, ())
         divisor = 0
-        visited: set[Monomial] = set()
+        values: dict[Monomial, int] = {}
         for powers in sorted(form, key=sum, reverse=True):
             # itertools materializes each input pool before its first yield.
             meter.step(sum(powers) + len(powers))
             for point in product(*(range(degree + 1) for degree in powers)):
                 meter.step(len(point) + 1)
-                if point in visited:
+                if point in values:
                     continue
                 observed = run(program.code, point, meter=meter)
                 if type(observed) is not int:
                     return None
                 meter.step(max(1, (abs(observed).bit_length() + divisor.bit_length()) // 64))
                 divisor = gcd(divisor, observed)
-                visited.add(point)
+                values[point] = observed
                 if divisor == 1:
-                    return FixedPolynomialDivisor(divisor, len(visited))
+                    return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
     except (FloorResourceLimit, OutOfFuel):
         return None
-    return FixedPolynomialDivisor(divisor, len(visited))
+    return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
 
 
 def _box(stops: Monomial, factorials: list[int], divisor: int, meter: _Meter) -> Iterator[Monomial]:

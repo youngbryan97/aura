@@ -140,6 +140,7 @@ def test_one_lattice_divisor_covers_multiple_moduli_and_signed_inputs():
 
     exact = fixed("x*(x-1)*y*(y-1)")
     assert exact is not None and exact.divisor == 4 and exact.checked == 9
+    assert exact.counterexample(2) is None and exact.counterexample(3) == (2, 2)
     assert gcd(*(x * (x - 1) * y * (y - 1) for x in range(-5, 6) for y in range(-5, 6))) == exact.divisor
     zero = fixed("x*y-y*x")
     assert zero is not None and zero.divisor == 0 and zero.checked == 0
@@ -154,11 +155,18 @@ def test_structured_candidates_reuse_the_floor_divisor_witness(engine, monkeypat
         raise AssertionError("a certified divisor attempted another residue scan")
 
     monkeypatch.setattr(engine._falsifier, "test", repeat)
-    candidates = list(engine._polynomial_divisibility_candidates())
-    shared = [candidate for candidate in candidates if candidate.proof is not None and "n^3 - n" in candidate.formal]
-    assert len(shared) == 3
-    for candidate in shared:
-        assert engine._check_candidate("polynomial_divisibility", candidate).status is EpistemicStatus.PROVEN
+    families = {
+        "polynomial_divisibility": engine._polynomial_divisibility_candidates(),
+        "modular_identity": engine._modular_identity_candidates(),
+    }
+    for domain, candidates in families.items():
+        for candidate in candidates:
+            closed = engine._check_candidate(domain, candidate)
+            if all(candidate.predicate(n) for n in candidate.cases):
+                assert closed.status is EpistemicStatus.PROVEN
+            else:
+                assert closed.status is EpistemicStatus.REFUTED
+                assert closed.counterexample is not None and not candidate.predicate(closed.counterexample)
 
 
 # ── the closed discovery loop ────────────────────────────────────────────────
