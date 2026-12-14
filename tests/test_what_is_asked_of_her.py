@@ -1243,6 +1243,23 @@ def test_work_her_model_went_from_for_a_while_is_gone_on_with_when_it_is_back(tm
     assert gone.stands == CUT_SHORT and len(tries) == carrying_out.AWAY_TRIES + 1 and ledger.left_off() == []
 
 
+def test_a_spent_generation_budget_settles_work_and_preserves_its_verified_parts(tmp_path):
+    from core.rebuilding.her_model import WorkGenerationExhausted
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    request = ledger.asked("Find two entries.", effect="found", conversation="c")
+    request.parts = [Part("first entry", "met"), Part("second entry", "unmet")]
+
+    async def carrier(_request, _tell):
+        raise WorkGenerationExhausted("The draft ran out of time again after a longer attempt.")
+
+    asyncio.run(carrying_out.carry_out(request, carrier, tell=lambda _line: None, ledger=ledger))
+    restored = RequestsOfHer(tmp_path / "requests.json").get(request.id)
+    assert restored.stands == "partly" and restored.exhausted_basis
+    assert len(restored.tries) == 1 and restored.tries[0].missing == ["second entry"]
+    assert "longer attempt" in restored.tries[0].came_to
+
+
 @pytest.mark.parametrize("terminal", ["completed", "cancelled_by_user", "no_reply_formed", "deadline"])
 def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tmp_path, terminal):
     """LIVE 28 November 2026 the work began in the second her reply was still being finished, before her word on it was kept,

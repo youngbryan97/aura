@@ -79,7 +79,7 @@ from core.making.what_else_it_could_be import Change, Record
 from core.making.what_has_worked import functions_like, get_kept
 from core.making.what_it_is import what_it_is
 from core.making.wrong_as_written import taken_by_the_places_of_another
-from core.rebuilding.her_model import HerModelIsAwayError
+from core.rebuilding.her_model import HerModelIsAwayError, WorkGenerationExhausted
 from core.runtime.matched_progress import CheckRun, MatchedProgress
 from core.runtime.errors import record_degradation
 from core.understanding.carriers.finding import quoted_in
@@ -3282,8 +3282,8 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
             words = work.heard()
             maker.asked = "\n".join([maker.asked, *words])
             stage = maker_again(maker)
-        except HerModelIsAwayError:
-            # Not a step that broke off: she is to go on with it when her model is there, from where it stands, designed or written.
+        except (HerModelIsAwayError, WorkGenerationExhausted):
+            # Keep the last checked program before Work records why the draft stopped.
             if maker.design is not None and maker.parts.code().strip():
                 await _its_best_put_back(maker)
             if maker.design is not None:

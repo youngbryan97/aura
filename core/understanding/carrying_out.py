@@ -169,7 +169,7 @@ def part_outcomes(parts: list[Part]) -> tuple[tuple[str, bool], ...]:
 
 async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: RequestsOfHer | None = None) -> Request:
     """Try, check, and try again for what is missing while that gains anything; what it came to is on the request."""
-    from core.rebuilding.her_model import HerModelIsAwayError
+    from core.rebuilding.her_model import HerModelIsAwayError, WorkGenerationExhausted
 
     ledger = ledger or get_requests_of_her()
     prior_checks: tuple[tuple[str, bool], ...] | None = None
@@ -190,6 +190,8 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         except asyncio.CancelledError:
             await _record_interruption(ledger, request, began, this_work())
             raise
+        except WorkGenerationExhausted as exc:
+            came = CameTo(how="the draft exhausted its generation budget", came_to=str(exc), again=False)
         except HerModelIsAwayError as exc:
             # Her model gone is not the work having come to an end. Where she is being closed it is left off, to be gone on
             # with; where she is not, her model comes back. LIVE 24 November 2026 she was closed as a program was being

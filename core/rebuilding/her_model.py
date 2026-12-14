@@ -37,6 +37,10 @@ class HerModelIsAwayError(RuntimeError):
     """
 
 
+class WorkGenerationExhausted(RuntimeError):
+    """The work spent its generation budget without a complete answer."""
+
+
 def patiently(ask: Any, tell: Any = None, *, patience_s: float | None = None) -> Any:
     """``ask``, waiting her model's absences out (pauses doubling up to a bound) before trying again; still away past ``patience_s``, it says so."""
     import asyncio

@@ -40,7 +40,7 @@ LEAST_S, WAITS_FOR_THE_LANE_S = 120.0, 600.0
 READ_BY_A_MACHINE: dict[str, Any] = {"read_by_a_machine": True, "cognitive_mode": "fast", "repetition_penalty": 1.0,
                                      "presence_penalty": 0.0, "prompt_cache_scope": "work_asked_for"}
 #: How generation ends where something stopped it, and where its room ran out; and how often a write goes on past its room.
-STOPPED, NO_ROOM, GOES_ON = {"soft_cancelled", "deadline_exceeded"}, {"max_tokens", "hard_token_limit"}, 2
+NO_ROOM, GOES_ON = {"max_tokens", "hard_token_limit"}, 2
 #: How often a write is taken up again where something of hers, and nobody, stopped it.
 TAKEN_UP_AGAIN = 12
 
@@ -93,6 +93,7 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
         acquire_external_generation_gate_lease,
         release_external_generation_gate_lease,
     )
+    from core.rebuilding.her_model import ASK_S
     from core.runtime.service_access import resolve_inference_gate
 
     client = getattr(resolve_inference_gate(default=None), "_mlx_client", None)
@@ -101,7 +102,7 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
     work = this_work()
     ended: dict[str, Any] = {}
     await _memory_to_write_in(work)
-    seconds = max(LEAST_S, 2.0 * time_a_prompt_needs(len(given) + len(asked), max_tokens)) * longer
+    seconds = min(ASK_S, max(LEAST_S, 2.0 * time_a_prompt_needs(len(given) + len(asked), max_tokens)) * longer)
     if work is not None:
         work.waits("her model, which is busy with something else of hers")
     lease = await acquire_external_generation_gate_lease(owner=f"{ORIGIN}:between_turns", timeout_s=seconds,
@@ -152,12 +153,15 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
         with watched(seen):
             task = asyncio.create_task(written())
             try:
-                while not task.done():
-                    await asyncio.wait({task}, timeout=0.5)
-                    if not task.done() and (work.stopped or work.somebody_spoke()):
-                        return "", "soft_cancelled"
-                text = task.result()
-                return text, how_it_ended(text)
+                async with asyncio.timeout(seconds):
+                    while not task.done():
+                        await asyncio.wait({task}, timeout=0.5)
+                        if not task.done() and (work.stopped or work.somebody_spoke()):
+                            return "", "soft_cancelled"
+                    text = task.result()
+                    return text, how_it_ended(text)
+            except TimeoutError:
+                return "", "deadline_exceeded"
             finally:
                 if not task.done():
                     task.cancel()
@@ -172,7 +176,7 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
 async def _asked_until_answered(asked: str, max_tokens: int, *, goes_on: bool = False, **how: Any) -> str:
     """The answer to an ask, made again after anybody it gave way to; or gone on with, where it is plain writing: a word
     in the conversation does not cost her what she had written, and neither does running out of room."""
-    from core.rebuilding.her_model import HerModelIsAwayError
+    from core.rebuilding.her_model import HerModelIsAwayError, WorkGenerationExhausted
 
     work = this_work()
     so_far = ""
@@ -194,10 +198,15 @@ async def _asked_until_answered(asked: str, max_tokens: int, *, goes_on: bool = 
             raise HerModelIsAwayError(f"it could not be asked: {type(why).__name__}: {str(why)[:160]}") from why
         if work is not None and (work.stopped or work.somebody_spoke()):
             raise PutDown("it was stopped" if work.stopped else "somebody spoke to it")
-        if ended in STOPPED and (_somebody_is_waiting() or stopped < TAKEN_UP_AGAIN):
-            # Part of an answer, stopped for somebody or by the clock: not the answer. Stopped by the clock, it is given twice the time.
+        if ended == "deadline_exceeded":
+            if longer > 1.0:
+                raise WorkGenerationExhausted("The draft ran out of time again after a longer attempt.")
+            longer = 2.0
+        elif ended == "soft_cancelled":
             stopped += not _somebody_is_waiting()
-            longer *= 2.0 if ended == "deadline_exceeded" else 1.0
+            if stopped > TAKEN_UP_AGAIN:
+                raise WorkGenerationExhausted("The draft kept stopping before it completed.")
+        if ended in {"deadline_exceeded", "soft_cancelled"}:
             so_far += max([text or "", *held], key=len) if goes_on else ""
             logger.info("An ask for work was stopped (%s), and %s.", ended,
                         f"goes on from {len(so_far)} characters" if so_far else "is made again")

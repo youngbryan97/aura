@@ -157,6 +157,8 @@ async def test_an_answer_that_ran_long_and_came_to_nothing_was_cut_and_is_not_he
     receipt of an earlier answer beside it. Away, her model answers nothing in moments."""
     from pydantic import BaseModel
 
+    from core.rebuilding.her_model import ASK_S
+
     class One(BaseModel):
         one: int
 
@@ -173,7 +175,37 @@ async def test_an_answer_that_ran_long_and_came_to_nothing_was_cut_and_is_not_he
 
     lane.client = Cut(("", ""), ('{"one": 1}', "eos"))
     assert await hers.ask("which", One, 3200) == One(one=1)
-    assert lane.client.asked[1][1]["timeout"] == 2 * lane.client.asked[0][1]["timeout"]
+    assert lane.client.asked[1][1]["timeout"] == min(ASK_S, 2 * lane.client.asked[0][1]["timeout"])
+
+
+async def test_repeated_deadlines_close_the_ask_without_serving_a_partial_draft(lane):
+    from core.rebuilding.her_model import WorkGenerationExhausted
+
+    lane.client = _Client(("partial", "deadline_exceeded"), (" more", "deadline_exceeded"))
+    with pytest.raises(WorkGenerationExhausted, match="longer attempt"):
+        await hers.write("write it", 100)
+    assert len(lane.client.asked) == 2
+
+
+async def test_active_work_bounds_a_worker_that_never_returns(lane, monkeypatch):
+    from core.rebuilding import her_model
+    from core.understanding.workbench import Work, working_on
+
+    cancelled = []
+
+    async def generates(*_args, **_kwargs):
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.append(True)
+
+    lane.client = SimpleNamespace(generate_text_async=generates)
+    monkeypatch.setattr(her_model, "ASK_S", 0.01)
+    with working_on(Work("deadline", "experiment")):
+        result = await asyncio.wait_for(hers._on_the_lane("write it", 50), timeout=2.0)
+
+    assert result == ("", "deadline_exceeded")
+    assert cancelled == [True]
 
 
 async def test_it_waits_for_memory_that_would_cut_it(lane, monkeypatch):
