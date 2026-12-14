@@ -3897,25 +3897,6 @@ _SOURCE_SHOW_MARKERS = (
     "print out",
     "paste",
 )
-#: "your ... code" with any adjectives between — "your actual codebase",
-#: "your own real source". Substring lists missed exactly the phrasings a
-#: person uses, which is how "show me a snippet of code from your actual
-#: codebase" fell through to the model.
-_OWN_SOURCE_RE = re.compile(
-    r"\byour\s+(?:\w+\s+){0,3}(?:code|codebase|source|implementation|architecture)\b",
-    re.IGNORECASE,
-)
-#: A follow-up that means her code because the turn before it did. "the actual
-#: code" is only ever asked after being shown something that was not.
-#: A subject named right after the code phrase, other than Aura herself.
-_NAMES_ANOTHER_SUBJECT_RE = re.compile(
-    r"\s+(?:for|of|in|from|behind)\s+(?!your\b|yourself\b|you\b|aura\b)\w",
-    re.IGNORECASE,
-)
-_ACTUAL_SOURCE_RE = re.compile(
-    r"\b(?:the|some)\s+(?:actual|real|genuine|true)\s+(?:code|codebase|source)\b",
-    re.IGNORECASE,
-)
 #: The part of the question that asks about HER, not about the file. "Show me
 #: your code" wants any real excerpt; "show me a piece you find interesting"
 #: wants a reason, and answering it without one is a small invented preference.
