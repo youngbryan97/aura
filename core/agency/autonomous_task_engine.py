@@ -2057,14 +2057,18 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         break
                     no_effect = (
                         isinstance(raw_result, Mapping)
-                        and raw_result.get("transport_succeeded") is False
-                        and raw_result.get("effect_verified") is False
                         and raw_result.get("post_action_receipt_pending") is not True
+                        and raw_result.get("effect_verified") is not True
+                        and (
+                            raw_result.get("input_dispatched") is False
+                            or ("input_dispatched" not in raw_result
+                                and raw_result.get("transport_succeeded") is False
+                                and raw_result.get("effect_verified") is False)
+                        )
                     )
                     if no_effect:
                         may_have_applied = False
                     if not (no_effect and raw_result.get("retry_safe") is True):
-                        step.error = "verification failed without evidence that another attempt is safe"
                         break
                     if attempt < self.MAX_RETRIES:
                         self._record_coding_execution(

@@ -568,6 +568,7 @@ async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(mon
         assert "exact maximum is 90" in written["content"]
     else:
         assert writes == []
+        assert "No complete integer problem could be bound" in settled.summary
 
 
 @pytest.mark.asyncio
@@ -1406,6 +1407,24 @@ async def test_task_engine_stops_when_dispatch_outcome_is_unknown():
     assert step.status == StepStatus.RECONCILIATION_REQUIRED
     assert plan.status == "interrupted"
     assert step.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_a_transport_failure_cannot_override_confirmed_dispatch():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._invoke_tool = AsyncCallRecorder(return_value={
+        "ok": False, "input_dispatched": True, "transport_succeeded": False,
+        "effect_verified": False, "retry_safe": True, "error": "The response was lost after dispatch.",
+    })
+    step = TaskStep("apply", "Apply the change", "write_file", {"path": "proof.txt", "content": "result"}, "step completes")
+    plan = TaskPlan("plan", "Apply a checked change", [step], "trace")
+
+    await engine._execute_step_with_retry(step, plan)
+
+    assert step.status == StepStatus.RECONCILIATION_REQUIRED and plan.status == "interrupted"
+    assert step.attempts == engine._invoke_tool.await_count == 1
+    assert step.error == "The response was lost after dispatch."
 
 
 @pytest.mark.asyncio
