@@ -70,6 +70,7 @@ class Told:
     canonical_url: str = ""
     related_urls: tuple[str, ...] = ()
     library_document_id: int | None = None
+    publication_passage: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "related_urls", tuple(self.related_urls))
@@ -237,7 +238,7 @@ async def _publication_of(source: Told) -> SourceReading | None:
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
             logger.info("Could not recover the library's publication observation (%s)", type(exc).__name__)
             return None
-    if source.source != WEB:
+    if source.source != WEB or source.publication_passage is None:
         return None
     try:
         address = urlsplit(source.address)
@@ -246,7 +247,7 @@ async def _publication_of(source: Told) -> SourceReading | None:
         read_at = time.strftime("%Y-%m-%d", time.localtime(source.at))
     except (OverflowError, OSError, ValueError):
         return None
-    return SourceReading(source.words, source.address, digest, source.canonical_url, read_at, source.related_urls)
+    return SourceReading(source.publication_passage, source.address, digest, source.canonical_url, read_at, source.related_urls)
 
 
 async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = ()) -> tuple[str, str]:
@@ -288,7 +289,7 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
         excerpt = _short(publication.excerpt) if source.source == LIBRARY else publication.excerpt
         reading = Attestation(publication.url, INCONCLUSIVE, excerpt, publication.read_at, publication.material_digest,
                               canonical_url=publication.canonical_url, related_urls=publication.related_urls)
-        if counts(reading.tier):
+        if excerpt and counts(reading.tier):
             relation = await asyncio.to_thread(reading_of, excerpt, answer)
             if relation == "contradiction":
                 logger.info("a published source contradicts the consultation answer")
@@ -403,36 +404,65 @@ def the_part_that_answers(question: str, text: str, about: str = "") -> str:
     from where they begin, and the one nearest the question is often a later one. Asked how a call is set up, the step
     "Enter the meeting time, date, and duration" was nearest, and "Click the Schedule icon" before it was never read.
     The numbers are the list's, not the words', and are not kept in what is read."""
+    return _read_page_passages(question, text, about)[0]
+
+
+def _read_page_passages(question: str, text: str, about: str) -> tuple[str, str]:
+    """Select display material and preserve separately the complete source assertions in it."""
     import numpy as np
 
     from core.language.english_grammar import parse
     from core.language.learned_matcher import embed_sentences
+    from core.language.typography import quotation_spans
 
     sentences: list[str] = []
+    asserted: list[bool] = []
     of_line: list[int] = []
     numbers: list[int] = []
-    for line in str(text or "")[:A_PAGE_READ].splitlines():
-        line = " ".join(line.split())
+    raw = str(text or "")
+    quotations = quotation_spans(raw)
+    offset = 0
+    for original in raw[:A_PAGE_READ].splitlines(keepends=True):
+        start = offset + len(original) - len(original.lstrip())
+        offset += len(original)
+        line = original.strip()
         if not line:
             continue
         numbered = _ITEM_NUMBER.match(line)
         numbers.append(int(numbered.group(1)) if numbered else 0)
-        line = line[numbered.end():] if numbered else line
+        if numbered:
+            start += numbered.end()
+            line = line[numbered.end():]
         doc = parse(line)
         for said in (doc.sents if doc is not None else [line]):
             words = " ".join(str(getattr(said, "text", said)).split())
             if words:
+                began = start + getattr(said, "start_char", 0)
+                ended = start + getattr(said, "end_char", len(line))
                 sentences.append(words)
+                asserted.append(doc is not None and not (ended >= A_PAGE_READ and len(raw) > A_PAGE_READ)
+                                and not any(low < ended and began < high for low, high in quotations))
                 of_line.append(len(numbers) - 1)
     if not sentences or not str(question or "").strip():
-        return ""
+        return "", ""
     vectors = embed_sentences([without_where_it_is_asked(question, about), *sentences])
-    if len(vectors) != len(sentences) + 1:
-        return ""
-    matrix = np.asarray(vectors, dtype=np.float64)
-    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
-    nearest = int(np.argmax(matrix[1:] @ matrix[0]))
-    return "\n".join(sentences[_where_its_list_begins(nearest, of_line, numbers):])
+    selected = len(vectors) == len(sentences) + 1
+    first = 0
+    if selected:
+        matrix = np.asarray(vectors, dtype=np.float64)
+        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+        nearest = int(np.argmax(matrix[1:] @ matrix[0]))
+        first = _where_its_list_begins(nearest, of_line, numbers)
+    remaining = AN_ANSWER
+    publication = []
+    for words, is_asserted in zip(sentences[first:], asserted[first:], strict=True):
+        if len(words) > remaining:
+            break
+        if is_asserted:
+            publication.append(words)
+        remaining -= len(words) + 1
+    display = "\n".join(sentences[first:]) if selected else ""
+    return display, "\n".join(publication)
 
 
 async def _the_web(question: str, about: str) -> list[Told]:
@@ -484,11 +514,11 @@ async def _read_web_pages(question: str, about: str, results: Sequence[tuple[str
             told[index] = replace(original, related_urls=roots)
             continue
         seen[digest] = len(told)
-        answers = await asyncio.to_thread(the_part_that_answers, question, page.text, about)
+        answers, publication = await asyncio.to_thread(_read_page_passages, question, page.text, about)
         aliases = (page.url,) if page.url != address else ()
         told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(answers or page.text),
                          page.fetched_at, address=address, material_digest=digest, canonical_url=canonical,
-                         related_urls=aliases))
+                         related_urls=aliases, publication_passage=publication))
     return told
 
 

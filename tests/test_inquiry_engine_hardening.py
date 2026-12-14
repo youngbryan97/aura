@@ -374,7 +374,7 @@ def test_active_inquiry_uses_exact_readings_already_retrieved_from_the_web(monke
         assert (subject, sources, exact) == (claim, (WEB,), True)
         pages = (("https://nist.gov/measured-properties", f"{claim}. The study used an electrical circuit."),
                  ("https://britannica.com/science/conductivity", f"{claim}. Other examples are given below."))
-        return [Told(subject, WEB, url, material, now, url, source_text_digest(material))
+        return [Told(subject, WEB, url, material, now, url, source_text_digest(material), publication_passage=material)
                 for url, material in pages]
 
     def no_new_read(_question):

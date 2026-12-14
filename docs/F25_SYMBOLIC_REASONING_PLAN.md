@@ -2815,6 +2815,15 @@ Verification admits source adapters that report the material they read.
 An excerpt-only adapter supplies no corroboration. Verification no longer
 constructs a publication identity by hashing its selected passage.
 
+The public-page reader preserves the original quotation boundaries before
+selecting a passage. It keeps complete unquoted sentences for
+corroboration alongside the evidence shown to the reader. A quoted
+sentence can still be displayed with the publication that contained it.
+Previously retained display passages need a new publication observation
+before they can corroborate an inquiry. The regression places a quoted
+claim across several lines and checks that two retrieved pages still
+leave it open.
+
 ### Foreground grammar preparation
 
 The installed dependency parsers now load in the foreground dependency

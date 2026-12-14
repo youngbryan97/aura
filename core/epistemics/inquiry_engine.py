@@ -82,14 +82,15 @@ def _held_publications(question: str) -> list[SourceReading]:
     """Read observations already collected for the exact inquiry."""
     publications = []
     for piece in told_about(question, sources=(WEB,), exact=True):
-        if piece.question != question or type(piece.at) not in (int, float) or not 0 < piece.at <= time.time():
+        if (piece.question != question or piece.publication_passage is None
+                or type(piece.at) not in (int, float) or not 0 < piece.at <= time.time()):
             continue
         try:
             day = time.strftime("%Y-%m-%d", time.localtime(piece.at))
         except (OverflowError, OSError, ValueError):
             continue
         publications.append(SourceReading(
-            piece.words, piece.address, piece.material_digest, piece.canonical_url, day, piece.related_urls,
+            piece.publication_passage, piece.address, piece.material_digest, piece.canonical_url, day, piece.related_urls,
         ))
     return publications
 

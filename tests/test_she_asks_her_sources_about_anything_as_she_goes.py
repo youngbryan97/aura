@@ -397,6 +397,37 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
     assert fetched[0] == address and sorted(fetched[1:]) == sorted([address, mirror])
 
 
+@pytest.mark.asyncio
+async def test_a_relevant_quotation_remains_display_evidence_without_becoming_an_assertion(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.epistemics.checked_answer import checked_passage_answer
+
+    claim = "Subtraction is an addition."
+    text = f'The error was “\n{claim}\nRepeated in several editions.”\nSubtraction is an operation.'
+    now = time.time()
+    pages = [
+        SimpleNamespace(text=text, title="History", url="https://www.nasa.gov/teaching", resolved_url="", fetched_at=now),
+        SimpleNamespace(text=text + " Exercises follow.", title="Textbook", url="https://www.britannica.com/topic/math",
+                        resolved_url="", fetched_at=now),
+    ]
+
+    async def read(_results):
+        return pages
+
+    def embedding(items):
+        return [[1.0, 0.0], *([1.0, 0.0] if item == claim else [0.0, 1.0] for item in items[1:])]
+
+    monkeypatch.setattr("core.search.pages_read_whole.pages_from_browser_results", read)
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", embedding)
+    observed = await sources._read_web_pages(claim, "", [(page.url, page.title, "") for page in pages])
+    assert len(observed) == 2
+    assert all(row.words.startswith(claim) for row in observed)
+    readings = [await sources._publication_of(row) for row in observed]
+    assert all(row is not None and row.excerpt.startswith("Subtraction is an operation.") for row in readings)
+    assert checked_passage_answer(claim, readings) is None
+
+
 def test_a_corpus_hit_without_readable_material_is_retried(tmp_path, monkeypatch):
     from core.knowledge.local_corpus import LocalCorpusStore
 

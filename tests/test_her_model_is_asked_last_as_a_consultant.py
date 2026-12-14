@@ -40,7 +40,7 @@ def _told(words: str, question: str = "What is it for?"):
     from core.epistemics.what_she_has_verified import source_text_digest
 
     return [sources.Told(question, sources.WEB, "a page", words, time.time(),
-                         "https://www.nasa.gov/lander", source_text_digest(words))]
+                         "https://www.nasa.gov/lander", source_text_digest(words), publication_passage=words)]
 
 
 @pytest.mark.parametrize("reading, came_to", [("contradiction", sources.THROWN_OUT), ("entailment", sources.UNCHECKED),
@@ -83,7 +83,7 @@ def test_a_nonvoting_reading_can_connect_two_copies(monkeypatch, bridge_url):
     monkeypatch.setattr(record, "reading_of", lambda premise, _: "neutral" if premise == neutral else "entailment")
     first, = _told("Land on the pad.")
     bridge = replace(first, address=bridge_url, canonical_url=first.address,
-                     words=neutral, material_digest=source_text_digest(neutral))
+                     words=neutral, publication_passage=neutral, material_digest=source_text_digest(neutral))
     second = replace(first, address="https://www.esa.int/training", canonical_url=bridge.address,
                      words="A descent ends on the landing pad.", material_digest=source_text_digest("Reprint"))
 
