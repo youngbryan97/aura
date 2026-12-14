@@ -72,14 +72,19 @@ def test_source_milestones_need_a_settled_checked_landing(withdrawn, proved):
     assert record.checked_source_landing() == (commit if proved else "")
 
 
-@pytest.mark.parametrize(("complete", "put_down", "succeeded"), [(None, False, False), (False, False, False),
-                                                                  (True, False, True), (True, True, False)])
-def test_a_positive_gain_does_not_determine_goal_completion(monkeypatch, complete, put_down, succeeded):
+@pytest.mark.parametrize(("complete", "put_down", "evidence", "succeeded"), [
+    (None, False, ("checked source",), False),
+    (False, False, ("checked source",), False),
+    (True, False, (), False),
+    (True, False, ("checked source",), True),
+    (True, True, ("checked source",), False),
+])
+def test_a_positive_gain_does_not_determine_goal_completion(monkeypatch, complete, put_down, evidence, succeeded):
     from core.agency.what_she_does_next import CameOf
     from core.runtime.skill_contract import SkillStatus
 
     async def observed(_goal):
-        return CameOf(got=0.7, what="The observation was checked.", checked_complete=complete, put_down=put_down)
+        return CameOf(got=0.7, what="The observation was checked.", checked_complete=complete, put_down=put_down, evidence=evidence)
 
     monkeypatch.setattr(work, "_done_otherwise", observed)
     result = asyncio.run(work.work_as_task(SCAN, "plan", "trace"))

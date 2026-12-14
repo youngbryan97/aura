@@ -657,7 +657,7 @@ async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
                           steps_total=0, summary="Nothing of hers brings about what this goal asks, and a change to her "
                                                  "own source does not; it was not worked there.")
     if looked is not None:
-        succeeded = looked.checked_complete is True and not looked.put_down
+        succeeded = looked.checked_complete is True and bool(looked.evidence) and not looked.put_down
         completion = None
         if looked.checked_complete is not None or looked.got > 0.0:
             completion = SkillStatus.SUCCESS_VERIFIED if succeeded else SkillStatus.PARTIAL_SUCCESS

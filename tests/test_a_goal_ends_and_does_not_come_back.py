@@ -387,9 +387,15 @@ class _PutsOff:
         self.reason, self.after_s = reason, after_s
 
     async def execute(self, goal, context=None):
+        from core.agency.autonomous_task_engine import TaskResult
+        from core.runtime.skill_contract import SkillStatus
+
         self.asked.append(context["task_id"])
         await asyncio.sleep(self.after_s)
-        return SimpleNamespace(succeeded=not self.reason, summary="put off", deferred_reason=self.reason, goal=goal)
+        if self.reason:
+            return SimpleNamespace(succeeded=False, summary="put off", deferred_reason=self.reason, goal=goal)
+        return TaskResult("test-plan", goal, True, "The action completed.", "test-trace", 1, 1,
+                          evidence=["measured test action"], completion_status=SkillStatus.SUCCESS_VERIFIED)
 
 
 @pytest.fixture

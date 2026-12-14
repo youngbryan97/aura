@@ -8,12 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.agency.autonomous_task_engine import TaskResult
 from core.agency.commitment_engine import CommitmentStatus
 from core.agency.task_commitment_verifier import (
     CapabilityAssessment,
     DispatchOutcome,
     TaskCommitmentVerifier,
 )
+from core.runtime.skill_contract import SkillStatus
 
 
 class _GoalTracker:
@@ -30,6 +32,11 @@ class _GoalTracker:
         return kwargs
 
 
+def _verified_result(goal):
+    return TaskResult("test-plan", goal, True, f"completed {goal}", "test-trace", 1, 1,
+                      evidence=["observed result from the test executor"], completion_status=SkillStatus.SUCCESS_VERIFIED)
+
+
 class _SlowTaskEngine:
     def __init__(self):
         self.finished = False
@@ -42,7 +49,7 @@ class _SlowTaskEngine:
             self.cancelled = True
             raise
         self.finished = True
-        return SimpleNamespace(succeeded=True, summary=f"completed {goal}", goal=goal)
+        return _verified_result(goal)
 
 
 class _FastTaskEngine:
@@ -51,7 +58,7 @@ class _FastTaskEngine:
 
     async def execute(self, goal, context=None):
         self.goals.append((goal, context or {}))
-        return SimpleNamespace(succeeded=True, summary=f"completed {goal}", goal=goal)
+        return _verified_result(goal)
 
     def get_active_plans(self):
         return []
@@ -129,10 +136,11 @@ async def test_inline_timeout_keeps_task_running_in_background(monkeypatch, tmp_
     assert any(update["status"] == "completed" for update in tracker.updates)
 
 
-def test_task_commitment_verifier_rejects_attempt_only_result_as_completed():
+@pytest.mark.parametrize("summary", ["I attempted to open Terminal.", "The goal is complete."])
+def test_task_commitment_verifier_rejects_unchecked_completion_regardless_of_summary(summary):
     result = SimpleNamespace(
         succeeded=True,
-        summary="I attempted to open Terminal and type the command, but I could not verify it completed.",
+        summary=summary,
         steps_completed=1,
         steps_total=1,
     )
@@ -144,9 +152,6 @@ def test_task_commitment_verifier_rejects_attempt_only_result_as_completed():
 def test_verified_task_result_uses_checks_even_when_the_summary_mentions_failed_attempts():
     from dataclasses import replace
 
-    from core.agency.autonomous_task_engine import TaskResult
-    from core.runtime.skill_contract import SkillStatus
-
     checked = TaskResult(
         "plan", "goal", True, "I tried the archive, then proved the result exactly.", "trace", 1, 1,
         evidence=["program:floor/receipt"], completion_status=SkillStatus.SUCCESS_VERIFIED,
@@ -154,6 +159,8 @@ def test_verified_task_result_uses_checks_even_when_the_summary_mentions_failed_
     counts = TaskCommitmentVerifier._result_counts_as_success
     assert counts(checked)
     assert not counts(replace(checked, evidence=[]))
+    assert not counts(replace(checked, evidence=[" "]))
+    assert not counts(replace(checked, steps_completed=True))
     assert not counts(replace(checked, steps_completed=0))
     assert not counts(replace(checked, deferred_reason="receipt is pending"))
     assert not counts(replace(checked, completion_status=SkillStatus.PARTIAL_SUCCESS))

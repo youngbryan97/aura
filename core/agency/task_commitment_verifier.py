@@ -47,7 +47,6 @@ from typing import Any, Dict, List, Optional
 
 from core.config import config
 from core.continuity import is_evaluation_contamination
-from core.conversation.word_markers import names_any
 from core.language.what_she_is_asked_to_do import matches_task_status_target, task_status_target
 from core.runtime.errors import record_degradation
 from core.agency.commitment_engine import a_place_for_its_commitment
@@ -1069,36 +1068,15 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
 
     @staticmethod
     def _result_counts_as_success(result: Any) -> bool:
-        completion = getattr(result, "completion_status", None)
-        if isinstance(completion, SkillStatus):
-            return (completion is SkillStatus.SUCCESS_VERIFIED and result.succeeded is True
-                    and result.steps_total > 0 and result.steps_completed == result.steps_total
-                    and bool(result.evidence) and not result.deferred_reason)
-        if not getattr(result, "succeeded", bool(result)):
-            return False
-
-        summary = str(getattr(result, "summary", "") or "").lower()
-        if names_any(
-            summary,
-            (
-                "attempted",
-                "tried",
-                "meant to",
-                "intended to",
-                "couldn't",
-                "could not",
-                "did not complete",
-                "still running",
-            )
-        ):
-            return False
-
-        steps_total = int(getattr(result, "steps_total", 0) or 0)
-        steps_completed = int(getattr(result, "steps_completed", 0) or 0)
-        if steps_total > 0 and steps_completed < steps_total:
-            return False
-
-        return True
+        """Settle obligations only from the task engine's verified outcome."""
+        total = getattr(result, "steps_total", None)
+        completed = getattr(result, "steps_completed", None)
+        evidence = getattr(result, "evidence", None)
+        return (getattr(result, "completion_status", None) is SkillStatus.SUCCESS_VERIFIED
+                and getattr(result, "succeeded", None) is True
+                and type(total) is int and type(completed) is int and total > 0 and completed == total
+                and isinstance(evidence, (tuple, list)) and any(isinstance(item, str) and item.strip() for item in evidence)
+                and not getattr(result, "deferred_reason", None))
 
     async def _track_goal_dispatch(
         self,
