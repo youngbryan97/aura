@@ -338,7 +338,7 @@ async def test_lookup_registrations_with_the_same_open_input_surface_its_questio
     assert dispatched.calls == () and is_the_runtimes_notice(dispatched.notice)
     assert dispatched.notice == "Does ‘on the internet’ name the source to search, or is it part of the topic?"
     assert receipt["reason"] == "unresolved_inquiry_scope"
-    assert receipt["candidates"] == ([required_skill] if required_skill else sorted(registrations))
+    assert receipt["candidates"] == sorted(registrations)
     scope = receipt["inquiry_scope"]
     assert scope["utterance_digest"] == hashlib.sha256(asked.encode()).hexdigest()
     assert asked[slice(*scope["qualifier_span"])] == "on the internet"

@@ -405,14 +405,14 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
 def foreground_readings(
     request: str, *, required_skill: str = "", allow_default_source: bool = True,
 ) -> Iterator[tuple[str, Any, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]]:
-    """Read all admitted declarations before narrowing an unresolved request."""
+    """Read all admitted declarations, including the caller's requested registration."""
     from core.cognition.what_each_input_is import share_held_observations
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 
     registrations = discoverable_skills(explicit=(required_skill,)) if required_skill else discoverable_skills()
     with share_registered_argument_schemas(), share_held_observations():
         for name, registration in registrations.items():
-            if name in NOT_OFFERED_TO_A_TURN or (required_skill and name != required_skill):
+            if name in NOT_OFFERED_TO_A_TURN:
                 continue
             bound, gap = observe_read_arguments(registration, request, allow_default_source=allow_default_source)
             if bound is not None or gap:

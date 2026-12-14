@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED, render_affect_observation
 from core.conversation.surface_disposition import capabilities_run_this_turn
 from core.intent.capability_selection import foreground_instruction, the_one_asked_for
-from core.utils.completed_capability import remaining_capabilities
+from core.utils.completed_capability import completed_capabilities, remaining_capabilities
 from core.verify.turn_receipt import timed_as
 
 if TYPE_CHECKING:
@@ -483,14 +483,6 @@ class _BuildsTheLivingContext:
                         "reason": "unbound_read",
                         "detail": "The runtime could not bind one read to this request.",
                     })
-                if len(native_reads) == 1:
-                    name = native_reads[0].name
-                    if ((required_skill and name != required_skill)
-                            or (allowed_skills is not None and name not in allowed_skills)):
-                        return cls._foreground_not_dispatched({
-                            "reason": "capability_not_allowed_by_caller", "candidates": required,
-                            "detail": "The bound read falls outside the caller's capability scope.",
-                        })
             else:
                 required, native_reads = await asyncio.wait_for(
                     asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
@@ -501,9 +493,23 @@ class _BuildsTheLivingContext:
                     "reason": "unproven_capability_request", "candidates": sorted(required),
                     "detail": "The capability readers could not establish an action.",
                 }, action_required=False)
-            if len(native_reads) == 1 and (held := _prior_bound_read(native_reads[0])):
-                return ForegroundDispatch(calls=held)
-            pending = remaining_capabilities(required, completed_capability_evidence)
+            if len(native_reads) == 1:
+                binding = native_reads[0]
+                if ((required_skill and binding.name != required_skill)
+                        or (allowed_skills is not None and binding.name not in allowed_skills)):
+                    return cls._foreground_not_dispatched({
+                        "reason": "capability_not_allowed_by_caller", "candidates": required,
+                        "detail": "The bound read falls outside the caller's capability scope.",
+                    })
+                if held := _prior_bound_read(binding):
+                    return ForegroundDispatch(calls=held)
+                if (binding.name in capabilities_run_this_turn()
+                        or binding.name in completed_capabilities(completed_capability_evidence)):
+                    return cls._foreground_not_dispatched({
+                        "reason": "prior_capability_inputs_unconfirmed", "candidates": required,
+                        "detail": "An earlier action used this capability. Its receipt could not confirm the current inputs.",
+                    })
+            pending = required if native_reads else remaining_capabilities(required, completed_capability_evidence)
             if required and not pending:
                 logger.info(
                     "Tool handoff skipped: every required capability already "

@@ -53,11 +53,13 @@ async def test_handoff_carries_native_evidence_without_requiring_chat_custody(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("prior_query", ["aurora light", "different input"])
+@pytest.mark.parametrize("prior_query", ["aurora light", "different input", None])
 async def test_prior_tool_receipt_must_match_the_current_binding(monkeypatch, prior_query):
+    from core.brain.inference_gate import InferenceGate
     from core.brain.inference_gate_living_context import _ReadBinding
     from core.conversation.surface_disposition import record_tool_receipt
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.utils.completed_capability import make_completed_capability_evidence
 
     name = "local_reference_search"
     registration = object()
@@ -67,19 +69,40 @@ async def test_prior_tool_receipt_must_match_the_current_binding(monkeypatch, pr
     prepare = Mock(return_value=None)
     monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", prepare)
     with bind_turn_evidence_custody(session_id="s", turn_id="t"):
-        record_tool_receipt(name, ok=True, action="execute", verification="ok", observed_content="Recorded reading.",
-                            as_made={"id": "observe", "arguments": {"query": prior_query}, "returned": "Reading."})
-        result = await prepare_capability_handoff(
-            "Read the local reference about aurora light.", None, required_skill=name, origin="user", budget_s=5,
+        if prior_query is not None:
+            record_tool_receipt(name, ok=True, action="execute", verification="ok", observed_content="Recorded reading.",
+                                as_made={"id": "observe", "arguments": {"query": prior_query}, "returned": "Reading."})
+        result = await InferenceGate.dispatch_foreground_capability(
+            None, visible="Read the local reference about aurora light.", required_skill=name, origin="user", timeout_s=5,
+            completed_capability_evidence=make_completed_capability_evidence([name], ok=True),
         )
 
+    prepare.assert_not_called()
     if prior_query == "aurora light":
-        prepare.assert_not_called()
-        assert result.notice is None
-        assert "Recorded reading." in result.messages[0]["content"]
+        assert result.notice is None and result.calls[0]["observed_content"] == "Recorded reading."
     else:
-        assert result.notice
-        assert all("Recorded reading." not in message["content"] for message in result.messages)
+        assert result.notice and "could not confirm the current inputs" in result.notice
+        assert result.calls == ()
+
+
+@pytest.mark.asyncio
+async def test_required_capability_does_not_erase_competing_native_contract(monkeypatch):
+    from core.brain.inference_gate import InferenceGate
+    from core.capability_engine import SkillMetadata
+    from core.skills.file_operation import FileOperationSkill
+
+    skills = {name: SkillMetadata(name=name, description=FileOperationSkill.description,
+                                skill_class=FileOperationSkill, input_model=FileOperationSkill.input_model)
+              for name in ("file_operation", "another_file_reader")}
+    execute = AsyncMock()
+    engine = SimpleNamespace(skills=skills, execute=execute)
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **kw: engine)
+    result = await InferenceGate.dispatch_foreground_capability(
+        None, visible="Read /tmp/notes.txt", required_skill="file_operation", timeout_s=8,
+    )
+    assert result.notice and "More than one registered read contract" in result.notice
+    assert not result.calls
+    execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
