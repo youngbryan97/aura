@@ -421,6 +421,39 @@ async def test_recovered_chain_checks_transitive_input_receipts_before_dispatch(
 
 
 @pytest.mark.asyncio
+async def test_task_dispatch_keeps_the_input_receipt_saved_for_its_attempt():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    goal = "Search the web for rainfall records and save the result to rainfall.md."
+    plan = await engine._decompose_goal(goal, "rainfall", None)
+    source, destination = plan.steps
+    first = {"ok": True, "sources": [{"url": "https://example.test/rain", "text": "Ten millimeters"}]}
+    engine._invoke_tool = AsyncCallRecorder(return_value=first)
+    await engine._execute_step_with_retry(source, plan)
+    original_digest = source.observed_output_digest
+
+    async def save_attempt(current_plan):
+        if destination.status == StepStatus.RUNNING:
+            assert destination.observed_input_digests == {"content": original_digest}
+            source.attempts += 1
+            destination.status = StepStatus.PENDING
+            changed = {**first, "sources": [{**first["sources"][0], "text": "Eleven millimeters"}]}
+            engine._capture_bound_outputs(source, current_plan, changed)
+            destination.status = StepStatus.RUNNING
+        return True
+
+    engine._persist_plan_state = save_attempt
+    engine._invoke_tool = AsyncCallRecorder()
+    await engine._execute_plan(plan, None)
+
+    assert source.observed_output_digest != original_digest
+    assert destination.status == StepStatus.FAILED
+    assert "observed inputs changed" in destination.error
+    engine._invoke_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_source_text_is_required_for_the_native_search_composition():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._persist_plan_state = AsyncCallRecorder(return_value=True)
@@ -804,6 +837,34 @@ async def test_a_recovered_operation_rechecks_its_contract_before_dispatch(monke
     await engine._execute_plan(recovered, None)
 
     assert step.status == StepStatus.SKIPPED
+    engine._invoke_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_registered_operation_rechecks_the_executor_after_saving_its_attempt(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.skills.notify_user import NotifyUserSkill
+
+    name, form = NotifyUserSkill.name, NotifyUserSkill.input_model
+    registration = SimpleNamespace(name=name, enabled=True, skill_class=NotifyUserSkill, contract_version="1",
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    plan = await engine._decompose_goal("Notify me with 'The rain has stopped'.", "notice", None)
+    step, = plan.steps
+
+    async def save_attempt(_plan):
+        if step.status == StepStatus.RUNNING:
+            registration.contract_version = "2"
+        return True
+
+    engine._persist_plan_state = save_attempt
+    await engine._execute_plan(plan, None)
+
+    assert step.status == StepStatus.FAILED
+    assert "registered operation or its admitted inputs changed" in step.error
     engine._invoke_tool.assert_not_awaited()
 
 

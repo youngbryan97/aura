@@ -1972,16 +1972,26 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 # Issue ATE-001: asyncio.timeout() is 3.11+, use wait_for for compatibility
                 try:
                     resolved_args = self._resolve_step_args(step.args, plan, step, input_digests=step.observed_input_digests)
-                    if step.bound_operation_digest:
-                        await asyncio.to_thread(self._verify_bound_operation, plan, step, resolved_args)
                 except ValueError as exc:
                     step.error = str(exc)
                     break
+                admitted_inputs = dict(step.observed_input_digests)
+                admitted_operation = step.bound_operation_digest
                 durable = await self._persist_plan_state(plan)
                 if not durable and not plan.is_shadow and not step.read_only_at_dispatch:
                     step.error = "Action did not dispatch because its recovery record could not be saved."
                     break
                 try:
+                    if step.bound_operation_digest != admitted_operation:
+                        raise ValueError("The operation changed while its attempt was being saved.")
+                    if admitted_operation:
+                        await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
+                    if admitted_inputs or step.result_bindings:
+                        current_inputs: dict[str, str] = {}
+                        current_args = self._resolve_step_args(step.args, plan, step, input_digests=current_inputs)
+                        if (current_inputs != admitted_inputs or current_args != resolved_args
+                                or step.observed_input_digests != admitted_inputs):
+                            raise ValueError("The observed inputs changed while the attempt was being saved.")
                     self._verify_bound_transform(step, getattr(self, "_tool_registry", {}))
                 except ValueError as exc:
                     step.error = str(exc)
