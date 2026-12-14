@@ -126,6 +126,41 @@ def test_sparse_multivariate_congruence_and_checked_counterexample():
     assert proof("x**40 * y**40", 3, fuel=1)[1].status == "unresolved"
 
 
+def test_one_lattice_divisor_covers_multiple_moduli_and_signed_inputs():
+    from math import gcd
+
+    from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor
+    from core.cognition.the_floor_she_stands_on import _Meter
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    def fixed(expression, budget=10_000):
+        program = compile_open_integer_expression(expression, scope=("x", "y"))
+        assert program is not None
+        return fixed_polynomial_divisor(program, meter=_Meter(budget, integer_bits=512))
+
+    exact = fixed("x*(x-1)*y*(y-1)")
+    assert exact is not None and exact.divisor == 4 and exact.checked == 9
+    assert gcd(*(x * (x - 1) * y * (y - 1) for x in range(-5, 6) for y in range(-5, 6))) == exact.divisor
+    zero = fixed("x*y-y*x")
+    assert zero is not None and zero.divisor == 0 and zero.checked == 0
+    unit = fixed("x**20+y**20+1")
+    assert unit is not None and unit.divisor == 1 and unit.checked == 1
+    assert fixed("x*y-y*x", budget=1) is None
+    assert fixed("x % 3 + y") is None
+
+
+def test_structured_candidates_reuse_the_floor_divisor_witness(engine, monkeypatch):
+    def repeat(_predicate, _cases, *, exhaustive):
+        raise AssertionError("a certified divisor attempted another residue scan")
+
+    monkeypatch.setattr(engine._falsifier, "test", repeat)
+    candidates = list(engine._polynomial_divisibility_candidates())
+    shared = [candidate for candidate in candidates if candidate.proof is not None and "n^3 - n" in candidate.formal]
+    assert len(shared) == 3
+    for candidate in shared:
+        assert engine._check_candidate("polynomial_divisibility", candidate).status is EpistemicStatus.PROVEN
+
+
 # ── the closed discovery loop ────────────────────────────────────────────────
 def test_discovery_cycle_proves_real_modular_identities(engine):
     report = engine.run_discovery_cycle(max_time_s=4.0).to_dict()

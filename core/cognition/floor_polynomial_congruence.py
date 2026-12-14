@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import product
 from math import gcd
 from typing import Literal
 
 from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
-from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, _Meter
+from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, _Meter, run
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +19,49 @@ class PolynomialCongruence:
     checked: int
     counterexample: tuple[tuple[str, int], ...] = ()
     remainder: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FixedPolynomialDivisor:
+    divisor: int
+    checked: int
+
+
+def fixed_polynomial_divisor(program: OpenFloorProgram, *, meter: _Meter) -> FixedPolynomialDivisor | None:
+    """Compute the exact GCD of a polynomial's values over the integer lattice.
+
+    Its monomials determine a lower set of Newton indices. Every Newton
+    coefficient is an integer combination of values at those indices, and
+    every lattice value is an integer combination of those coefficients.
+    The GCD of the lower set therefore divides the entire lattice, including
+    negative points. A GCD of one settles the result before the full scan.
+    """
+    try:
+        form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
+        if form is None:
+            return None
+        if not form:
+            return FixedPolynomialDivisor(0, 0)
+        divisor = 0
+        visited: set[Monomial] = set()
+        for powers in sorted(form, key=sum, reverse=True):
+            # itertools materializes each input pool before its first yield.
+            meter.step(sum(powers) + len(powers))
+            for point in product(*(range(degree + 1) for degree in powers)):
+                meter.step(len(point) + 1)
+                if point in visited:
+                    continue
+                observed = run(program.code, point, meter=meter)
+                if type(observed) is not int:
+                    return None
+                meter.step(max(1, (abs(observed).bit_length() + divisor.bit_length()) // 64))
+                divisor = gcd(divisor, observed)
+                visited.add(point)
+                if divisor == 1:
+                    return FixedPolynomialDivisor(divisor, len(visited))
+    except (FloorResourceLimit, OutOfFuel):
+        return None
+    return FixedPolynomialDivisor(divisor, len(visited))
 
 
 def _box(stops: Monomial, factorials: list[int], divisor: int, meter: _Meter) -> Iterator[Monomial]:

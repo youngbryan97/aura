@@ -62,8 +62,6 @@ logger = logging.getLogger("Aura.FrontierDiscovery")
 
 # A predicate over a single integer case; True == the law holds for that case.
 Predicate = Callable[[int], bool]
-ResidueCandidate = tuple[str, str, Predicate, Sequence[int], str]
-CandidateFamily = tuple[str, Iterable[ResidueCandidate]]
 PropositionIdentity = tuple[str, str]
 _RESIDUE_CHECK_REVISION = 1
 
@@ -90,6 +88,19 @@ class FalsificationOutcome:
     exhaustive: bool
     counterexample: Optional[int] = None
     detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ResidueCandidate:
+    statement: str
+    formal: str
+    predicate: Predicate
+    cases: Sequence[int]
+    plan: str
+    proof: FalsificationOutcome | None = None
+
+
+CandidateFamily = tuple[str, Iterable[ResidueCandidate]]
 
 
 @dataclass
@@ -423,23 +434,41 @@ class FrontierDiscoveryEngine:
                 formal = f"(n**{k} - n) % {m} == 0  ∀ n"
                 def _pred(n: int, _k: int = k, _m: int = m) -> bool:
                     return pow(n % _m, _k, _m) == (n % _m)
-                yield statement, formal, _pred, range(m), f"checking all residues mod {m}"
+                yield ResidueCandidate(statement, formal, _pred, range(m), f"checking all residues mod {m}")
 
     def _polynomial_divisibility_candidates(self) -> Iterable[ResidueCandidate]:
-        """Yield candidate divisibilities m | f(n) for a few classic integer polynomials."""
-        polys = [
-            ("n^3 - n", lambda n: n**3 - n),
-            ("n^2 - n", lambda n: n**2 - n),
-            ("n^5 - n", lambda n: n**5 - n),
-            ("n^2 + n", lambda n: n**2 + n),
-        ]
-        for label, f in polys:
+        """Share one lattice computation across the moduli for each polynomial."""
+        from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor
+        from core.cognition.the_floor_she_stands_on import _Meter, run
+        from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+        for label in ("n^3 - n", "n^2 - n", "n^5 - n", "n^2 + n"):
+            program = compile_open_integer_expression(label.replace("^", "**"), scope=("n",))
+            if program is None:
+                continue
+            fixed = fixed_polynomial_divisor(program, meter=_Meter(50_000, integer_bits=12_000))
             for m in range(2, 31):
                 statement = f"For every integer n, {m} divides {label}."
                 formal = f"({label}) % {m} == 0  ∀ n"
-                def _pred(n: int, _f=f, _m: int = m) -> bool:
-                    return _f(n) % _m == 0
-                yield statement, formal, _pred, range(m), f"checking all residues mod {m}"
+                def _pred(n: int, _code=program.code, _m: int = m) -> bool:
+                    return run(_code, (n,)) % _m == 0
+                if fixed is not None and fixed.divisor % m == 0:
+                    yield ResidueCandidate(
+                        statement, formal, _pred, range(m),
+                        f"the exact fixed divisor {fixed.divisor} on the integer lattice",
+                        FalsificationOutcome(EpistemicStatus.PROVEN, fixed.checked, True),
+                    )
+                else:
+                    yield ResidueCandidate(statement, formal, _pred, range(m), f"checking all residues mod {m}")
+
+    def _check_candidate(self, domain: str, candidate: ResidueCandidate) -> Conjecture:
+        outcome = candidate.proof
+        if outcome is None:
+            outcome = self._falsifier.test(candidate.predicate, candidate.cases, exhaustive=True)
+        return self._from_falsification(
+            outcome, statement=candidate.statement, formal_form=candidate.formal, domain=domain,
+            provenance="structured", falsification_plan=candidate.plan,
+        )
 
     # ── the closed loop ────────────────────────────────────────────────────
     def _evaluate_candidate(
@@ -546,8 +575,7 @@ class FrontierDiscoveryEngine:
             if time.monotonic() >= deadline:
                 report.notes.append("budget_reached")
                 break
-            statement, formal, predicate, cases, plan = candidate
-            key = domain, formal
+            key = domain, candidate.formal
             if key in retained:
                 report.not_novel += 1
                 if self._commit_enabled and not retained[key]:
@@ -560,11 +588,7 @@ class FrontierDiscoveryEngine:
                 report.notes.append("budget_reached")
                 break
             report.candidates_examined += 1
-            c = self._evaluate_candidate(
-                statement=statement, formal_form=formal, predicate=predicate,
-                cases=cases, exhaustive=True, domain=domain, provenance="structured",
-                falsification_plan=plan,
-            )
+            c = self._check_candidate(domain, candidate)
             if c.status is EpistemicStatus.REFUTED and c.counterexample is not None:
                 report.refuted += 1
                 refuted.add(key)
@@ -578,11 +602,7 @@ class FrontierDiscoveryEngine:
         if pending and time.monotonic() < deadline:
             key = min(pending, key=lambda item: (self._last_recovery is not None and item <= self._last_recovery, item))
             self._last_recovery = key
-            statement, formal, predicate, cases, plan = pending[key]
-            checked = self._evaluate_candidate(
-                statement=statement, formal_form=formal, predicate=predicate,
-                cases=cases, exhaustive=True, domain=key[0], provenance="structured", falsification_plan=plan,
-            )
+            checked = self._check_candidate(key[0], pending[key])
             if self._governance_ok(checked) and self._commit_to_mind(checked):
                 report.commitments_recovered += 1
 
