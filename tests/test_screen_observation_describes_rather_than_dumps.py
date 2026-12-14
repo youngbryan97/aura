@@ -331,11 +331,11 @@ def test_a_followup_is_framed_by_the_NEW_question():
 
 def test_recall_states_the_age_rather_than_implying_freshness():
     import time as _time
+    from dataclasses import replace
 
     memory = get_observation_memory()
     memory.clear()
-    stale = _obs()
-    stale.at = _time.time() - 900
+    stale = replace(_obs(), at=_time.time() - 900)
     remember_observation(stale)
     recall = memory.recall_for("what was on my screen?")
     assert "minute(s) ago" in recall

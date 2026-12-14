@@ -1164,3 +1164,29 @@ def test_a_private_window_her_capture_refused_supersedes_the_reading_before_it(p
     result = asyncio.run(presence.tick())
     assert result.skip_reason is SkipReason.PRIVACY_DEFERRED
     assert memory.sensory_brief() == ""
+
+
+@pytest.mark.asyncio
+async def test_concurrent_private_foreground_invalidates_capture_before_publication(presence, monkeypatch):
+    from core.perception import observation_evidence
+
+    memory = observation_evidence.ObservationMemory()
+    monkeypatch.setattr(observation_evidence, "_MEMORY", memory)
+    capturing = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def old_read():
+        capturing.set()
+        await finish.wait()
+        return "Old public page"
+
+    _with_context(presence, "Google Chrome", "Public")
+    presence._read_screen_text = old_read
+    first = asyncio.create_task(presence.tick())
+    await capturing.wait()
+    _with_context(presence, "Google Chrome", "Incognito")
+    assert (await presence.tick()).skip_reason is SkipReason.PRIVATE_WINDOW
+    finish.set()
+    assert not (await first).observed
+    assert not memory.sensory_brief()
+    assert all(item.is_empty for item in memory.recent())

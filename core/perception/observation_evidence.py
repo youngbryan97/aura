@@ -344,7 +344,7 @@ def answer_shape_for(request: Any) -> AnswerShape:
 _MAX_EVIDENCE_CHARS = 4000
 
 
-@dataclass
+@dataclass(frozen=True)
 class Observation:
     """One thing Aura looked at, and what it was looked at FOR."""
 
@@ -686,26 +686,22 @@ class ObservationMemory:
     """Recent observations, referenceable and honest about their age."""
 
     def __init__(self) -> None:
-        self._lock = checked_lock("observation_memory.items", reentrant=True)
-        self._items: list[Observation] = []
+        self._lock = checked_lock("observation_memory.items")
+        self._items: tuple[Observation, ...] = ()
 
     def record(self, observation: Observation) -> Observation:
         with self._lock:
-            self._items.append(observation)
-            while len(self._items) > _RETAINED:
-                self._items.pop(0)
+            self._items = (*self._items, observation)[-_RETAINED:]
         return observation
 
     def latest(self, kind: ObservationKind | None = None) -> Observation | None:
-        with self._lock:
-            for item in reversed(self._items):
-                if kind is None or item.kind is kind:
-                    return item
+        for item in reversed(self._items):
+            if kind is None or item.kind is kind:
+                return item
         return None
 
     def recent(self, limit: int = _RETAINED) -> list[Observation]:
-        with self._lock:
-            return list(self._items[-max(1, int(limit)):])
+        return list(self._items[-max(1, int(limit)):])
 
     def age_of_latest(self, kind: ObservationKind | None = None) -> float | None:
         item = self.latest(kind)
@@ -713,33 +709,20 @@ class ObservationMemory:
 
     def clear(self) -> None:
         with self._lock:
-            self._items.clear()
+            self._items = ()
 
-    def sensory_brief(
-        self,
+    def sensory_brief(self, **bounds: Any) -> str:
+        """Describe the latest perception with its observation time."""
+        return self._sensory_brief(self.latest(), **bounds)
+
+    @staticmethod
+    def _sensory_brief(
+        item: Observation | None,
         *,
         max_elements: int = 24,
         max_chars: int = 1600,
         max_age_s: float = RETENTION_FRESH_S,
     ) -> str:
-        """What she has actually seen, for the context of any turn.
-
-        Bryan, live 2026-08-04: "she shouldn't be blind from information she
-        intakes." A perception that only exists inside the turn that
-        captured it makes her blind the moment the next question arrives —
-        she reads a screen, says what is on it, and then cannot answer "what
-        was that repo called?" a sentence later.
-
-        So this is not the answer to a screen question; it is the standing
-        fact that she looked and what she saw, carried into ordinary
-        conversation. It names its own provenance and its own age, because
-        a perception she cannot source is indistinguishable from something
-        she made up, and one she reports as current when it is five minutes
-        old is a different claim than the one the evidence supports.
-
-        Returns "" when she has seen nothing, so nothing is asserted.
-        """
-        item = self.latest()
         if item is None or item.is_empty:
             return ""
         described = item.describe()
@@ -792,8 +775,11 @@ class ObservationMemory:
         response_reliability.py, _quotes_a_screen_it_did_not_read). This brief went into her turn and counted for
         nothing there: LIVE 15 November 2026, 22:43, her answer from it was refused as a screen she had not read.
         """
-        brief = self.sensory_brief(**bounds)
-        if not brief:
+        item = self.latest()
+        if item is None:
+            return ""
+        brief = self._sensory_brief(item, **bounds)
+        if not brief or self.latest() is not item:
             return ""
         try:
             from core.conversation.turn_evidence_custody import (
@@ -802,8 +788,7 @@ class ObservationMemory:
             )
             from core.conversation.what_the_world_says import WorldSource
 
-            item = self.latest()
-            at = time.strftime("%H:%M:%S on %d %B %Y", time.localtime(getattr(item, "at", time.time())))
+            at = time.strftime("%H:%M:%S on %d %B %Y", time.localtime(item.at))
             record_turn_world_source(WorldSource(origin=f"{READ_ON_HER_SCREEN}{at}", title="her screen",
                                                  location="her screen", text=brief, full_text=brief))
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:

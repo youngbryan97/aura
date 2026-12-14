@@ -51,3 +51,19 @@ def test_the_brief_given_to_a_turn_licenses_her_saying_what_it_read():
         assert _quotes_a_screen_it_did_not_read(
             "What is on my screen right now?", 'The window in front says "The build is green".'), (
             "with nothing read for the turn, a quotation of the screen is still refused")
+
+
+def test_a_changed_observation_cannot_supply_the_briefs_read_time(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+
+    memory = _memory_with("Build finished successfully.")
+    describe = Observation.describe
+
+    def switched(item):
+        memory.record(Observation(kind=ObservationKind.SCREEN_TEXT, capture="", source="private window"))
+        return describe(item)
+
+    monkeypatch.setattr(Observation, "describe", switched)
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-switched"):
+        assert memory.sensory_brief_for_this_turn() == ""
+        assert not turn_world_sources()

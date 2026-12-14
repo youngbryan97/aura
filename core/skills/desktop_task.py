@@ -3746,7 +3746,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             # app anyone is looking at.
             windows = observation.windows()
             if windows and windows[0].get("app"):
-                observation.source = str(windows[0]["app"]).strip()
+                from dataclasses import replace
+
+                observation = replace(observation, source=str(windows[0]["app"]).strip())
             # `retain=False` is for callers that only want to PHRASE what
             # was seen (the summary describer). Retaining there too would
             # record the same look twice and push a real earlier

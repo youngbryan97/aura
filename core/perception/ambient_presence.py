@@ -876,29 +876,29 @@ class AmbientPresence(_CarriesTheBubble):
             "drawn_by_her": ownership,
         }
 
-        observation = remember_observation(
-            Observation(
-                kind=ObservationKind.SCREEN_TEXT,
-                capture=str(text),
-                # Ambient, so there is no request. The empty request is
-                # honest: nothing was asked, and a later question will
-                # supply its own shape via recall_for().
-                request="",
-                source=context.app or "screen",
-                detail=provenance,
-            )
+        observation = Observation(
+            kind=ObservationKind.SCREEN_TEXT,
+            capture=text,
+            source=context.app or "screen",
+            detail=provenance,
         )
-        with self._lock:
-            self._last_context = context
-            self._last_observation = ref(observation)
-            self._last_observed_at = observation.at
-            self._observations += 1
-            self._last_observation_provenance = provenance
-            # An actual observation is the only thing that proves she is not
-            # blind. Clearing the run here, and not only on a benign skip,
-            # keeps "blind" meaning "has not seen anything recently".
-            self._consecutive_broken_skips = 0
-            self._observation_deferred_reason = ""
+
+        def keep_if_current() -> bool:
+            with self._lock:
+                if self._foreground_context is not context or self._mode is PresenceMode.HIDDEN:
+                    return False
+                remember_observation(observation)
+                self._last_context = context
+                self._last_observation = ref(observation)
+                self._last_observed_at = observation.at
+                self._observations += 1
+                self._last_observation_provenance = provenance
+                self._consecutive_broken_skips = 0
+                self._observation_deferred_reason = ""
+                return True
+
+        if not await asyncio.to_thread(keep_if_current):
+            return self._skip(SkipReason.NO_FOREGROUND, detail="the foreground changed before publication")
         return TickResult(
             observed=True,
             context=context,
