@@ -1,5 +1,6 @@
 from core.governance_context import stay_governed_for
 from core.runtime.errors import describe_error, record_degradation
+from core.runtime.flight_recorder import record_event
 from core.runtime.still_getting_somewhere import (
     a_place_to_report_it,
     when_it_last_got_somewhere,
@@ -58,47 +59,25 @@ class CognitiveGovernor:
                     # out by the time it was given as long again. LIVE 29 November 2026 at 05:30:57 a game was given
                     # longer, and its next click, in that second, was refused as made outside a governed scope.
                     stay_governed_for(2 * budget)
-                    try:
-                        result = await asyncio.wait_for(
-                            asyncio.shield(running), timeout=budget
+                    done, _ = await asyncio.wait((running,), timeout=budget)
+                    if done:
+                        result = running.result()
+                        self._record_success()
+                        return result
+                    since = when_it_last_got_somewhere(slot)
+                    if since <= budget:
+                        logger.info(
+                            "Task %s has run past %.0fs and is still getting "
+                            "somewhere (%s %.0fs ago); giving it as long again.",
+                            task_name, budget, slot.get("note") or "it moved", since,
                         )
-                    except asyncio.TimeoutError:
-                        since = when_it_last_got_somewhere(slot)
-                        if since <= budget:
-                            logger.info(
-                                "Task %s has run past %.0fs and is still getting "
-                                "somewhere (%s %.0fs ago); giving it as long again.",
-                                task_name, budget, slot.get("note") or "it moved", since,
-                            )
-                            continue
-                        running.cancel()
-                        await asyncio.gather(running, return_exceptions=True)
-                        raise
-                    self._record_success()
-                    return result
-
-            except asyncio.TimeoutError:
-                # A bound that held, not a defect: the work is cancelled, the
-                # caller is told, and the circuit counts it. Said at ERROR, her
-                # terminal monitor read it as code to repair: on the third day
-                # run (6 November 2026) one email read that met its 45 s bound
-                # at 03:15:10 (the next, two seconds later, took 2 s) became a
-                # silent self-modification turn, the turn whose origin stuck.
-                logger.warning("Task %s timed out after its %.0fs bound.", task_name, budget)
-                record_degradation(
-                    "cognitive_governor",
-                    TimeoutError(f"{task_name} exceeded its {budget:.0f}s bound"),
-                    severity="warning",
-                    action="cancelled the task and returned a timeout to its caller",
-                    classification="background_degraded",
-                )
-                await self._record_failure()
-                return {"ok": False, "status": "timeout", "error": "Operation took too long"}
-                
+                        continue
+                    running.cancel()
+                    await asyncio.gather(running, return_exceptions=True)
+                    break
             except asyncio.CancelledError:
-                # The shield lets a progress check time out without ending
-                # the work. A caller's stop still owns the child, whose
-                # teardown must run before the caller can report it stopped.
+                # The wait leaves the child running. A caller's stop still
+                # owns the child and its teardown.
                 if not running.done():
                     running.cancel()
                     await asyncio.gather(running, return_exceptions=True)
@@ -109,7 +88,19 @@ class CognitiveGovernor:
                 # nothing, and an empty cause is the same as no report at all.
                 logger.error("Task %s failed: %s", task_name, describe_error(e))
                 await self._record_failure()
-                return {"status": "failed", "error": describe_error(e)}
+                return {"ok": False, "status": "failed", "error": describe_error(e)}
+
+            # The deadline was enforced and the child settled. Keep the
+            # operational event and circuit pressure without inventing an
+            # exception in this function for the repair system to reproduce.
+            logger.warning("Task %s timed out after its %.3gs bound.", task_name, budget)
+            record_event(
+                kind="cognitive_deadline_exceeded",
+                source="cognitive_governor",
+                summary=f"{task_name} exhausted its {budget:.3g}s progress budget",
+            )
+            await self._record_failure()
+            return {"ok": False, "status": "timeout", "error": "Operation took too long"}
 
     def _deferred(self) -> dict[str, Any]:
         result = {"ok": False, "deferred": True, "status": "deferred", "reason": "circuit_open"}
@@ -123,7 +114,7 @@ class CognitiveGovernor:
             self.circuit_state = "OPEN"
             cooldown = min(self.base_backoff * 2 ** min(self.error_count, 60), 60.0)
             self._recovery_at = time.monotonic() + cooldown
-            logger.critical("Cognitive Governor tripped! Entering cool-down phase.")
+            logger.warning("Cognitive Governor circuit open for %.3gs.", cooldown)
             # Trigger Aura's background reflection or sleep cycle here instead of crashing
             get_task_tracker().create_task(self._cooldown_recovery(cooldown))
 
