@@ -153,6 +153,42 @@ async def test_real_exact_computation_completes_without_invented_assessment():
 
 
 @pytest.mark.asyncio
+async def test_goal_pursuit_uses_checked_floor_proofs_for_complete_native_problems():
+    from core.agency.goal_pursuit import GoalPursuitEngine
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("An exact Floor goal reached generation.")
+
+    goal = "Solve max x in [0, 19]: x*(19-x)"
+    planner = GoalPlanner(generate=forbidden)
+    prepared = await planner.plan(goal)
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal, prepared)
+
+    assert len(prepared) == 1 and prepared[0].approach == "floor"
+    assert outcome.verified and outcome.completed
+    assert "exact maximum is 90" in planner.last.answer
+    assert "Proof sha256" in outcome.receipts[0].steps[0].detail
+    assert await planner.plan(goal, avoid=("floor",)) == []
+
+
+@pytest.mark.asyncio
+async def test_unresolved_floor_goal_has_no_completion_credit(monkeypatch):
+    from core.cognition.floor_execution import FloorAnswer
+
+    async def exhausted(*args, **kwargs):
+        return FloorAnswer("The search budget ended.", "floor_unresolved")
+
+    monkeypatch.setattr("core.agency.goal_planner.work_out_floor_problem", exhausted)
+    goal = "max x in [0, 19]: x*(19-x)"
+    planner = GoalPlanner()
+    receipt = await executor().run(goal, await planner.plan(goal))
+
+    assert not receipt.completed and not receipt.verification_complete
+    assert receipt.steps[0].attempts == 1
+    assert receipt.steps[0].detail == "The search budget ended."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("verdict,expected_ok,expected_verified", [
     (VerifierOutcome.PASS, True, True),
     (VerifierOutcome.UNKNOWN, True, False),

@@ -21,10 +21,13 @@ goals end-to-end, gated by background policy + timing.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Sequence
 
+from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
+from core.cognition.floor_source import FloorTurnInput
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
 from core.skills.fluid_executor import Step, StepActionResult
@@ -136,7 +139,19 @@ class GoalPlanner:
         return "reasoning" if _usable("reasoning") else "none"
 
     async def plan(self, goal: str, *, avoid: Sequence[str] = ()) -> list[Step]:
-        kind = self.classify(goal, avoid=avoid)
+        message = str(goal or "")
+        try:
+            admitted = await read_floor_input(message)
+        except FloorInputDeferred as exc:
+            reason = str(exc)
+
+            async def deferred() -> StepActionResult:
+                return StepActionResult(False, reason)
+
+            return _tagged([Step("read the integer problem", deferred, max_retries=0)], "floor")
+        if admitted is not None:
+            return [] if "floor" in avoid else _tagged([self._floor_step(message, admitted)], "floor")
+        kind = await asyncio.to_thread(self.classify, goal, avoid=avoid)
         if kind == "none":
             return []
         if kind == "computational":
@@ -159,6 +174,24 @@ class GoalPlanner:
 
     # ── sub-planners ──────────────────────────────────────────────────────
 
+    def _floor_step(self, goal: str, admitted: FloorTurnInput) -> Step:
+        async def prove() -> StepActionResult:
+            from core.capabilities.post_action_verifier import VerificationResult
+
+            result = await work_out_floor_problem(goal, admitted, task="goal_pursuit", origin="goal-floor-request")
+            if result is None:
+                return StepActionResult(False, "The proof worker did not return a checked result.")
+            self._emit(goal, "floor", result.text)
+            if not result.complete or not result.receipt:
+                return StepActionResult(False, result.text)
+            proof = result.receipt["receipt_sha256"]
+            return StepActionResult(
+                True, assessment=VerificationResult("integer_proof", {"receipt_sha256": proof}, True,
+                                                    evidence=result.text + f" Proof sha256 {proof}."),
+            )
+
+        return Step("prove the integer problem", prove, max_retries=0)
+
     def _emit(self, goal: str, kind: str, answer: str) -> None:
         self.last = PlannedStep(kind=kind, answer=answer)
         if self._on_result is not None:
@@ -173,7 +206,7 @@ class GoalPlanner:
             try:
                 from core.brain.tool_augmented_reasoning import solve_exact
 
-                r = solve_exact(goal)
+                r = await asyncio.to_thread(solve_exact, goal)
                 self._emit(goal, "computational", r.answer if r.ok else "")
                 return StepActionResult(bool(r.ok and r.answer.strip()), r.detail)
             except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
