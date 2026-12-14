@@ -542,6 +542,21 @@ def test_a_native_solver_can_offer_itself_without_a_semantic_router(monkeypatch,
     assert any(a.faculty == "a native solver has the problem" for a in heard.answers)
 
 
+def test_a_bound_undertaking_cannot_substitute_an_unbound_way(monkeypatch):
+    from core.cognition import a_decision_asked_of_her_mind as mind
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("Another faculty cannot replace a bound call.")
+
+    alternative = invoking.AWay("alternative", "another way", forbidden)
+    monkeypatch.setattr(invoking, "available_ways", lambda *_: ([alternative], {}))
+    monkeypatch.setattr(mind, "ask_her_mind", forbidden)
+    concern = Concern("Use the supplied capability", "specific request",
+                      skill_arguments={"original": {}})
+
+    assert asyncio.run(invoking.considered(concern)) == (None, None)
+
+
 def test_one_broken_eligibility_probe_cannot_hide_a_ready_native_solver(monkeypatch):
     from core.runtime import errors
 

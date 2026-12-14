@@ -283,10 +283,9 @@ def test_for_her_or_for_him_all_is_done_unasked_but_what_cannot_be_told(monkeypa
         asked.append(act)
         return "held"
 
-    monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
 
     def turn_to(name, **how):
-        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, **how)))
+        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, skill_arguments={name: {}}, **how)))
 
     unasked = ["reads", "keeps", "changes", "desktop", "sends", "system"]
     assert [turn_to(name) for name in unasked] == [DONE_NOW] * 6 and asked == []

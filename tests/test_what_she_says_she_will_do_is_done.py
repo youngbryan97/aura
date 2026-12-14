@@ -183,9 +183,8 @@ def test_what_she_does_is_for_her_or_for_him_unless_it_is_for_somebody_else(monk
     _engine_held, used = _engine(monkeypatch, reads=("read_only", None), sends=("external_io", None), keeps=("state_mutation", None))
     assert (invoking.WITH_HIS_YES, invoking.BY_HIS_WORD) == (passes.HIS_YES_ORIGIN, passes.HIS_WORD_ORIGIN), \
         "named apart, since cognition may not reach for the executive"
-    monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
     for name in ("reads", "sends", "keeps"):
-        asyncio.run(invoking._a_skill(name)(Concern("a thought", "a surprise")))
+        asyncio.run(invoking._a_skill(name)(Concern("a thought", "a surprise", skill_arguments={name: {}})))
     asyncio.run(invoking._a_skill("reads")(Concern("a thought", "a surprise", for_somebody_else=True)))
     assert [context["origin"] for _name, _params, context in used] == [passes.HIS_YES_ORIGIN] * 3 + ["her_own_initiative"]
 

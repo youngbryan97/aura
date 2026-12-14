@@ -318,14 +318,6 @@ def _does(meta: Any, params: Mapping[str, Any]) -> str:
 _UNTOLD = (AttributeError, ImportError, KeyError, TypeError, ValueError)
 
 
-def _surely_for(name: str, concern: Concern) -> bool:
-    """Whether what a skill is for fits what she is thinking about as surely as one that reaches beyond her own must."""
-    from core.cognition.what_fits import SURELY_AHEAD, what_fits
-
-    fits = what_fits(concern.to_do or concern.what, {way.name: way.what_for for way in her_ways(concern)}, ahead=SURELY_AHEAD)
-    return fits is not None and fits[0] == name
-
-
 def form_of(meta: Any, *, load_class: bool = True) -> type[BaseModel] | None:
     """Read the skill's input model, loading its implementation only when requested."""
     for owner in (meta, getattr(meta, "instance", None), getattr(meta, "skill_class", None)):
@@ -366,7 +358,11 @@ def _inspect_skill_call(name: str, meta: Any, concern: Concern) -> tuple[dict[st
         if params is not None or detail:
             return params, "failed" if params is None else "", detail
     params, detail = _validated_skill_arguments(meta, given=supplied, inquiry=concern.inquiry)
-    return params, "failed" if params is None else "", detail
+    if params is None:
+        return None, "failed", detail
+    if not _stays_within(meta, params, OF_HER_OWN) and (supplied is None or set(concern.skill_arguments) != {name}):
+        return None, "unbound_effect", "The effect needs one exact capability call in the undertaking."
+    return params, "", ""
 
 
 def bind_skill_arguments(
@@ -795,9 +791,6 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
             record_capability_failure(name, intent=concern.to_do or concern.kind, cause=cause, detail=detail)
             logger.info("%s was not used for %s: %s", name, concern.kind, cause)
             return None
-        if not _stays_within(meta, params, OF_HER_OWN) and not await asyncio.to_thread(_surely_for, name, concern):
-            logger.info("%s was not used for %s: scope requires a stronger capability match", name, concern.kind)
-            return None
         into = await new_to_her(await places_of(_its_class(meta), params))
         if into or not _stays_within(meta, params, concern.no_more_than or (UNASKED if concern.hold is not None else "")):
             if concern.hold is not None:
@@ -1069,6 +1062,11 @@ async def considered(concern: Concern, offered: tuple[AWay, ...] = (), *,
     def prepare() -> tuple[list[AWay], dict[str, str], dict[str, list[tuple[float, bool]]]]:
         ready, purposes = available_ways(concern, offered)
         ways = [way for way in ready if way.name not in leaving_out]
+        if concern.skill_arguments:
+            # One undertaking step owns one call. Another ready capability
+            # cannot replace it, and competing bindings need another step.
+            supplied = set(concern.skill_arguments)
+            ways = [way for way in ways if supplied == {way.name}]
         if not ways:
             return ways, purposes, {}
         try:
@@ -1234,6 +1232,8 @@ def _register() -> None:
         (core/cognition/what_fits.py). Of the rest it has no view."""
         from core.cognition.what_fits import FITS, what_fits
 
+        if asked.situation.get("bound_calls") or asked.situation.get("observed_calls") or asked.situation.get("exact_problems"):
+            return None
         ways = dict(asked.situation.get("ways") or {})
         fits = what_fits(str(asked.situation.get("to_do") or asked.situation.get("what") or ""), ways)
         if fits is None or fits[0] not in asked.options:

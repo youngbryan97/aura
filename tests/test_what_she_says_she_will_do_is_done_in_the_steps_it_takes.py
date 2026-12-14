@@ -443,7 +443,6 @@ def _real(monkeypatch, her, *, scope="external_io"):
         raise AssertionError("asked where other things of hers can be put beside the prompt")
 
     monkeypatch.setattr(invoking, "invoked", REAL["invoked"])
-    monkeypatch.setattr(invoking, "_surely_for", lambda _name, concern: concern.to_do != SAID)
     monkeypatch.setattr(invoking, "_engine", lambda: Engine())
     monkeypatch.setattr(mind, "ask_her_mind", ask_her_mind)
     monkeypatch.setattr(her_model, "ask_her_model", not_asked)

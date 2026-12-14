@@ -360,7 +360,6 @@ def _engine(monkeypatch, at="192.0.2.40"):
 
     engine = Engine()
     monkeypatch.setattr(invoking, "_engine", lambda: engine)
-    monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
     monkeypatch.setattr(action_scope, "skill_class_named", lambda name: _Probe if name == "probes" else None)
     return engine, used, {"probes": {"at": at}}
 
@@ -414,10 +413,12 @@ BEYOND = ["external_io", "foreground_desktop_control", "state_mutation", "privil
 
 
 @pytest.mark.parametrize("scope", [*BEYOND, "read_only", "read_write_artifacts"])
-@pytest.mark.parametrize("surely", [True, False])
-def test_a_bound_call_keeps_its_scope_gate(monkeypatch, caplog, scope, surely):
+@pytest.mark.parametrize("competing", [False, True])
+def test_a_bound_call_keeps_its_scope_gate(monkeypatch, caplog, scope, competing):
     ran, held, begun = [], [], []
     args = {"does": {"to": "Sam", "words": "Come and look."}}
+    if competing:
+        args["other"] = {}
 
     class Engine:
         skills = {"does": SimpleNamespace(description="Does a thing.", enabled=True, effect_scope=scope, input_model=_Note)}
@@ -433,11 +434,10 @@ def test_a_bound_call_keeps_its_scope_gate(monkeypatch, caplog, scope, surely):
         begun.append(how)
 
     monkeypatch.setattr(invoking, "_engine", lambda: Engine())
-    monkeypatch.setattr(invoking, "_surely_for", lambda name, concern: surely and name == "does")
     with caplog.at_level(logging.DEBUG):
         asyncio.run(invoking._a_skill("does")(Concern("Sam's geese are loose", "a surprise", private=True,
                                                         hold=hold, begins=begins, skill_arguments=args)))
-    goes = scope not in BEYOND or surely
+    goes = scope not in BEYOND or not competing
     if scope:
         assert bool(ran) is bool(begun) is goes and held == []
         assert not ran or ran == [("does", args["does"])]
@@ -454,25 +454,6 @@ def test_unbound_or_invalid_call_cannot_dispatch(monkeypatch):
         ))
         assert result is None
     assert used == []
-
-
-def test_it_is_surely_what_a_skill_is_for_only_where_it_is_as_far_ahead_as_that_takes(monkeypatch):
-    from core.cognition import what_fits as fits
-
-    asked, says = [], []
-
-    def what_fits(what, purposes, *, ahead):
-        asked.append((what, purposes, ahead))
-        return says[0]
-
-    monkeypatch.setattr(fits, "what_fits", what_fits)
-    monkeypatch.setattr(invoking, "her_ways", lambda concern: [SimpleNamespace(name="a", what_for="for a"), SimpleNamespace(name="b", what_for="for b")])
-    for found, sure in ((("a", 9.0), True), (("b", 9.0), False), (None, False)):
-        says[:] = [found]
-        assert invoking._surely_for("a", Concern("all of it", "a kind", to_do="what is to be done")) is sure
-    assert invoking._surely_for("a", Concern("all of it", "a kind")) is False
-    assert asked[0] == ("what is to be done", {"a": "for a", "b": "for b"}, fits.SURELY_AHEAD) and asked[-1][0] == "all of it"
-    assert fits.SURELY_AHEAD > fits.AHEAD
 
 
 def test_only_words_somebody_hears_or_is_shown_are_for_her_to_say():
