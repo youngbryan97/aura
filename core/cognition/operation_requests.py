@@ -182,8 +182,16 @@ class OperationReading:
     observation: OperationObservation | None = None
 
 
-def operation_contract_digest(name: str, registration: Any, arguments: dict[str, Any], goal: str) -> str:
-    """Identify the bound inputs and live registration that admitted a saved task operation."""
+@dataclass(frozen=True, slots=True)
+class RegisteredOperationContract:
+    digest: str
+    effect_scope: str | None
+
+
+def registered_operation_contract(
+    name: str, registration: Any, arguments: dict[str, Any], goal: str,
+) -> RegisteredOperationContract:
+    """Bind the invocation's effect scope to the same identity as its exact arguments."""
     from core.cognition.invoking_herself import registered_argument_schema, result_form_of
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
@@ -194,13 +202,15 @@ def operation_contract_digest(name: str, registration: Any, arguments: dict[str,
     target = resolve_skill_target(registration)
     action = declared_action_name(target, arguments)
     output = result_form_of(registration)
-    return canonical_request_hash({
+    scope = action_effect_scope(target, action, effect_scope_of(name, registration), arguments=arguments)
+    digest = canonical_request_hash({
         "name": name, "version": getattr(registration, "contract_version", "1"),
         "implementation": getattr(registration, "source_sha256", ""),
         "inputs": registered_argument_schema(registration), "outputs": output.model_json_schema() if output else None,
-        "action": action, "scope": action_effect_scope(target, action, effect_scope_of(name, registration), arguments=arguments),
+        "action": action, "scope": scope,
         "arguments": arguments, "goal": goal,
     })
+    return RegisteredOperationContract(digest, scope)
 
 
 def read_operations(said: str, catalog: Mapping[str, Any]) -> list[OperationReading]:

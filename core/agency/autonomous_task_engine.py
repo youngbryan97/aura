@@ -642,9 +642,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             could_have_dispatched = step.status in {StepStatus.RUNNING, StepStatus.FAILED} or (
                 step.attempts > 0 and step.started_at is not None
             )
-            if could_have_dispatched and not (
-                step.read_only_at_dispatch is True and self._tool_is_read_only(step.tool)
-            ):
+            if could_have_dispatched and not self._interrupted_read_can_resume(plan, step):
                 step.status = StepStatus.RECONCILIATION_REQUIRED
                 step.verified = False
                 step.error = "Interrupted action may have dispatched. Reconcile its effect before resuming."
@@ -666,6 +664,16 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             step.completed_at = None
         plan.status = "interrupted"
         return plan
+
+    def _interrupted_read_can_resume(self, plan: TaskPlan, step: TaskStep) -> bool:
+        if step.read_only_at_dispatch is not True:
+            return False
+        if not step.bound_operation_digest:
+            return self._tool_is_read_only(step.tool)
+        try:
+            return within_scope(self._verify_bound_operation(plan, step, step.args), "read_only")
+        except ValueError:
+            return False
 
     def _load_persisted_active_plans(self) -> None:
         try:
@@ -1873,20 +1881,21 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 or transform.identity(adapter) != step.bound_transform_digest):
             raise ValueError("The admitted calculation changed after this task was planned.")
 
-    def _verify_bound_operation(self, plan: TaskPlan, step: TaskStep, arguments: dict[str, Any]) -> None:
-        """Check the exact operation against current authority before dispatch."""
+    def _verify_bound_operation(self, plan: TaskPlan, step: TaskStep, arguments: dict[str, Any]) -> str | None:
+        """Check the exact operation and return its admitted per-invocation effect scope."""
         from core.cognition.invoking_herself import discoverable_skills
-        from core.cognition.operation_requests import operation_contract_digest
+        from core.cognition.operation_requests import registered_operation_contract
 
         if step.tool in self._tool_registry:
             raise ValueError("A local executor replaced the registered operation")
         registration = discoverable_skills().get(step.tool)
         try:
-            digest = operation_contract_digest(step.tool, registration, arguments, plan.goal)
+            contract = registered_operation_contract(step.tool, registration, arguments, plan.goal)
         except TypeError as exc:
             raise ValueError("The registered operation could not be validated") from exc
-        if digest != step.bound_operation_digest:
+        if contract.digest != step.bound_operation_digest:
             raise ValueError("The registered operation or its admitted inputs changed")
+        return contract.effect_scope
 
     def _check_retained_step_inputs(self, plan: TaskPlan, step: TaskStep) -> None:
         """A recovered success needs its original observation and any bound inputs."""
@@ -1937,7 +1946,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                 logger.debug("Failed to check should_persist: %s", res_err)
 
-            step.read_only_at_dispatch = await asyncio.to_thread(self._tool_is_read_only, step.tool)
+            step.read_only_at_dispatch = None if step.bound_operation_digest else await asyncio.to_thread(
+                self._tool_is_read_only, step.tool,
+            )
             step.attempts += 1
             step.status = StepStatus.RUNNING
             step.started_at = time.time()
@@ -1972,6 +1983,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 # Issue ATE-001: asyncio.timeout() is 3.11+, use wait_for for compatibility
                 try:
                     resolved_args = self._resolve_step_args(step.args, plan, step, input_digests=step.observed_input_digests)
+                    if step.bound_operation_digest:
+                        scope = await asyncio.to_thread(self._verify_bound_operation, plan, step, resolved_args)
+                        step.read_only_at_dispatch = within_scope(scope, "read_only")
                 except ValueError as exc:
                     step.error = str(exc)
                     break
@@ -2312,7 +2326,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
             if result.get("verified") is True:
                 return True
-            if effect_possible and result.get("ok") is True and result.get("effect_verified") is True:
+            if result.get("ok") is True and result.get("effect_verified") is True:
                 return True
 
         # A step that could change the world needs an explicitly verified return.

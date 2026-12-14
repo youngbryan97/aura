@@ -725,7 +725,7 @@ class _BuildsAPlanWithoutTheModel:
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
         """Use a complete registered operation reading as a task step."""
         from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
-        from core.cognition.operation_requests import operation_contract_digest, read_operations
+        from core.cognition.operation_requests import read_operations, registered_operation_contract
         from core.cognition.what_each_input_is import share_held_observations
 
         from .autonomous_task_engine import TaskPlan, TaskStep
@@ -747,10 +747,11 @@ class _BuildsAPlanWithoutTheModel:
             return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result":
                             "The operation's registered implementation could not be established."})
         try:
-            digest = operation_contract_digest(reading.name, reading.registration, reading.arguments, goal)
+            contract = registered_operation_contract(reading.name, reading.registration, reading.arguments, goal)
         except (TypeError, ValueError):
             return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result":
                             "The operation inputs could not be retained for execution."})
         step = TaskStep(f"{plan_id}_s0", f"Perform the observed {reading.operation} operation", reading.name,
-                        reading.arguments, "The registered operation returned verified evidence.", bound_operation_digest=digest)
+                        reading.arguments, "The registered operation returned verified evidence.",
+                        bound_operation_digest=contract.digest)
         return TaskPlan(plan_id, goal, [step], "", context=admitted)

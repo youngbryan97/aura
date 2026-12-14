@@ -869,6 +869,48 @@ async def test_registered_operation_rechecks_the_executor_after_saving_its_attem
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "changed", "resumable"), [
+    ("GET", False, True), ("GET", True, False), ("DELETE", False, False),
+])
+async def test_registered_operation_recovery_uses_its_sealed_invocation_scope(monkeypatch, method, changed, resumable):
+    from core.cognition import invoking_herself
+    from core.skills.http_request import HttpRequestSkill
+
+    name, form = HttpRequestSkill.name, HttpRequestSkill.input_model
+    registration = SimpleNamespace(name=name, enabled=True, skill_class=HttpRequestSkill, contract_version="1",
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "effect_verified": True})
+    goal = f"Send a {method} request to https://example.org/weather."
+    plan = await engine._decompose_goal(goal, "weather", None)
+    step, = plan.steps
+    assert step.bound_operation_digest and step.args["method"] == method
+    snapshots = []
+
+    async def save_attempt(current_plan):
+        if step.status == StepStatus.RUNNING:
+            snapshots.append(json.loads(json.dumps(current_plan.to_runtime_dict())))
+        return True
+
+    engine._persist_plan_state = save_attempt
+    await engine._execute_plan(plan, None)
+    assert step.status == StepStatus.SUCCEEDED
+    assert engine._invoke_tool.await_count == 1
+
+    snapshot, = snapshots
+    recovered = TaskPlan.from_runtime_dict(snapshot)
+    assert recovered.steps[0].read_only_at_dispatch is (method == "GET")
+    if changed:
+        registration.contract_version = "2"
+    engine._normalize_loaded_plan(recovered)
+    assert recovered.steps[0].status is (
+        StepStatus.PENDING if resumable else StepStatus.RECONCILIATION_REQUIRED
+    )
+
+
+@pytest.mark.asyncio
 async def test_native_chain_compiles_the_declared_port_and_refuses_ambiguous_dependencies():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
