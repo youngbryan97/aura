@@ -42,6 +42,7 @@ the result's status, it never fabricates one.
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import random
 import re
@@ -61,6 +62,10 @@ logger = logging.getLogger("Aura.FrontierDiscovery")
 
 # A predicate over a single integer case; True == the law holds for that case.
 Predicate = Callable[[int], bool]
+ResidueCandidate = tuple[str, str, Predicate, Sequence[int], str]
+CandidateFamily = tuple[str, Iterable[ResidueCandidate]]
+PropositionIdentity = tuple[str, str]
+_RESIDUE_CHECK_REVISION = 1
 
 
 class EpistemicStatus(str, Enum):
@@ -134,6 +139,8 @@ class DiscoveryReport:
     committed: int = 0
     budget_s: float = 0.0
     notes: list[str] = field(default_factory=list)
+    known_refutations: int = 0
+    unresolved: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -143,6 +150,8 @@ class DiscoveryReport:
             "supported": [c.to_dict() for c in self.supported],
             "refuted": self.refuted,
             "not_novel": self.not_novel,
+            "known_refutations": self.known_refutations,
+            "unresolved": self.unresolved,
             "committed": self.committed,
             "budget_s": self.budget_s,
             "notes": self.notes[:12],
@@ -176,11 +185,15 @@ class ExactFalsifier:
         for case in cases:
             trials += 1
             try:
-                holds = bool(predicate(int(case)))
+                holds = predicate(int(case))
             except (ArithmeticError, ValueError, TypeError) as exc:
                 record_degradation("frontier_falsifier_predicate", exc, severity="debug")
-                holds = False
-            if not holds:
+                return FalsificationOutcome(EpistemicStatus.CONJECTURE, trials - 1, exhaustive,
+                                            detail="predicate evaluation did not establish a verdict")
+            if type(holds) is not bool:
+                return FalsificationOutcome(EpistemicStatus.CONJECTURE, trials - 1, exhaustive,
+                                            detail="predicate evaluation did not return a truth value")
+            if holds is False:
                 return FalsificationOutcome(
                     status=EpistemicStatus.REFUTED,
                     trials=trials,
@@ -293,6 +306,16 @@ class FrontierDiscoveryEngine:
                         created_at REAL NOT NULL
                     )"""
                 )
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS frontier_refutations (
+                        domain TEXT NOT NULL,
+                        formal_form TEXT NOT NULL,
+                        verifier_revision INTEGER NOT NULL,
+                        counterexample INTEGER NOT NULL,
+                        trials INTEGER NOT NULL,
+                        PRIMARY KEY (domain, formal_form, verifier_revision)
+                    )"""
+                )
                 conn.commit()
         except (sqlite3.Error, OSError) as exc:
             record_degradation("frontier_schema", exc)
@@ -332,6 +355,36 @@ class FrontierDiscoveryEngine:
         except (sqlite3.Error, OSError) as exc:
             record_degradation("frontier_persist", exc)
 
+    def _discovery_history(self) -> tuple[set[PropositionIdentity], set[PropositionIdentity]] | None:
+        """Read the completed frontier once, including results of earlier processes."""
+        try:
+            with connecting(self._connect()) as conn:
+                retained = set(conn.execute(
+                    "SELECT domain, formal_form FROM discoveries WHERE status = 'proven'"
+                ))
+                refuted = set(conn.execute(
+                    "SELECT domain, formal_form FROM frontier_refutations WHERE verifier_revision=?",
+                    (_RESIDUE_CHECK_REVISION,),
+                ))
+        except (sqlite3.Error, OSError) as exc:
+            record_degradation("frontier_discovery_history", exc, severity="warning")
+            return None
+        return retained, refuted
+
+    def _keep_refutations(self, checked: list[tuple[str, str, int, int, int]]) -> None:
+        if not checked:
+            return
+        try:
+            with connecting(self._connect()) as conn:
+                conn.executemany(
+                    """INSERT OR IGNORE INTO frontier_refutations
+                       (domain, formal_form, verifier_revision, counterexample, trials) VALUES (?, ?, ?, ?, ?)""",
+                    checked,
+                )
+                conn.commit()
+        except (sqlite3.Error, OSError) as exc:
+            record_degradation("frontier_refutations", exc, severity="warning")
+
     def knowledge(self, *, limit: int = 50) -> list[dict[str, Any]]:
         try:
             with connecting(self._connect()) as conn:
@@ -352,7 +405,7 @@ class FrontierDiscoveryEngine:
             return []
 
     # ── candidate generators (sound, LLM-free) ────────────────────────────
-    def _modular_identity_candidates(self) -> Iterable[tuple[str, str, Predicate, Sequence[int], str]]:
+    def _modular_identity_candidates(self) -> Iterable[ResidueCandidate]:
         """Yield candidate congruences n**k ≡ n (mod m).
 
         For a polynomial in n, ``n**k mod m`` depends only on ``n mod m``, so checking a
@@ -368,7 +421,7 @@ class FrontierDiscoveryEngine:
                     return pow(n % _m, _k, _m) == (n % _m)
                 yield statement, formal, _pred, range(m), f"checking all residues mod {m}"
 
-    def _polynomial_divisibility_candidates(self) -> Iterable[tuple[str, str, Predicate, Sequence[int], str]]:
+    def _polynomial_divisibility_candidates(self) -> Iterable[ResidueCandidate]:
         """Yield candidate divisibilities m | f(n) for a few classic integer polynomials."""
         polys = [
             ("n^3 - n", lambda n: n**3 - n),
@@ -443,6 +496,10 @@ class FrontierDiscoveryEngine:
         Wall-clock and candidate-count bounded (no unbounded runs). Survivors that are
         PROVEN/SUPPORTED and novel are committed into the causal belief substrate.
         """
+        with self._lock:
+            return self._run_discovery_cycle(max_time_s)
+
+    def _run_discovery_cycle(self, max_time_s: float | None) -> DiscoveryReport:
         start = time.monotonic()
         budget = max(1.0, float(max_time_s if max_time_s is not None else self._default_max_time_s))
         deadline = start + budget
@@ -452,43 +509,65 @@ class FrontierDiscoveryEngine:
             ("modular_identity", self._modular_identity_candidates()),
             ("polynomial_divisibility", self._polynomial_divisibility_candidates()),
         ]
-        examined = 0
-        for domain, gen in generators:
-            for statement, formal, predicate, cases, plan in gen:
-                if time.monotonic() >= deadline or examined >= self._max_candidates:
-                    report.notes.append("budget_reached")
-                    break
-                examined += 1
-                # Skip laws already in the KB so a cycle surfaces genuinely new survivors.
-                if self._already_known(statement):
-                    continue
-                c = self._evaluate_candidate(
-                    statement=statement, formal_form=formal, predicate=predicate,
-                    cases=cases, exhaustive=True, domain=domain, provenance="structured",
-                    falsification_plan=plan,
-                )
-                if c.status is EpistemicStatus.REFUTED:
-                    report.refuted += 1
-                    continue
-                if c.status not in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED):
-                    continue
-                # Dedup is by exact KB membership (handled by _already_known above), NOT
-                # embedding similarity — two distinct theorems ("n^3≡n mod 6" vs
-                # "n^5≡n mod 30") are textually near-identical and must not collide.
-                self._record_discovery(c, report)
-            else:
-                continue
-            break
-
-        report.candidates_examined = examined
+        history = self._discovery_history()
+        if history is None:
+            report.notes.append("history_unavailable")
+        else:
+            self._advance_frontier(generators, history, deadline, report)
         report.finished_at = time.time()
         self._emit_metric("frontier_discovery_cycle_total")
         logger.info(
-            "[FrontierDiscovery] cycle examined=%d proven=%d supported=%d refuted=%d committed=%d in %.2fs",
-            examined, len(report.proven), len(report.supported), report.refuted, report.committed,
-            report.finished_at - report.started_at,
+            "[FrontierDiscovery] cycle examined=%d proven=%d supported=%d refuted=%d committed=%d "
+            "known=%d known_refutations=%d unresolved=%d in %.2fs (%s)",
+            report.candidates_examined, len(report.proven), len(report.supported), report.refuted, report.committed,
+            report.not_novel, report.known_refutations, report.unresolved,
+            report.finished_at - report.started_at, ", ".join(report.notes) or "frontier exhausted",
         )
         return report
+
+    def _advance_frontier(
+        self, generators: Sequence[CandidateFamily],
+        history: tuple[set[PropositionIdentity], set[PropositionIdentity]],
+        deadline: float, report: DiscoveryReport,
+    ) -> None:
+        retained, refuted = history
+        newly_refuted = []
+        rounds = itertools.zip_longest(*(generator for _, generator in generators))
+        frontier = (
+            (domain, item) for batch in rounds
+            for (domain, _), item in zip(generators, batch, strict=True) if item is not None
+        )
+        for domain, candidate in frontier:
+            if time.monotonic() >= deadline:
+                report.notes.append("budget_reached")
+                break
+            statement, formal, predicate, cases, plan = candidate
+            key = domain, formal
+            if key in retained:
+                report.not_novel += 1
+                continue
+            if key in refuted:
+                report.known_refutations += 1
+                continue
+            if report.candidates_examined >= self._max_candidates:
+                report.notes.append("budget_reached")
+                break
+            report.candidates_examined += 1
+            c = self._evaluate_candidate(
+                statement=statement, formal_form=formal, predicate=predicate,
+                cases=cases, exhaustive=True, domain=domain, provenance="structured",
+                falsification_plan=plan,
+            )
+            if c.status is EpistemicStatus.REFUTED and c.counterexample is not None:
+                report.refuted += 1
+                refuted.add(key)
+                newly_refuted.append((*key, _RESIDUE_CHECK_REVISION, c.counterexample, c.trials))
+            elif c.status in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED):
+                self._record_discovery(c, report)
+                retained.add(key)
+            else:
+                report.unresolved += 1
+        self._keep_refutations(newly_refuted)
 
     def _is_novel_and_record(self, c: Conjecture) -> bool:
         try:

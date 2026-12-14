@@ -1169,13 +1169,14 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
         headline = proven[0].statement if proven else supported[0].statement
         self._emit_feed(
             "Frontier Discovery",
-            f"Verified {len(proven)} new law(s) and {len(supported)} supported pattern(s) in an idle "
-            f"discovery pass — committed to belief. e.g. {headline}",
+            f"Proved {len(proven)} new law(s), found evidence for {len(supported)} pattern(s), "
+            f"and added {report.committed} law(s) to belief. Example: {headline}",
             category="Discovery",
         )
-        if proven:
+        committed = next((conjecture for conjecture in proven if conjecture.committed), None)
+        if committed is not None:
             self._queue_visible_update(
-                f"During idle time I proved a new result and folded it into my beliefs: {headline}"
+                f"I proved this result during idle time and added it to my beliefs. {committed.statement}"
             )
 
     async def trigger_gap_search(self, topic: str):

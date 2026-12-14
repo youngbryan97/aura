@@ -3073,6 +3073,17 @@ and earn completion from a checked answer. Cross-faculty evaluations should
 show which observed result supplied a later step's input and what changes
 when that handoff is removed.
 
+The signed frontier discovery log repeatedly reported 400 examined and
+zero committed. A read-only check found 21 of that prefix already in
+the proof store and refuted the other 379. The candidate limit kept
+the earlier implementation in that prefix. The isolated regression
+started from those 21 saved proofs. Round-robin search reached both
+families, retained 19 additional verified candidate records over two
+passes and saved 548 counterexamples. A fresh engine found the bounded
+frontier exhausted without rerunning a predicate. The report distinguishes
+already checked candidates, unresolved computations and receipts for
+new belief updates.
+
 Generated command-line trials use macOS Seatbelt to restrict user-data reads,
 network and writes. Each trial gets a minimal environment, a writable case
 directory and explicit program inputs. The isolated runner exercised all ten

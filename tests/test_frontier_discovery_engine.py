@@ -118,7 +118,7 @@ def test_sparse_multivariate_congruence_and_checked_counterexample():
         return program, prove_polynomial_divisibility(program, divisor, meter=_Meter(fuel, integer_bits=2048))
 
     _, closed = proof("x**3 - x + y**3 - y", 6)
-    assert closed.status == "proved" and closed.checked == 7
+    assert closed.status == "proved" and closed.checked == 5
     program, refuted = proof("x*(x-1) + y", 2)
     assignment = dict(refuted.counterexample)
     assert refuted.status == "refuted" and run(program.code, (assignment["y"], assignment["x"])) % 2 == 1
@@ -147,12 +147,39 @@ def test_discovery_cycle_is_bounded(engine):
 
 def test_discovery_dedups_across_cycles(engine):
     first = engine.run_discovery_cycle(max_time_s=4.0)
-    n_first = len(first.proven) + len(first.supported)
-    assert n_first > 0
-    # Everything found is now in the KB; a second cycle finds no *new* survivors.
-    second = engine.run_discovery_cycle(max_time_s=4.0)
-    assert len(second.proven) + len(second.supported) == 0
-    assert {d["statement"] for d in engine.knowledge()} >= {c.statement for c in first.proven}
+    assert first.proven
+    later = engine.run_discovery_cycle(max_time_s=4.0)
+    assert {c.statement for c in first.proven}.isdisjoint(c.statement for c in later.proven)
+    assert first.refuted > 0 and later.known_refutations == first.refuted
+    exhausted = engine.run_discovery_cycle(max_time_s=4.0)
+    assert exhausted.candidates_examined == 0
+    assert not exhausted.proven and not exhausted.supported
+    assert {d["statement"] for d in engine.knowledge(limit=100)} >= {c.statement for c in first.proven}
+
+
+def test_frontier_advances_across_families_and_fresh_process_instances(tmp_path):
+    path = str(tmp_path / "frontier.db")
+    first = FrontierDiscoveryEngine(db_path=path, commit_enabled=False, max_candidates=3)
+    report = first.run_discovery_cycle()
+    assert report.candidates_examined == 3 and report.refuted == 1
+    assert {law.domain for law in report.proven} == {"modular_identity", "polynomial_divisibility"}
+
+    reopened = FrontierDiscoveryEngine(db_path=path, commit_enabled=False, max_candidates=3)
+    resumed = reopened.run_discovery_cycle()
+    assert resumed.candidates_examined == 3
+    assert resumed.not_novel == 2 and resumed.known_refutations == 1
+    assert {law.formal_form for law in report.proven}.isdisjoint(law.formal_form for law in resumed.proven)
+
+
+def test_a_failed_predicate_is_unresolved_without_a_counterexample():
+    from core.discovery.frontier_discovery_engine import ExactFalsifier
+
+    def predicate(n):
+        return 2 // n == 2
+
+    verdict = ExactFalsifier().test(predicate, (1, 0, 2), exhaustive=True)
+    assert verdict.status is EpistemicStatus.CONJECTURE
+    assert verdict.counterexample is None and verdict.trials == 1
 
 
 # ── integer-sequence law discovery (SUPPORTED only — finite data is no proof) ─
@@ -326,10 +353,13 @@ async def test_autonomous_loop_runs_discovery_tick(tmp_path, monkeypatch):
 
     feed: list = []
     monkeypatch.setattr(loop, "_emit_feed", lambda *a, **k: feed.append((a, k)), raising=False)
-    monkeypatch.setattr(loop, "_queue_visible_update", lambda *a, **k: True, raising=False)
+    visible = []
+    monkeypatch.setattr(loop, "_queue_visible_update", visible.append, raising=False)
 
     await loop._run_discovery_cycle_once()
     assert any(k.get("category") == "Discovery" for _a, k in feed), feed
+    assert "added 0 law(s) to belief" in feed[0][0][1]
+    assert visible == []
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
