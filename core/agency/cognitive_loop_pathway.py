@@ -80,11 +80,20 @@ def is_enabled() -> bool:
 
 class _ObservedInquiry:
     async def arun(self, query: str) -> LoopResult:
-        from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+        from core.cognition.floor_execution import (
+            FLOOR_INPUT_DEFERRED,
+            FloorInputDeferred,
+            read_floor_input,
+            work_out_floor_problem,
+        )
         from core.epistemics.checked_answer import answer_from_floor, checked_answer
         from core.learning.cognitive_loop import LoopResult, StageResult
 
-        admitted = await read_floor_input(query)
+        try:
+            admitted = await read_floor_input(query)
+        except FloorInputDeferred:
+            stage = StageResult("resolve", "unavailable", {"disposition": FLOOR_INPUT_DEFERRED})
+            return LoopResult(query, None, False, 1, [stage], False)
         if admitted is not None:
             worked = await work_out_floor_problem(query, admitted, task="cognitive_loop", origin="agency-goal")
             evidence = answer_from_floor(query, worked) if worked is not None else None

@@ -15,9 +15,18 @@ from core.cognition.floor_source import (
     has_floor_problem_syntax,
 )
 from core.runtime.executors import run_interactive_cpu
+from core.runtime.the_turn_clock import time_for_supporting_read
 
 logger = logging.getLogger(__name__)
 FLOOR_TASK_TOOL = "prove_floor"
+FLOOR_INPUT_DEFERRED = "floor_input_deferred"
+
+
+class FloorInputDeferred(TimeoutError):
+    """A possible formal request did not get a conclusive input reading."""
+
+    def __init__(self) -> None:
+        super().__init__("The exact problem reader ran out of time. I can check the problem if you retry.")
 
 
 async def read_floor_input(message: str) -> FloorTurnInput | None:
@@ -25,10 +34,10 @@ async def read_floor_input(message: str) -> FloorTurnInput | None:
     if not has_floor_problem_syntax(message):
         return None
     try:
-        return await run_interactive_cpu(floor_problem_from_message, message, timeout_s=3.0)
-    except TimeoutError:
+        return await run_interactive_cpu(floor_problem_from_message, message, timeout_s=time_for_supporting_read(6.0))
+    except TimeoutError as exc:
         logger.warning("The Floor request reader exceeded its interactive budget.")
-        return None
+        raise FloorInputDeferred() from exc
 
 
 @dataclass(frozen=True, slots=True)

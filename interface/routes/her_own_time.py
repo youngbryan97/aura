@@ -204,14 +204,17 @@ async def _looks(
         page_from_her_library,
     )
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
-    from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+    from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
     from core.epistemics.checked_answer import answer_from_floor, checked_passage_answer
     from core.epistemics.what_she_has_verified import SourceReading
     from core.security.search_query_privacy import has_private_search_address
 
     pending = inquiry.next()
     asked = pending.question if pending is not None else inquiry.about.strip()
-    floor_input = await read_floor_input(asked)
+    try:
+        floor_input = await read_floor_input(asked)
+    except FloorInputDeferred as exc:
+        raise NotNowError("the exact problem reader did not finish") from exc
     if floor_input is not None:
         async def calculate(question: str) -> AnswerEvidence | None:
             result = await work_out_floor_problem(question, floor_input, task=ORIGIN, origin="own-time-floor-request")
@@ -262,13 +265,16 @@ async def _looks(
 
 async def _asks(goal: str) -> str:
     """Read the effect of a goal, preserving the reader's decision to abstain."""
+    from core.cognition.floor_execution import FloorInputDeferred, read_floor_input
     from core.understanding.effects import TALK
     from core.understanding.what_is_asked import get_what_is_asked
-    from interface.routes.chat_floor_analysis import read_floor_input
     from interface.routes.chat_what_is_asked import her_client
 
-    if await read_floor_input(goal) is not None:
-        return "known"
+    try:
+        if await read_floor_input(goal) is not None:
+            return "known"
+    except FloorInputDeferred:
+        return ""
     client, reads = her_client(), get_what_is_asked()
     if client is None or not await asyncio.to_thread(reads.ready, client):
         return ""

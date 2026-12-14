@@ -985,7 +985,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 goal=goal,
                 succeeded=False,
                 summary=(
-                    "Planning is queued until background inference admission clears."
+                    "Planning is waiting for the required reader or worker."
                 ),
                 trace_id=trace_id,
                 steps_completed=0,
@@ -1280,9 +1280,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         context: dict | None,
     ) -> TaskPlan:
         """Use the runtime's plan builders and report where they leave an objective unresolved."""
-        from core.cognition.floor_execution import FLOOR_TASK_TOOL, read_floor_input
+        from core.cognition.floor_execution import FLOOR_TASK_TOOL, FloorInputDeferred, read_floor_input
 
-        if FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and await read_floor_input(goal) is not None:
+        try:
+            admitted = FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and await read_floor_input(goal)
+        except FloorInputDeferred as exc:
+            return TaskPlan(plan_id, goal, [], "", context={**(context or {}), "planning_deferred_reason": str(exc)})
+        if admitted:
             step = TaskStep(f"{plan_id}_s0", "Prove the supplied integer problem", FLOOR_TASK_TOOL,
                             {"problem": goal}, "The requested proof is settled", parallel_safe=True)
             return TaskPlan(plan_id, goal, [step], "", context=dict(context or {}))
@@ -2460,7 +2464,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         async def _prove_floor(problem: str | ObservedFileText) -> dict[str, Any]:
             """Compile the admitted goal again and hand the observation to the shared proof worker."""
-            from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+            from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 
             from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -2471,7 +2475,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 origin, problem = "task-floor-file", problem.text
             if not isinstance(problem, str):
                 return {"ok": False, "error": "The proof needs a supplied problem or an observed text file"}
-            admitted = await read_floor_input(problem)
+            try:
+                admitted = await read_floor_input(problem)
+            except FloorInputDeferred as exc:
+                return {"ok": False, "status": "deferred", "reason": str(exc)}
             if admitted is None:
                 return {"ok": False, "error": "No complete integer problem could be bound"}
             answer = await work_out_floor_problem(problem, admitted, task="task_engine", origin=origin, source_roots=roots)

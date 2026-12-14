@@ -594,6 +594,37 @@ async def test_floor_admission_leaves_the_event_loop_and_skips_nonformal_turns(m
     assert calls == [question]
 
 
+async def test_owner_chat_preserves_a_timed_out_floor_read_without_rerouting(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from core.cognition import floor_execution
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_bound_self, chat_registered_binding
+
+    denied = AsyncMock(side_effect=AssertionError("a deferred Floor read must keep its original turn"))
+    monkeypatch.setattr(chat_bound_self, "run_bound_self_description", denied)
+    monkeypatch.setattr(chat_registered_binding, "run_registered_binding", denied)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", denied)
+    monkeypatch.setattr(floor_execution, "run_interactive_cpu", AsyncMock(side_effect=TimeoutError))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"floor-timeout-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message="Solve max x in [0, 40]: x*(40-x)")
+    answer = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert answer["status"] == "floor_input_deferred"
+    assert "reader ran out of time" in answer["response"]
+    assert answer["delivery_state"] == "completed"
+    assert answer["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert answer["live_turn_contract"]["model_generation_used"] is False
+    denied.assert_not_awaited()
+
+
 def test_floor_answer_ownership_requires_every_part_of_the_request():
     for text in (
         'What is "max x in [0, 4]: x"?',

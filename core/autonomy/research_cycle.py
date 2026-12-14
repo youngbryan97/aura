@@ -803,7 +803,11 @@ class ResearchCycle:
 
     async def _execute_research_inner(self, goal: str, drive: str) -> dict[str, Any] | None:
         from core.cognition.asking_her_sources import read_local_sources
-        from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
+        from core.cognition.floor_execution import (
+            FloorInputDeferred,
+            read_floor_input,
+            work_out_floor_problem,
+        )
         from core.epistemics.checked_answer import answer_from_floor, checked_answer
 
         try:
@@ -832,6 +836,9 @@ class ResearchCycle:
                 return {"facts": [piece.words for piece in pieces], "source_reads": [asdict(piece) for piece in pieces]}
             if any(not read.completed for read in reads):
                 self._last_cycle_error = _ResearchBlocker.SOURCE_UNAVAILABLE
+            return None
+        except FloorInputDeferred:
+            self._last_cycle_error = _ResearchBlocker.COMPUTATION_UNAVAILABLE
             return None
         except RESEARCH_RECOVERABLE_ERRORS as exc:
             self._last_cycle_error = f"{type(exc).__name__}: {exc}"

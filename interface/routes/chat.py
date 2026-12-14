@@ -7965,13 +7965,27 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         and not body.attachments and _semantic_user_message == _original_user_message)
     floor_input = None
     if not (is_benchmark or conversation_only_surface or body.attachments or body.binding_reply_to is not None):
+        from core.cognition.floor_execution import FLOOR_INPUT_DEFERRED, FloorInputDeferred
         from interface.routes.chat_floor_analysis import read_floor_input
 
         # A whole formal request already has an input reader.
         # Its terms belong to the proof and can contain arbitrary public labels.
         floor_read_started = time.monotonic()
-        floor_input = await read_floor_input(_semantic_user_message)
-        record_latency("preparation", time.monotonic() - floor_read_started)
+        deferred_read = None
+        try:
+            floor_input = await read_floor_input(_semantic_user_message)
+        except FloorInputDeferred as exc:
+            deferred_read = str(exc)
+        finally:
+            record_latency("preparation", time.monotonic() - floor_read_started)
+        if deferred_read is not None:
+            from core.verify.turn_receipt import record_response_path
+            from interface.routes.chat_http_shapes import observed_capability_response
+
+            session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
+            record_response_path(FLOOR_INPUT_DEFERRED, model_generation=False)
+            await _chat_preflight._log_exchange(_original_user_message, deferred_read, session_id=session, record_experience=False)
+            return observed_capability_response(_original_user_message, deferred_read, status=FLOOR_INPUT_DEFERRED, complete=False)
     if _owner_text_turn and body.binding_reply_to is None and floor_input is None:
         from interface.routes.chat_bound_self import run_bound_self_description
 

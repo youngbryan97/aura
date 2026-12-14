@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from core.cognition.floor_execution import FLOOR_TASK_TOOL, FloorAnswer
+from core.cognition.floor_execution import FLOOR_INPUT_DEFERRED, FLOOR_TASK_TOOL, FloorAnswer, FloorInputDeferred
 from core.cognition.floor_execution import read_floor_input as read_floor_input
 from core.cognition.floor_execution import work_out_floor_problem as work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
@@ -26,7 +26,10 @@ class FileProofRequest:
 
 async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | None = None) -> tuple[str, str] | None:
     """Work out the admitted problem and keep the turn's checked result."""
-    admitted = admitted if admitted is not None else await read_floor_input(message)
+    try:
+        admitted = admitted if admitted is not None else await read_floor_input(message)
+    except FloorInputDeferred as exc:
+        return str(exc), FLOOR_INPUT_DEFERRED
     if admitted is None:
         return None
     answer = await work_out_floor_problem(message, admitted, task="conversation", origin="operator-floor-request")
@@ -110,6 +113,8 @@ async def run_bound_file_proof(said: str, request: FileProofRequest, *, budget_s
     try:
         async with asyncio.timeout(time_for_supporting_read(budget_s)):
             output = await execute()
+    except FloorInputDeferred as exc:
+        output = OperationOutput(str(exc), status=FLOOR_INPUT_DEFERRED)
     except TimeoutError:
         output = OperationOutput("The file read and proof did not finish within this turn's time budget.", status="timeout")
     except _CHAT_RECOVERABLE_ERRORS as exc:
