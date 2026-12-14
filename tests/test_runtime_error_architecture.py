@@ -1670,6 +1670,7 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
 
         async def initialize(self):
             self.initialized = True
+            return True
 
     class AsyncBus:
         def __init__(self):
@@ -1780,7 +1781,13 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
         lazarus = lazarus_brainstem.LazarusBrainstem(orchestrator=orchestrator)
         assert asyncio.run(lazarus.attempt_recovery()) is True
         assert recovery.initialized is True
-        assert bus.events[-1][0] == "aura.system.recovery"
+        assert bus.events[-1] == (
+            "aura.system.recovery", {"source": "lazarus", "status": "integration_initialized"},
+        )
+        assert orchestrator.status.brain_connected is False
+        del services["cognitive_integration_layer"]
+        assert asyncio.run(lazarus.attempt_recovery()) is False
+        assert len(bus.events) == 1
 
         sensory = sensory_instincts.SensoryInstincts(orchestrator=orchestrator)
         assert sensory.trigger_spike("audio", 0.4, emotion="curiosity") is True

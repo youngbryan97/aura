@@ -555,49 +555,21 @@ class ResponseProcessingMixin:
             {"role": role, "content": content, "timestamp": time.time()}
         )
 
-    def _check_reflexes(self, message: str) -> str | None:
-        """Personality-driven rapid-response triggers (Delegated to ReflexEngine)."""
-        if hasattr(self, "reflex_engine") and self.reflex_engine:
-            # Phase 4: Text-based Emergency Interrupts
-            clean_msg = message.upper().strip()
-            import re
+    async def _check_reflexes(self, message: str) -> str | None:
+        """Acknowledge a control request after its runtime result is known."""
+        from core.resilience.reflex_engine import emergency_signal
 
-            clean_msg = re.sub(r"[^\w\s]", "", clean_msg)
-
-            if clean_msg in (
-                "STOP",
-                "HALT",
-                "ABORT",
-                "CANCEL",
-                "SHUT UP",
-                "STOP TALKING",
-                "QUIET",
-                "SAFEMODEENGAGE",
-            ):
-                logger.critical("[TEXT] Emergency Reflex Triggered via chat: %s", clean_msg)
-
-                # Safemode has a specific literal
-                if clean_msg == "SAFEMODEENGAGE":
-                    clean_msg = "SAFEMODE_ENGAGE"
-
-                # Fire the reflex asynchronously since we are in a sync generator
-                from core.utils.task_tracker import get_task_tracker
-
-                get_task_tracker().track(
-                    self.reflex_engine.process_emergency_interrupt(clean_msg, context="text_chat"),
-                    name="process_emergency_interrupt",
-                )
-
-                if clean_msg == "SAFEMODE_ENGAGE":
-                    return "Safemode engaged. All autonomous cognitive pathways suspended."
-                return "Halted."
-
-            # Normal Ping/Pong reflexes
-            result = self.reflex_engine.check(message)
-            if result:
-                # Apply personality filter even to reflexes
-                return self._filter_output(result)
-        return None
+        engine = getattr(self, "reflex_engine", None)
+        if engine is None:
+            return None
+        signal = emergency_signal(message)
+        if signal is None:
+            result = engine.check(message)
+            return self._filter_output(result) if result else None
+        changed = await engine.process_emergency_interrupt(signal, context="text_chat")
+        if signal == "SAFEMODE_ENGAGE":
+            return "Safe mode is active for agency." if changed else "I couldn’t confirm safe mode."
+        return "I cleared the pending action queue." if changed else "I couldn’t confirm that the pending action queue was cleared."
 
     async def _check_direct_skill_shortcut(
         self, message: str, origin: str

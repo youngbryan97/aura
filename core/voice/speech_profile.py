@@ -66,7 +66,7 @@ class SpeechProfile:
     followup_type: str = "none"             # "none", "curiosity", "additional_thought", "topic_shift", "correction"
 
     # ── Mood Coloring ────────────────────────────────────────────────────
-    tone_override: str = ""                 # if set, forces a specific TONE_GUIDANCE key
+    tone_override: str = ""                 # observational tone label
     warmth: float = 0.5                     # 0=cold, 1=warm (affects word choice)
     energy: float = 0.5                     # 0=lethargic, 1=electric
     directness: float = 0.7                 # 0=indirect/hedging, 1=blunt

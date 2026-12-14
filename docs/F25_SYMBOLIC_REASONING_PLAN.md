@@ -2879,3 +2879,15 @@ search can supply candidate solutions and keeps completion open. A
 matched replay compared 180 factored equations with independently
 specified root sets and 180 identities with independently specified
 excluded points. Every set agreed.
+
+### Observed recovery and control acknowledgements
+
+The streaming reflex path now waits for the agency's response to an
+explicit control signal. It reports the pending queue result or the
+observed agency safe-mode state. Ordinary self-description stays with
+the cognitive path. The obsolete random voice generator and unused
+tone instructions were removed.
+
+Escalated integration recovery now requires the initialization method
+to report success. Its event reports that result. It cannot reset the
+caller's escalation counter or mark the foreground lane connected.

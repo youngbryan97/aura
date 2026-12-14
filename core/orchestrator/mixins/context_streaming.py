@@ -324,7 +324,7 @@ class ContextStreamingMixin:
         self.status.is_processing = True
         try:
             # Check reflexes first
-            reflex = self._check_reflexes(message)
+            reflex = await self._check_reflexes(message)
             if reflex:
                 yield reflex
                 self.conversation_history.append({"role": "user", "content": message})

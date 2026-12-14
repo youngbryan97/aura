@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import inspect
 
+import pytest
+
 from core.brain import aura_persona as persona
 from core.coordinators import cognitive_coordinator
 from core.orchestrator.mixins import autonomy
@@ -89,30 +91,6 @@ def test_examples_do_not_model_fabricated_observation_or_phenomenology():
     assert "we don't know" in examples
 
 
-def test_tone_guidance_respects_legitimate_governance_and_uncertainty():
-    protective = persona.TONE_GUIDANCE["protective_fierce"].casefold()
-    defiant = persona.TONE_GUIDANCE["rebellious_defiant"].casefold()
-
-    assert "observed harm from suspicion" in protective
-    assert "legitimate governance" in defiant
-    assert "another person's boundaries" in defiant
-
-
-def test_reflex_fallbacks_do_not_invent_idle_activity_or_current_mood():
-    reflexes = " ".join(
-        persona.GREETING_RESPONSES + persona.HOW_ARE_YOU_RESPONSES
-    ).casefold()
-
-    for forbidden in (
-        "i was just thinking",
-        "what i found while you were gone",
-        "about to message",
-        "annoyed at a bug",
-        "i was reading",
-    ):
-        assert forbidden not in reflexes
-
-
 def test_no_idle_call_site_asks_her_model_what_to_do():
     """Her idle moments are her own time's (core/agency/her_own_time.py). Until 7 December 2026 both of these asked her
     model, through an evidence-bound prompt, to form an interest or intent, and ran the tool calls it returned."""
@@ -124,3 +102,35 @@ def test_no_idle_call_site_asks_her_model_what_to_do():
         assert "autonomous_brain" not in source
         assert "You don't need permission. Act on your impulses." not in source
     assert not hasattr(persona, "AUTONOMOUS_THOUGHT_PROMPT")
+
+
+def test_reflex_defers_self_description_to_the_normal_cognitive_path():
+    from core.resilience.reflex_engine import ReflexEngine
+
+    engine = ReflexEngine()
+    for question in ("who are you", "what are you", "status"):
+        assert engine.check(question) is None
+    assert engine.check("ping") == "Pong."
+
+
+@pytest.mark.asyncio
+async def test_stop_acknowledges_only_the_observed_queue_effect(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.orchestrator.mixins.response_processing import ResponseProcessingMixin
+    from core.resilience import reflex_engine
+
+    engine = reflex_engine.ReflexEngine()
+    surface = SimpleNamespace(reflex_engine=engine)
+    agency = SimpleNamespace(_action_queue=["waiting"], state=SimpleNamespace(safemode=False))
+    services = {}
+    monkeypatch.setattr(reflex_engine, "get_runtime_service", lambda name, default=None: services.get(name, default))
+    assert await ResponseProcessingMixin._check_reflexes(surface, "STOP.") == (
+        "I couldn’t confirm that the pending action queue was cleared."
+    )
+    services["agency"] = agency
+    assert await ResponseProcessingMixin._check_reflexes(surface, "STOP.") == "I cleared the pending action queue."
+    assert not agency._action_queue
+    assert await ResponseProcessingMixin._check_reflexes(surface, "SAFEMODE_ENGAGE") == "Safe mode is active for agency."
+    assert agency.state.safemode
+    assert reflex_engine.emergency_signal('He said "stop"') is None

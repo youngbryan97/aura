@@ -134,18 +134,13 @@ class VoiceStreamProcessor:
             # Phase 4: Spinal Cord Reflex Engine (Audio Interrupts)
             orch = get_runtime_service("orchestrator", default=None)
             if orch and hasattr(orch, "reflex_engine") and orch.reflex_engine:
-                clean_t = text.upper().strip()
-                # Remove punctuation for emergency matching
-                import re
-                clean_t = re.sub(r'[^\w\s]', '', clean_t)
-                
-                if clean_t in ("STOP", "HALT", "ABORT", "CANCEL", "SHUT UP", "STOP TALKING", "QUIET"):
-                    logger.critical("[VOICE] Emergency Interrupt Detected: '%s'", text)
-                    await orch.reflex_engine.process_emergency_interrupt(clean_t, context="audio_stream")
-                    # If it's a STOP command, we might not even want to return the text to the main
-                    # cognitive loop, or we return a specific token. For now, returning it is fine
-                    # because the reflex engine already purged the action queue.
-            
+                from core.resilience.reflex_engine import emergency_signal
+
+                signal = emergency_signal(text, allow_safemode=False)
+                if signal is not None:
+                    logger.critical("[VOICE] Emergency interrupt %s", signal)
+                    await orch.reflex_engine.process_emergency_interrupt(signal, context="audio_stream")
+
             self.reset()
             return text
         except (ImportError, AttributeError, RuntimeError) as e:

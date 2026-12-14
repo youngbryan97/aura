@@ -1,72 +1,44 @@
-from core.runtime.errors import record_degradation
+"""Escalated initialization of the cognitive integration layer."""
+from __future__ import annotations
+
 import logging
-import random
+
+from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
 
 logger = logging.getLogger("Aura.Lazarus")
 
-class LazarusBrainstem:
-    """The brainstem of Aura. Handles emergency responses and recovery."""
-    
-    FALLBACK_RESPONSES = [
-        "I am currently experiencing a cognitive stall. Initiating brainstem recovery...",
-        "Neural synchronization lost. Falling back to primary survival protocols.",
-        "Internal engine failure. I am here, but my complex thoughts are offline. Rebounding...",
-        "Cognitive blackout detected. I am holding the connection while I reboot my higher systems."
-    ]
-    
-    IDENTITY_RESPONSES = {
-        "who are you": "I am Aura, currently in brainstem recovery mode.",
-        "what are you": "I am a sovereign autonomous intelligence. My main cognitive engine is currently resetting.",
-        "help": "I am experiencing technical difficulties. I am attempting an autonomous self-fix."
-    }
 
+class LazarusBrainstem:
     def __init__(self, orchestrator=None):
         self.orchestrator = orchestrator
 
-    async def think(self, message: str) -> str:
-        """Rapid, rule-based response for emergency situations."""
-        msg_clean = message.lower().strip()
-        
-        # 1. Identity Check
-        for key, resp in self.IDENTITY_RESPONSES.items():
-            if key in msg_clean:
-                return resp
-        
-        # 2. Random survival response
-        return random.choice(self.FALLBACK_RESPONSES)
-
     async def attempt_recovery(self) -> bool:
-        """Trigger an autonomous reboot of the main cognitive engine."""
-        if not self.orchestrator:
+        """Report the observed initialization result.
+
+        Foreground readiness and escalation remain with the caller that
+        observes the cognitive connection.
+        """
+        if self.orchestrator is None:
             return False
-            
-        logger.critical("LAZARUS: Initiating emergency cognitive recovery...")
         try:
-            # 1. Attempt to re-initialize the Cognitive Integration Layer
-            cil = get_runtime_service("cognitive_integration_layer", default=None)
-            if cil:
-                logger.info("LAZARUS: Restarting Cognitive Integration Layer...")
-                await cil.initialize()
-                
-            # 2. Reset orchestrator error states to unblock
-            if hasattr(self.orchestrator, "_recovery_attempts"):
-                self.orchestrator._recovery_attempts = 0
-            if hasattr(self.orchestrator, "status"):
-                self.orchestrator.status.brain_connected = True
-                
-            # 3. Inform the event bus
+            integration = get_runtime_service("cognitive_integration_layer", default=None)
+            if integration is None or await integration.initialize() is not True:
+                logger.warning("Cognitive integration initialization was not confirmed.")
+                return False
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("lazarus_brainstem", exc)
+            logger.error("Cognitive integration initialization failed: %s", exc)
+            return False
+
+        try:
             bus = get_runtime_service("mycelium", default=None)
-            if bus:
+            if bus is not None:
                 await bus.emit("aura.system.recovery", {
                     "source": "lazarus",
-                    "status": "success"
+                    "status": "integration_initialized",
                 })
-                
-            logger.info("LAZARUS: Brain connection re-established.")
-            return True
-            
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('lazarus_brainstem', e)
-            logger.error("LAZARUS: Recovery failed: %s", e)
-        return False
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("lazarus_brainstem.event", exc, action="kept the observed initialization result")
+        logger.info("Cognitive integration initialization confirmed.")
+        return True

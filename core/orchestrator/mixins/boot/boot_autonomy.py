@@ -217,8 +217,7 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
             from core.resilience.reflex_engine import ReflexEngine
 
             self.reflex_engine = ReflexEngine(self)
-            self.reflex_engine.prime_voice()
-            logger.info("✓ Reflex Engine online (Tiny Brain primed)")
+            logger.info("✓ Reflex Engine online")
         except ImportError:
             self.reflex_engine = None
             ServiceContainer.register_instance("reflex_engine", None, required=False)

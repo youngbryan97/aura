@@ -439,7 +439,7 @@ class MessageCoordinator:
         message = _safe_text(message, max_chars=MAX_MESSAGE_CHARS)
         orch.status.is_processing = True
         try:
-            reflex = orch._check_reflexes(message)
+            reflex = await orch._check_reflexes(message)
             if reflex:
                 yield reflex
                 orch.conversation_history.append({"role": "user", "content": message})
