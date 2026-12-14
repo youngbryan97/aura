@@ -7,13 +7,14 @@ that the step was waiting for another one later in the same plan.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
 
 import core.agency.replanning as replanning
 from core.capabilities.post_action_verifier import VerificationOutcome
-from core.cognition.what_having_it_lets_her_do import WhatOpensWhat
+from core.runtime.what_she_learned import recall, remember
 
 
 def _run(*steps: tuple[str, bool]) -> SimpleNamespace:
@@ -24,21 +25,18 @@ def _run(*steps: tuple[str, bool]) -> SimpleNamespace:
                            verified_progress=sum(worked for _name, worked in steps))
 
 
-@pytest.fixture
-def opens(monkeypatch):
-    fresh = WhatOpensWhat()
-    monkeypatch.setattr(replanning, "_OPENS", [fresh])
-    monkeypatch.setattr("core.runtime.what_she_learned.remember", lambda *_a, **_k: True)
-    return fresh
+@pytest.fixture(autouse=True)
+def isolated_knowledge(monkeypatch, tmp_path):
+    monkeypatch.setattr("core.runtime.what_she_learned._KEPT_IN", tmp_path)
 
 
-def test_what_a_step_waits_for_is_learned_from_her_runs(opens) -> None:
+def test_what_a_step_waits_for_is_learned_from_her_runs() -> None:
     replanning.learn_from_the_run(_run(("write the file", False), ("make the folder", True)))
     replanning.learn_from_the_run(_run(("make the folder", True), ("write the file", True)))
-    assert opens.what_opens("write the file") == ("make the folder",)
+    assert replanning.what_opens_what().what_opens("write the file") == ("make the folder",)
 
 
-def test_a_stalled_step_is_offered_the_step_it_waits_for_first(opens) -> None:
+def test_a_stalled_step_is_offered_the_step_it_waits_for_first() -> None:
     replanning.learn_from_the_run(_run(("write the file", False), ("make the folder", True)))
     replanning.learn_from_the_run(_run(("make the folder", True), ("write the file", True)))
     plan = [SimpleNamespace(name="write the file"), SimpleNamespace(name="make the folder"),
@@ -52,17 +50,38 @@ def test_a_stalled_step_is_offered_the_step_it_waits_for_first(opens) -> None:
     assert [step.name for step in plan] == ["write the file", "make the folder", "tell them"]  # not mutated
 
 
-def test_nothing_is_offered_where_she_has_never_seen_the_step_open(opens) -> None:
+def test_nothing_is_offered_where_she_has_never_seen_the_step_open() -> None:
     plan = [SimpleNamespace(name="write the file"), SimpleNamespace(name="make the folder")]
     options = replanning._repairs(plan, "write the file", [])
     assert all(one.name != replanning.FIRST_WHAT_IT_WAITS_FOR for one in options)
 
 
 @pytest.mark.parametrize("blocked", [False, True])
-def test_a_denial_or_missing_measurement_cannot_become_a_learned_prerequisite(opens, blocked):
+def test_a_denial_or_missing_measurement_cannot_become_a_learned_prerequisite(blocked):
     replanning.learn_from_the_run(SimpleNamespace(steps=[SimpleNamespace(
         name="write the file", ok=False, verified=False, blocked=blocked, action_completed=not blocked,
         verification_outcome=VerificationOutcome.UNAVAILABLE,
     )]))
     replanning.learn_from_the_run(_run(("make the folder", True), ("write the file", True)))
-    assert opens.what_opens("write the file") == ()
+    assert replanning.what_opens_what().what_opens("write the file") == ()
+
+
+def test_concurrent_measured_runs_keep_each_observation():
+    missed = _run(("write the file", False))
+    worked = _run(("make the folder", True), ("write the file", True))
+    before = replanning.what_opens_what()
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        list(workers.map(replanning.learn_from_the_run, [missed, worked] * 8))
+    after = replanning.what_opens_what()
+    assert before.without == {}
+    assert after.without["write the file"] == [8, 16]
+    assert after.what_opens("write the file") == ("make the folder",)
+
+
+def test_legacy_outcomes_stay_readable_without_authorizing_a_repair():
+    old = {"opens": {"with_it": {"write": {"mkdir": [1, 1]}}, "without": {"write": [1, 2]}}}
+    assert remember(replanning._KEPT_AS, old)
+    assert replanning.what_opens_what().what_opens("write") == ()
+    replanning.learn_from_the_run(_run(("write", True)))
+    assert recall(replanning._KEPT_AS)["opens"] == old["opens"]
+    assert replanning.what_opens_what().without["write"] == [1, 1]

@@ -18,6 +18,7 @@ worked, and the next stall reads that.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -30,6 +31,8 @@ from core.agency.deliberate_action import (
     deliberate,
 )
 from core.capabilities.post_action_verifier import VerificationOutcome
+from core.cognition.what_having_it_lets_her_do import WhatOpensWhat
+from core.runtime.what_she_learned import change, recall
 
 logger = logging.getLogger(__name__)
 
@@ -43,22 +46,16 @@ START_OVER = "start over"
 FIRST_WHAT_IT_WAITS_FOR = "do first what it waits for"
 #: Where what her plans' steps waited for is kept between sittings.
 _KEPT_AS = "the steps of her plans: what opens what"
-_OPENS: list[Any] = []
+_MEASURED = "measured_step_outcomes"
 
 
-def what_opens_what() -> Any:
-    """Which steps of her plans have worked only once which others were done, as she has seen it across runs."""
-    from core.cognition.what_having_it_lets_her_do import WhatOpensWhat
-
-    if not _OPENS:
-        try:
-            from core.runtime.what_she_learned import recall
-
-            _OPENS.append(WhatOpensWhat.from_memory(recall(_KEPT_AS).get("opens") or {}))
-        except (ImportError, OSError, ValueError, TypeError, AttributeError) as exc:
-            logger.info("what her plans' steps wait for was not read back (%s)", exc)
-            _OPENS.append(WhatOpensWhat())
-    return _OPENS[0]
+def what_opens_what() -> WhatOpensWhat:
+    """Read current measured evidence for prerequisites from earlier runs."""
+    try:
+        return WhatOpensWhat.from_memory(recall(_KEPT_AS).get(_MEASURED))
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        logger.info("Earlier measured prerequisites were unavailable (%s)", exc)
+        return WhatOpensWhat()
 
 
 def done_before(receipt: Any, stuck: str) -> list[str]:
@@ -76,9 +73,8 @@ def done_before(receipt: Any, stuck: str) -> list[str]:
 def learn_from_the_run(receipt: Any) -> None:
     """Each step of a run, what had been done before it, and whether it worked: kept, for the next plan that stalls.
     Blocking (it writes what she learned); called off the event loop."""
-    opens = what_opens_what()
     done: list[str] = []
-    measured = False
+    observations: list[tuple[str, tuple[str, ...], bool]] = []
     for result in getattr(receipt, "steps", ()) or ():
         name = str(getattr(result, "name", "") or "")
         if not name or getattr(result, "blocked", False):
@@ -90,18 +86,21 @@ def learn_from_the_run(receipt: Any) -> None:
         )
         if not worked and not rejected:
             continue
-        opens.she_tried(name, holding=done, it_worked=worked)
-        measured = True
+        observations.append((name, tuple(done), worked))
         if worked:
             done.append(name)
-    if not measured:
+    if not observations:
         return
-    try:
-        from core.runtime.what_she_learned import remember
 
-        remember(_KEPT_AS, {"opens": opens.as_memory()})
-    except (ImportError, OSError, ValueError, TypeError) as exc:
-        logger.info("what her plans' steps wait for was not kept (%s)", exc)
+    def retain(record: dict[str, Any]) -> dict[str, Any]:
+        # Earlier builds folded denials and unavailable verification into
+        # failures. Only observations with measured evidence drive new plans.
+        opens = WhatOpensWhat.from_memory(record.get(_MEASURED))
+        for name, holding, worked in observations:
+            opens.she_tried(name, holding=holding, it_worked=worked)
+        return {**record, _MEASURED: opens.as_memory()}
+
+    change(_KEPT_AS, retain)
 
 
 @dataclass(frozen=True)
@@ -216,7 +215,7 @@ async def replan(
     if not steps:
         return None
     stuck = failed_step(receipt)
-    options = _repairs(steps, stuck, done_before(receipt, stuck))
+    options = await asyncio.to_thread(_repairs, steps, stuck, done_before(receipt, stuck))
     if not options:
         return None
 
