@@ -500,6 +500,13 @@ async def test_native_chat_receives_the_divisibility_worker_receipt():
     assert observed["kind"] == "divisibility" and observed["status"] == "refuted" and observed["work"] > 0
     assert len(observed["receipt_sha256"]) == 64 and not turn.model_generation
 
+    with recording_turn("integer-grid-proof", phases_available=()) as turn:
+        proved = await _read_native_chat_answer("Is n^3 - n divisible by 6?", None, floor_only=True)
+    assert proved is not None and proved.status == "floor_proved"
+    assert "I checked 4 integer assignments." in proved.text
+    assert "integer combination of those checked values" in proved.text
+    assert not turn.model_generation
+
 
 async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatch):
     import json

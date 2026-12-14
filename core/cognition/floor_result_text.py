@@ -13,7 +13,18 @@ def _summarize_divisibility(problem: FloorDivisibilityProblem, receipt: dict[str
     divisor = divisor if len(divisor) <= 80 else "the supplied divisor"
     if receipt["status"] == "proved":
         scope = " for every integer assignment" if problem.variables else ""
-        return f"The polynomial is divisible by {divisor}{scope}."
+        conclusion = f"The polynomial is divisible by {divisor}{scope}."
+        checked = receipt.get("checked")
+        if checked == 0:
+            return f"{conclusion} Every coefficient is already a multiple of {divisor}."
+        if problem.variables and type(checked) is int and checked > 0:
+            assignments = "assignment" if checked == 1 else "assignments"
+            return (
+                f"{conclusion} I checked {checked:,} integer {assignments}. At any integer input, "
+                "the polynomial's value is an integer combination of those checked values, "
+                "up to a multiple of the divisor. Each checked value had remainder zero."
+            )
+        return conclusion
     remainder = str(receipt["remainder"])
     remainder = f"a remainder of {remainder}" if len(remainder) <= 80 else "a nonzero remainder"
     assignment = ", ".join(f"{name} = {receipt['counterexample'][name]}" for name in problem.variables)

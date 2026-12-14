@@ -2629,6 +2629,17 @@ witness on refutation. If the budget runs out, the receipt counts only
 completed checks. The chat replay covers direct admission, an exact
 counterexample, and delivery with generation disabled.
 
+On 13 December the checker began grouping monomials by the coordinates
+they require to be nonzero. When a grid point sets one of those coordinates
+to zero, the group contributes exactly zero. The 32-variable sum
+`Σ(xᵢ³ − xᵢ)` modulo 6 still checks the same 97 sufficient points. Work
+fell from 245,277 to 36,989 metered steps, within the ordinary 200,000-step
+request limit. The same polynomial modulo 7 returns a checkable
+counterexample. A seeded replay agreed with direct finite residue
+enumeration on 360 signed polynomials and preserved the old check count
+and witnesses. The native chat reply explains why the finite checks
+cover every integer input.
+
 The rolling chat context reads the same withheld-period record as delayed
 learning. Its recent window starts after the last withheld interval at
 admission. Both the in-memory record and the SQLite read require the
