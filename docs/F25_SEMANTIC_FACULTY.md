@@ -134,6 +134,16 @@ discussion. A question about how Aura would use the project supplies
 no authority to operate it. If generation is unavailable, those checked
 observations can still form a delivered partial reply.
 
+A fenced `aura-problem` block can give a specialist its existing typed
+inputs alongside a broader question. The `aura.native_problem.v1` envelope
+contains `schema`, `backend`, and `inputs`. The route reads the worker
+contract registered by the faculty, validates the complete input, and
+runs the bounded worker. The same handoff has been exercised with a
+checked deduction, a logical counterexample, a unit conversion, and
+uncertainty propagation. The reply carries the result and its method,
+including the assumptions of the uncertainty calculation. The turn
+still leaves any application to the situation open.
+
 ## Irony, amusement, and play
 
 The pragmatic reader now retains a separately delivered verbatim echo as

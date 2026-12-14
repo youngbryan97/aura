@@ -6,12 +6,18 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from core.conversation.computable_math import complete_arithmetic_term
 from core.conversation.supporting_evidence import record_supporting_reply_evidence
 from core.runtime.errors import record_degradation
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.the_turn_clock import time_for_supporting_read
+
+
+if TYPE_CHECKING:
+    from core.cognition.invoking_herself import Concern
+    from core.cognition.worked_apart import Worked
 
 
 _MARKED_MATH = re.compile(r"\\\((?P<inline>[^\r\n]*?)\\\)|\\\[(?P<display>.*?)\\\]", re.DOTALL)
@@ -22,6 +28,7 @@ class _FormalSubproblem:
     source: str
     notation: str
     marked: bool = False
+    typed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,13 +42,20 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
     from core.language.typography import quotation_spans
     from core.language.what_she_is_asked_to_do import the_questions_put_to_her
 
+    quotations = quotation_spans(request, include_unclosed=True)
+    fences = markdown_fences(request)
+    quoted = (*quotations, *((fence.start, fence.end) for fence in fences))
+    formal = [
+        _FormalSubproblem(request[fence.start:fence.end], fence.body.strip(), typed=True)
+        for fence in fences if fence.closed and fence.info == "aura-problem"
+        and not any(left <= fence.start < right for left, right in quotations)
+    ]
+    observations = []
+    if not any(mark in request for mark in "+-*/%×÷−^="):
+        return _WrittenSubproblems(formal=tuple(formal))
     parts = the_questions_put_to_her(request, separate_clauses=True) or []
     if not parts:
-        return _WrittenSubproblems()
-    quoted = (*quotation_spans(request, include_unclosed=True),
-              *((fence.start, fence.end) for fence in markdown_fences(request)))
-    observations = []
-    formal = []
+        return _WrittenSubproblems(formal=tuple(formal))
     for match in _MARKED_MATH.finditer(request):
         if any(match.start() < right and left < match.end() for left, right in quoted):
             continue
@@ -66,13 +80,65 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
     return _WrittenSubproblems(tuple(observations), tuple(formal))
 
 
+async def _retain_worker_finding(
+    request: str, source: str, concern: Concern, way: str, answer: Worked, *, began: float, scope: str,
+) -> None:
+    from core.cognition.invoking_herself import record_closed_invocation
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    digest = canonical_request_hash({
+        "engine": answer.engine, "inputs": concern.problems, "asked": answer.asked,
+        "answer": answer.answer, "how": answer.how, "evidence": answer.evidence,
+    })
+    record_supporting_reply_evidence(
+        request, producer=answer.engine, source=source,
+        observed=f"{answer.asked[:1].upper()}{answer.asked[1:]} yielded {answer.answer}. {answer.how}",
+        scope=scope, evidence_roots=(digest,),
+    )
+    await record_closed_invocation(
+        concern, way, {"receipt_sha256": digest, "status": "checked"},
+        time.monotonic() - began, verified=True,
+    )
+
+
+async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> None:
+    from core.cognition.her_ways_of_thinking import native_problem_form
+    from core.cognition.invoking_herself import Concern
+    from core.cognition.structured_operation_arguments import read_json_literal
+    from core.cognition.worked_apart import Worked, worked_apart
+
+    try:
+        payload = read_json_literal(problem.notation)
+        if (not isinstance(payload, dict) or set(payload) != {"schema", "backend", "inputs"}
+                or payload["schema"] != "aura.native_problem.v1" or not isinstance(payload["backend"], str)):
+            return
+        backend = payload["backend"]
+        if (registered := native_problem_form(backend)) is None:
+            return
+        way, form = registered
+        args = form.model_validate(payload["inputs"]).model_dump(mode="json")
+    except (ValueError, RecursionError):
+        return
+    concern = Concern(problem.source, way, task="conversation", private=True,
+                      has_s=time_for_supporting_read(3.0), problems={backend: args}, no_more_than="pure_compute")
+    began = time.monotonic()
+    result = await worked_apart(backend, args, within_s=concern.has_s)
+    if isinstance(result, Worked) and result.established:
+        await _retain_worker_finding(
+            request, problem.source, concern, way, result, began=began,
+            scope="This finding uses the supplied inputs. Its application depends on what those inputs represent.",
+        )
+
+
 async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) -> None:
     from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
     from core.cognition.her_ways_of_thinking import mathematics
-    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.invoking_herself import Concern
     from core.cognition.worked_apart import Worked
-    from core.runtime.chat_delivery_journal import canonical_request_hash
 
+    if problem.typed:
+        await _work_typed_subproblem(request, problem)
+        return
     if (admitted := await read_floor_input(problem.notation)) is not None:
         answer = await work_out_floor_problem(problem.notation, admitted, task="conversation", origin="operator-floor-support")
         if answer is not None and answer.complete and answer.receipt is not None:
@@ -89,24 +155,15 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
     began = time.monotonic()
     answer = await mathematics(concern)
     if isinstance(answer, Worked) and answer.established:
-        digest = canonical_request_hash({
-            "engine": answer.engine, "asked": answer.asked, "answer": answer.answer, "how": answer.how,
-        })
-        record_supporting_reply_evidence(
-            request, producer=answer.engine, source=problem.source,
-            observed=f"{answer.asked[:1].upper()}{answer.asked[1:]} yielded {answer.answer}. {answer.how}",
+        await _retain_worker_finding(
+            request, problem.source, concern, "working out mathematics exactly", answer, began=began,
             scope="The result follows from the written mathematical problem. Its application depends on what the equation represents.",
-            evidence_roots=(digest,),
-        )
-        await record_closed_invocation(
-            concern, "working out mathematics exactly", {"receipt_sha256": digest, "status": "checked"},
-            time.monotonic() - began, verified=True,
         )
 
 
 async def record_computational_support(request: str) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
-    if len(request) > 4096 or not any(mark in request for mark in "+-*/%×÷−^="):
+    if len(request) > 4096 or not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")):
         return
     try:
         subproblems = await run_interactive_cpu(

@@ -182,7 +182,16 @@ async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | D
     return await worked_apart(engine, given, within_s=concern.has_s)
 
 
+_NATIVE_FORMS: dict[str, tuple[str, type[Form]]] = {}
+
+
+def native_problem_form(backend: str) -> tuple[str, type[Form]] | None:
+    """Look up a worker problem contract registered by the cognitive faculty."""
+    return _NATIVE_FORMS.get(backend)
+
+
 def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callable:
+    _NATIVE_FORMS[engine] = name, form
     return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine,
                          available=lambda concern: _problem(engine, form, concern) is not None)
 

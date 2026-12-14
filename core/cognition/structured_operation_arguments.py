@@ -38,6 +38,11 @@ def _finite_decimal(text: str) -> float:
 _JSON = json.JSONDecoder(object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite, parse_float=_finite_decimal)
 
 
+def read_json_literal(text: str) -> Any:
+    """Read one JSON value with unique keys and finite numeric literals."""
+    return _JSON.decode(text)
+
+
 def _matches_payload_type(info: Any, body: Any) -> bool:
     if not isinstance(body, (dict, list)):
         return False
@@ -61,7 +66,7 @@ def read_payload_reply(form: type, said: str, *, missing: frozenset[str]) -> dic
         return {}
     name, = fields
     try:
-        document = _JSON.decode(literal)
+        document = read_json_literal(literal)
     except (ValueError, RecursionError):
         return {}
     if not _matches_payload_type(form.model_fields[name], document):

@@ -18693,12 +18693,31 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
     assert contract["final_text_authorship"] == "exact_computation_serialization"
 
 
+def _supporting_native_problem(backend: str, inputs: dict) -> str:
+    problem = json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
+    return f"How should I explain this result to a new teammate?\n\n```aura-problem\n{problem}\n```"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("request_text", "expected"), [
     ("What is 2400 * 37? How should we plan for spare capacity?", "2400 * 37 = 88800"),
     (r"If the upper bound is \(2.4e3 * 37\), how should we plan for spare capacity?", "2.4e3 * 37 = 88800"),
     (r"If the constraint is \(3*x + 5 = 17\), how should we plan for spare capacity?", "yielded [4]"),
     (r"Our sizing problem is \(max x in [0, 22]: x*(22-x)\). How should we plan for spare capacity?", "exact maximum is 121"),
+    (_supporting_native_problem("logic", {
+        "letters": [{"letter": "p", "says": "the component runs"}, {"letter": "q", "says": "the check succeeds"}],
+        "premises": ["p -> q", "p"], "goal": "q",
+    }), "yielded it follows"),
+    (_supporting_native_problem("logic", {
+        "letters": [{"letter": "p", "says": "the component runs"}, {"letter": "q", "says": "the check succeeds"}],
+        "premises": ["p -> q", "q"], "goal": "p",
+    }), "yielded it does not follow"),
+    (_supporting_native_problem("how sure", {
+        "expression": "mass * acceleration",
+        "inputs": [{"name": "mass", "value": 2, "plus_or_minus": 0.1},
+                   {"name": "acceleration", "value": 10, "plus_or_minus": 0}],
+    }), "20 ± 1"),
+    (_supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"}), "yielded 1 m/s"),
 ])
 async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(monkeypatch, request_text, expected):
     from core.conversation.supporting_evidence import supporting_reply_evidence
@@ -18741,6 +18760,27 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
     assert "The rest of the request is still open." in payload["response"]
     assert payload["status"] == "supporting_evidence_delivered"
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_text", [
+    _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),
+    _supporting_native_problem("observed_procedure", {"text": "", "path": "/tmp/example", "apply": True}),
+    _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"}).replace(
+        '"value": 3.6', '"value": 3.6, "value": 4.0',
+    ),
+    _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"}).replace(
+        "```aura-problem", "```json",
+    ),
+])
+async def test_native_support_only_starts_a_registered_well_formed_problem(monkeypatch, request_text):
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    async def unexpected_worker(*_args, **_kwargs):
+        pytest.fail("the source does not authorize a native problem worker")
+
+    monkeypatch.setattr("core.cognition.worked_apart.worked_apart", unexpected_worker)
+    await record_computational_support(request_text)
 
 
 @pytest.mark.asyncio
