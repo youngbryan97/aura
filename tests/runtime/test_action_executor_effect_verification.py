@@ -805,6 +805,44 @@ def test_post_action_store_snapshots_bounds_and_tail_loads(
     assert reloaded.get_receipt("post-5") is None
 
 
+def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import core.runtime.post_action_receipt as receipts
+
+    path = tmp_path / "post_action.jsonl"
+    store = receipts.PostActionReceiptStore(path)
+    first = receipts.PostActionReceipt(
+        receipt_id="first", will_receipt_id="will", executor_name="test",
+        actual_outcome="success", output_hash="sha256:" + "0" * 64, error_status="",
+        welfare_transaction_id="first-tx",
+    )
+    second = replace(first, receipt_id="second", welfare_transaction_id="second-tx")
+    store.record(first)
+    began, release = Event(), Event()
+    append = receipts.atomic_append_text
+
+    def stalled_append(*args):
+        began.set()
+        assert release.wait(10)
+        append(*args)
+
+    monkeypatch.setattr(receipts, "atomic_append_text", stalled_append)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writer = pool.submit(store.record, second)
+        try:
+            assert began.wait(5)
+            before_sync = pool.submit(store.list_receipts)
+            assert before_sync.result(timeout=5) == [first]
+        finally:
+            release.set()
+        writer.result(timeout=5)
+
+    assert store.list_receipts() == [first, second]
+    assert receipts.PostActionReceiptStore(path).list_receipts() == [first, second]
+
+
 def test_post_action_store_rejects_oversized_receipt(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

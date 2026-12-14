@@ -1116,7 +1116,7 @@ class ActionExecutor(_RunsTheActionSteps):
                     enforce_failure_policy=False,
                 )
         try:
-            receipt_store = get_post_action_receipt_store()
+            receipt_store = await asyncio.to_thread(get_post_action_receipt_store)
             await receipt_store.record_async(post_receipt)
             if external_execution_offer is not None:
                 persisted_post_receipt = (
@@ -1768,10 +1768,9 @@ async def _heal_external_post_action_receipt(
                 if isinstance(transaction_replay, Mapping)
                 else None
             )
+            store = await asyncio.to_thread(get_post_action_receipt_store)
             receipt = _validated_persisted_external_post_receipt(
-                get_post_action_receipt_store().get_receipt(
-                    authoritative_receipt_id
-                ),
+                store.get_receipt(authoritative_receipt_id),
                 action_id=action_id,
                 request_digest=request_digest,
                 will_receipt_id=str(
@@ -1833,7 +1832,7 @@ async def _heal_external_post_action_receipt(
             raise ValueError(
                 "external post-action recovery contract identity differs"
             )
-        store = get_post_action_receipt_store()
+        store = await asyncio.to_thread(get_post_action_receipt_store)
         existing = store.get_receipt(receipt.receipt_id)
         if existing is None:
             await store.record_async(receipt)
@@ -1997,7 +1996,7 @@ async def _finalize_approved_no_effect_impl(
             offer=offer,
             receipt_contract=receipt.to_dict(),
         )
-    store = get_post_action_receipt_store()
+    store = await asyncio.to_thread(get_post_action_receipt_store)
     if store.get_receipt(receipt.receipt_id) is None:
         await store.record_async(receipt)
     persisted = _validated_persisted_external_post_receipt(

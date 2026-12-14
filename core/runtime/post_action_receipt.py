@@ -90,6 +90,8 @@ class PostActionReceiptStore:
         ensure_private_directory(self.persist_path.parent)
         self._receipts: dict[str, PostActionReceipt] = {}
         self._lock = threading.RLock()
+        # Serialize journal mutations while readers continue to see committed receipts.
+        self._writer_lock = threading.Lock()
         self._load()
 
     @classmethod
@@ -161,17 +163,19 @@ class PostActionReceiptStore:
                 "post-action receipt exceeds maximum serialized size: "
                 f"{len(encoded)} > {self.max_receipt_bytes}"
             )
-        with self._lock:
-            if stored.receipt_id in self._receipts:
-                raise ValueError(f"duplicate post-action receipt_id: {stored.receipt_id}")
+        with self._writer_lock:
+            with self._lock:
+                if stored.receipt_id in self._receipts:
+                    raise ValueError(f"duplicate post-action receipt_id: {stored.receipt_id}")
             try:
                 atomic_append_text(self.persist_path, line)
             except OSError as exc:
                 record_degradation("post_action_receipt", exc)
                 logger.warning("Failed to write post-action receipt: %s", exc)
                 raise
-            self._receipts[stored.receipt_id] = stored
-            self._prune_locked()
+            with self._lock:
+                self._receipts[stored.receipt_id] = stored
+                self._prune_locked()
 
     async def record_async(self, receipt: PostActionReceipt) -> None:
         await asyncio.to_thread(self.record, receipt)
@@ -179,24 +183,23 @@ class PostActionReceiptStore:
     def get_receipt(self, receipt_id: str) -> PostActionReceipt | None:
         with self._lock:
             receipt = self._receipts.get(receipt_id)
-            return PostActionReceipt(**receipt.to_dict()) if receipt is not None else None
+        return _receipt_snapshot(receipt) if receipt is not None else None
 
     def get_by_will_id(self, will_receipt_id: str) -> list[PostActionReceipt]:
         with self._lock:
-            return [
-                PostActionReceipt(**receipt.to_dict())
-                for receipt in self._receipts.values()
-                if receipt.will_receipt_id == will_receipt_id
-            ]
+            matches = [receipt for receipt in self._receipts.values() if receipt.will_receipt_id == will_receipt_id]
+        return [_receipt_snapshot(receipt) for receipt in matches]
 
     def list_receipts(self) -> list[PostActionReceipt]:
         with self._lock:
-            return [PostActionReceipt(**receipt.to_dict()) for receipt in self._receipts.values()]
+            receipts = tuple(self._receipts.values())
+        return [_receipt_snapshot(receipt) for receipt in receipts]
 
     def clear(self) -> None:
-        with self._lock:
-            self._receipts.clear()
+        with self._writer_lock:
             durable_unlink(self.persist_path, missing_ok=True)
+            with self._lock:
+                self._receipts.clear()
 
 
 def _receipt_snapshot(receipt: PostActionReceipt) -> PostActionReceipt:
