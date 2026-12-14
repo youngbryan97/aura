@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 22 outbound edges when this was generated.
+# 23 outbound edges when this was generated.
 
 description = "core.self_modification: may import only what it already imports; every new edge is an edit here."
 
@@ -25,7 +25,8 @@ include_rules = [
     "+core.governance",
     "+core.governance_context",
     "+core.knowledge",
-    "+core.llm.llm_guard",  # Delimit untrusted repair evidence at the model boundary.
+    # Delimit untrusted repair evidence at the model boundary.
+    "+core.llm.llm_guard",
     "+core.memory",
     "+core.ops",
     "+core.perception",
