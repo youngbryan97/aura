@@ -2956,3 +2956,12 @@ source or promotion mode reopen the decision.
 Controlled tests cover supervised source promotion and the
 rotation through eligible faults. An ordinary autonomous mend passing
 all its live gates remains open.
+
+### Capability observations during startup
+
+The signed runtime on `1e6ad533f` recorded a 3.67-second catalog
+load-lock hold on the event loop. Affect was reading browser availability
+while the catalog was cold. That read now uses the published registration.
+Before publication, the browser's availability remains unknown. The
+affect pass gathers capability observations on a bounded I/O worker
+within the same conversation scope and computes reach over known readings.

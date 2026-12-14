@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextvars import copy_context
 from typing import Any
 
 from core.state.aura_state import AffectVector, AuraState
@@ -781,7 +782,7 @@ class AffectReadings:
                 severity="warning",
             )
 
-    def scale(self, state: AuraState, affect: AffectVector) -> None:
+    async def scale(self, state: AuraState, affect: AffectVector) -> None:
         """How much of what she is she can bring to bear, and who knows her.
 
         Reach is the share of her capabilities that are usable right now, out
@@ -794,25 +795,19 @@ class AffectReadings:
         beats her own has demonstrated it rather than asserted it.
         """
         try:
+            from core.runtime.executors import run_blocking_io
             from core.self.capability_ledger import get_capability_ledger
             from core.self.scale import read_scale
 
-            ledger = get_capability_ledger()
-            known = 0
-            usable = 0
-            for name in ledger.names():
-                capability = ledger.get(name)
-                if capability is None:
-                    continue
-                availability = capability.measure()
-                if not getattr(availability, "known", True):
-                    continue
-                known += 1
-                if getattr(availability, "usable_now", False):
-                    usable += 1
+            observed = await run_blocking_io(
+                copy_context().run,
+                lambda: get_capability_ledger().measure_all(),
+                label="affect.capability_availability",
+            )
+            readable = [availability for availability in observed.values() if availability.known]
             reading = read_scale(
-                engaged=usable,
-                known=known,
+                engaged=sum(availability.usable_now for availability in readable),
+                known=len(readable),
                 # Read off the channel that owns it rather than a second copy
                 # of the same measurement. See core/self/recognition.py.
                 recognised=bool(

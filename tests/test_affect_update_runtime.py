@@ -1,8 +1,41 @@
 from types import SimpleNamespace
 
+import pytest
+
 from core.health.degraded_events import clear_degraded_events, record_degraded_event
 from core.phases.affect_update import AffectUpdatePhase
 from core.state.aura_state import AuraState
+
+
+@pytest.mark.asyncio
+async def test_affect_reads_capability_availability_off_loop_in_the_same_conversation(monkeypatch):
+    from threading import get_ident
+
+    from core.conversation.session_scope import (
+        conversation_session_scope,
+        current_conversation_session,
+    )
+    from core.self import capability_ledger
+
+    loop_thread = get_ident()
+    state = AuraState.default()
+    phase = AffectUpdatePhase(SimpleNamespace())
+
+    def measure_all():
+        assert get_ident() != loop_thread
+        assert current_conversation_session() == "availability-probe"
+        return {
+            "visible": SimpleNamespace(known=True, usable_now=True),
+            "unavailable": SimpleNamespace(known=True, usable_now=False),
+            "unread": SimpleNamespace(known=False, usable_now=False),
+        }
+
+    monkeypatch.setattr(capability_ledger, "get_capability_ledger", lambda: SimpleNamespace(measure_all=measure_all))
+    with conversation_session_scope("availability-probe"):
+        await phase.readings.scale(state, state.affect)
+
+    assert state.cognition.scale["reach"] == 0.5
+    assert state.affect.markers["scale"] == state.cognition.scale
 
 
 def test_affect_feedback_rewards_successful_self_disclosure_turn():

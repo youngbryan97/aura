@@ -492,7 +492,7 @@ class AffectUpdatePhase(Phase):
         self.readings.confirmation(state, affect)
 
         # 6b-iv. How small she is, and whether that costs her anything.
-        self.readings.scale(state, affect)
+        await self.readings.scale(state, affect)
 
         # 6b-v. And one beat of her own period, which is what somebody else's
         # regularity is read against. See core/social/constancy.py.
