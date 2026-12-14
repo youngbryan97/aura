@@ -12,7 +12,6 @@ import dataclasses
 import hashlib
 import json
 import math
-import secrets
 import time
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
@@ -100,7 +99,13 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
     its 41 checks was never gone on with, and none older than two days was. What a person set aside stays aside."""
     from core.understanding import carrying_out
     from core.understanding.acts_held import get_acts_held
-    from core.understanding.requests_of_her import CUT_SHORT, PARTLY, SET_ASIDE, UNMET, get_requests_of_her
+    from core.understanding.requests_of_her import (
+        CUT_SHORT,
+        PARTLY,
+        SET_ASIDE,
+        UNMET,
+        get_requests_of_her,
+    )
     from core.understanding.steps_of_a_promise import can_be_taken
 
     out = []
@@ -436,10 +441,16 @@ async def _make_something(make: Callable[[Any], Awaitable[None]], want: Any) -> 
 
 def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
     """Offer an admitted experiment or continuation backed by an existing work ID."""
-    from core.understanding import carrying_out
     from core.runtime.disk_budget import DiskBudgetRefusal
+    from core.understanding import carrying_out
     from core.understanding.project_lifecycle import ProjectConflictError, require_experiment_room
-    from core.understanding.requests_of_her import CUT_SHORT, OPEN, PARTLY, UNMET, get_requests_of_her
+    from core.understanding.requests_of_her import (
+        CUT_SHORT,
+        OPEN,
+        PARTLY,
+        UNMET,
+        get_requests_of_her,
+    )
 
     own = her_own_makes()
     if any(carrying_out.is_under_way(r) for r in own):
@@ -633,8 +644,16 @@ def _can_be_gone_on_with(request: Any) -> bool:
     from core.understanding.requests_of_her import MET, SET_ASIDE
     from core.understanding.steps_of_a_promise import can_be_taken
 
-    return (request.stands not in {MET, SET_ASIDE} and not carrying_out.is_under_way(request)
-            and not (request.steps and not can_be_taken(request.steps)) and get_acts_held().for_request(request.id) is None)
+    return (
+        not request.removed_at
+        and request.stands not in {MET, SET_ASIDE}
+        and not carrying_out.is_under_way(request)
+        and not carrying_out.is_held(request)
+        and request.can_resume_admission(observe=True)
+        and not (request.exhausted_basis and request.exhausted_basis == carrying_out.retry_basis(request))
+        and not (request.steps and not can_be_taken(request.steps))
+        and get_acts_held().for_request(request.id) is None
+    )
 
 
 async def _did(request: Any, make: Callable[[Any], Awaitable[None]]) -> CameOf:
@@ -674,7 +693,9 @@ async def _by_any_part_of_her(goal: str, slug: str, goal_id: str, make: Callable
         return None
 
     async def acts() -> CameOf:
-        request = _something_to_do(goal, key)
+        request = await asyncio.to_thread(_something_to_do, goal, key)
+        if not await asyncio.to_thread(_can_be_gone_on_with, request):
+            return CameOf(put_down=True, what="The recorded work has no eligible continuation.")
         came = await _did(request, make)
         await _is_so_far_done(goal_id, request)
         return came

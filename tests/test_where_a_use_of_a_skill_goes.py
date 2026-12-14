@@ -751,6 +751,18 @@ def test_what_is_done_or_set_aside_is_not_gone_on_with_whatever_its_steps_say(ow
             assert own.could._can_be_gone_on_with(Request(id="r", conversation=HERSELF, said="x", effect=HERS, stands=stands, steps=steps)) is goes_on
 
 
+def test_settled_own_work_needs_new_inputs_before_it_can_continue(own):
+    request = Request(id="r", conversation=HERSELF, said="x", effect=HERS, stands=PARTLY)
+    request.exhausted_basis = request.retry_basis()
+    assert not own.could._can_be_gone_on_with(request)
+
+    request.materials.append("a new measured input")
+    assert own.could._can_be_gone_on_with(request)
+
+    request.user_held = True
+    assert not own.could._can_be_gone_on_with(request)
+
+
 def test_one_begun_is_gone_on_with_while_her_model_is_away_and_one_not_begun_is_not(own):
     own.asks = {"Put the kettle on": ""}
     assert own.options() == []
