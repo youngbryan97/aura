@@ -38,6 +38,7 @@ from core.understanding.steps_of_a_promise import (
     WAITS,
     as_parts,
     can_be_taken,
+    completed_returns,
     pick_up_from,
     steps_of,
     what_she_undertakes,
@@ -207,7 +208,8 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     deferred = None
     capacity = None
     # What waits for his word has the rest wait with it, so that an act he is asked about is never done another way.
-    while not waits and (step := next((one for one in can_be_taken(request.steps) if one not in taken), None)) is not None:
+    while not waits and (step := next((one for one in can_be_taken(request.steps)
+                                      if all(one is not previous for previous in taken)), None)) is not None:
         if (work := this_work()) is not None:
             # What was said since is a part of it for each step from here. Stopped, it goes no further.
             await work.may_go_on()
@@ -227,7 +229,7 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     ways = list(dict.fromkeys(step.way for step in taken if step.way))
     # Trying again could do something only where a step was turned to a part of her that did not do it.
     again = retry_after is None and not waits and any(step.tried and not step.says for step in can_be_taken(request.steps))
-    made = "\n\n".join(step.says for step in request.steps if step.stands == DONE)
+    made = "\n\n".join(completed_returns(request.steps))
     # What came back can hold somebody's words, so it is kept with the request. What a try came to is logged.
     return CameTo(how=f"{TURNED_TO}{', then '.join(ways)}" if ways else "she turned to nothing", again=again, parts=parts,
                   came_to="; ".join(dict.fromkeys(part.shown_by for part in parts if part.stands != "met")),

@@ -25,14 +25,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Iterator, Sequence
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 from core.understanding.requests_of_her import HERSELF, Part, Request, Step
 
 logger = logging.getLogger("Aura.Understanding.StepsOfAPromise")
 
-__all__ = ["BEGUN", "DONE", "MAY_BE_DONE", "OPEN", "WAITS", "as_parts", "can_be_taken", "pick_up_from", "steps_of", "the_steps_in",
-           "what_she_offers", "what_she_undertakes"]
+__all__ = ["BEGUN", "DONE", "MAY_BE_DONE", "OPEN", "WAITS", "as_parts", "can_be_taken", "completed_returns",
+           "pick_up_from", "steps_of", "the_steps_in", "what_she_offers", "what_she_undertakes"]
 
 #: How a step stands: not taken, with an act of it begun, waiting for Bryan's word, done, or begun and not known to have
 #: ended.
@@ -193,25 +194,72 @@ def pick_up_from(steps: Sequence[Step], *, waiting: bool) -> None:
 
 
 def can_be_taken(steps: Sequence[Step]) -> list[Step]:
-    """The steps that are open, with each they go on from done."""
-    return [step for step in steps if step.stands == OPEN and all(steps[before].stands == DONE for before in step.goes_on_from)]
+    """Open steps whose full dependency chain is valid and settled."""
+    ready, _, _ = _dependency_state(steps)
+    return [step for index, step in enumerate(steps) if index in ready]
+
+
+def completed_returns(steps: Sequence[Step]) -> Iterator[str]:
+    """The saved results of completed steps supported by their prerequisites."""
+    _, settled, _ = _dependency_state(steps)
+    return (step.says for index, step in enumerate(steps) if index in settled)
+
+
+def _dependency_state(steps: Sequence[Step]) -> tuple[set[int], set[int], set[int]]:
+    """Compute ready, settled and invalid steps without trusting saved references."""
+    graph: TopologicalSorter[int] = TopologicalSorter()
+    invalid = set(range(len(steps)))
+    malformed: set[int] = set()
+    for index, step in enumerate(steps):
+        parents = step.goes_on_from
+        if not isinstance(parents, list) or any(type(parent) is not int or not 0 <= parent < len(steps) for parent in parents):
+            malformed.add(index)
+            graph.add(index)
+        else:
+            graph.add(index, *parents)
+    try:
+        graph.prepare()
+    except CycleError:
+        # Still validate independent branches. Cycles and their dependents never become ready.
+        pass
+    ready: set[int] = set()
+    settled: set[int] = set()
+    while graph.is_active():
+        batch = graph.get_ready()
+        for index in batch:
+            step = steps[index]
+            if index in malformed or any(parent in invalid for parent in step.goes_on_from):
+                continue
+            invalid.remove(index)
+            if all(parent in settled for parent in step.goes_on_from):
+                if step.stands == DONE:
+                    settled.add(index)
+                elif step.stands == OPEN:
+                    ready.add(index)
+        graph.done(*batch)
+    return ready, settled, invalid
 
 
 def as_parts(steps: Sequence[Step], *, deferred: Step | None = None) -> list[Part]:
     """Each step as a part of the request: only what is done is met."""
+    _, settled, invalid = _dependency_state(steps)
     parts = []
-    for step in steps:
+    for index, step in enumerate(steps):
         what = step.do or ALL_OF_IT
-        if step is deferred:
+        if index in invalid:
+            parts.append(Part(what, "unknown", "The saved step dependencies could not be validated."))
+        elif step is deferred:
             parts.append(Part(what, "unknown", step.says))
-        elif step.stands == DONE:
+        elif index in settled:
             parts.append(Part(what, "met", f"{step.way} came back done"))
+        elif step.stands == DONE:
+            parts.append(Part(what, "unknown", "The recorded result is missing a completed prerequisite."))
         elif step.stands == MAY_BE_DONE:
             parts.append(Part(what, "unknown", "it was begun and it is not known how it ended, so it may have been done and is "
                                                "not done again"))
         elif step.stands == WAITS:
             parts.append(Part(what, "unmet", step.says))
-        elif [before for before in step.goes_on_from if steps[before].stands != DONE]:
+        elif any(before not in settled for before in step.goes_on_from):
             parts.append(Part(what, "unmet", "what it goes on from is not done"))
         else:
             parts.append(Part(what, "unmet", f"{step.tried[-1]} did not come back done" if step.tried and not step.says

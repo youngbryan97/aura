@@ -30,7 +30,7 @@ def work_after_held_act(request: Request, act: HeldAct, *, legacy: bool) -> Requ
     """Project a stored outcome onto the step that held this act."""
     from core.understanding.carriers.turning_to_herself import SAYS, TURNED_TO
     from core.understanding.carrying_out import stands_by
-    from core.understanding.steps_of_a_promise import DONE, MAY_BE_DONE, OPEN, WAITS, as_parts, can_be_taken
+    from core.understanding.steps_of_a_promise import DONE, MAY_BE_DONE, OPEN, WAITS, as_parts, can_be_taken, completed_returns
 
     if (act.request_id != request.id or request.removed_at or type(act.settled_at) not in (int, float)
             or not math.isfinite(act.settled_at) or act.settled_at <= 0 or not isinstance(act.result_text, str)):
@@ -69,7 +69,7 @@ def work_after_held_act(request: Request, act: HeldAct, *, legacy: bool) -> Requ
     attempt = Try(act.settled_at, f"{TURNED_TO}{act.skill}, with their yes", came_to)
     made = request.made
     if done:
-        made = {**made, "what came back": "\n\n".join(step.says for step in steps if step.stands == DONE)[:SAYS]}
+        made = {**made, "what came back": "\n\n".join(completed_returns(steps))[:SAYS]}
     parts = as_parts(steps)
     stopped = request.stands == SET_ASIDE
     return replace(request, steps=steps, parts=parts, tries=[*request.tries, attempt], made=made,

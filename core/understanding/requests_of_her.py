@@ -67,7 +67,7 @@ class Step:
 
     #: What is done in it; "" where it is all of what she said.
     do: str
-    #: The steps before it that it goes on from, by their places, where the first is 0.
+    #: Its prerequisite steps, by their places, where the first is 0.
     goes_on_from: list[int] = field(default_factory=list)
     stands: str = "open"
     #: What she turned to for it last, what that said, and what she has turned to for it that did not do it.

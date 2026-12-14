@@ -106,7 +106,7 @@ def test_the_steps_are_read_with_nothing_that_could_ask_a_model():
     import inspect
 
     used = {node.module for node in ast.walk(ast.parse(inspect.getsource(stepping))) if isinstance(node, ast.ImportFrom)}
-    assert used <= {"__future__", "collections.abc", "typing", "core.understanding.requests_of_her", "core.language.english_grammar",
+    assert used <= {"__future__", "collections.abc", "graphlib", "typing", "core.understanding.requests_of_her", "core.language.english_grammar",
                     "core.understanding.telling_what_came_of_it"}
 
 
@@ -217,6 +217,32 @@ def test_what_goes_on_from_one_that_is_not_done_is_not_begun_and_the_rest_is(her
     her.does = {"Find it": [("search", {"ok": False, "error": "no"})], "Something else": [("other", OK)], "Use what was found": [("use", OK)]}
     request = _carry(her, _request(her))
     assert [part.stands for part in request.parts] == ["unmet", "unmet", "met"] and ("use", True) not in her.came
+
+
+@pytest.mark.parametrize("reference", [-1, 300, False, "1", None])
+def test_an_invalid_saved_dependency_cannot_unlock_work_or_supply_a_result(her, reference):
+    steps = [Step("Corrupt receipt", [reference], stands=DONE, says="unbound result"),
+             Step("Use that receipt", [0]), Step("Independent work"), Step("Old work", stands=DONE)]
+    her.does = {"Use that receipt": [("use", OK)], "Independent work": [("other", OK)]}
+    request = _carry(her, _request(her, steps=steps))
+    assert [part.stands for part in request.parts] == ["unknown", "unknown", "met", "met"]
+    assert her.came == [("other", True)]
+    assert "unbound result" not in request.made["what came back"]
+
+
+def test_cycles_cannot_supply_evidence_but_a_valid_forward_dependency_can(her):
+    steps = [Step("Cycle", [1], stands=DONE), Step("Other cycle member", [0], stands=DONE),
+             Step("Depends on cycle", [1]), Step("Use result", [4]), Step("Compute result")]
+    her.does = {"Depends on cycle": [("cycle", OK)], "Use result": [("use", OK)], "Compute result": [("sums", WHEN_TO_LEAVE)]}
+    request = _carry(her, _request(her, steps=steps))
+    assert [part.stands for part in request.parts] == ["unknown", "unknown", "unknown", "met", "met"]
+    assert her.came == [("sums", True), ("use", True)]
+
+
+def test_a_done_flag_cannot_skip_an_unsettled_ancestor():
+    steps = [Step("Await observation", stands=MAY_BE_DONE), Step("Calculate", [0], stands=DONE), Step("Report", [1])]
+    assert can_be_taken(steps) == []
+    assert [part.stands for part in as_parts(steps)] == ["unknown", "unknown", "unmet"]
 
 
 def test_a_step_that_is_not_done_is_tried_another_way_and_one_that_is_done_is_never_taken_again(her):
