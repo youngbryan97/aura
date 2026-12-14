@@ -1983,10 +1983,20 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                             sum(1 for step in steps if step[2]), len(steps))
                 took = looked.get("took") or {}
                 if took:
+                    # And what kept the machine from it: a look's searchers share the processors with whatever else
+                    # runs, at whatever priority. MEASURED 14 December 2026 beside a load of 49, twelve searchers had
+                    # 0.55 of their cores in the class of work somebody waits on and 0.53 in the default class.
+                    import os
+
+                    from core.runtime.cpu_sampler import measured_competing_cores
+
+                    others = measured_competing_cores()
                     logger.info("her look at turn %d had %d searchers for %.1f s and %d MB for what they found: %.1f s of "
-                                "processor time of its own and %.1f s of the system's, %d pages of memory waited for",
-                                game.made, took["threads"], took["ms"] / 1000.0, took["room_mb"], took["own_s"],
-                                took["system_s"], took["pages_waited_for"])
+                                "processor time of its own and %.1f s of the system's, %d pages of memory waited for, "
+                                "%s of %d cores kept busy by other work", game.made, took["threads"], took["ms"] / 1000.0,
+                                took["room_mb"], took["own_s"], took["system_s"], took["pages_waited_for"],
+                                "unknown" if others is None else f"{max(0.0, others - _her_own_cores()):.1f}",
+                                os.cpu_count() or 1)
         if not made:
             game.untaken.append((game.believed, move, family))
             if game.unlooked:
