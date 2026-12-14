@@ -306,7 +306,10 @@ def test_a_named_skill_reads_its_current_registered_entrypoint(monkeypatch):
     source = (source_excerpt._SOURCE_ROOT / path).read_bytes()
     registration = Registration(path, "ComputerUseSkill", sha256(source).hexdigest())
     skills = {"computer_use": registration}
-    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: SimpleNamespace(skills=skills))
+    monkeypatch.setattr(
+        capability_engine, "live_capability_engine",
+        lambda: SimpleNamespace(registered_skills_snapshot=skills.copy),
+    )
 
     question = "Show the source for computer_use.pursue_on_screen"
     brief = source_excerpt.source_evidence_brief(question)
@@ -320,3 +323,19 @@ def test_a_named_skill_reads_its_current_registered_entrypoint(monkeypatch):
     stale = source_excerpt.source_evidence_brief(question)
     assert "No own entrypoint was read from the registered source version" in stale
     assert path not in stale and "refused_while_turned_aside" not in stale
+
+
+def test_reading_a_registered_entrypoint_leaves_a_cold_catalog_untouched(monkeypatch):
+    from core import capability_engine
+    from core.self import source_excerpt
+
+    engine = capability_engine.CapabilityEngine.__new__(capability_engine.CapabilityEngine)
+    engine._catalog_loaded = False
+
+    def unexpected_load():
+        pytest.fail("a source observation tried to initialize capabilities")
+
+    monkeypatch.setattr(engine, "_ensure_catalog_loaded", unexpected_load)
+    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: engine)
+    assert source_excerpt._registered_source_readings("Show the source for computer_use") == []
+    assert not engine._catalog_loaded

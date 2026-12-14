@@ -585,7 +585,8 @@ def _registered_source_readings(topic: str) -> list[tuple[str, SourceExcerpt | N
     from core.capability_engine import live_capability_engine
     from core.runtime.named_referents import named_referents
 
-    registrations = dict(getattr(live_capability_engine(), "skills", None) or {})
+    engine = live_capability_engine()
+    registrations = (engine.registered_skills_snapshot() if engine is not None else None) or {}
     named = named_referents(topic, {name: (name,) for name in registrations})
     return [(name, _registered_entrypoint(registrations[name])) for name in named[:_EVIDENCE_EXCERPTS]]
 

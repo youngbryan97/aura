@@ -3165,6 +3165,11 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         with self._catalog_guard():
             return self._skills.get(skill_name) if self._catalog_loaded else None
 
+    def registered_skills_snapshot(self) -> dict[str, SkillMetadata] | None:
+        """Read one published generation of registrations without starting a load."""
+        with self._catalog_guard():
+            return dict(self._skills) if self._catalog_loaded else None
+
     def get_available_skills(self) -> list[str]:
         """Returns a list of all registered skill names."""
         self._ensure_catalog_loaded()
