@@ -294,7 +294,9 @@ def confine_path(
     return resolved
 
 
-def read_bounded_line_tail(path: Path, *, max_lines: int, max_bytes: int) -> list[str]:
+def read_bounded_line_tail(
+    path: Path, *, max_lines: int, max_bytes: int, complete_lines_only: bool = False,
+) -> list[str]:
     """Read the newest lines without loading an entire append-only log."""
 
     if max_lines <= 0 or max_bytes <= 0:
@@ -320,6 +322,8 @@ def read_bounded_line_tail(path: Path, *, max_lines: int, max_bytes: int) -> lis
     if position > 0:
         boundary = data.find(b"\n")
         data = data[boundary + 1 :] if boundary >= 0 else b""
+    if complete_lines_only:
+        data = data[: data.rfind(b"\n") + 1]
     return [
         line.decode("utf-8", errors="replace")
         for line in data.splitlines()[-max_lines:]

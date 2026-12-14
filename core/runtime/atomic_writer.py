@@ -69,6 +69,10 @@ class AtomicWriteError(RuntimeError):
 class AppendOutcomeUnknownError(AtomicWriteError):
     """An append may have written bytes before its durability could be confirmed."""
 
+    def __init__(self, message: str, *, extent: AppendExtent | None = None) -> None:
+        super().__init__(message)
+        self.extent = extent
+
 
 class FileDurabilityError(OSError):
     """The filesystem could not confirm a requested sync."""
@@ -770,6 +774,25 @@ def atomic_append_line(path: PathLike, text: str) -> AppendExtent:
     return _append_text(path, (text + "\n").encode("utf-8"), line=True)
 
 
+def confirm_appended_line(path: PathLike, text: str, extent: AppendExtent) -> None:
+    """Confirm the identity, bytes, and durability of a previously written line."""
+    from core.runtime.file_read_gateway import open_stable_readonly_binary
+
+    target = Path(path)
+    expected = (("\n" if extent.separated else "") + text + "\n").encode("utf-8")
+    with open_stable_readonly_binary(target, max_bytes=sys.maxsize, share_append_lock=True) as (stream, identity):
+        if (identity.device, identity.inode) != (extent.device, extent.inode):
+            raise AppendOutcomeUnknownError("The journal changed before its append was confirmed", extent=extent)
+        stream.seek(extent.offset)
+        if stream.read(len(expected)) != expected:
+            raise AppendOutcomeUnknownError("The expected line is absent from its recorded extent", extent=extent)
+        _fsync_file(stream.fileno(), require_sync=True)
+        _fsync_dir(target.parent, require_sync=True)
+        current = target.lstat()
+        if (current.st_dev, current.st_ino) != (extent.device, extent.inode):
+            raise AppendOutcomeUnknownError("The journal was replaced during sync", extent=extent)
+
+
 def _append_text(path: PathLike, payload: bytes, *, line: bool) -> AppendExtent:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -780,6 +803,7 @@ def _append_text(path: PathLike, payload: bytes, *, line: bool) -> AppendExtent:
     except OSError as exc:
         raise AtomicWriteError(f"cannot open append target: {target}") from exc
     attempted = False
+    completed_extent = None
     try:
         # Each append opens its own file description. The inode lock
         # serializes those writers even when they use different paths.
@@ -797,10 +821,13 @@ def _append_text(path: PathLike, payload: bytes, *, line: bool) -> AppendExtent:
             if count <= 0:
                 raise OSError("append did not write its remaining bytes")
             written += count
+        completed_extent = AppendExtent(state.st_dev, state.st_ino, state.st_size, separated)
         _fsync_file(fd, require_sync=line)
     except OSError as exc:
         if line and attempted:
-            raise AppendOutcomeUnknownError(f"the append to {target} could not be confirmed") from exc
+            raise AppendOutcomeUnknownError(
+                f"the append to {target} could not be confirmed", extent=completed_extent,
+            ) from exc
         raise AtomicWriteError(f"cannot append to target: {target}") from exc
     finally:
         try:
@@ -812,7 +839,9 @@ def _append_text(path: PathLike, payload: bytes, *, line: bool) -> AppendExtent:
         _fsync_dir(target.parent, require_sync=line)
     except OSError as exc:
         if line:
-            raise AppendOutcomeUnknownError(f"the append to {target} could not be confirmed") from exc
+            raise AppendOutcomeUnknownError(
+                f"the append to {target} could not be confirmed", extent=completed_extent,
+            ) from exc
         raise
     return AppendExtent(state.st_dev, state.st_ino, state.st_size, separated)
 

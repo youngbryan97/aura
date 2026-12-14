@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -848,7 +849,8 @@ def test_post_action_receipts_remain_readable_during_an_append(monkeypatch, tmp_
     assert receipts.PostActionReceiptStore(path).list_receipts() == [first, second]
 
 
-def test_post_action_receipt_requires_a_confirmed_sync(monkeypatch, tmp_path):
+@pytest.mark.parametrize("failed_sync", ["file", "directory"])
+def test_post_action_receipt_requires_a_confirmed_sync(monkeypatch, tmp_path, failed_sync):
     from core.runtime import atomic_writer
     from core.runtime.post_action_receipt import PostActionReceipt, PostActionReceiptStore
 
@@ -859,16 +861,46 @@ def test_post_action_receipt_requires_a_confirmed_sync(monkeypatch, tmp_path):
         welfare_transaction_id="tx",
     )
 
-    def interrupted_sync(_fd, *, require_sync=False, **_kwargs):
+    sync_name = "_fsync_file" if failed_sync == "file" else "_fsync_dir"
+    sync = getattr(atomic_writer, sync_name)
+
+    def interrupted_sync(_target, *, require_sync=False, **_kwargs):
         if require_sync:
             raise atomic_writer.FileDurabilityError("injected file sync failure")
 
-    monkeypatch.setattr(atomic_writer, "_fsync_file", interrupted_sync)
+    monkeypatch.setattr(atomic_writer, sync_name, interrupted_sync)
     with pytest.raises(atomic_writer.AppendOutcomeUnknownError):
         store.record(receipt)
 
     assert store.get_receipt(receipt.receipt_id) is None
     assert store.list_receipts() == []
+    written = store.persist_path.read_bytes()
+    assert written.count(b"\n") == 1
+
+    monkeypatch.setattr(atomic_writer, sync_name, sync)
+    with pytest.raises(atomic_writer.AppendOutcomeUnknownError, match="expected line is absent"):
+        store.record(replace(receipt, actual_outcome="failure"))
+    store.record(receipt)
+    assert store.persist_path.read_bytes() == written
+    assert store.list_receipts() == [receipt]
+    assert PostActionReceiptStore(store.persist_path).list_receipts() == [receipt]
+
+
+def test_post_action_recovery_ignores_an_unterminated_line(tmp_path):
+    from core.runtime.post_action_receipt import PostActionReceipt, PostActionReceiptStore
+
+    path = tmp_path / "post_action.jsonl"
+    store = PostActionReceiptStore(path)
+    receipt = PostActionReceipt(
+        receipt_id="committed", will_receipt_id="will", executor_name="test",
+        actual_outcome="success", output_hash="sha256:" + "0" * 64, error_status="",
+        welfare_transaction_id="tx",
+    )
+    store.record(receipt)
+    with path.open("a", encoding="utf-8") as journal:
+        journal.write(json.dumps(replace(receipt, receipt_id="interrupted").to_dict()))
+
+    assert PostActionReceiptStore(path).list_receipts() == [receipt]
 
 
 def test_post_action_store_rejects_oversized_receipt(

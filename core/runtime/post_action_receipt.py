@@ -16,8 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.atomic_writer import (
+    AppendExtent,
+    AppendOutcomeUnknownError,
     AtomicWriteError,
     atomic_append_line,
+    confirm_appended_line,
     durable_unlink,
     ensure_private_directory,
 )
@@ -97,6 +100,7 @@ class PostActionReceiptStore:
         # Serialize journal mutations while readers continue to see committed receipts.
         self._writer_ready = checked_condition("runtime.post_action_receipt.writer_ready")
         self._writer_active = False
+        self._unsynced: dict[str, AppendExtent] = {}
         self._load()
 
     @classmethod
@@ -128,6 +132,7 @@ class PostActionReceiptStore:
                 self.persist_path,
                 max_lines=self.hot_limit,
                 max_bytes=_HOT_LOAD_MAX_BYTES,
+                complete_lines_only=True,
             )
             for tail_index, line in enumerate(lines, start=1):
                 if not line.strip():
@@ -187,13 +192,26 @@ class PostActionReceiptStore:
                 with self._lock:
                     if stored.receipt_id in self._receipts:
                         raise ValueError(f"duplicate post-action receipt_id: {stored.receipt_id}")
-                atomic_append_line(self.persist_path, line)
+                self._append_or_confirm(stored.receipt_id, line)
                 with self._lock:
                     self._receipts[stored.receipt_id] = stored
                     self._prune_locked()
         except (AtomicWriteError, OSError) as exc:
             record_degradation("post_action_receipt", exc)
             logger.warning("Failed to confirm post-action receipt: %s", exc)
+            raise
+
+    def _append_or_confirm(self, receipt_id: str, line: str) -> None:
+        pending = self._unsynced.get(receipt_id)
+        if pending is not None:
+            confirm_appended_line(self.persist_path, line, pending)
+            del self._unsynced[receipt_id]
+            return
+        try:
+            atomic_append_line(self.persist_path, line)
+        except AppendOutcomeUnknownError as exc:
+            if exc.extent is not None:
+                self._unsynced[receipt_id] = exc.extent
             raise
 
     async def record_async(self, receipt: PostActionReceipt) -> None:
@@ -217,6 +235,7 @@ class PostActionReceiptStore:
     def clear(self) -> None:
         with self._journal_write():
             durable_unlink(self.persist_path, missing_ok=True)
+            self._unsynced.clear()
             with self._lock:
                 self._receipts.clear()
 

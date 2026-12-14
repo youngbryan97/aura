@@ -2489,20 +2489,20 @@
       "scope": "<module>.PostActionReceiptStore.__init__"
     },
     {
+      "callee": "core.runtime.atomic_writer.atomic_append_line",
+      "canonical_owner": true,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/runtime/post_action_receipt.py",
+      "scope": "<module>.PostActionReceiptStore._append_or_confirm"
+    },
+    {
       "callee": "core.runtime.atomic_writer.durable_unlink",
       "canonical_owner": true,
       "category": "direct_atomic_file_write",
       "count": 1,
       "path": "core/runtime/post_action_receipt.py",
       "scope": "<module>.PostActionReceiptStore.clear"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_append_line",
-      "canonical_owner": true,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/runtime/post_action_receipt.py",
-      "scope": "<module>.PostActionReceiptStore.record"
     },
     {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
@@ -17658,6 +17658,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "99a3cb20132c7d7ef1d51a2c1bb00a02f7521c68de8dcc93201077e74584df20",
+  "inventory_sha256": "e89456fe62384c938715f57a8005c7ec0b546c0e1c8e4c3e1396abe0da89658d",
   "schema_version": 1
 }
