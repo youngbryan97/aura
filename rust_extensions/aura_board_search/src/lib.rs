@@ -1272,7 +1272,23 @@ struct Lines {
     past: Vec<u64>,
     /// Per side, the squares of its far row.
     far: [u64; 2],
+    /// Per line: the line the other way, as far.
+    back: Vec<u16>,
+    /// Per side: each line some kind of the side takes along, with how each kind may take along it (``TAKES_*``), but
+    /// for the ways ``leaps`` holds.
+    takers: [Vec<(u16, Vec<u8>)>; 2],
+    /// Per side, for each kind of it that takes along a line one square long: the kind's code, and per square the
+    /// squares it could take there from by such lines, by its sure ways and by its unsure ones. Such a line cannot be
+    /// blocked, so a kind's are asked about at once.
+    leaps: [Vec<(u8, Vec<u64>, Vec<u64>)>; 2],
 }
+
+/// How a kind may take along a line: by a sure step, by an unsure one, and by either kind of step a piece may take only
+/// while it has not moved.
+const TAKES_SURE: u8 = 1;
+const TAKES_UNSURE: u8 = 2;
+const TAKES_SURE_UNMOVED: u8 = 4;
+const TAKES_UNSURE_UNMOVED: u8 = 8;
 
 struct HeldLines {
     rows: i32,
@@ -1299,7 +1315,7 @@ impl Lines {
                 }
             }
         }
-        let lines = Arc::new(Self::of(family));
+        let lines = Arc::new(Self::of(family, kinds));
         if let Ok(mut held) = cache.lock() {
             *held = Some(HeldLines {
                 rows: family.rows,
@@ -1311,7 +1327,7 @@ impl Lines {
         Some(lines)
     }
 
-    fn of(family: &FamilyD) -> Lines {
+    fn of(family: &FamilyD, kinds: &[Kind]) -> Lines {
         let (rows, cols) = (family.rows, family.columns);
         let walk = |r0: i32, c0: i32, dr: i32, dc: i32, rides: i32| -> u64 {
             let (mut r, mut c, mut k, mut bits) = (r0 + dr, c0 + dc, 1, 0u64);
@@ -1346,6 +1362,44 @@ impl Lines {
             }
             ways.push(per_side);
         }
+        // Each line the other way, as far: what can take along a line onto a square stands first along it backwards.
+        let mut back = Vec::new();
+        let mut i = 0;
+        while i < lines.len() {
+            let (dr, dc, rides) = lines[i];
+            let key = (-dr, -dc, rides);
+            let at = lines.iter().position(|l| *l == key).unwrap_or_else(|| {
+                lines.push(key);
+                lines.len() - 1
+            });
+            if !directions.contains(&(key.0, key.1)) {
+                directions.push((key.0, key.1));
+            }
+            back.push(at as u16);
+            i += 1;
+        }
+        let mut takers: [Vec<(u16, Vec<u8>)>; 2] = [Vec::new(), Vec::new()];
+        for (ki, per_side) in ways.iter().enumerate() {
+            for side in 0..2 {
+                for &(si, line) in &per_side[side] {
+                    let st = &kinds[ki].steps[si as usize];
+                    if st.may != 0 && st.may != 2 {
+                        continue;
+                    }
+                    let how = match (st.only_unmoved, st.sure) {
+                        (false, true) => TAKES_SURE,
+                        (false, false) => TAKES_UNSURE,
+                        (true, true) => TAKES_SURE_UNMOVED,
+                        (true, false) => TAKES_UNSURE_UNMOVED,
+                    };
+                    let at = takers[side].iter().position(|(l, _)| *l == line).unwrap_or_else(|| {
+                        takers[side].push((line, vec![0u8; kinds.len()]));
+                        takers[side].len() - 1
+                    });
+                    takers[side][at].1[ki] |= how;
+                }
+            }
+        }
         let mut ahead = vec![0u64; lines.len() * 64];
         let mut past = vec![0u64; directions.len() * 64];
         for r in 0..rows {
@@ -1359,6 +1413,37 @@ impl Lines {
                 }
             }
         }
+        let mut leaps: [Vec<(u8, Vec<u64>, Vec<u64>)>; 2] = [Vec::new(), Vec::new()];
+        for side in 0..2 {
+            for (line, how) in takers[side].iter_mut() {
+                let l = *line as usize;
+                if lines[l].2 != 1 {
+                    continue;
+                }
+                let from_back = back[l] as usize;
+                for (ki, m) in how.iter_mut().enumerate() {
+                    if *m & (TAKES_SURE | TAKES_UNSURE) == 0 {
+                        continue;
+                    }
+                    let c = code(ki, side);
+                    let at = leaps[side].iter().position(|(k, _, _)| *k == c).unwrap_or_else(|| {
+                        leaps[side].push((c, vec![0u64; 64], vec![0u64; 64]));
+                        leaps[side].len() - 1
+                    });
+                    for sq in 0..64 {
+                        let from = ahead[from_back * 64 + sq];
+                        if *m & TAKES_SURE != 0 {
+                            leaps[side][at].1[sq] |= from;
+                        }
+                        if *m & TAKES_UNSURE != 0 {
+                            leaps[side][at].2[sq] |= from;
+                        }
+                    }
+                    *m &= !(TAKES_SURE | TAKES_UNSURE);
+                }
+            }
+            takers[side].retain(|(_, how)| how.iter().any(|&m| m != 0));
+        }
         let row = |r: i32| (0..cols).fold(0u64, |bits, c| bits | 1u64 << (r * cols + c));
         Lines {
             ways,
@@ -1367,6 +1452,9 @@ impl Lines {
             direction: lines.iter().map(|&(dr, dc, _)| directions.iter().position(|d| *d == (dr, dc)).unwrap() as u16).collect(),
             past,
             far: [row(rows - 1), row(0)],
+            back,
+            takers,
+            leaps,
         }
     }
 }
@@ -1419,13 +1507,9 @@ impl Reach {
             self.stamp = 0;
         }
         if let Some(lines) = &g.lines {
-            let mut occupied = [0u64; 2];
-            for (i, &sq) in g.on_board.iter().enumerate() {
-                let c = b.cells[sq];
-                if c != EMPTY {
-                    occupied[side_of(c)] |= 1u64 << i;
-                }
-            }
+            let occupied = b.occ;
+            debug_assert_eq!(occupied, b.occupied_afresh(g), "each side's squares kept move by move and counted afresh");
+            debug_assert_eq!(b.occ_code, b.occupied_by_code_afresh(g), "each kind's squares kept and counted afresh");
             for side in 0..2 {
                 self.hit[side] = b.reach_by_lines(g, lines, side, occupied, &mut self.mobility[side]);
             }
@@ -1474,6 +1558,11 @@ struct Board {
     root: usize,
     /// Whose move the look began from: the side a position the other side could repeat is judged for.
     root_turn: usize,
+    /// Per side, the squares its pieces stand on as bits of their places (``Game::place``), where the game's ways are
+    /// kept as lines; kept move by move, and nought where they are not.
+    occ: [u64; 2],
+    /// The same per piece's code (``code``): where each kind of each side stands.
+    occ_code: Vec<u64>,
 }
 
 /// How a position stands for having been met before on the way to it.
@@ -1531,6 +1620,54 @@ impl Board {
         stands
     }
 
+    /// Each side's squares as bits of their places, counted afresh; nought where the game's ways are not kept as lines.
+    fn occupied_afresh(&self, g: &Game) -> [u64; 2] {
+        let mut occ = [0u64; 2];
+        if g.lines.is_some() {
+            for (i, &sq) in g.on_board.iter().enumerate() {
+                let c = self.cells[sq];
+                if c != EMPTY {
+                    occ[side_of(c)] |= 1u64 << i;
+                }
+            }
+        }
+        occ
+    }
+
+    /// Where each kind of each side stands, by the code of its pieces, counted afresh; none where the game's ways are not
+    /// kept as lines.
+    fn occupied_by_code_afresh(&self, g: &Game) -> Vec<u64> {
+        if g.lines.is_none() {
+            return Vec::new();
+        }
+        let mut occ = vec![0u64; 2 * g.kinds.len() + 1];
+        for (i, &sq) in g.on_board.iter().enumerate() {
+            let c = self.cells[sq];
+            if c != EMPTY {
+                occ[c as usize] |= 1u64 << i;
+            }
+        }
+        occ
+    }
+
+    /// ``c`` put on ``sq``, each side's squares and each kind's kept with it.
+    #[inline(always)]
+    fn set_cell(&mut self, g: &Game, sq: usize, c: u8) {
+        if g.lines.is_some() {
+            let bit = 1u64 << g.place[sq];
+            let was = self.cells[sq];
+            if was != EMPTY {
+                self.occ[side_of(was)] &= !bit;
+                self.occ_code[was as usize] &= !bit;
+            }
+            if c != EMPTY {
+                self.occ[side_of(c)] |= bit;
+                self.occ_code[c as usize] |= bit;
+            }
+        }
+        self.cells[sq] = c;
+    }
+
     fn from(g: &Game, p: &PosD) -> Result<Board, String> {
         let mut cells = vec![OFF; g.size];
         for &sq in &g.on_board {
@@ -1551,8 +1688,10 @@ impl Board {
                             expected: p.expected.iter()
                                 .map(|&(a, b, c, d, w)| (g.sq(a, b) as u16, g.sq(c, d) as u16, w)).collect(),
                             standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false, commonest: 0, root: 0,
-                            root_turn: p.turn as usize };
+                            root_turn: p.turn as usize, occ: [0; 2], occ_code: Vec::new() };
         b.standing = g.on_board.iter().filter(|&&sq| b.cells[sq] != EMPTY).count();
+        b.occ = b.occupied_afresh(g);
+        b.occ_code = b.occupied_by_code_afresh(g);
         b.commonest = b.commonest_kind(g);
         b.hash = b.full_hash(g);
         b.find_royals(g);
@@ -1585,6 +1724,52 @@ impl Board {
     }
 
     fn attacked(&self, g: &Game, sq: usize, by: usize) -> bool {
+        if let Some(lines) = &g.lines {
+            let found = self.attacked_by_lines(g, lines, sq, by);
+            debug_assert_eq!(found, self.attacked_by_rays(g, sq, by), "attacked by lines and by walking the rays");
+            return found;
+        }
+        self.attacked_by_rays(g, sq, by)
+    }
+
+    /// Whether a piece of ``by`` could take on ``sq``, read off the lines: along each line some kind of ``by`` takes
+    /// along, the first piece standing backwards from ``sq`` as far as the line goes is the only one that could.
+    fn attacked_by_lines(&self, g: &Game, lines: &Lines, sq: usize, by: usize) -> bool {
+        let at = g.place[sq] as usize;
+        let all = self.occ[0] | self.occ[1];
+        let theirs = self.occ[by];
+        let wary = by == self.wary;
+        for (c, sure, unsure) in &lines.leaps[by] {
+            let from = if wary { sure[at] } else { sure[at] | unsure[at] };
+            if from & self.occ_code[*c as usize] != 0 {
+                return true;
+            }
+        }
+        let (now, unmoved) = if wary {
+            (TAKES_SURE, TAKES_SURE_UNMOVED)
+        } else {
+            (TAKES_SURE | TAKES_UNSURE, TAKES_SURE_UNMOVED | TAKES_UNSURE_UNMOVED)
+        };
+        for (line, how) in &lines.takers[by] {
+            let back = lines.back[*line as usize] as usize;
+            let seen = lines.ahead[back * 64 + at] & all;
+            if seen == 0 {
+                continue;
+            }
+            let first = if lines.rising[back] { seen.trailing_zeros() } else { 63 - seen.leading_zeros() } as usize;
+            if theirs >> first & 1 == 0 {
+                continue;
+            }
+            let x = g.on_board[first];
+            let m = how[kind_of(self.cells[x])];
+            if m & now != 0 || (m & unmoved != 0 && self.unmoved[x]) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn attacked_by_rays(&self, g: &Game, sq: usize, by: usize) -> bool {
         for &ki in &g.taking_over {
             if self.taken_over(sq, by, &g.kinds[ki], code(ki, by)) {
                 return true;
@@ -2247,14 +2432,14 @@ impl Board {
             self.clear_unmoved(g, at, &mut undo, &mut slot);
             undo.captured = self.cells[at];
             self.hash ^= g.zob_piece[undo.captured as usize * g.size + at];
-            self.cells[at] = EMPTY;
+            self.set_cell(g, at, EMPTY);
         }
         for i in 0..m.n_more as usize {
             let at = m.more[i] as usize;
             self.clear_unmoved(g, at, &mut undo, &mut slot);
             undo.captured_more[i] = self.cells[at];
             self.hash ^= g.zob_piece[undo.captured_more[i] as usize * g.size + at];
-            self.cells[at] = EMPTY;
+            self.set_cell(g, at, EMPTY);
         }
         self.clear_unmoved(g, to, &mut undo, &mut slot);
         // The partner is lifted before the mover lands: where the two change places, it stands on the square the mover
@@ -2265,16 +2450,16 @@ impl Board {
             self.clear_unmoved(g, pf, &mut undo, &mut slot);
             partner = self.cells[pf];
             self.hash ^= g.zob_piece[partner as usize * g.size + pf];
-            self.cells[pf] = EMPTY;
+            self.set_cell(g, pf, EMPTY);
         }
         self.hash ^= g.zob_piece[moved as usize * g.size + from];
-        self.cells[from] = EMPTY;
+        self.set_cell(g, from, EMPTY);
         let placed = if m.becomes != 0 { code((m.becomes - 1) as usize, side_of(moved)) } else { moved };
-        self.cells[to] = placed;
+        self.set_cell(g, to, placed);
         self.hash ^= g.zob_piece[placed as usize * g.size + to];
         if m.partner_from != NONE {
             let pt = m.partner_to as usize;
-            self.cells[pt] = partner;
+            self.set_cell(g, pt, partner);
             self.hash ^= g.zob_piece[partner as usize * g.size + pt];
         }
         if let Some((p, _)) = self.passable {
@@ -2370,18 +2555,18 @@ impl Board {
             }
         }
         if m.partner_from != NONE {
-            self.cells[m.partner_to as usize] = EMPTY;
+            self.set_cell(g, m.partner_to as usize, EMPTY);
         }
-        self.cells[to] = EMPTY;
-        self.cells[from] = u.moved;
+        self.set_cell(g, to, EMPTY);
+        self.set_cell(g, from, u.moved);
         if m.partner_from != NONE {
-            self.cells[m.partner_from as usize] = partner;
+            self.set_cell(g, m.partner_from as usize, partner);
         }
         if m.taken_at != NONE {
-            self.cells[m.taken_at as usize] = u.captured;
+            self.set_cell(g, m.taken_at as usize, u.captured);
         }
         for i in 0..m.n_more as usize {
-            self.cells[m.more[i] as usize] = u.captured_more[i];
+            self.set_cell(g, m.more[i] as usize, u.captured_more[i]);
         }
         for &sq in &u.unmoved_cleared {
             if sq != NONE {
@@ -6038,12 +6223,12 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     let mut filled = 0usize;
     let mut place = |b: &mut Board, at: &[usize; PIECES_AT_MOST], turn: usize| {
         for &sq in &last[..filled] {
-            b.cells[sq] = EMPTY;
+            b.set_cell(g, sq, EMPTY);
         }
         filled = n;
         for (i, &(side, k)) in kinds.iter().enumerate() {
             let sq = g.sq(at[i] as i32 / g.cols, at[i] as i32 % g.cols);
-            b.cells[sq] = code(k, side);
+            b.set_cell(g, sq, code(k, side));
             last[i] = sq;
         }
         b.turn = turn;
