@@ -1813,7 +1813,7 @@ async def test_cancellation_after_dispatch_intent_becomes_unknown_not_wedged(
 
 
 @pytest.mark.asyncio
-async def test_cancellation_during_durable_completion_stops_lease_and_replays(
+async def test_cancellation_during_durable_completion_recovers_verified_effect_once(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -1875,11 +1875,28 @@ async def test_cancellation_during_durable_completion_stops_lease_and_replays(
         await task
     release.set()
 
+    pending = json.loads(next(coordinator.root.glob("*.json")).read_text(encoding="utf-8"))
+    assert pending["state"] == "UNKNOWN_EFFECT"
+    held = pending["result"]["replay_payload"]["_post_action_recovery_contract"]
+    for change in (
+        {"welfare_transaction_completed": False},
+        {"manual_reconciliation_required": True},
+        {"retry_safe": True},
+        {"status": "partial_success"},
+    ):
+        with pytest.raises(ValueError, match="contradicts terminal transaction"):
+            coordinator.stage_post_action_receipt(
+                offer=pending["offer"], receipt_contract={**held, **change},
+            )
+
     replay = await executor.ActionExecutor.execute(**kwargs)
     transaction = replay["external_execution_transaction"]
-    assert transaction["state"] == "UNKNOWN_EFFECT"
+    assert transaction["state"] == "SUCCEEDED"
+    assert transaction["terminal_reason"] == "effect_verified_by_durable_post_action_receipt"
     assert replay["external_execution_replayed"] is True
-    assert replay["manual_reconciliation_required"] is True
+    assert replay["manual_reconciliation_required"] is False
+    assert replay["effect_verified"] is True and replay["retry_safe"] is False
+    assert replay["receipt_persisted"] is True and replay["post_action_receipt_id"] == held["receipt_id"]
     assert effects == ["fired"]
     assert will.calls == 1
 

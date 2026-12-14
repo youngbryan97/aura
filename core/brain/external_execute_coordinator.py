@@ -242,7 +242,8 @@ def _validate_post_action_receipt_outcome(
     receipt: Mapping[str, Any],
     *,
     transaction: Mapping[str, Any],
-) -> None:
+) -> bool:
+    """Check terminal outcome agreement and report whether the receipt resolves uncertainty."""
     result = transaction.get("result")
     if not isinstance(result, Mapping):
         raise ValueError("terminal transaction result is unavailable")
@@ -251,9 +252,14 @@ def _validate_post_action_receipt_outcome(
         and result.get("effect_verified") is False
         and receipt.get("effect_verified") is True
         and receipt.get("transport_succeeded") is True
+        and receipt.get("actual_outcome") == "success"
+        and receipt.get("status") == "success_verified"
+        and receipt.get("welfare_transaction_completed") is True
+        and receipt.get("manual_reconciliation_required") is False
+        and receipt.get("retry_safe") is False
     )
     if verified_unknown_effect:
-        return
+        return True
     # Which field disagrees, not merely that one does.
     #
     # Six comparisons raised one sentence naming none of them, so a live
@@ -298,6 +304,7 @@ def _validate_post_action_receipt_outcome(
         raise ValueError(
             f"post-action receipt outcome contradicts terminal transaction on {said}"
         )
+    return False
 
 
 def _bounded_result(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -1408,14 +1415,9 @@ class ExternalExecuteCoordinator:
             recovery_contract = replay_payload.get("_post_action_recovery_contract")
             if not isinstance(recovery_contract, Mapping) or dict(recovery_contract) != contract:
                 raise ValueError("persisted post-action receipt differs from recovery contract")
-            _validate_post_action_receipt_outcome(
+            reconciled_unknown = _validate_post_action_receipt_outcome(
                 contract,
                 transaction=transaction,
-            )
-            reconciled_unknown = (
-                transaction.get("state") == "UNKNOWN_EFFECT"
-                and contract.get("effect_verified") is True
-                and contract.get("transport_succeeded") is True
             )
             result.update(
                 {
