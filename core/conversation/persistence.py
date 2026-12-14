@@ -39,6 +39,7 @@ MAX_PRINCIPAL_CHARS = 160
 MAX_PRINCIPAL_SURFACE_CHARS = 32
 MEMORY_LOG_OUTBOX_LEASE_S = 60.0
 MEMORY_LOG_OUTBOX_MAX_ATTEMPTS = 8
+_WORK_RESULT_NOTICE = "work_result_notice"
 
 _PERSISTENCE_ERRORS = (
     AttributeError,
@@ -236,14 +237,18 @@ def _reconcile_existing_turn_metadata(
     turn_id: str,
     existing_json: object,
     expected_json: str,
+    missing_marker: str = "",
 ) -> None:
-    """Fill an empty idempotent turn once; reject conflicting evidence."""
+    """Fill missing metadata on an idempotent turn and reject conflicts."""
 
     if expected_json == "{}":
         return
     existing = _turn_metadata(existing_json)
     expected = _turn_metadata(expected_json)
-    if not existing:
+    marker_added = (
+        bool(missing_marker) and missing_marker not in existing and expected == {**existing, missing_marker: True}
+    )
+    if not existing or marker_added:
         con.execute(
             "UPDATE turns SET metadata_json = ? WHERE id = ?",
             (expected_json, turn_id),
@@ -598,6 +603,7 @@ class ConversationPersistence:
                         turn_id=str(existing_id),
                         existing_json=existing["metadata_json"],
                         expected_json=metadata_json,
+                        missing_marker=_WORK_RESULT_NOTICE if _exchange_anchor is not None and work_id is not None else "",
                     )
                     if _exchange_anchor is None:
                         con.execute(
@@ -1523,9 +1529,32 @@ class ConversationPersistence:
             return False
         return bool(self.record_turn(
             "aura", text, WORK_ORIGIN, f"{exchange_id}:after:{occurrence_id}", session_id,
-            metadata={"unasked": True, "work_subject_id": work_id},
+            metadata={"unasked": True, "work_subject_id": work_id, _WORK_RESULT_NOTICE: True},
             _exchange_anchor=(exchange_id, principal_digest, work_id),
         ))
+
+    def has_work_result(self, *, session_id: str, exchange_id: str, principal_digest: str, work_id: str) -> bool:
+        """Check whether a result is available under this Work's owner acknowledgement."""
+        from core.conversation.said_unasked import is_remark_id
+        from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+        prefix = f"{exchange_id}:after:"
+        with connecting(self._connect()) as con:
+            con.execute("BEGIN")
+            if self._owner_of_completed_exchange(con, session_id, exchange_id, principal_digest, work_id) is None:
+                return False
+            recorded = con.execute(
+                "SELECT cid, metadata_json FROM turns WHERE session_id = ? AND cid >= ? AND cid < ? "
+                "AND origin = ? AND role = 'aura' AND content <> ''",
+                (session_id, prefix, f"{exchange_id}:after;", WORK_ORIGIN),
+            )
+            for row in recorded:
+                if not is_remark_id(row["cid"].removeprefix(prefix)):
+                    continue
+                metadata = _turn_metadata(row["metadata_json"])
+                if metadata.get("work_subject_id") == work_id and metadata.get(_WORK_RESULT_NOTICE) is True:
+                    return True
+        return False
 
     def record_delivered_remark(
         self, *, session_id: str, principal_id: str, exchange_id: str,

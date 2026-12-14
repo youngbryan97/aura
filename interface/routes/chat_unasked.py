@@ -35,11 +35,12 @@ async def keep_work_result(anchor: WorkChatAnchor, work_id: str, words: str, rem
     if not callable(record):
         return False
     try:
-        kept = await asyncio.to_thread(
+        kept = await run_durable_receipt_io(
             record, session_id=anchor.session_id, principal_digest=anchor.principal_digest,
             exchange_id=anchor.exchange_id, work_id=work_id, occurrence_id=remark_id, text=words,
+            label="work_result_notice",
         )
-    except _CHAT_RECOVERABLE_ERRORS as exc:
+    except (*_CHAT_RECOVERABLE_ERRORS, sqlite3.Error) as exc:
         record_degradation("chat.conversation_persistence", exc, action="the Work result remains available in Work")
         return False
     if not kept:

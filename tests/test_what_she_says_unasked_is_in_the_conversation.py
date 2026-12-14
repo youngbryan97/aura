@@ -342,6 +342,88 @@ async def test_delayed_work_result_stays_under_its_owner_acknowledgement(store, 
 
 
 @pytest.mark.asyncio
+async def test_work_restore_survives_one_notice_write_failure(store, monkeypatch, tmp_path):
+    from hashlib import sha256
+    from sqlite3 import OperationalError
+    from unittest.mock import AsyncMock
+
+    from core.understanding import carrying_out
+    from core.understanding.requests_of_her import MET, RequestsOfHer, Try, WorkChatAnchor
+    from interface.routes import work
+
+    ledger = RequestsOfHer(tmp_path / "work.json")
+    session = _exchange("original", "", "")["session_id"]
+    owner = "owner-a"
+    digest = sha256(owner.encode()).hexdigest()
+    requests = []
+    for exchange in ("first", "second"):
+        request = ledger.asked(f"Check {exchange}.", effect="document_read", conversation=session)
+        request.tries = [Try(1.0, "read and checked")]
+        request.stands = MET
+        request.chat_anchor = WorkChatAnchor(session, digest, exchange)
+        store.record_exchange(request.said, "Queued in Work.", cid=exchange, session_id=session,
+                              principal_id=owner, principal_surface="owner",
+                              exchange_metadata={"work_subject_id": request.id})
+        requests.append(request)
+    await ledger.keep()
+    monkeypatch.setattr(work, "get_requests_of_her", lambda: RequestsOfHer(ledger._where()))
+    monkeypatch.setattr(work, "get_workbench", lambda: None)
+    resume = AsyncMock(return_value=[])
+    monkeypatch.setattr(carrying_out, "take_up_what_was_left", resume)
+
+    write = store.record_work_notice
+    failed = False
+
+    def fail_once(**kwargs):
+        nonlocal failed
+        if kwargs["work_id"] == requests[0].id and not failed:
+            failed = True
+            raise OperationalError("database is locked")
+        return write(**kwargs)
+
+    def has_result(request):
+        anchor = request.chat_anchor
+        return store.has_work_result(
+            session_id=anchor.session_id, exchange_id=anchor.exchange_id, principal_digest=anchor.principal_digest,
+            work_id=request.id,
+        )
+
+    monkeypatch.setattr(store, "record_work_notice", fail_once)
+    await work.restore_owner_work()
+    resume.assert_awaited_once()
+    assert not has_result(requests[0])
+    assert has_result(requests[1])
+
+    await work.restore_owner_work()
+    assert all(has_result(request) for request in requests)
+    assert len([row for row in store.get_session_history(session) if ":after:" in row["cid"]]) == 2
+
+
+def test_exact_work_result_replay_marks_a_legacy_notice(store):
+    from hashlib import sha256
+
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+    owner = "owner-a"
+    digest = sha256(owner.encode()).hexdigest()
+    session = _exchange("original", "", "")["session_id"]
+    target = {"session_id": session, "exchange_id": "original", "principal_digest": digest, "work_id": "check"}
+    store.record_exchange("Check it.", "Queued in Work.", session_id=session, cid="original",
+                          principal_id=owner, principal_surface="owner", exchange_metadata={"work_subject_id": "check"})
+    occurrence = "a" * 32
+    store.record_turn("aura", "Checked.", WORK_ORIGIN, f"original:after:{occurrence}", session,
+                      metadata={"work_subject_id": "check", "unasked": True})
+    assert not store.has_work_result(**target)
+    with pytest.raises(ValueError, match="cid conflict"):
+        store.record_work_notice(**target, occurrence_id=occurrence, text="A different result.")
+    assert store.record_work_notice(**target, occurrence_id=occurrence, text="Checked.")
+    assert store.has_work_result(**target)
+    assert not store.has_work_result(**{**target, "principal_digest": sha256(b"other").hexdigest()})
+    assert not store.has_work_result(**{**target, "work_id": "another-check"})
+    assert len([row for row in store.get_session_history(session) if ":after:" in row["cid"]]) == 1
+
+
+@pytest.mark.asyncio
 async def test_work_notice_remains_visible_without_becoming_dialogue_after_restart(store):
     from core.understanding.her_model_between_turns import ORIGIN
 

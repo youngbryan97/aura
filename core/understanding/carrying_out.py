@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -435,10 +436,27 @@ async def _record_interruption(
     await ledger.changed(request, stands=status, now="")
 
 
-def told_what_it_came_to(request: Request) -> bool:
-    """Whether whoever asked for it has been told what it came to at least once: a try of it ended other than by being cut
-    short or set aside, and what it came to was said in the conversation."""
-    return any(one.came_to not in {"cut short", "set aside"} and one.how not in {LEFT_OFF, PUT_DOWN} for one in request.tries)
+async def told_what_it_came_to(request: Request) -> bool:
+    """Check whether the owner's exchange has a saved result for this Work."""
+    from core.runtime.executors import run_blocking_io
+    from core.runtime.service_access import optional_service
+
+    anchor = request.chat_anchor
+    if anchor is None:
+        # Older Work has no exchange to verify. Keep its existing priority.
+        return any(one.came_to not in {"cut short", "set aside"} and one.how not in {LEFT_OFF, PUT_DOWN}
+                   for one in request.tries)
+    try:
+        read = getattr(optional_service("persistence"), "has_work_result", None)
+        if not callable(read):
+            return False
+        return await run_blocking_io(
+            read, session_id=anchor.session_id, exchange_id=anchor.exchange_id,
+            principal_digest=anchor.principal_digest, work_id=request.id, label="work_result_notice",
+        )
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
+        record_degradation("carrying_out.work_notice", exc, action="left Work result delivery unconfirmed")
+        return False
 
 
 def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[None]],
@@ -463,19 +481,18 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
 
     bench = get_workbench().begin(request.id, _title(request), request.effect)
     bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
-    somebody_waits = request.conversation != HERSELF and (by_them or not told_what_it_came_to(request))
     reply = asyncio.get_running_loop().create_future() if wait_for_reply else None
     if reply is not None:
         _REPLY[request.id] = reply
 
     async def work() -> None:
-        # What she does of her own holds nothing else back as somebody's work does. Until 30 November 2026 it did.
-        if somebody_waits:
-            work_somebody_asked_for.begun(request.id)
         keeper = get_task_tracker().create_task(_keeps_the_bench(), name=f"request.bench.{request.id}")
         held_back = None
         carrying = False
         try:
+            # Keep older requests she has already reported out of the foreground queue.
+            if request.conversation != HERSELF and (by_them or not await told_what_it_came_to(request)):
+                work_somebody_asked_for.begun(request.id)
             if reply is not None:
                 bench.waits("confirmation from the initiating turn")
                 try:

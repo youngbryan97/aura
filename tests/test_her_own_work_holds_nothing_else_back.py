@@ -234,6 +234,47 @@ def test_what_she_takes_up_herself_waits_on_nothing_once_they_were_told_what_it_
     assert works.counted == [counts] and request.stands == MET and not work_somebody_asked_for.under_way()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kept_result", [False, True])
+async def test_resumed_anchored_work_priority_depends_on_its_saved_result(works, monkeypatch, tmp_path, kept_result):
+    from hashlib import sha256
+
+    from core.container import ServiceContainer
+    from core.conversation.persistence import ConversationPersistence
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+    from core.understanding.requests_of_her import WorkChatAnchor
+
+    works.ends = 1
+    session = "owner-studio"
+    request = _asked(works, session, tries=[_TOLD])
+    principal = "owner"
+    digest = sha256(principal.encode()).hexdigest()
+    request.chat_anchor = WorkChatAnchor(session, digest, "original")
+    store = ConversationPersistence(tmp_path / "chat.db")
+    store.record_exchange(
+        request.said, "Queued in Work.", session_id=session, cid="original", principal_id=principal,
+        principal_surface="owner", exchange_metadata={"work_subject_id": request.id},
+    )
+    store.record_turn(
+        "aura", "Which clock face would you like?", WORK_ORIGIN, f"original:after:{'1' * 32}", session,
+        metadata={"work_subject_id": request.id, "unasked": True},
+    )
+    if kept_result:
+        assert store.record_work_notice(
+            session_id=session, exchange_id="original", principal_digest=digest, work_id=request.id,
+            occurrence_id="2" * 32, text="The tide clock is ready.",
+        )
+    # Reopen the database to exercise priority from the durable record alone.
+    reopened = ConversationPersistence(tmp_path / "chat.db")
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
+        lambda name, default=None: reopened if name == "persistence" else default,
+    ))
+    await route._carry_on(request)
+    await asyncio.gather(*carrying_out._UNDER_WAY.values())
+    assert works.counted == [not kept_result]
+    assert request.stands == MET
+
+
 @pytest.mark.parametrize(("tries", "counts"), [([_CUT], True), ([_TOLD, _CUT], False)])
 def test_what_is_taken_up_when_she_is_opened_waits_on_nothing_once_they_were_told_what_it_came_to(works, tries, counts):
     works.ends = 1
