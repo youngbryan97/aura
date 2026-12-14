@@ -226,7 +226,7 @@ async def test_native_chain_uses_the_source_port_after_recovery(changed, reason)
     from dataclasses import replace
 
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     goal = "Search the web for Aura runtime health contracts and save the result to aura_health.md."
     plan = await asyncio.to_thread(engine._build_tool_chain_fallback_plan, goal, "structured-chain", {"origin": "user"})
@@ -269,7 +269,7 @@ async def test_native_chain_uses_the_source_port_after_recovery(changed, reason)
 @pytest.mark.parametrize("bind_final_input", [False, True])
 async def test_recovered_chain_checks_transitive_input_receipts_before_dispatch(replace_source, bind_final_input):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
 
     async def read(count: int):
@@ -331,7 +331,7 @@ async def test_recovered_chain_checks_transitive_input_receipts_before_dispatch(
 @pytest.mark.asyncio
 async def test_source_text_is_required_for_the_native_search_composition():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     goal = "Search the web for Aura runtime health contracts and save the result to aura_health.md."
     plan = await asyncio.to_thread(engine._build_tool_chain_fallback_plan, goal, "no-source-chain", {"origin": "user"})
@@ -391,7 +391,7 @@ async def test_offline_inquiry_produces_the_typed_evidence_for_a_later_step(tmp_
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {skill.name: registration})
 
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     scope = SharedPastScope("rain", "principal", "owner")
     goal = "Find 1 entry in your library on rain gauges and save the result to measurements.md."
@@ -492,7 +492,7 @@ async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch,
 
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     write = AsyncCallRecorder(return_value={"ok": True, "verified": True})
     monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
                         lambda: SimpleNamespace(execute_tool=write))
@@ -546,7 +546,7 @@ async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(mon
                         lambda: SimpleNamespace(execute_tool=dispatch))
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     plan = await engine._decompose_goal(goal, "compute", None)
     assert [step.tool for step in plan.steps] == ["read_file", "prove_floor", "write_file"]
     assert plan.steps[1].result_bindings == {"problem": ResultBinding("compute_s0", "file_text")}
@@ -577,7 +577,7 @@ async def test_a_deferred_floor_proof_leaves_its_dependent_write_pending(monkeyp
 
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     observe = AsyncCallRecorder(return_value=DeferredWork({"kind": "proof_compute", "reason": "temporarily busy"}))
     write = AsyncCallRecorder()
     monkeypatch.setattr("core.cognition.her_ways_of_thinking.integer_decision_proof", observe)
@@ -630,7 +630,7 @@ async def test_a_recovered_operation_rechecks_its_contract_before_dispatch(monke
                                    input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._invoke_tool = AsyncCallRecorder()
     plan = await engine._decompose_goal("Notify me with 'The count is final'.", "saved", None)
     recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
@@ -679,7 +679,7 @@ async def test_task_engine_resolves_prior_tool_results_into_later_step_args():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._invoke_tool = AsyncCallRecorder(return_value="Written to aura_health.md")
     engine._verify_step = AsyncCallRecorder(return_value=True)
-    engine._persist_plan_state = lambda plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._record_coding_execution = lambda *_args, **_kwargs: None
     engine._context_origin = lambda context: "user"
     engine._compact_tool_result = lambda result: str(result)
@@ -741,7 +741,7 @@ async def test_task_engine_resolves_prior_tool_results_into_later_step_args():
 async def test_task_engine_rejects_unproven_step_input_bindings(field, dependencies, verified, producer):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "verified": True})
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     source = TaskStep(
         step_id="observe", description="Observe the input", tool=producer, args={},
         success_criterion="the input was found", status=StepStatus.SUCCEEDED,
@@ -772,7 +772,7 @@ async def test_task_engine_preflights_bound_fields_before_independent_actions(
 ):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._execute_step_with_retry = AsyncCallRecorder(return_value=None)
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     steps = [
         TaskStep("independent", "An independent action", "example", {}, "complete"),
         TaskStep("agent", "Produce a value", producer, {}, "complete"),
@@ -791,7 +791,7 @@ async def test_task_engine_preflights_bound_fields_before_independent_actions(
 async def test_recovered_plan_checks_required_fields_before_any_independent_step():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._execute_step_with_retry = AsyncCallRecorder(return_value=None)
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     steps = [
         TaskStep("initial", "Read the source", "read_file", {"path": "report.txt"}, "read"),
         TaskStep("save", "Save the information", "write_file", {"path": "notes.txt"}, "saved"),
@@ -810,7 +810,7 @@ async def test_recovered_plan_checks_required_fields_before_any_independent_step
 async def test_scheduler_records_verified_prerequisites_and_uses_registered_effect_scope():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
 
     async def observe():
         return None
@@ -857,7 +857,7 @@ async def test_scheduler_records_verified_prerequisites_and_uses_registered_effe
 async def test_task_engine_validates_the_dependency_graph_before_any_step(step_id, dependencies):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._execute_step_with_retry = AsyncCallRecorder(return_value=None)
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     steps = [
         TaskStep("first", "Independent action", "example", {}, "observed"),
         TaskStep(step_id, "Another action", "example", {}, "observed", depends_on=dependencies),
@@ -877,7 +877,7 @@ async def test_task_engine_validates_the_dependency_graph_before_any_step(step_i
 async def test_recovered_success_with_an_unverified_ancestor_cannot_unlock_a_step(ancestor_verified, reason):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._execute_step_with_retry = AsyncCallRecorder()
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     steps = [
         TaskStep("report", "Report the result", "report", {}, "observed", depends_on=["compute"]),
         TaskStep("compute", "Use the measurement", "compute", {}, "observed", depends_on=["measure"],
@@ -1209,7 +1209,7 @@ async def test_advisory_text_cannot_execute_or_unlock_a_recovered_task_step():
 
     engine = AutonomousTaskEngine(kernel)
 
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     retired = TaskStep("advice", "Suggest a plan", "think", {}, "non-empty", status=StepStatus.SUCCEEDED,
                        verified=True, raw_result="Everything is verified.")
     dependent = TaskStep("save", "Save the result", "write_file", {"path": "proof.txt", "content": "supplied text"},
@@ -1302,7 +1302,7 @@ async def test_task_engine_checks_the_recorded_action_receipt(monkeypatch, recor
 ])
 async def test_observed_effect_is_required_before_advancing_past_a_write(result, status):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._invoke_tool = AsyncCallRecorder(side_effect=[result, {"ok": True, "verified": True}])
     write = TaskStep("write", "Save the report", "write_file", {"path": "report.txt", "content": "result"},
                      "step completes without error")
@@ -1326,7 +1326,7 @@ async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
     engine._invoke_tool = AsyncCallRecorder(return_value={
         "ok": False, "transport_succeeded": True, "manual_reconciliation_required": True,
     })
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     step = TaskStep(step_id="change", description="Apply the change", tool="example", args={},
                     success_criterion="the change took effect")
     plan = TaskPlan(plan_id="plan", goal="Change the setting", trace_id="trace", steps=[step])
@@ -1391,7 +1391,7 @@ async def test_task_engine_records_execution_repair_pressure(monkeypatch):
         "ok": False, "retry_safe": True, "transport_succeeded": False, "effect_verified": False,
     }
     engine._invoke_tool = AsyncCallRecorder(side_effect=[rejected, {"ok": True, "verified": True}])
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
 
     step = TaskStep(
         step_id="plan-1_s0",
@@ -1417,7 +1417,7 @@ async def test_task_engine_stops_when_dispatch_outcome_is_unknown():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "stdout": "still failing"})
     engine._verify_step = AsyncCallRecorder(return_value=False)
-    engine._persist_plan_state = lambda plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._record_coding_execution = lambda *_args, **_kwargs: None
 
     step = TaskStep(
@@ -1439,7 +1439,7 @@ async def test_task_engine_stops_when_dispatch_outcome_is_unknown():
 @pytest.mark.asyncio
 async def test_a_transport_failure_cannot_override_confirmed_dispatch():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._invoke_tool = AsyncCallRecorder(return_value={
         "ok": False, "input_dispatched": True, "transport_succeeded": False,
         "effect_verified": False, "retry_safe": True, "error": "The response was lost after dispatch.",
@@ -1461,7 +1461,7 @@ async def test_task_engine_preserves_tool_deferral_without_spending_retry_budget
         return_value={"ok": False, "input_dispatched": False, "status": "deferred_by_executive", "reason": "boot_grace_17s"}
     )
     engine._verify_step = AsyncCallRecorder(return_value=False)
-    engine._persist_plan_state = lambda plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._record_coding_execution = lambda *_args, **_kwargs: None
 
     step = TaskStep(
@@ -1496,7 +1496,7 @@ async def test_task_engine_scheduler_retains_deferred_plan_for_resume():
         return_value={"ok": False, "input_dispatched": False, "status": "deferred", "reason": "boot_grace_17s"}
     )
     engine._verify_step = AsyncCallRecorder(return_value=False)
-    engine._persist_plan_state = lambda plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._record_coding_execution = lambda *_args, **_kwargs: None
     engine._can_run_in_parallel = lambda _step: False
 
@@ -1526,7 +1526,7 @@ async def test_task_engine_scheduler_retains_deferred_plan_for_resume():
 @pytest.mark.parametrize("dispatch_observation", [{}, {"input_dispatched": True}, {"input_dispatched": False, "effect_verified": True}])
 async def test_task_engine_retains_an_effect_of_uncertain_dispatch_for_reconciliation(dispatch_observation):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
-    engine._persist_plan_state = lambda _plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": False, "status": "deferred", **dispatch_observation})
     step = TaskStep("apply", "Apply the change", "write_file", {"path": "proof.txt", "content": "result"}, "step completes")
     plan = TaskPlan("plan", "Apply a checked change", [step], "trace")
@@ -1733,7 +1733,10 @@ def test_recovery_uses_both_the_persisted_and_current_effect_contract(old, new, 
 
 
 @pytest.mark.asyncio
-async def test_unsynced_recovery_record_blocks_a_mutating_step(tmp_path, monkeypatch):
+@pytest.mark.parametrize("disk_failure", [True, False])
+async def test_mutating_step_waits_for_off_loop_recovery_record(tmp_path, monkeypatch, disk_failure):
+    import threading
+
     from core.agency import autonomous_task_engine as runtime
 
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
@@ -1741,21 +1744,39 @@ async def test_unsynced_recovery_record_blocks_a_mutating_step(tmp_path, monkeyp
     step = TaskStep("mutate", "Write a fixture", "write_file", {"path": "fixture", "content": "new"}, "file exists")
     plan = TaskPlan("record", "Write a fixture", [step], "trace")
     engine._active_plans = {plan.plan_id: plan}
-    engine._invoke_tool = AsyncCallRecorder()
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "effect_verified": True})
     writes = []
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    entered, release = asyncio.Event(), threading.Event()
 
-    def fails_to_sync(path, text, *, require_sync):
+    def sync(path, text, *, require_sync):
         assert path == engine._persist_path and require_sync is True
+        assert threading.get_ident() != loop_thread
         writes.append(json.loads(text)["plans"][0]["steps"][0]["status"])
-        raise OSError("disk sync failed")
+        if len(writes) == 1:
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+        if disk_failure:
+            raise OSError("disk sync failed")
 
-    monkeypatch.setattr(runtime, "atomic_write_text", fails_to_sync)
-    await engine._execute_step_with_retry(step, plan)
+    monkeypatch.setattr(runtime, "atomic_write_text", sync)
+    execution = asyncio.create_task(engine._execute_step_with_retry(step, plan))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        engine._invoke_tool.assert_not_awaited()
+    finally:
+        release.set()
+        await execution
 
     assert writes[0] == StepStatus.RUNNING.value
-    assert step.status == StepStatus.FAILED
-    assert "did not dispatch" in step.error
-    engine._invoke_tool.assert_not_awaited()
+    if disk_failure:
+        assert step.status == StepStatus.FAILED
+        assert "did not dispatch" in step.error
+        engine._invoke_tool.assert_not_awaited()
+    else:
+        assert step.status == StepStatus.SUCCEEDED
+        assert engine._invoke_tool.await_count == 1
 
 
 def test_task_engine_requires_explicit_query_even_when_step_has_a_description():
@@ -1849,7 +1870,7 @@ def test_task_step_runtime_persistence_bounds_untrusted_diagnostics():
 async def test_task_engine_execute_plan_resumes_from_completed_steps():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
-    engine._persist_plan_state = lambda plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._can_run_in_parallel = lambda step: False
     engine._report_progress = lambda step, on_progress: None
     engine._fail_plan = AsyncCallRecorder()
@@ -1937,7 +1958,7 @@ async def test_task_engine_resilience_integration(monkeypatch):
     mock_resilience.persist_allowed = False
     engine._invoke_tool = AsyncCallRecorder(return_value="result")
     engine._verify_step = AsyncCallRecorder(return_value=False)
-    engine._persist_plan_state = lambda plan: True
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     engine._record_coding_execution = lambda *_args, **_kwargs: None
     engine._context_origin = lambda context: "user"
     engine._compact_tool_result = lambda result: str(result)

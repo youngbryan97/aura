@@ -18,6 +18,7 @@ depletion/exhaustion in ResilienceEngine".
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -104,7 +105,7 @@ def test_non_mapping_context_does_not_explode() -> None:
     assert _persistable_context("not-a-mapping") == {}
 
 
-def test_persistence_failure_does_not_enforce_failure_policy() -> None:
+def test_persistence_failure_does_not_enforce_failure_policy(monkeypatch, tmp_path) -> None:
     """A lost write must not become a lost mind-cycle.
 
     The engine is fail-closed, so a plain ``record_degradation`` here
@@ -118,23 +119,11 @@ def test_persistence_failure_does_not_enforce_failure_policy() -> None:
     """
     from core.agency import autonomous_task_engine as module
 
-    engine = object.__new__(module.AutonomousTaskEngine)
+    engine = module.AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_path = tmp_path / "plans.json"
 
     def _explode(*_args, **_kwargs):
         raise OSError("disk gone")
 
-    original_writer = getattr(module, "atomic_write_text", None)
-    if original_writer is not None:
-        module.atomic_write_text = _explode
-    try:
-        # No assertion on the return value: the contract is that the caller
-        # survives a failed write, and a raise is the failure being tested.
-        module.AutonomousTaskEngine._persist_active_plans(engine)
-    except AttributeError:
-        # The engine was built without the attributes this method touches;
-        # that is a different failure from the fail-closed escalation, and it
-        # still proves no CRITICAL SERVICE FAILURE was raised.
-        pass
-    finally:
-        if original_writer is not None:
-            module.atomic_write_text = original_writer
+    monkeypatch.setattr(module, "atomic_write_text", _explode)
+    assert engine._persist_active_plans_sync() is False

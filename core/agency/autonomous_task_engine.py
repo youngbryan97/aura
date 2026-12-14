@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from core.config import config
 from core.conversation.word_markers import names_any
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
+from core.runtime.executors import run_durable_receipt_io, run_durable_receipt_io_sync
 from core.runtime.flags import FlagKind, declare
 from core.runtime.service_access import resolve_orchestrator
 from core.runtime.skill_contract import SkillStatus
@@ -466,6 +468,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     def __init__(self, kernel: Any):
         self.kernel = kernel
         self._active_plans: dict[str, TaskPlan] = {}
+        self._plan_snapshot_sequence = count(1)
+        self._committed_plan_snapshot = 0
         self._persist_path = (
             Path(config.paths.data_dir) / "runtime" / "task_engine_active_plans.json"
         )
@@ -571,41 +575,56 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             or "execution_admission_deferred"
         )[:240]
 
-    def _persist_active_plans(self) -> bool:
-        try:
-            payload = {
-                "updated_at": time.time(),
-                "plans": [plan.to_runtime_dict() for plan in self._active_plans.values()],
-            }
-            atomic_write_text(self._persist_path, json.dumps(payload, indent=2), require_sync=True)
-            return True
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            # OSError included: a full/read-only/permission-denied disk is a
-            # normal failure the caller must survive, not a crash mid-plan.
-            #
-            # enforce_failure_policy=False keeps that promise. This engine is
-            # on the fail-closed list, so the plain record escalated a losable
-            # *durability* failure to CRITICAL SERVICE FAILURE, which raised
-            # out of here, killed the objective, and cascaded into
-            # overt_action_loop — the exact opposite of "the caller must
-            # survive". The degradation is still recorded and still visible;
-            # it just no longer converts a lost write into a lost mind-cycle.
-            record_degradation(
-                "autonomous_task_engine",
-                exc,
-                severity="warning",
-                action="kept the plan in memory after durable persistence failed",
-                enforce_failure_policy=False,
-            )
-            logger.debug("TaskEngine: active plan persistence skipped: %s", exc)
-            return False
+    def _snapshot_active_plans(self) -> tuple[int, dict[str, Any]]:
+        generation = next(self._plan_snapshot_sequence)
+        payload = {
+            "updated_at": time.time(),
+            "plans": [plan.to_runtime_dict() for plan in self._active_plans.values()],
+        }
+        return generation, deepcopy(payload)
 
-    def _persist_plan_state(self, plan: TaskPlan) -> bool:
+    def _persist_active_plans(self, generation: int, payload: dict[str, Any]) -> bool:
+        if generation <= self._committed_plan_snapshot:
+            return False
+        atomic_write_text(self._persist_path, json.dumps(payload, indent=2), require_sync=True)
+        self._committed_plan_snapshot = generation
+        return True
+
+    @staticmethod
+    def _report_plan_persistence_failure(exc: Exception) -> bool:
+        record_degradation(
+            "autonomous_task_engine",
+            exc,
+            severity="warning",
+            action="kept the plan in memory after durable persistence failed",
+            enforce_failure_policy=False,
+        )
+        return False
+
+    def _persist_active_plans_sync(self) -> bool:
+        """Persist plans for synchronous recovery and approval callers."""
+        try:
+            return run_durable_receipt_io_sync(
+                self._persist_active_plans, *self._snapshot_active_plans(), label="task_plan.persist",
+            )
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            return self._report_plan_persistence_failure(exc)
+
+    async def _persist_active_plans_async(self) -> bool:
+        """Publish a detached plan snapshot on the shared durable writer."""
+        try:
+            return await run_durable_receipt_io(
+                self._persist_active_plans, *self._snapshot_active_plans(), label="task_plan.persist",
+            )
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            return self._report_plan_persistence_failure(exc)
+
+    async def _persist_plan_state(self, plan: TaskPlan) -> bool:
         active_plans = getattr(self, "_active_plans", None)
         registered = isinstance(active_plans, dict) and plan.plan_id in active_plans
         if registered:
             active_plans[plan.plan_id] = plan
-        durable = self._persist_active_plans()
+        durable = await self._persist_active_plans_async()
         return registered and durable
 
     def _normalize_loaded_plan(self, plan: TaskPlan) -> TaskPlan:
@@ -682,7 +701,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("autonomous_task_engine", exc)
                 logger.debug("TaskEngine: recovered plan state sync skipped: %s", exc)
-        self._persist_active_plans()
+        self._persist_active_plans_sync()
 
     def _recovery_candidates(self, context: dict[str, Any]) -> list[TaskPlan]:
         """Read plans by durable identity within the caller's actual authority."""
@@ -1062,7 +1081,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             plan.status = "failed"
             plan.final_result = "invalid_tool_argument_contract"
             self._active_plans.pop(plan.plan_id, None)
-            self._persist_active_plans()
+            await self._persist_active_plans_async()
             return TaskResult(
                 plan_id=plan.plan_id,
                 goal=goal,
@@ -1089,7 +1108,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         plan.status = "starting"
         self._active_plans[plan.plan_id] = plan
         await asyncio.to_thread(self._update_state_goals, plan)
-        self._persist_plan_state(plan)
+        await self._persist_plan_state(plan)
 
         # Pause if escalation required (except in shadow mode)
         if plan.requires_approval and not plan.is_shadow:
@@ -1097,7 +1116,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 "TaskEngine: Plan %s requires human approval. Blocking execution.", plan.plan_id
             )
             plan.status = "waiting_for_approval"
-            self._persist_plan_state(plan)
+            await self._persist_plan_state(plan)
             event = asyncio.Event()
             self._approval_events[plan.plan_id] = event
             try:
@@ -1112,7 +1131,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 plan.status = "rejected"
                 await asyncio.to_thread(self._update_state_goals, plan)
                 self._active_plans.pop(plan.plan_id, None)
-                self._persist_active_plans()
+                await self._persist_active_plans_async()
                 return TaskResult(
                     plan_id=plan.plan_id,
                     goal=goal,
@@ -1123,7 +1142,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     trace_id=trace_id,
                 )
 
-        await self._execute_plan(plan, on_progress)
+        try:
+            await self._execute_plan(plan, on_progress)
+        except asyncio.CancelledError:
+            plan.status = "interrupted"
+            await self._persist_plan_state(plan)
+            raise
 
         if any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
             return self._reconciliation_result(plan, trace_id)
@@ -1143,7 +1167,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     "steps_total": len(plan.steps),
                 },
             )
-            self._persist_plan_state(plan)
+            await self._persist_plan_state(plan)
             return TaskResult(
                 plan_id=plan.plan_id,
                 goal=goal,
@@ -1211,7 +1235,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             logger.error("TaskEngine: goal state sync failed for plan %s: %s", plan.plan_id, exc)
         finally:
             self._active_plans.pop(plan.plan_id, None)
-            self._persist_active_plans()
+            await self._persist_active_plans_async()
 
         logger.info(
             "TaskEngine: plan %s complete. Success=%s (%d/%d steps)",
@@ -1228,7 +1252,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if event:
             if plan_id in self._active_plans:
                 self._active_plans[plan_id].status = "approved"
-                self._persist_active_plans()
+                self._persist_active_plans_sync()
             event.set()
             logger.info("TaskEngine: Plan %s approved by operator.", plan_id)
             return True
@@ -1241,7 +1265,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if event:
             if plan_id in self._active_plans:
                 self._active_plans[plan_id].status = "rejected"
-                self._persist_active_plans()
+                self._persist_active_plans_sync()
             event.set()
             logger.info("TaskEngine: Plan %s rejected by operator.", plan_id)
             return True
@@ -1566,7 +1590,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 remaining.status = StepStatus.SKIPPED
                 remaining.error = "skipped due to earlier failure"
         plan.status = "failed"
-        self._persist_plan_state(plan)
+        await self._persist_plan_state(plan)
 
     # ── Execution ─────────────────────────────────────────────────────────────
 
@@ -1601,7 +1625,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     step.status = StepStatus.SKIPPED
                     step.error = f"Invalid step graph: {exc}"
                     await self._emit_step_progress(step, on_progress, plan)
-            self._persist_plan_state(plan)
+            await self._persist_plan_state(plan)
             return
 
         # Final safety check before execution — the FULL goal, so a
@@ -1609,7 +1633,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         # the admission check).
         if not await self._safety_registry.is_allowed(plan.goal):
             plan.status = "failed"
-            self._persist_plan_state(plan)
+            await self._persist_plan_state(plan)
             logger.error(
                 "TaskEngine: Execution aborted for '%s' - Safety revocation triggered.",
                 plan.goal[:50],
@@ -1622,7 +1646,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             "dependency_graph": {key: sorted(dependencies) for key, dependencies in prerequisites.items()},
         })
         plan.status = "running"
-        self._persist_plan_state(plan)
+        await self._persist_plan_state(plan)
 
         max_iterations = max(1, len(plan.steps) + 1)
         for _iteration in range(max_iterations):
@@ -1641,7 +1665,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     step.error = "dependency cycle or unsatisfied dependency"
                     await self._emit_step_progress(step, on_progress, plan)
                 plan.status = "failed"
-                self._persist_plan_state(plan)
+                await self._persist_plan_state(plan)
                 logger.error("TaskEngine: no runnable steps remain for plan %s", plan.plan_id)
                 return
 
@@ -1669,7 +1693,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     if step.status == StepStatus.SUCCEEDED and step.verified:
                         completed_ids.add(step.step_id)
                     await self._emit_step_progress(step, on_progress, plan)
-                self._persist_plan_state(plan)
+                await self._persist_plan_state(plan)
                 if plan.status in {"deferred", "interrupted"}:
                     return
                 failed_step = next(
@@ -1699,7 +1723,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if step.status == StepStatus.SUCCEEDED and step.verified:
                 completed_ids.add(step.step_id)
             await self._emit_step_progress(step, on_progress, plan)
-            self._persist_plan_state(plan)
+            await self._persist_plan_state(plan)
 
             if plan.status in {"deferred", "interrupted"}:
                 return
@@ -1722,7 +1746,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         if plan.status != "failed":
             plan.status = "succeeded" if plan.all_succeeded else "partial"
-            self._persist_plan_state(plan)
+            await self._persist_plan_state(plan)
 
     @staticmethod
     def _step_result_text(step: TaskStep | None) -> str:
@@ -1917,11 +1941,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 steps_completed=len(plan.succeeded_steps),
                 steps_total=len(plan.steps),
             )
-            durable = self._persist_plan_state(plan)
-            if not durable and not plan.is_shadow and not step.read_only_at_dispatch:
-                step.error = "Action did not dispatch because its recovery record could not be saved."
-                break
-
             # Dynamically scale step timeout based on ResilienceEngine effort
             step_timeout = self.STEP_TIMEOUT
             try:
@@ -1941,6 +1960,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         await asyncio.to_thread(self._verify_bound_operation, plan, step, resolved_args)
                 except ValueError as exc:
                     step.error = str(exc)
+                    break
+                durable = await self._persist_plan_state(plan)
+                if not durable and not plan.is_shadow and not step.read_only_at_dispatch:
+                    step.error = "Action did not dispatch because its recovery record could not be saved."
                     break
                 may_have_applied = not plan.is_shadow and not step.read_only_at_dispatch
                 raw_result = await asyncio.wait_for(
@@ -1972,7 +1995,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     step.verified = False
                     step.error = "shadow mode skipped this action"
                     step.completed_at = time.time()
-                    self._persist_plan_state(plan)
+                    await self._persist_plan_state(plan)
                     return
 
                 # Verify the step succeeded
@@ -1996,6 +2019,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         break
                     step.status = StepStatus.SUCCEEDED
                     step.verified = True
+                    may_have_applied = False
                     step.error = None
                     step.completed_at = time.time()
                     self._record_coding_execution(
@@ -2024,7 +2048,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                         logger.debug("Failed to record success: %s", res_err)
 
-                    self._persist_plan_state(plan)
+                    await self._persist_plan_state(plan)
                     return
                 else:
                     reported_error = raw_result.get("error") if isinstance(raw_result, Mapping) else None
@@ -2081,7 +2105,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                             reason="the executor confirmed dispatch did not occur",
                             new_args=step.args,
                         )
-                    self._persist_plan_state(plan)
+                    await self._persist_plan_state(plan)
 
             except TaskExecutionDeferred as exc:
                 # Admission pressure and boot grace are scheduling facts, not
@@ -2096,7 +2120,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 plan.status = "deferred"
                 plan.context["execution_deferred_reason"] = exc.reason
                 plan.context["execution_deferred_at"] = time.time()
-                self._persist_plan_state(plan)
+                await self._persist_plan_state(plan)
                 logger.info(
                     "TaskEngine: step '%s' deferred without consuming an attempt: %s",
                     step.description[:40],
@@ -2131,7 +2155,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                     logger.debug("Failed to record timeout failure: %s", res_err)
 
-                self._persist_plan_state(plan)
+                await self._persist_plan_state(plan)
                 break
             except asyncio.CancelledError:
                 # Shutdown/caller cancellation must abort the plan, not be
@@ -2142,7 +2166,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     step.completed_at = time.time()
                     step.error = "The caller cancelled while the action could have been taking effect."
                     plan.status = "interrupted"
-                    self._persist_plan_state(plan)
+                    await self._persist_plan_state(plan)
+                elif step.status == StepStatus.RUNNING:
+                    step.status = StepStatus.PENDING
+                    step.attempts = max(0, step.attempts - 1)
+                    step.started_at = None
+                    step.read_only_at_dispatch = None
                 logger.info(
                     "TaskEngine: step '%s' cancelled; aborting plan.",
                     step.description[:40],
@@ -2188,7 +2217,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                     logger.debug("Failed to record exception failure: %s", res_err)
 
-                self._persist_plan_state(plan)
+                await self._persist_plan_state(plan)
                 break
 
         if may_have_applied:
@@ -2197,7 +2226,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         else:
             step.status = StepStatus.FAILED
         step.completed_at = time.time()
-        self._persist_plan_state(plan)
+        await self._persist_plan_state(plan)
 
     # ── Verification ─────────────────────────────────────────────────────────
 
