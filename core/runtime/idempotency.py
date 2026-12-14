@@ -13,20 +13,10 @@ OpenClaw's gateway requires an idempotency key on side-effecting methods
 and keeps a short-lived dedupe cache so a retry is safe. Same idea here,
 adapted to Aura's execution waist rather than a wire protocol.
 
-What this is not
-----------------
-Not a cache for expensive work — the TTL is short and the store is bounded
-and in-memory, so it survives a retry storm, not a restart. Losing it
-degrades to today's behaviour (a retry re-executes), never to something
-worse.
-
-Single-flight matters as much as the cache
-------------------------------------------
-Two copies of the same request usually arrive *concurrently* — that is the
-shape of a client retrying a call it thinks has stalled while the first
-one is still running. A plain "have I seen this key?" check does nothing
-there, because neither has finished. Callers past the first await on the
-first one's outcome instead of starting their own.
+The replay interval starts when authority and execution have settled. Active
+calls and unresolved interruptions retain their keys. At capacity the ledger
+defers a new call so an earlier one can still be reconciled and replayed.
+The ledger is scoped to the process lifetime.
 """
 from __future__ import annotations
 
@@ -36,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from core.runtime.lockdep import checked_async_lock
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 # Long enough to cover a client retry cycle behind a slow action, short
 # enough that a key is never mistaken for durable state. Aura's own
@@ -43,17 +34,23 @@ from core.runtime.lockdep import checked_async_lock
 # still lands inside the window.
 DEFAULT_TTL_SECONDS = 900.0
 
-# Bounded so a hostile or looping caller minting fresh keys cannot grow
-# this without limit. Eviction is oldest-first.
 MAX_ENTRIES = 2048
+
+
+class IdempotencyAdmissionError(RuntimeError):
+    """The replay ledger refused admission before dispatch."""
+
+    def __init__(self, status: str, message: str):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass
 class _Entry:
-    key: str
-    created_at: float
+    binding: str
     future: asyncio.Future = field(repr=False)
     replays: int = 0
+    expires_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -86,13 +83,11 @@ class IdempotencyLedger:
         self._entries: dict[str, _Entry] = {}
         self._lock = checked_async_lock("runtime.idempotency")
 
-    def _evict_locked(self, now: float) -> None:
-        expired = [key for key, entry in self._entries.items() if now - entry.created_at > self._ttl]
+    def _evict_expired(self, now: float) -> None:
+        expired = [key for key, entry in self._entries.items()
+                   if entry.expires_at is not None and entry.expires_at < now]
         for key in expired:
-            self._entries.pop(key, None)
-        while len(self._entries) > self._max_entries:
-            oldest = min(self._entries.values(), key=lambda item: item.created_at)
-            self._entries.pop(oldest.key, None)
+            del self._entries[key]
 
     async def run_once(
         self,
@@ -100,67 +95,57 @@ class IdempotencyLedger:
         factory: Callable[[], Awaitable[Any]],
         *,
         ttl_seconds: float | None = None,
+        binding: str = "",
+        effect_uncertain: Callable[[], bool] | None = None,
     ) -> IdempotentOutcome:
-        """Run ``factory`` for this key, or return what it produced before.
-
-        A caller that arrives while the first is still running waits for it
-        rather than starting a second copy.
-        """
+        """Run or join an exact request and hold the key if its effect is uncertain."""
         normalized = str(key or "").strip()
         if not normalized:
-            # No key means no dedupe contract; do the work and say so.
             return IdempotentOutcome(value=await factory(), replayed=False, key="")
 
         ttl = float(ttl_seconds if ttl_seconds is not None else self._ttl)
-        now = time.monotonic()
-
         async with self._lock:
-            self._evict_locked(now)
-            existing = self._entries.get(normalized)
-            if existing is not None and now - existing.created_at <= ttl:
-                existing.replays += 1
-                replays = existing.replays
-                future = existing.future
-                owner = False
+            self._evict_expired(time.monotonic())
+            entry = self._entries.get(normalized)
+            owner = entry is None
+            if entry is None:
+                if len(self._entries) >= self._max_entries:
+                    raise IdempotencyAdmissionError("deferred", "The replay ledger is full.")
+                entry = _Entry(binding, asyncio.get_running_loop().create_future())
+                self._entries[normalized] = entry
             else:
-                future = asyncio.get_running_loop().create_future()
-                self._entries[normalized] = _Entry(
-                    key=normalized, created_at=now, future=future
-                )
-                replays = 0
-                owner = True
-                # Evict again after inserting, not only before: sweeping
-                # first and then adding leaves the store at max_entries + 1,
-                # so the bound would be one short of the number it states.
-                self._evict_locked(now)
+                if entry.binding != binding:
+                    raise IdempotencyAdmissionError(
+                        "idempotency_conflict", "That request key already names different arguments.",
+                    )
+                entry.replays += 1
+            replays = entry.replays
 
         if not owner:
-            # Shielded so a waiter giving up (its own client hung up) cannot
-            # cancel the in-flight action every other waiter is depending on.
-            value = await asyncio.shield(future)
-            return IdempotentOutcome(
-                value=value, replayed=True, key=normalized, replays=replays
-            )
+            value = await asyncio.shield(entry.future)
+            return IdempotentOutcome(value=value, replayed=True, key=normalized, replays=replays)
 
+        # Settle with no await between the effect return and the shared outcome.
+        # In-flight entries are never evicted, so this is still the same entry.
         try:
             value = await factory()
         except BaseException as exc:
-            # A failure is not a result. Drop the key so a retry is allowed
-            # to actually retry — caching the exception would turn one
-            # transient error into a permanently poisoned key.
-            async with self._lock:
-                entry = self._entries.pop(normalized, None)
-            if entry is not None and not entry.future.done():
+            if effect_uncertain is not None and effect_uncertain():
+                entry.future.set_result({
+                    "ok": False,
+                    "error": "This request was interrupted after dispatch. Check its effect before repeating it.",
+                    "manual_reconciliation_required": True,
+                    "retryable": False,
+                })
+            else:
+                del self._entries[normalized]
                 entry.future.set_exception(exc)
-            # Nobody may be waiting; consume it so asyncio does not warn.
-            if entry is not None:
                 entry.future.exception()
             raise
 
-        async with self._lock:
-            entry = self._entries.get(normalized)
-        if entry is not None and not entry.future.done():
-            entry.future.set_result(value)
+        if not tool_requires_reconciliation(value):
+            entry.expires_at = time.monotonic() + ttl
+        entry.future.set_result(value)
         return IdempotentOutcome(value=value, replayed=False, key=normalized, replays=0)
 
     async def seen(self, key: str) -> bool:
@@ -168,12 +153,12 @@ class IdempotencyLedger:
         if not normalized:
             return False
         async with self._lock:
-            entry = self._entries.get(normalized)
-            return entry is not None and time.monotonic() - entry.created_at <= self._ttl
+            self._evict_expired(time.monotonic())
+            return normalized in self._entries
 
     async def clear(self) -> None:
         async with self._lock:
-            self._entries.clear()
+            self._entries = {key: entry for key, entry in self._entries.items() if not entry.future.done()}
 
 
 _ledger: IdempotencyLedger | None = None

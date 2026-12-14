@@ -21,6 +21,7 @@ from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import CheckedLock, LockRank, checked_lock
 from core.runtime.network_gateway import get_network_gateway
+from core.runtime.principal_context import current_relational_principal
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.runtime.tool_result_contracts import (
     observed_adapter_return,
@@ -135,9 +136,11 @@ from core.executive.execution_policy import (  # noqa: E402
 )
 from core.executive.standing_authority import (  # noqa: E402
     AUTONOMOUS_AUTHORITY_ORIGINS,
+    canonical_arguments_digest,
 )
 from core.runtime.base_module import AuraBaseModule  # noqa: E402
 from core.runtime.idempotency import (  # noqa: E402
+    IdempotencyAdmissionError,
     get_idempotency_ledger,
     requires_idempotency_key,
 )
@@ -1114,6 +1117,7 @@ class WebClient:
 async def _execute_part_a(
     *,
     constitution: Any,
+    effect_entered: bool,
     result: Any,
     self: Any,
     skill_name: Any,
@@ -1123,9 +1127,11 @@ async def _execute_part_a(
 
     Moved out of ``CapabilityEngine.execute`` by tools/extract_seam.py, which
     checks the body against the original token for token before
-    writing. It reads 5 name(s) from the turn and hands back
-    0.
+    writing. It closes the execution it was given.
     """
+    needs_reconciliation = tool_requires_reconciliation(result) or (
+        effect_entered and not tool_effect_can_be_retried(result)
+    )
     try:
         if (
             constitution is not None
@@ -1182,23 +1188,11 @@ async def _execute_part_a(
                         result["authority_closure_effect_scope"] = closure_scope
                     else:
                         original_status = str(result.get("status") or "")
-                        attempt_rows = result.get("attempts")
-                        if not isinstance(attempt_rows, list):
-                            attempt_rows = []
-                        action_may_have_occurred = bool(
-                            result.get("effect_verified")
-                        ) or any(
-                            bool(attempt.get("transport_success"))
-                            for attempt in attempt_rows
-                            if isinstance(attempt, dict)
-                        )
                         result["ok"] = False
                         result["status"] = "authority_closure_failed"
                         result["authority_closure_original_status"] = original_status
                         result["authority_closure_effect_scope"] = closure_scope
-                        result["manual_reconciliation_required"] = (
-                            action_may_have_occurred
-                        )
+                        result["manual_reconciliation_required"] = needs_reconciliation
                         result["error"] = (
                             f"{skill_name} authority did not close cleanly after "
                             "execution. Do not retry automatically until "
@@ -1241,9 +1235,7 @@ async def _execute_part_a(
             if closure_scope not in _PRE_RUNTIME_UNGATED_EFFECT_SCOPES:
                 result["ok"] = False
                 result["status"] = "authority_closure_failed"
-                result["manual_reconciliation_required"] = bool(
-                    result.get("effect_verified")
-                )
+                result["manual_reconciliation_required"] = needs_reconciliation
                 result["error"] = (
                     f"{skill_name} authority closure raised an error; "
                     "capability-token state requires reconciliation."
@@ -4952,10 +4944,11 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         result: dict[str, Any] | None = None
 
         invocation_entered = False
+        effect_entered = False
 
         @self.error_boundary
         async def _execute_wrapped() -> dict[str, Any]:
-            nonlocal constitution, tool_handle, result, params, invocation_entered
+            nonlocal constitution, tool_handle, result, params, invocation_entered, effect_entered
             start_time = time.monotonic()
             ctx = self._augment_execution_context(context)
             exec_source = self._resolve_execution_source(ctx)
@@ -5098,7 +5091,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     self.logger.info(
                         "Tool '%s' missing. Engaging Hephaestus forge...", skill_name
                     )
-                    invocation_entered = True
+                    invocation_entered = effect_entered = True
                     forge_result = await hephaestus.synthesize_skill(skill_name, objective)
                     if forge_result.get("ok"):
                         # Skill should now be registered via discovery in synthesize_skill
@@ -5856,6 +5849,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 self.logger.info("Executing FORGED skill '%s' in Sandbox 2.0", skill_name)
                 try:
                     invocation_entered = True
+                    effect_entered = effect_entered or effect_scope not in _PRE_RUNTIME_UNGATED_EFFECT_SCOPES
                     result = await self._execute_forged(meta, skill_name, exec_params, sandbox)
                 except (
                     ArtifactError,
@@ -6076,8 +6070,9 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
 
                 # Execute safely via the Governor to prevent cascading API failures
                 async def resilient_call() -> dict[str, Any]:
-                    nonlocal completed_call, invocation_entered
+                    nonlocal completed_call, invocation_entered, effect_entered
                     invocation_entered = True
+                    effect_entered = effect_entered or effect_scope not in _PRE_RUNTIME_UNGATED_EFFECT_SCOPES
                     completed_call = await self._execute_with_retry(
                         skill_instance,
                         skill_name,
@@ -6302,46 +6297,41 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             return result
 
         async def execute_and_record_dispatch() -> dict[str, Any]:
-            outcome = await _execute_wrapped()
-            # Only the run that owns the call can certify non-dispatch. Its
-            # observation travels with its result, including on replay.
-            if not invocation_entered and isinstance(outcome, dict):
-                return {**outcome, "input_dispatched": False}
-            return outcome
-
-        try:
-            # Two copies of the same request usually arrive concurrently —
-            # that is what a client retrying a call it thinks has stalled
-            # looks like. The ledger single-flights on the key, so the
-            # second caller waits for the first outcome instead of starting
-            # a second execution. A replay never re-enters the body, so the
-            # closure receipt below stays untouched: the original run
-            # already closed it.
-            idempotency_key = str((context or {}).get("idempotency_key") or "").strip()
-            if idempotency_key:
-                outcome = await get_idempotency_ledger().run_once(
-                    f"{skill_name}:{idempotency_key}",
-                    execute_and_record_dispatch,
-                )
-                wrapped_result = outcome.value_saying_so(idempotency_key)
-            else:
-                wrapped_result = await execute_and_record_dispatch()
-            if not isinstance(wrapped_result, dict):
-                result = {
-                    "ok": False,
-                    "error": "Capability error boundary returned a non-object result",
-                }
+            nonlocal result
+            try:
+                outcome = await _execute_wrapped()
+                if not isinstance(outcome, dict):
+                    outcome = {"ok": False, "error": "Capability error boundary returned a non-object result"}
+                result = outcome if invocation_entered else {**outcome, "input_dispatched": False}
                 return result
-            result = wrapped_result
-            return result
-        finally:
-            await _execute_part_a(
-                constitution=constitution,
-                result=result,
-                self=self,
-                skill_name=skill_name,
-                tool_handle=tool_handle,
+            finally:
+                # The caller owning the key closes authority before the replay
+                # ledger publishes its result to any other caller.
+                await _execute_part_a(
+                    constitution=constitution,
+                    effect_entered=effect_entered,
+                    result=result,
+                    self=self,
+                    skill_name=skill_name,
+                    tool_handle=tool_handle,
+                )
+
+        idempotency_key = str((context or {}).get("idempotency_key") or "").strip()
+        if not idempotency_key:
+            return await execute_and_record_dispatch()
+        key = canonical_arguments_digest({
+            "skill": skill_name, "key": idempotency_key, "principal": current_relational_principal(),
+            "source": self._resolve_execution_source(context),
+        })
+        binding = await asyncio.to_thread(canonical_arguments_digest, params)
+        try:
+            outcome = await get_idempotency_ledger().run_once(
+                key, execute_and_record_dispatch, binding=binding,
+                effect_uncertain=lambda: effect_entered and not tool_effect_can_be_retried(result),
             )
+        except IdempotencyAdmissionError as exc:
+            return {"ok": False, "input_dispatched": False, "status": exc.status, "error": str(exc)}
+        return outcome.value_saying_so(idempotency_key)
 
     def _apply_security(
         self, skill_name: str, params: dict[str, Any]

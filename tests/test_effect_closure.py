@@ -210,7 +210,8 @@ async def test_base_skill_blocks_direct_execution_when_runtime_live(service_cont
 
 
 @pytest.mark.asyncio
-async def test_capability_engine_executes_skill_inside_governed_scope(service_container, monkeypatch):
+@pytest.mark.parametrize("replayed", [False, True])
+async def test_capability_engine_executes_skill_inside_governed_scope(service_container, monkeypatch, replayed):
     _live_runtime(service_container)
 
     # The real ConstitutionalCore hands back a handle carrying a capability
@@ -246,11 +247,24 @@ async def test_capability_engine_executes_skill_inside_governed_scope(service_co
             ),
         )
     )
+    closure_entered, close = asyncio.Event(), asyncio.Event()
+    if not replayed:
+        close.set()
+
+    async def reply_after_closure(*args, **kwargs):
+        closure_entered.set()
+        await close.wait()
+        return {"closed": not replayed}
+
     finish_tool_execution = _AsyncCallRecorder()
+    async def finish(*args, **kwargs):
+        await finish_tool_execution(*args, **kwargs)
+        return await reply_after_closure(*args, **kwargs)
+
 
     fake_constitution = SimpleNamespace(
         begin_tool_execution=begin_tool_execution,
-        finish_tool_execution=finish_tool_execution,
+        finish_tool_execution=finish,
     )
     monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_a, **_k: fake_constitution)
     monkeypatch.setattr(
@@ -284,9 +298,40 @@ async def test_capability_engine_executes_skill_inside_governed_scope(service_co
     engine.retry_delay = 0.0
     engine.timeout = 5.0
 
-    result = await CapabilityEngine.execute(engine, "demo_skill", {"value": "ok"}, context={})
+    if not replayed:
+        result = await engine.execute("demo_skill", {"value": "ok"})
+        assert result["ok"] is True
+    else:
+        from core.runtime.idempotency import IdempotencyLedger
 
-    assert result["ok"] is True
+        ledger = IdempotencyLedger()
+        monkeypatch.setattr("core.capability_engine.get_idempotency_ledger", lambda: ledger)
+        replay_entered = asyncio.Event()
+        run_once = ledger.run_once
+
+        async def observe_join(*args, **kwargs):
+            if closure_entered.is_set():
+                replay_entered.set()
+            return await run_once(*args, **kwargs)
+
+        monkeypatch.setattr(ledger, "run_once", observe_join)
+
+        async def invoke():
+            return await engine.execute("demo_skill", {"value": "ok"}, {"idempotency_key": "closure-proof"})
+
+        first = asyncio.create_task(invoke())
+        try:
+            await asyncio.wait_for(closure_entered.wait(), timeout=10)
+            second = asyncio.create_task(invoke())
+            await asyncio.wait_for(replay_entered.wait(), timeout=10)
+            assert not second.done()
+        finally:
+            close.set()
+        result, duplicate = await asyncio.gather(first, second)
+        assert result["status"] == duplicate["status"] == "authority_closure_failed"
+        assert result["manual_reconciliation_required"] is True
+        assert duplicate["idempotent_replay"] is True
+
     assert len(begin_tool_execution.calls) == 1
     assert len(finish_tool_execution.calls) == 1
 

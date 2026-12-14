@@ -13,6 +13,7 @@ import asyncio
 import pytest
 
 from core.runtime.idempotency import (
+    IdempotencyAdmissionError,
     IdempotencyLedger,
     requires_idempotency_key,
 )
@@ -191,16 +192,59 @@ async def test_expired_keys_stop_replaying():
 
 
 @pytest.mark.asyncio
-async def test_ledger_is_bounded_against_a_caller_minting_fresh_keys():
-    small = IdempotencyLedger(ttl_seconds=600.0, max_entries=8)
+async def test_saturated_ledger_preserves_active_work_and_its_replay_window():
+    ledger = IdempotencyLedger(ttl_seconds=0.04, max_entries=1)
+    started, release = asyncio.Event(), asyncio.Event()
+    runs = []
 
     async def send():
-        return True
+        runs.append(1)
+        started.set()
+        await release.wait()
+        return len(runs)
 
-    for index in range(50):
-        await small.run_once(f"key-{index}", send)
+    owner = asyncio.create_task(ledger.run_once("active", send))
+    try:
+        await started.wait()
+        await asyncio.sleep(0.06)
+        assert await ledger.seen("active")
+        with pytest.raises(IdempotencyAdmissionError) as rejected:
+            await ledger.run_once("new", send)
+        assert rejected.value.status == "deferred"
+        duplicate = asyncio.create_task(ledger.run_once("active", send))
+        await asyncio.sleep(0)
+        release.set()
+        first, replay = await asyncio.gather(owner, duplicate)
+        assert first.value == replay.value == 1 and replay.replayed
+        assert (await ledger.run_once("active", send)).replayed
+        assert runs == [1]
+        with pytest.raises(IdempotencyAdmissionError):
+            await ledger.run_once("new", send)
+    finally:
+        release.set()
+        await owner
 
-    assert len(small._entries) <= 8
+
+@pytest.mark.asyncio
+async def test_interrupted_effect_holds_key_for_reconciliation():
+    ledger = IdempotencyLedger(ttl_seconds=0.01, max_entries=1)
+    started = asyncio.Event()
+
+    async def send():
+        started.set()
+        await asyncio.Future()
+
+    owner = asyncio.create_task(ledger.run_once("effect", send, effect_uncertain=lambda: True))
+    await started.wait()
+    waiter = asyncio.create_task(ledger.run_once("effect", send))
+    await asyncio.sleep(0)
+    owner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await owner
+    original = await waiter
+    assert original.value["manual_reconciliation_required"] is True
+    await asyncio.sleep(0.02)
+    assert (await ledger.run_once("effect", send)).value == original.value
 
 
 # ── Where a key is demanded ──────────────────────────────────────────
@@ -324,6 +368,25 @@ async def test_execute_replays_instead_of_running_twice():
         assert {k: v for k, v in second.items() if not k.startswith("idempoten")} == first
     finally:
         reset_idempotency_ledger_for_test()
+
+
+@pytest.mark.asyncio
+async def test_capability_replay_binds_arguments_and_principal(monkeypatch):
+    from core.runtime.principal_context import relational_principal_scope
+
+    ledger = IdempotencyLedger()
+    monkeypatch.setattr("core.capability_engine.get_idempotency_ledger", lambda: ledger)
+    engine = _probe_engine("send_message")
+    context = {"origin": "desktop", "idempotency_key": "test-scoped-key"}
+    with relational_principal_scope("first"):
+        await engine.execute("send_message", {"to": "peer"}, context)
+        conflict = await engine.execute("send_message", {"to": "other"}, context)
+        assert conflict["status"] == "idempotency_conflict"
+        assert conflict["input_dispatched"] is False
+    with relational_principal_scope("second"):
+        independent = await engine.execute("send_message", {"to": "other"}, context)
+        assert independent.get("idempotent_replay") is None
+        assert independent["status"] != "idempotency_conflict"
 
 
 def test_execute_actually_wires_the_ledger_and_the_requirement():
