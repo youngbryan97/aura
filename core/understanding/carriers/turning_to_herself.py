@@ -198,6 +198,7 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     pick_up_from(request.steps, waiting=waits)
     taken: list[Step] = []
     retry_after = None
+    deferred = None
     # What waits for his word has the rest wait with it, so that an act he is asked about is never done another way.
     while not waits and (step := next((one for one in can_be_taken(request.steps) if one not in taken), None)) is not None:
         if (work := this_work()) is not None:
@@ -209,10 +210,12 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
         taken.append(step)
         deferral = await _take(request, step)
         if deferral is not None:
+            deferred = step
             retry_after = admission_retry_delay(deferral)
             break
         waits = step.stands == WAITS
-    parts, ways = as_parts(request.steps), list(dict.fromkeys(step.way for step in taken if step.way))
+    parts = as_parts(request.steps, deferred=deferred)
+    ways = list(dict.fromkeys(step.way for step in taken if step.way))
     # Trying again could do something only where a step was turned to a part of her that did not do it.
     again = retry_after is None and not waits and any(step.tried and not step.says for step in can_be_taken(request.steps))
     made = "\n\n".join(step.says for step in request.steps if step.stands == DONE)

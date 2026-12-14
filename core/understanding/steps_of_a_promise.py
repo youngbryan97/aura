@@ -197,12 +197,14 @@ def can_be_taken(steps: Sequence[Step]) -> list[Step]:
     return [step for step in steps if step.stands == OPEN and all(steps[before].stands == DONE for before in step.goes_on_from)]
 
 
-def as_parts(steps: Sequence[Step]) -> list[Part]:
+def as_parts(steps: Sequence[Step], *, deferred: Step | None = None) -> list[Part]:
     """Each step as a part of the request: only what is done is met."""
     parts = []
     for step in steps:
         what = step.do or ALL_OF_IT
-        if step.stands == DONE:
+        if step is deferred:
+            parts.append(Part(what, "unknown", step.says))
+        elif step.stands == DONE:
             parts.append(Part(what, "met", f"{step.way} came back done"))
         elif step.stands == MAY_BE_DONE:
             parts.append(Part(what, "unknown", "it was begun and it is not known how it ended, so it may have been done and is "

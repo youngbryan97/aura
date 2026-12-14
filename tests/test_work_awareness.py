@@ -139,6 +139,19 @@ def test_work_design_wins_over_the_latest_different_request(catalogue):
     assert "Watchlist" not in context
 
 
+def test_named_work_distinguishes_runtime_deferral_from_checked_failure(catalogue):
+    ledger, bench, own, _ = catalogue
+    own.deferred_until = 0.0
+    own.parts[1].stands = "unknown"
+    found = observe_work("What is the progress of Little Virtual Computer?", conversation=SESSION, ledger=ledger, bench=bench)
+    (observed,) = found.named
+    assert observed.phase == "deferred" and found.active == ()
+    evidence = observed.evidence(details=True)
+    assert evidence["awaiting_runtime_admission"] is True
+    assert (evidence["requirements_met"], evidence["requirements_unmet"], evidence["requirements_unresolved"]) == (1, 0, 1)
+    assert "A remaining step is waiting for runtime admission." in observed.runtime_summary()
+
+
 @pytest.mark.asyncio
 async def test_named_status_reads_her_project_without_resuming_any_work(catalogue, monkeypatch):
     from core.brain import reasoning_amplifier_v2 as amplifier

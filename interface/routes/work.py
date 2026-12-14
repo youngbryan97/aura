@@ -73,7 +73,7 @@ async def restore_owner_work() -> None:
 
 
 def _work_progress(seen: dict[str, Any], request: WorkRequest) -> None:
-    deferred = request.deferred_until is not None and seen["state"] == "done"
+    deferred = request.waiting_for_admission and seen["state"] == "done"
     seen["progress"] = "deferred" if deferred else request.stands
     seen["can_resume"] = deferred and request.can_resume_admission(explicit=True)
 

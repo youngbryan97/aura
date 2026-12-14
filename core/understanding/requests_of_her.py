@@ -222,6 +222,10 @@ class Request:
             return explicit
         return time.time() >= self.deferred_until
 
+    @property
+    def waiting_for_admission(self) -> bool:
+        return self.deferred_until is not None and self.stands in {PARTLY, UNMET}
+
     def admission_basis(self) -> str:
         """Identify what a saved work acknowledgement actually admitted."""
         steps = [(step.do, step.goes_on_from, step.skill_arguments) for step in self.steps]

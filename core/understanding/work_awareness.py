@@ -77,6 +77,8 @@ class WorkObservation:
                 lines.append("This project is a temporary experiment.")
         if evidence["recorded_objective"]:
             lines.append(f"Recorded objective — {evidence['recorded_objective']}")
+        if evidence["awaiting_runtime_admission"]:
+            lines.append("A remaining step is waiting for runtime admission.")
         if self.saved_checks is not None and self.saved_checks.total:
             lines.append(f"Saved program checks — {self.saved_checks.passed} of {self.saved_checks.total} passing.")
         met, unmet, unknown = (
@@ -99,6 +101,7 @@ class WorkObservation:
             "progress": request.stands,
             "activity": self.phase,
             "current_step": self.current_step,
+            "awaiting_runtime_admission": request.waiting_for_admission,
         }
         if details:
             evidence.update(
@@ -242,6 +245,8 @@ def observe_work(
         name, description = _recorded_design(request, work)
         phase = work.state if work is not None else ""
         current = phase in {"going", "held"} or request.stands == WORKING
+        if request.waiting_for_admission and not current and not request.user_held:
+            phase = "deferred"
         visible_by_id = not project_id or project_id == request.id or (current and in_conversation)
         if not name and visible_by_id and request.effect in {"program", "program_changed"}:
             saved = restored[request.id] = saved_project(request)

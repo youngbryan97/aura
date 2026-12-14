@@ -254,6 +254,7 @@ def test_admission_deferral_survives_restart_without_undoing_progress(her, monke
     assert her.came == [("search", True)]
     assert len(her.asked) == 2
     assert request.steps[1].stands == OPEN and not request.steps[1].tried
+    assert request.parts[1].stands == "unknown"
     assert request.parts[1].shown_by == "The runtime deferred this step."
     assert not request.exhausted_basis
 
