@@ -143,12 +143,15 @@ class _Quantity(Form):
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     """``text`` as a problem of mathematics, where the whole of it is one and says what is to be done with it: a
     calculation to work out, or an equation in one unknown to solve. None where it is words, or leaves that open."""
-    from core.reasoning.read_as_mathematics import read_expression
+    from core.reasoning.read_as_mathematics import NonRationalExpressionError, read_expression, read_rational_expression
 
     left, equals, right = text.partition("=")
+    terms = (left, right) if equals else (left,)
     try:
-        sides = [read_expression(side) for side in ((left, right) if equals else (left,))]
-        unknowns = set().union(*(side.free_symbols for side in sides))
+        try:
+            unknowns = set().union(*(read_rational_expression(term).symbols for term in terms))
+        except NonRationalExpressionError:
+            unknowns = set().union(*(read_expression(term).free_symbols for term in terms))
     # not a failure: what cannot be read as mathematics is not mathematics.
     except (ValueError, AttributeError):
         return None

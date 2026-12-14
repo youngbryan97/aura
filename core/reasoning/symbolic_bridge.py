@@ -14,6 +14,7 @@ class SymbolicResult:
     engine: str
     result: Any
     proof_trace: str
+    provisional: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"ok": self.ok, "engine": self.engine, "result": str(self.result), "proof_trace": self.proof_trace}
@@ -242,20 +243,23 @@ class SymbolicBridge:
             return SymbolicResult(False, "sympy", repr(exc), "solver_error")
 
     def solve_equation(self, equation: str, symbol: str = "x") -> SymbolicResult:
-        """Solve an equation/expression for a symbol, exactly (sympy)."""
+        """Solve under the original domain of the equation."""
         try:
-            import sympy as sp
+            from core.reasoning.rational_equations import solve_rational_equation
+            from core.reasoning.read_as_mathematics import NonRationalExpressionError
 
-            from core.reasoning.read_as_mathematics import read_expression
+            try:
+                roots = solve_rational_equation(equation, symbol)
+            except NonRationalExpressionError:
+                import sympy as sp
 
-            sym = sp.Symbol(symbol)
-            if "=" in equation:
-                lhs, rhs = equation.split("=", 1)
-                expr = read_expression(lhs) - read_expression(rhs)
-            else:
-                expr = read_expression(equation)
-            roots = sp.solve(expr, sym)
-            return SymbolicResult(True, "sympy", roots, f"sympy.solve({equation!r}, {symbol}) = {roots}")
+                from core.reasoning.read_as_mathematics import read_expression
+
+                lhs, separator, rhs = equation.partition("=")
+                expr = read_expression(lhs) - read_expression(rhs if separator else "0")
+                roots = sp.solve(expr, sp.Symbol(symbol))
+                return SymbolicResult(bool(roots), "sympy", roots, "symbolic candidate search", provisional=True)
+            return SymbolicResult(True, "sympy", roots, "exact polynomial roots with the original domain")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             return SymbolicResult(False, "sympy", repr(exc), "solver_error")
 

@@ -47,7 +47,7 @@ def test_plain_type_is_read_by_its_letters_and_by_its_phrases():
 
 def test_what_a_number_or_a_quantity_is_counted_in_is_not_a_factor():
     assert _sides("Power (Watts) = Voltage (Volts) × Current (Amperes)", PHRASES) == ["Power", "Current*Voltage"]
-    assert _sides("A = (4 + 1.675) × 6 / 2 = 17.026 cm²", PHRASES)[-1] == "17.0260000000000"
+    assert _sides("A = (4 + 1.675) × 6 / 2 = 17.026 cm²", PHRASES)[-1] == "8513/500"
 
 
 def test_thousands_percentages_and_money_are_read_as_numbers():

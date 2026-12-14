@@ -120,3 +120,49 @@ def test_no_part_of_her_reads_text_by_running_it_as_mathematics():
                 if called in {"sympify", "parse_expr", "nsimplify"}:
                     found.append(f"{path.relative_to(root)}:{node.lineno}")
     assert found == []
+
+
+@pytest.mark.parametrize(("equation", "roots"), [
+    ("((x - 1)/(x - 1)) * (x - 1) * (x - 2) = 0", "[2]"),
+    ("1/(1/x) = 0", "[]"),
+    ("x/(x-x) = 2", "[]"),
+    ("(x - 2)**-1 * (x - 2)**2 = 0", "[]"),
+    ("0.1000000000000000001 + x = 0.3", "[1999999999999999999/10000000000000000000]"),
+    ("(x - 2) * (x - 2) * (x + 2) = 0", "[-2, 2]"),
+])
+def test_exact_equations_preserve_original_domains_and_literal_precision(equation, roots):
+    result = SymbolicBridge().solve_equation(equation)
+    assert result.ok and not result.provisional
+    assert str(result.result) == roots
+    assert solve_exact(f"solve {equation}").answer == roots
+
+
+def test_a_cancelled_identity_keeps_its_entire_domain_as_a_condition():
+    import sympy as sp
+
+    from core.cognition.her_ways_of_thinking import _written_as_mathematics
+
+    expression = "(x - 2)**-2 * (x - 2)**2 = 1"
+    problem = _written_as_mathematics(expression)
+    assert problem == {"do": "solve", "expression": expression, "unknown": "x"}
+    result = SymbolicBridge().solve_equation(expression)
+    assert result.ok and not result.provisional
+    assert result.result.contains(2) == sp.S.false
+    assert result.result.contains(3) == sp.S.true
+    assert SymbolicBridge().solve_equation("x = x").result == sp.S.Complexes
+
+
+def test_an_open_symbolic_search_does_not_become_a_settled_result():
+    from core.cognition.worked_apart import Worked, _mathematics
+
+    expression = "sin(x) = 0"
+    fallback = SymbolicBridge().solve_equation(expression)
+    assert fallback.ok and fallback.provisional
+    assert not solve_exact(f"solve {expression}").ok
+    worked = Worked("mathematics", *_mathematics({"do": "solve", "expression": expression, "unknown": "x"}))
+    assert worked.answer and not worked.established
+
+
+def test_ordinary_symbolic_evaluation_uses_each_digits_place_value():
+    assert read_expression("0.1 + 0.2 - 0.3") == 0
+    assert read_expression("0.1000000000000000001 - 0.1") == Fraction(1, 10**19)

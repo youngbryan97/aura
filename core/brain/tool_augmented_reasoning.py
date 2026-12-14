@@ -81,7 +81,7 @@ def solve_exact(query: str) -> ToolResult:
         eq = _normalize_expr(ms.group(2) or "")
         sym = ms.group(1) or ms.group(3) or _guess_symbol(eq)
         res = bridge.solve_equation(eq, sym)
-        if res.ok:
+        if res.ok and not res.provisional:
             return ToolResult(True, str(res.result), "solve_equation", eq, res.proof_trace)
 
     # Arithmetic evaluation: "what is 47 * 89" / "47*89"

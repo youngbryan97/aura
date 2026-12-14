@@ -16,9 +16,13 @@ import ast
 import math
 import re
 import sys
+from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["TooLargeError", "digits_allowed", "power_is_too_large", "read_expression"]
+from core.reasoning.mechanisms import numeric_literal
+
+__all__ = ["NonRationalExpressionError", "RationalExpression", "TooLargeError", "digits_allowed",
+           "power_is_too_large", "read_expression", "read_rational_expression"]
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*")
 #: The interpreter's bound where it has been turned off: its default.
@@ -112,8 +116,31 @@ def _functions() -> dict[str, tuple[Any, int, int]]:
             "min": (sp.Min, 2, many), "Min": (sp.Min, 2, many)}
 
 
+class NonRationalExpressionError(ValueError):
+    """This syntax needs a domain solver beyond rational functions."""
+
+
+@dataclass(frozen=True, slots=True)
+class RationalExpression:
+    value: Any
+    symbols: frozenset[Any]
+    nonzero: tuple[Any, ...]
+
+
 def read_expression(text: str) -> Any:
-    """``text`` as a SymPy expression; ValueError where it is not mathematics, or too large."""
+    """Read a mathematical expression with exact numeric literals."""
+    return _read_expression(text)
+
+
+def read_rational_expression(text: str) -> RationalExpression:
+    """Compile arithmetic with every original denominator kept as a domain condition."""
+    symbols: set[Any] = set()
+    nonzero: list[Any] = []
+    value = _read_expression(text, symbols=symbols, nonzero=nonzero)
+    return RationalExpression(value, frozenset(symbols), tuple(dict.fromkeys(nonzero)))
+
+
+def _read_expression(text: str, *, symbols: set[Any] | None = None, nonzero: list[Any] | None = None) -> Any:
     import sympy as sp
 
     written = str(text).strip().replace("^", "**")
@@ -130,10 +157,18 @@ def read_expression(text: str) -> Any:
     def built(node: ast.AST) -> Any:
         if isinstance(node, ast.Constant) and type(node.value) is int:
             return sp.Integer(node.value)
-        if isinstance(node, ast.Constant) and type(node.value) is float and math.isfinite(node.value):
-            return sp.Float(repr(node.value))
+        if isinstance(node, ast.Constant) and type(node.value) is float:
+            value = numeric_literal(node, written)
+            return sp.Rational(value.numerator, value.denominator)
         if isinstance(node, ast.Name) and _NAME.fullmatch(node.id) and node.id not in functions:
-            return constants.get(node.id) or sp.Symbol(node.id)
+            if node.id in constants:
+                if nonzero is not None:
+                    raise NonRationalExpressionError("a rational function requires rational coefficients")
+                return constants[node.id]
+            symbol = sp.Symbol(node.id)
+            if symbols is not None:
+                symbols.add(symbol)
+            return symbol
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
             operand = built(node.operand)
             return operand if isinstance(node.op, ast.UAdd) else -operand
@@ -145,16 +180,33 @@ def read_expression(text: str) -> Any:
                 return left - right
             if isinstance(node.op, ast.Mult):
                 return left * right
+            if isinstance(node.op, ast.Div) and nonzero is not None:
+                nonzero.append(right)
+                if right.is_zero:
+                    # The zero condition makes the entire original domain
+                    # empty. Keep traversing the remaining syntax.
+                    return sp.S.Zero
             if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right.is_zero:
                 raise ValueError("a division by nothing")
             if isinstance(node.op, ast.Div):
                 return left / right
+            if nonzero is not None and not isinstance(node.op, ast.Pow):
+                raise NonRationalExpressionError("the operation is outside rational functions")
             if isinstance(node.op, ast.FloorDiv):
                 return sp.floor(left / right)
             if isinstance(node.op, ast.Mod):
                 return sp.Mod(left, right)
             if isinstance(node.op, ast.Pow):
+                if nonzero is not None:
+                    if not right.is_Integer:
+                        raise NonRationalExpressionError("the exponent is outside rational functions")
+                    if right < 0:
+                        nonzero.append(left)
+                        if left.is_zero:
+                            return sp.S.Zero
                 return _bounded_power(left, right)
+        if nonzero is not None:
+            raise NonRationalExpressionError("the syntax is outside rational functions")
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in relations:
             return relations[type(node.ops[0])](built(node.left), built(node.comparators[0]))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in functions and not node.keywords:

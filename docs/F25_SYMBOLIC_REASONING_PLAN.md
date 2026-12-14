@@ -2849,3 +2849,19 @@ in 10.448 seconds. With the same warmup used at boot, the open result took
 0.695 seconds after 5.781 seconds of preparation. All 32 specified stages
 and 10 typed gaps passed in that warmed regression. No generation or
 external effects ran. The original sealed first-run receipt is unchanged.
+
+### Exact equation domains through ordinary mathematics
+
+Symbolic and numeric readers retain the original decimal spelling as a
+rational value. The one-variable equation solver carries requirements
+from divisions and negative powers even after the expression cancels.
+It removes forbidden factors from the equation using polynomial GCDs
+before finding roots. For an identity, it can return the entire complex
+domain under the retained exclusions without enumerating its points.
+
+The registered mathematics specialist and the ordinary equation tool use
+the same solver. Outside its rational-function grammar, a symbolic
+search can supply candidate solutions and keeps completion open. A
+matched replay compared 180 factored equations with independently
+specified root sets and 180 identities with independently specified
+excluded points. Every set agreed.

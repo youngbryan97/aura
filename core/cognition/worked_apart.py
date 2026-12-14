@@ -66,7 +66,7 @@ class DeferredWork:
     admission: dict[str, Any]
 
 
-def _mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
+def _mathematics(given: Mapping[str, Any]) -> _EngineAnswer:
     import sympy as sp
 
     from core.reasoning.read_as_mathematics import read_expression
@@ -80,9 +80,16 @@ def _mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
         return (f"{text} added up for every whole {unknown} from {first} to {last}", sum_by_formula(text, unknown, first, last),
                 "by a formula proved by induction: it is right at the first, and each step adds the next")
     if do == "solve":
-        left, _equals, right = text.partition("=")
-        answer: Any = sp.solve(read_expression(left) - read_expression(right or "0"), symbol)
-        return f"solve {text} for {unknown}", str(answer) if answer else "it has no solution that was found", "solved symbolically"
+        from core.reasoning.symbolic_bridge import SymbolicBridge
+
+        solved = SymbolicBridge().solve_equation(text, unknown)
+        if not solved.ok:
+            raise ValueError("no solution was established")
+        asked = f"solve {text} for {unknown}"
+        answer = str(solved.result) if solved.result != [] else "no solutions"
+        if solved.provisional:
+            return asked, f"Candidate solutions: {answer}", solved.proof_trace, {"status": "unresolved"}
+        return asked, answer, solved.proof_trace
     expression = read_expression(text)
     if do == "simplify":
         return f"simplify {text}", str(sp.simplify(expression)), "simplified symbolically"

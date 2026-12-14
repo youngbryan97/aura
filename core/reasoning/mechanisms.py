@@ -255,6 +255,24 @@ def arithmetic_equality_terms(statement: str) -> tuple[str, str] | None:
     return first, second
 
 
+def numeric_literal(node: ast.Constant, expression: str) -> Fraction:
+    """Read a numeric literal without converting its spelling through a float."""
+    if type(node.value) is int:
+        return Fraction(node.value)
+    if type(node.value) is not float:
+        raise ValueError("a numeric literal is required")
+    spelling = ast.get_source_segment(expression, node)
+    if spelling is None:
+        raise ValueError("numeric literal has no retained spelling")
+    try:
+        decimal = Decimal(spelling.replace("_", ""))
+    except ArithmeticError as exc:
+        raise ValueError("numeric literal exceeds the precision budget") from exc
+    if abs(decimal.as_tuple().exponent) > 4096:
+        raise ValueError("numeric literal exceeds the precision budget")
+    return Fraction(decimal)
+
+
 def evaluate_numeric_term(expression: str, *, require_operation: bool = False) -> Fraction:
     """Evaluate a full term, preserving the original spelling of numeric literals."""
     if len(expression) > 4096:
@@ -269,20 +287,8 @@ def evaluate_numeric_term(expression: str, *, require_operation: bool = False) -
 
     class LiteralValues(ast.NodeTransformer):
         def visit_Constant(self, node: ast.Constant) -> ast.Name:
-            if type(node.value) not in (int, float):
-                raise ValueError("a numeric literal is required")
             name = f"literal_{len(literals)}"
-            if type(node.value) is int:
-                value = Fraction(node.value)
-            else:
-                spelling = ast.get_source_segment(expression, node)
-                if spelling is None:
-                    raise ValueError("numeric literal has no retained spelling")
-                decimal = Decimal(spelling.replace("_", ""))
-                if abs(decimal.as_tuple().exponent) > 4096:
-                    raise ValueError("numeric literal exceeds the precision budget")
-                value = Fraction(decimal)
-            literals[name] = value
+            literals[name] = numeric_literal(node, expression)
             return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
 
     if any(not isinstance(node, (ast.Expression, ast.Constant, ast.BinOp, ast.UnaryOp,
