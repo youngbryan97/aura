@@ -88,6 +88,35 @@ def test_last_answer_envelope_is_authoritative():
     assert r.ok is False and r.checked is True
 
 
+@pytest.mark.parametrize("draft", [
+    "Do not use 42.",
+    "The answer isn't 42.",
+    "The answer is not 42.",
+    "The answer could be 42.",
+    "A possible answer is 42.",
+    "If the input changed, the answer is 42.",
+    "The answer is 42?",
+    "The answer is unknown. For example, 42.",
+    "An example was:\n“Answer: 42”.",
+    "My earlier draft said:\n```\nAnswer: 42\n```",
+    "An unclosed example:\n~~~\nAnswer: 42",
+    "Answer: not 42.",
+    "<answer>42 or a different value</answer>",
+])
+def test_mentions_and_denials_cannot_pass_as_a_numeric_conclusion(draft):
+    result = _verify(draft, "What is 6 times 7?")
+    assert not result.ok and not result.reaches_the_answer
+
+
+@pytest.mark.parametrize("draft", [
+    "42", "6 * 7 = 42.", "<answer>42</answer>", "Answer: **42**.",
+    "The product is 42.", "I multiply the factors. The product is 42.",
+    "I checked a calculation.\n~~~\n6 * 7\n~~~\nAnswer: 42.",
+])
+def test_affirmative_numeric_conclusions_still_pass(draft):
+    assert _verify(draft, "What is 6 times 7?").reaches_the_answer
+
+
 # A draft cut by its token cap before any answer, as an AIME draft was in the F04 typed-lane proof on
 # 12 November 2026: working in LaTeX, no final answer, a question no exact value is derived from.
 CUT_DRAFT = (

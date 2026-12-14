@@ -7,6 +7,7 @@ a confident calculation error becomes a hard fail.
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 from fractions import Fraction
@@ -19,7 +20,7 @@ from .base import VerificationResult
 _NUM = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?(?:/[-+]?\d+)?")
 _ANSWER_TAG_RE = re.compile(r"<answer\b[^>]*>(.*?)</answer>", re.I | re.S)
 _FINAL_MARKER_RE = re.compile(
-    r"(?:^|\n)\s*(?:FINAL_ANSWER|final\s+answer|answer)\s*(?::|=|\bis\b)\s*(.+)",
+    r"\s*(?:FINAL_ANSWER|final\s+answer|answer)\s*(?::|=|\bis\b)\s*(.+)",
     re.I,
 )
 # Bounds keep derivation exact and cheap (no giant powers/factorials).
@@ -76,39 +77,107 @@ def _derive_exact_answer(question: str) -> tuple[str, str] | None:
     return None
 
 
-def _final_answer_surface(text: str) -> str:
-    """Return the candidate's final asserted answer, never an intermediate step."""
+def _scalar_surface(text: str) -> str | None:
+    token = text.strip().removesuffix(".").rstrip()
+    for left, right in (("**", "**"), ("$", "$"), (r"\boxed{", "}")):
+        if token.startswith(left) and token.endswith(right):
+            token = token[len(left):-len(right)].strip()
+    token = token.replace("−", "-")
+    return token if _NUM.fullmatch(token) else None
+
+
+def _asserted_scalar(text: str) -> str | None:
+    """Read a scalar or a closed equation whose right side gives it."""
+    from core.conversation.computable_math import _exact_arithmetic, _normalize_notation
+
+    literal = _scalar_surface(text)
+    if literal is not None:
+        return literal
+    left, equal, right = text.partition("=")
+    result = _scalar_surface(right) if equal else None
+    if result is None:
+        return None
+    normalized_left = _normalize_notation(left)
+    try:
+        # Validate any thousands separators before the arithmetic reader
+        # removes them.
+        for number in re.findall(r"[\d,]+", normalized_left):
+            if "," in number:
+                _i(number)
+        value = _exact_arithmetic(normalized_left)
+        return result if value == _exact_number(result) else None
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _labelled_answer(text: str) -> str | None:
+    envelope = _ANSWER_TAG_RE.fullmatch(text)
+    marker = envelope or _FINAL_MARKER_RE.fullmatch(text)
+    return _asserted_scalar(marker[1]) if marker is not None else None
+
+
+def _final_answer_surface(text: str) -> str | None:
+    """Read a whole numeric conclusion with its assertion and scope intact."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
 
     rendered = str(text or "").strip()
-    tagged = _ANSWER_TAG_RE.findall(rendered)
-    if tagged:
-        return tagged[-1].strip()
-    marked = _FINAL_MARKER_RE.findall(rendered)
-    if marked:
-        return marked[-1].strip()
-    # Natural prose without an explicit envelope remains supported, but only
-    # its last numeric conclusion is eligible for an exact numeric target.
-    numbers = _NUM.findall(rendered)
-    return numbers[-1] if numbers else rendered
+    if not rendered:
+        return None
+    literal = _asserted_scalar(rendered)
+    if literal is not None:
+        return literal
+    # Exact envelopes and labels are grounded in their whole payload.
+    final_line = rendered.rsplit("\n", 1)[-1].strip()
+    line_start = rendered.rfind(final_line)
+    fences = markdown_fences(rendered)
+    prose = rendered
+    for fence in reversed(fences):
+        prose = prose[:fence.start] + " " * (fence.end - fence.start) + prose[fence.end:]
+    protected = (*quotation_spans(prose, include_unclosed=True), *((fence.start, fence.end) for fence in fences))
+    if not any(end > line_start for _start, end in protected):
+        labelled = _labelled_answer(final_line)
+        if labelled is not None:
+            return labelled
+
+    document = parse(prose)
+    if document is None:
+        return None
+    sentence = list(document.sents)[-1]
+    if any(start < sentence.end_char and end > sentence.start_char for start, end in protected):
+        return None
+    labelled = _labelled_answer(sentence.text)
+    if labelled is not None:
+        return labelled
+    predicate = sentence.root
+    children = tuple(predicate.children)
+    if predicate.lemma_ != "be" or sentence.text.endswith("?"):
+        return None
+    subjects = [child for child in children if child.dep_ == "nsubj"]
+    values = [child for child in children if child.dep_ == "attr"]
+    if len(subjects) != 1 or len(values) != 1 or subjects[0].i >= predicate.i:
+        return None
+    if any(child.dep_ not in {"nsubj", "attr", "punct"} for child in children):
+        # A modal, scoped denial, or subordinate condition changes the claim.
+        return None
+    if any(token.dep_ == "det" and "Ind" in token.morph.get("Definite") for token in subjects[0].children):
+        return None
+    value = values[0]
+    return _scalar_surface(value.doc[value.left_edge.i:value.right_edge.i + 1].text)
 
 
 def _final_answer_matches(text: str, exact: str) -> bool:
     """Compare the exact target to the final asserted answer only."""
 
     surface = _final_answer_surface(text)
-    try:
-        target = _exact_number(exact)
-    except (ValueError, ZeroDivisionError):
-        return exact.strip().casefold() == surface.strip().casefold()
-    numbers = _NUM.findall(surface)
-    if len(numbers) != 1:
+    if surface is None:
         return False
     try:
-        final_value = _exact_number(numbers[-1])
+        return _exact_number(surface) == _exact_number(exact)
     # not a failure: a value that is not a number is not one this can read.
     except (ValueError, ZeroDivisionError):
         return False
-    return final_value == target
 
 
 def _exact_number(text: str) -> Fraction:
@@ -132,6 +201,9 @@ class MathTruthEngine:
         return task_type in self.domains
 
     async def verify(self, candidate: str, *, context: dict[str, Any] | None = None) -> VerificationResult:
+        return await asyncio.to_thread(self._verify_in_worker, candidate, context)
+
+    def _verify_in_worker(self, candidate: str, context: dict[str, Any] | None) -> VerificationResult:
         text = str(candidate or "")
         try:
             from core.reasoning.symbolic_bridge import SymbolicBridge

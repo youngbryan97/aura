@@ -64,10 +64,10 @@ async def _turn(monkeypatch, *, planted, draft: str):
 
 @pytest.mark.asyncio
 async def test_the_kept_answer_is_in_front_of_her_before_she_drafts(monkeypatch):
-    thought, shown = await _turn(monkeypatch, planted=_planted("restated"), draft="It comes out to 374.")
+    thought, shown = await _turn(monkeypatch, planted=_planted("restated"), draft="The greatest common divisor is 374.")
 
     assert "[SKILL RESULT: kept_procedure]" in shown and "Answer: 374" in shown
-    assert thought.content == "It comes out to 374."
+    assert thought.content == "The greatest common divisor is 374."
     assert thought.metadata["kept_procedure"]["family"] == "dm_numbers__gcd"
 
 

@@ -224,7 +224,10 @@ class _FakeCorpusStore:
     def __init__(self, hits):
         self._hits = hits
 
-    def search(self, query, limit=5, *, deadline_s=None, source="", not_source="", require_complete=False):
+    def search(
+        self, query, limit=5, *, deadline_s=None, source="", not_source="", require_complete=False,
+        as_written=False, witness_documents=False, opening_chars=None, prefer_phrase=False,
+    ):
         return self._hits[:limit]
 
 
