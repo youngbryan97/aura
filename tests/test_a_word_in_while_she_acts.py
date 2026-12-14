@@ -217,15 +217,15 @@ def test_that_it_is_held_reaches_the_clock_that_ends_what_is_stuck(monkeypatch):
     monkeypatch.setattr(word_in, "SAYS_IT_IS_HELD_S", 0.02)
 
     async def go():
-        place = still_getting_somewhere.a_place_to_report_it()
-        before = dict(place)
-        with working_on(work := _work()):
-            work.hold()
-            waiting = asyncio.create_task(a_word_in())
-            await asyncio.sleep(0.1)
-            work.go_on()
-            await waiting
-        return before, dict(place)
+        with still_getting_somewhere.a_place_to_report_it() as place:
+            before = place.last
+            with working_on(work := _work()):
+                work.hold()
+                waiting = asyncio.create_task(a_word_in())
+                await asyncio.sleep(0.1)
+                work.go_on()
+                await waiting
+            return before, place.last
 
     before, after = asyncio.run(go())
     assert before != after

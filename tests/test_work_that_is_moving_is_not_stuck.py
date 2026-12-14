@@ -20,7 +20,7 @@ from core.governance_context import (
     stay_governed_for,
 )
 from core.resilience.cognitive_governor import CognitiveGovernor
-from core.runtime.still_getting_somewhere import it_got_somewhere
+from core.runtime.still_getting_somewhere import a_place_to_report_it, it_got_somewhere
 
 
 @pytest.mark.asyncio
@@ -142,6 +142,32 @@ async def test_a_stop_waits_for_the_nested_governed_work_to_put_its_state_away()
 @pytest.mark.asyncio
 async def test_a_report_from_nowhere_is_not_an_error():
     assert it_got_somewhere("nobody is listening") is False
+
+
+@pytest.mark.asyncio
+async def test_nested_work_reports_to_its_active_owner_and_late_work_cannot():
+    finish = asyncio.Event()
+    descendant = None
+
+    async def finish_late():
+        await finish.wait()
+        return it_got_somewhere("late report")
+
+    async def nested():
+        nonlocal descendant
+        assert it_got_somewhere("verified step")
+        descendant = asyncio.create_task(finish_late())
+        return {"ok": True}
+
+    with a_place_to_report_it() as outer:
+        assert await CognitiveGovernor().execute_safely("nested", nested) == {"ok": True}
+        assert outer.note == "verified step"
+        assert it_got_somewhere("caller continued")
+        assert outer.note == "caller continued"
+        finish.set()
+        assert await descendant is False
+        assert outer.note == "caller continued"
+    assert it_got_somewhere("there is no longer an owner") is False
 
 
 def test_a_move_landed_in_a_game_on_a_page_reaches_the_pages_pursuit():

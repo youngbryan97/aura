@@ -208,7 +208,10 @@ def test_page_work_is_given_what_the_browser_says_it_costs():
 
 
 def test_each_question_decided_is_reported_as_progress(monkeypatch):
-    from core.runtime.still_getting_somewhere import a_place_to_report_it, when_it_last_got_somewhere
+    from core.runtime.still_getting_somewhere import (
+        a_place_to_report_it,
+        when_it_last_got_somewhere,
+    )
 
     class Router:
         async def think(self, prompt, **_kw):
@@ -233,16 +236,20 @@ def test_each_question_decided_is_reported_as_progress(monkeypatch):
     from core.self import where_i_stand
 
     # Every item measured first, then each one thought about as it is answered.
+    # The isolated test has no resident self-evidence to measure the fixture.
+    monkeypatch.setattr(where_i_stand, "where_she_stands",
+                        lambda *_: where_i_stand.Lean(toward=0.25, first=0.25, second=0.5,
+                                                     measured=True, gap=0.25))
     monkeypatch.setattr(where_i_stand, "themes_among", lambda names: [list(range(len(names)))])
     heard: list[str] = []
     asyncio.run(answered_and_thought(skill, "take the test", page, [], None, on_progress=heard.append))
     assert heard == ["a question measured"] * 3 + ["a question thought about"] * 3
 
     async def in_a_run():
-        slot = a_place_to_report_it()
         from core.runtime.still_getting_somewhere import it_got_somewhere
 
-        it_got_somewhere("a question decided")
-        return when_it_last_got_somewhere(slot)
+        with a_place_to_report_it() as slot:
+            it_got_somewhere("a question decided")
+            return when_it_last_got_somewhere(slot)
 
     assert asyncio.run(in_a_run()) < 1.0

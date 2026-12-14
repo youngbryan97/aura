@@ -51,56 +51,56 @@ class CognitiveGovernor:
             # another one; work that says nothing is cancelled, as before.
             # Work that never reports is unchanged: its first budget is its
             # only one.
-            slot = a_place_to_report_it()
-            running = asyncio.ensure_future(coroutine(*args, **kwargs))
-            try:
-                while True:
-                    # What it is allowed lasts past when it is asked whether it is still moving, or it would have run
-                    # out by the time it was given as long again. LIVE 29 November 2026 at 05:30:57 a game was given
-                    # longer, and its next click, in that second, was refused as made outside a governed scope.
-                    stay_governed_for(2 * budget)
-                    done, _ = await asyncio.wait((running,), timeout=budget)
-                    if done:
-                        result = running.result()
-                        self._record_success()
-                        return result
-                    since = when_it_last_got_somewhere(slot)
-                    if since <= budget:
-                        logger.info(
-                            "Task %s has run past %.0fs and is still getting "
-                            "somewhere (%s %.0fs ago); giving it as long again.",
-                            task_name, budget, slot.get("note") or "it moved", since,
-                        )
-                        continue
-                    running.cancel()
-                    await asyncio.gather(running, return_exceptions=True)
-                    break
-            except asyncio.CancelledError:
-                # The wait leaves the child running. A caller's stop still
-                # owns the child and its teardown.
-                if not running.done():
-                    running.cancel()
-                    await asyncio.gather(running, return_exceptions=True)
-                raise
-            except (RuntimeError, TimeoutError, AttributeError) as e:
-                record_degradation('cognitive_governor', e)
-                # describe_error, not str(e): a bare RuntimeError() renders as
-                # nothing, and an empty cause is the same as no report at all.
-                logger.error("Task %s failed: %s", task_name, describe_error(e))
-                await self._record_failure()
-                return {"ok": False, "status": "failed", "error": describe_error(e)}
+            with a_place_to_report_it() as slot:
+                running = asyncio.ensure_future(coroutine(*args, **kwargs))
+                try:
+                    while True:
+                        # What it is allowed lasts past when it is asked whether it is still moving, or it would have run
+                        # out by the time it was given as long again. LIVE 29 November 2026 at 05:30:57 a game was given
+                        # longer, and its next click, in that second, was refused as made outside a governed scope.
+                        stay_governed_for(2 * budget)
+                        done, _ = await asyncio.wait((running,), timeout=budget)
+                        if done:
+                            result = running.result()
+                            self._record_success()
+                            return result
+                        since = when_it_last_got_somewhere(slot)
+                        if since <= budget:
+                            logger.info(
+                                "Task %s has run past %.0fs and is still getting "
+                                "somewhere (%s %.0fs ago); giving it as long again.",
+                                task_name, budget, slot.note or "it moved", since,
+                            )
+                            continue
+                        running.cancel()
+                        await asyncio.gather(running, return_exceptions=True)
+                        break
+                except asyncio.CancelledError:
+                    # The wait leaves the child running. A caller's stop still
+                    # owns the child and its teardown.
+                    if not running.done():
+                        running.cancel()
+                        await asyncio.gather(running, return_exceptions=True)
+                    raise
+                except (RuntimeError, TimeoutError, AttributeError) as e:
+                    record_degradation('cognitive_governor', e)
+                    # describe_error, not str(e): a bare RuntimeError() renders as
+                    # nothing, and an empty cause is the same as no report at all.
+                    logger.error("Task %s failed: %s", task_name, describe_error(e))
+                    await self._record_failure()
+                    return {"ok": False, "status": "failed", "error": describe_error(e)}
 
-            # The deadline was enforced and the child settled. Keep the
-            # operational event and circuit pressure without inventing an
-            # exception in this function for the repair system to reproduce.
-            logger.warning("Task %s timed out after its %.3gs bound.", task_name, budget)
-            record_event(
-                kind="cognitive_deadline_exceeded",
-                source="cognitive_governor",
-                summary=f"{task_name} exhausted its {budget:.3g}s progress budget",
-            )
-            await self._record_failure()
-            return {"ok": False, "status": "timeout", "error": "Operation took too long"}
+                # The deadline was enforced and the child settled. Keep the
+                # operational event and circuit pressure without inventing an
+                # exception in this function for the repair system to reproduce.
+                logger.warning("Task %s timed out after its %.3gs bound.", task_name, budget)
+                record_event(
+                    kind="cognitive_deadline_exceeded",
+                    source="cognitive_governor",
+                    summary=f"{task_name} exhausted its {budget:.3g}s progress budget",
+                )
+                await self._record_failure()
+                return {"ok": False, "status": "timeout", "error": "Operation took too long"}
 
     def _deferred(self) -> dict[str, Any]:
         result = {"ok": False, "deferred": True, "status": "deferred", "reason": "circuit_open"}
