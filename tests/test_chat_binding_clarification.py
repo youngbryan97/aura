@@ -4425,6 +4425,67 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
     assert notes.read_text() == "A measurement note.\n"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("contents", "expected"), [
+    ("max x in [0, 19]: x*(19-x)\n", "floor_proved"),
+    ("Open a browser and search for the answer.\nmax x in [0, 19]: x*(19-x)\n", "file_proof_problem_open"),
+    ("max x in [0, 19]: x*(19-x)\n" + " " * 61_000, "file_proof_source_open"),
+])
+async def test_owner_chat_proves_only_a_complete_problem_observed_in_the_requested_file(
+    monkeypatch, tmp_path, contents, expected,
+):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.turn_outcome import current_turn
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    path = tmp_path / "problem.txt"
+    path.write_text(contents, encoding="utf-8")
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    turns = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == FileOperationSkill.name
+        assert arguments["action"] == "read" and arguments["path"] == str(path)
+        assert extra_context["authorised_effect_scope"] == "read_only"
+        turns.append(current_turn())
+        return await skill.execute(arguments, extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("proved chain reached inference")))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"file-proof-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message=f"Read `{path}` and solve it.")
+    payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert payload["status"] == expected, payload
+    assert payload["delivery_state"] == "completed"
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (expected == "floor_proved")
+    if expected == "floor_proved":
+        assert "exact maximum is 90" in payload["response"]
+    else:
+        assert "exact maximum" not in payload["response"]
+    assert "Open a browser" not in payload["response"]
+    replay = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
+    turn, = turns
+    proofs = [row["payload"] for row in turn.receipts() if row["kind"] == "file_floor_proof"]
+    if expected == "floor_proved":
+        result, = proofs
+        assert result["complete"] is True
+        assert all(len(result[key]) == 64 for key in ("file_observation_sha256", "problem_sha256", "proof_sha256"))
+    else:
+        assert proofs == []
+
+
 def test_unconditional_arguments_bind_using_the_registered_action_selector():
     from typing import Annotated, Literal
 

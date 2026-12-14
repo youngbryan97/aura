@@ -133,6 +133,7 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
 
 async def execute_bound_file_operation(
     said: str, name: str, args: dict[str, Any], *, effect_scope: str, body_limit: int = 12_000,
+    observe_text: bool = False,
 ) -> OperationOutput:
     """Return one governed observation without settling the chat turn."""
     from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
@@ -200,6 +201,15 @@ async def execute_bound_file_operation(
             text += "\n\nMore entries matched than fit in this listing."
     text = str(text or "The requested file operation was verified.")
     status = "bound_file_observed" if read_only else "bound_file_effect_verified"
+    file_text = None
+    if observe_text and read_only and operation == "read":
+        from core.agency.task_result_bindings import observed_file_text
+
+        try:
+            file_text = observed_file_text(result)
+        except ValueError:
+            # A readable preview may lack the complete source required by a dependent computation.
+            pass
     if (turn := current_turn()) is not None:
         if truncated:
             disposition = FileDisposition.PARTIAL
@@ -210,4 +220,4 @@ async def execute_bound_file_operation(
             "disposition": disposition.value,
         }, once=True)
         offer_activity(FILE_OBSERVATION_SOURCE, disposition.workspace_payload(), "Observed the requested file operation")
-    return OperationOutput(text, not truncated, status=status)
+    return OperationOutput(text, not truncated, status=status, file_text=file_text)

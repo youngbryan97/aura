@@ -13,7 +13,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -25,6 +25,9 @@ from interface.routes.chat_common import (
     logger,
 )
 
+if TYPE_CHECKING:
+    from core.agency.task_result_bindings import ObservedFileText
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class OperationOutput:
@@ -35,6 +38,7 @@ class OperationOutput:
     status: str = "bound_operation_observed"
     terminal_view: dict[str, Any] | None = None
     approval: dict[str, Any] | None = None
+    file_text: ObservedFileText | None = None
 
 
 def observed_capability_response(
