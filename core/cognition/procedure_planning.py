@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from itertools import count
@@ -446,7 +446,10 @@ def _search_procedure_plans(
             gap_summary if complete and not stale_evidence and inventory == "current" else None, inventory,
         )
 
-    def search_key(needed, observations, path):
+    def search_key(
+        needed: tuple[tuple[str, Precondition], ...], observations: tuple[tuple[str, Precondition], ...],
+        path: tuple[str, ...],
+    ) -> Hashable:
         key = (
             tuple(key for key, _ in needed),
             tuple((owner, _requirement_key(check)) for owner, check in observations),

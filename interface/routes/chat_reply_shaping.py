@@ -1291,7 +1291,11 @@ def _strip_ungrounded_vocative_reply(user_message: str, reply: str) -> str:
 async def _correct_unfulfilled_write_claims(reply_text: object, user_message: object = "") -> object:
     """Apply independently observed filesystem absences to their source sentences."""
     from core.brain.her_turn_as_asked import the_record_says
-    from core.conversation.claimed_effect import find_unaddressed_write_claims, find_unfulfilled_write_claims
+    from core.conversation.claimed_effect import (
+        ClaimedWrite,
+        find_unaddressed_write_claims,
+        find_unfulfilled_write_claims,
+    )
     from core.runtime.executors import run_blocking_io
     from core.utils.text_after_removal import without_spans
 
@@ -1299,7 +1303,7 @@ async def _correct_unfulfilled_write_claims(reply_text: object, user_message: ob
     if not text.strip():
         return reply_text
 
-    def observe():
+    def observe() -> list[ClaimedWrite]:
         return find_unfulfilled_write_claims(text) + find_unaddressed_write_claims(text, user_message)
 
     try:
