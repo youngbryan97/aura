@@ -18,6 +18,8 @@ from core.runtime.release_certificate import (
     REQUIREMENTS,
     CertificateBuilder,
     RequirementStatus,
+    load_certificate,
+    write_certificate_async,
 )
 
 
@@ -285,3 +287,13 @@ def test_release_cli_keeps_smoke_separate_and_binds_the_receipt_revision(tmp_pat
     assert results["conversation_soak"]["detail"]["artifact_sha256"]
     monkeypatch.setattr(sys, "argv", ["certify", "--evidence", "memory_ceiling=pass:peak_gb=10"])
     assert cli.main() == 2
+
+
+@pytest.mark.asyncio
+async def test_a_certificate_written_is_read_back_as_it_was(tmp_path):
+    """Until 15 December 2026 the write lacked the schema the gateway requires, so it raised and was recorded as a
+    degradation, and the reader would have handed on the gateway's envelope in place of the certificate."""
+    certificate = _complete().build()
+    where = await write_certificate_async(certificate, path=tmp_path / "certificate.json")
+    assert where == str(tmp_path / "certificate.json")
+    assert load_certificate(where) == certificate.to_dict()

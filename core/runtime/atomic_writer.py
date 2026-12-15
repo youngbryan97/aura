@@ -990,6 +990,17 @@ def read_json_envelope(path: PathLike) -> dict[str, Any]:
     return data
 
 
+def json_payload(path: PathLike) -> Any:
+    """What was written to ``path``: the payload of the envelope ``atomic_write_json`` writes, or the whole of a file
+    written without one. A reader handed the envelope itself finds none of its own keys at the top, and until 15
+    December 2026 three of them were: her influence ledger, her durable learning ledger and her release certificates
+    were each written and never read back."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "schema_version" in data and "payload" in data:
+        return data["payload"]
+    return data
+
+
 def cleanup_partial_writes(directory: PathLike) -> int:
     """Remove leftover temp files from interrupted writes. Returns count."""
     parent = Path(directory)

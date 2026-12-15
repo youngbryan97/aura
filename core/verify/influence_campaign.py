@@ -182,9 +182,13 @@ def load_persisted_ledger() -> bool:
     try:
         if not path.exists():
             return False
-        import json
+        from core.runtime.atomic_writer import json_payload
 
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        # `persist_ledger` writes through the gateway, which keeps what it is given under "payload" beside its
+        # schema. Until 15 December 2026 the whole file was handed to the ledger, which found no version at its top
+        # and kept nothing. Her logs from 5 to 14 December hold 84 campaigns, 73 of them with all three trials done,
+        # and not one restart that restored a sample.
+        payload = json_payload(path)
     except (OSError, ValueError) as exc:
         record_degradation(
             "influence_campaign",

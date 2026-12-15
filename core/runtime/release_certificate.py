@@ -27,7 +27,6 @@ commit it was produced at, and evidence from a different commit is
 from __future__ import annotations
 
 import enum
-import json
 import logging
 import subprocess
 import time
@@ -344,9 +343,11 @@ async def write_certificate_async(
         from core.runtime.file_write_gateway import get_file_write_gateway
 
         with local_internal_governed_scope("release_certificate", domain="state_mutation"):
-            return await get_file_write_gateway().write_json_async(
-                target, certificate.to_dict(), source="release_certificate"
+            await get_file_write_gateway().write_json_async(
+                target, certificate.to_dict(), schema_version=1, schema_name="release_certificate",
+                source="release_certificate"
             )
+            return str(target)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation(
             "release_certificate",
@@ -359,7 +360,9 @@ async def write_certificate_async(
 
 def load_certificate(path: Path | str) -> dict[str, Any] | None:
     try:
-        return json.loads(Path(path).read_text("utf-8"))
+        from core.runtime.atomic_writer import json_payload
+
+        return json_payload(path)
     except (OSError, ValueError) as exc:
         # None reads as "no certificate here", and a certificate that exists
         # and will not parse is a different thing to know.

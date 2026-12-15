@@ -39,7 +39,6 @@ system rather than a logging convention.
 from __future__ import annotations
 
 import enum
-import json
 import os
 import threading
 import time
@@ -460,9 +459,10 @@ class DurableLearningGate:
             from core.runtime.file_write_gateway import get_file_write_gateway
 
             with local_internal_governed_scope(source, domain="state_mutation"):
-                return await get_file_write_gateway().write_json_async(
-                    self._ledger_path, payload, source=source
+                await get_file_write_gateway().write_json_async(
+                    self._ledger_path, payload, schema_version=1, schema_name="durable_learning", source=source
                 )
+                return str(self._ledger_path)
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "durable_learning",
@@ -480,7 +480,9 @@ class DurableLearningGate:
         if self._ledger_path is None or not self._ledger_path.exists():
             return False
         try:
-            payload = json.loads(self._ledger_path.read_text("utf-8"))
+            from core.runtime.atomic_writer import json_payload
+
+            payload = json_payload(self._ledger_path)
         except (OSError, ValueError) as exc:
             record_degradation(
                 "durable_learning",

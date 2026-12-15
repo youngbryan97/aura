@@ -145,6 +145,32 @@ async def test_verdicts_survive_a_boot():
 
 
 @pytest.mark.asyncio
+async def test_samples_written_to_her_ledger_file_are_read_back_after_a_restart(monkeypatch, tmp_path):
+    """Until 15 December 2026 the file the campaign wrote was never read back: the gateway keeps what it writes under
+    "payload", and the whole file went to the ledger. 84 campaigns in her logs, and no restart restored a sample."""
+    import core.runtime.state_ownership as state_ownership
+    from core.verify.influence_campaign import ledger_path, load_persisted_ledger, persist_ledger
+
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    channel = "test.campaign.file_round_trip"
+    _register(channel)
+
+    async def generate() -> str:
+        return apply_channel(channel, "shaped", neutral="bare")
+
+    await run_influence_campaign(generate=generate, channels=[channel], trials=6, per_generation_timeout_s=5.0,
+                                 deadline_s=30.0, persist=False)
+    taken = get_influence_ledger().as_dict()["channels"][channel]
+    await persist_ledger()
+    assert ledger_path().parent.parent.parent == tmp_path
+
+    reset_influence_ledger_for_test()
+    assert load_persisted_ledger() is True
+    assert get_influence_ledger().as_dict()["channels"][channel] == taken
+    assert get_influence_ledger().verdict(channel).verdict is Verdict.INFLUENTIAL
+
+
+@pytest.mark.asyncio
 async def test_a_campaign_refuses_rather_than_competing_for_the_model():
     """No headroom, no campaign. A probe that triggers shedding measures shedding."""
     channel = "test.campaign.admission"

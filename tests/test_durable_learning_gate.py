@@ -221,6 +221,21 @@ def test_the_report_counts_what_was_refused_and_what_awaits_review():
     assert report["quarantine_awaiting_review"] == 1
 
 
+@pytest.mark.asyncio
+async def test_the_ledger_it_writes_is_the_ledger_it_reads_after_a_restart(tmp_path):
+    """The round trip below writes its file by hand. Until 15 December 2026 the gate's own write lacked the schema the
+    gateway requires and raised, and its reader would have found the ledger under the gateway's envelope."""
+    path = tmp_path / "durable_learning.json"
+    gate = DurableLearningGate(ledger_path=path)
+    gate.admit(_update(evidence_id="ev-written"))
+    assert await gate.persist_async() == str(path)
+
+    restored = DurableLearningGate(ledger_path=path)
+    assert restored.load()
+    assert restored.durable_updates() == gate.durable_updates()
+    assert len(restored.invalidate_evidence("ev-written")) == 1
+
+
 def test_the_ledger_survives_a_round_trip(tmp_path):
     path = tmp_path / "durable_learning.json"
     gate = DurableLearningGate(ledger_path=path)
