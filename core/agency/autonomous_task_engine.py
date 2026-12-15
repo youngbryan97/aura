@@ -2563,12 +2563,14 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             native = await work_out_native_problem(
                 problem, within_s=60.0, source_roots=tuple(sorted(roots)),
                 max_chars=OBSERVED_PROBLEM_CHARS if roots else INLINE_PROBLEM_CHARS,
+                activity_task="task_engine",
             )
             if native is not None:
                 if native.receipt["status"] == "deferred":
                     return {"ok": False, "status": "deferred", "reason": native.text}
                 if not native.complete:
-                    return {"ok": False, "error": native.text}
+                    return {"ok": False, "error": native.text, "summary": native.text,
+                            "computation_receipt": native.receipt}
                 return {"ok": True, "verified": True, "summary": native.text, "computation_receipt": native.receipt}
             try:
                 admitted = await read_floor_input(problem)

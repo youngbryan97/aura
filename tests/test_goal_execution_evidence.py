@@ -177,6 +177,36 @@ async def test_goal_pursuit_uses_checked_floor_proofs_for_complete_native_proble
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("covered", [True, False])
+async def test_goal_pursuit_uses_the_registered_specialist_without_inquiry(monkeypatch, covered):
+    import json
+
+    from core.agency.goal_pursuit import GoalPursuitEngine
+
+    goal = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite trace model", "inputs": {
+        "start": "before", "states": {
+            "before": {"observation": "ready", "legal_actions": ["advance"]},
+            "after": {"observation": "complete", "terminal": 1, "legal_actions": []},
+        },
+        "observations": [{"before": "before", "action": "advance", "after": "after"}] if covered else [],
+    }})
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service",
+                        lambda *_args, **_kwargs: pytest.fail("the specialist goal started an inquiry"))
+    planner = GoalPlanner()
+    assert planner.classify(goal) == "native"
+    assert await planner.plan(goal, avoid=("native",)) == []
+    steps = await planner.plan(goal)
+    assert len(steps) == 1 and steps[0].approach == "native"
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal)
+    assert outcome.verified is covered and outcome.completed is covered
+    detail = outcome.receipts[0].steps[0].detail
+    if covered:
+        assert "best play yields outcome 1" in detail and "Receipt sha256" in detail
+    else:
+        assert "unobserved choice is 'advance'" in detail
+
+
+@pytest.mark.asyncio
 async def test_implicit_pursuit_cannot_take_a_desktop_action(monkeypatch, tmp_path):
     from core.epistemics import inquiry_engine
 

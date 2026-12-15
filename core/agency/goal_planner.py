@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
+from core.cognition.native_problem import read_native_problem, work_out_native_problem
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
 from core.skills.fluid_executor import Step, StepActionResult
@@ -58,6 +59,8 @@ class GoalPlanner:
 
     def classify(self, goal: str, *, avoid: Sequence[str] = ()) -> str:
         """Which approach fits this goal and remains available after earlier attempts."""
+        if read_native_problem(str(goal or "")) is not None:
+            return "none" if "native" in avoid else "native"
         return self._read_approach(goal, avoid)[0]
 
     def _read_approach(self, goal: str, avoid: Sequence[str]) -> tuple[str, HttpRequestInput | None]:
@@ -114,6 +117,8 @@ class GoalPlanner:
 
     async def plan(self, goal: str, *, avoid: Sequence[str] = ()) -> list[Step]:
         message = str(goal or "")
+        if message.lstrip().startswith("{") and await asyncio.to_thread(read_native_problem, message) is not None:
+            return [] if "native" in avoid else _tagged([self._native_step(message)], "native")
         try:
             admitted = await read_floor_input(message)
         except FloorInputDeferred as exc:
@@ -147,6 +152,24 @@ class GoalPlanner:
         return _tagged([self._investigate_step(goal)], kind)
 
     # ── sub-planners ──────────────────────────────────────────────────────
+
+    def _native_step(self, goal: str) -> Step:
+        async def solve() -> StepActionResult:
+            from core.capabilities.post_action_verifier import VerificationResult
+
+            result = await work_out_native_problem(goal, within_s=6.0, activity_task="goal_pursuit")
+            if result is None:
+                return StepActionResult(False, "The specialist input could no longer be bound.")
+            self._emit(goal, "native", result.text)
+            if not result.complete:
+                return StepActionResult(False, result.text, deferred=result.receipt["status"] == "deferred")
+            proof = result.receipt["receipt_sha256"]
+            return StepActionResult(
+                True, assessment=VerificationResult("checked_specialist_result", {"receipt_sha256": proof}, True,
+                                                    evidence=result.text + f" Receipt sha256 {proof}."),
+            )
+
+        return Step("solve the supplied specialist problem", solve, max_retries=0)
 
     def _floor_step(self, goal: str, admitted: FloorTurnInput) -> Step:
         async def prove() -> StepActionResult:

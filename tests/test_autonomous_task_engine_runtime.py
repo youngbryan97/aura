@@ -644,6 +644,7 @@ async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch,
     ("floor", "exact maximum is 90"),
     ("specialist", "yielded 1 m/s"),
     ("open", ""),
+    ("open_specialist", ""),
 ])
 async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monkeypatch, tmp_path, kind, expected):
     from core.agency.task_recovery import current_task_scope
@@ -662,6 +663,12 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
         "specialist": json.dumps({"schema": "aura.native_problem.v1", "backend": "quantity",
                                   "inputs": {"value": 3.6, "unit": "km/h", "to": "m/s"}}),
         "open": "A note without a complete problem.\n",
+        "open_specialist": json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite trace model", "inputs": {
+                "start": "before", "states": {"before": {"observation": "ready", "legal_actions": ["advance"]}},
+                "observations": [],
+            },
+        }),
     }[kind]
     source.write_text(content, encoding="utf-8")
     goal = f"Read {source} and solve it and then save the result to proof.txt."
@@ -707,7 +714,9 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
         assert written["content"].startswith("Specialist finding sha256:" if kind == "specialist" else "Floor proof sha256:")
     else:
         assert writes == []
-        assert "No complete integer problem could be bound" in settled.summary
+        expected_gap = ("unobserved choice is 'advance'" if kind == "open_specialist"
+                        else "No complete integer problem could be bound")
+        assert expected_gap in settled.summary
 
 
 @pytest.mark.asyncio

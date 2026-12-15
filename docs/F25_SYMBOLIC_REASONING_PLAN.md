@@ -3408,3 +3408,9 @@ cannot fill a missing choice. If observations disagree, the worker records
 the conflicting successors and leaves the model open. A complete trace yields
 a checked abstraction and policy. A fresh worker can reuse the policy from a
 different starting state after verifying the compiled model.
+
+The same native specialist registry feeds implicit goal pursuit. A complete
+trace can finish that goal with a checked result and a shared workspace
+receipt. An incomplete trace remains open with its observed gap. A task
+plan that reads the trace from a file can report the gap without passing it
+to a dependent write as a checked result.

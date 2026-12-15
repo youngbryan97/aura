@@ -47,7 +47,7 @@ def read_native_problem(text: str, *, max_chars: int = INLINE_PROBLEM_CHARS) -> 
 
 async def work_out_native_problem(
     text: str, *, within_s: float, source_roots: tuple[str, ...] = (),
-    max_chars: int = INLINE_PROBLEM_CHARS,
+    max_chars: int = INLINE_PROBLEM_CHARS, activity_task: str = "",
 ) -> NativeProblemAnswer | None:
     """Bind the worker's result to the complete input it revalidated."""
     started = time.monotonic()
@@ -75,4 +75,18 @@ async def work_out_native_problem(
     elif isinstance(result, Worked) and result.engine == backend:
         payload.update(asked=result.asked, answer=result.answer, method=result.how, worker_evidence=result.evidence)
         words = f"{result.asked[:1].upper()}{result.asked[1:]} yielded {result.answer}. {result.how}"
-    return NativeProblemAnswer(words, backend, complete, {**payload, "receipt_sha256": canonical_request_hash(payload)})
+    receipt = {**payload, "receipt_sha256": canonical_request_hash(payload)}
+    if activity_task:
+        from core.cognition.invoking_herself import Concern, publish_closed_invocation, record_closed_invocation
+        from core.runtime.errors import record_degradation
+
+        concern = Concern(text, way, task=activity_task, private=True, has_s=within_s, no_more_than="pure_compute")
+        try:
+            if complete:
+                await record_closed_invocation(concern, way, receipt, time.monotonic() - started, verified=True)
+            else:
+                publish_closed_invocation(concern, way, receipt, verified=False)
+        except (OSError, RuntimeError, ValueError) as exc:
+            record_degradation("native_problem.activity", exc, enforce_failure_policy=False,
+                               action="kept the specialist result after its activity record failed")
+    return NativeProblemAnswer(words, backend, complete, receipt)
