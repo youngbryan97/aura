@@ -207,6 +207,35 @@ def test_her_loop_reads_the_published_reading_and_never_takes_the_lock(monkeypat
     assert len(queued) == 1, "a due reading queued no refresh, or queued one per call"
 
 
+def test_a_locked_subsystem_only_reads_the_published_cpu_sample(monkeypatch) -> None:
+    import asyncio
+
+    from core.runtime import cpu_sampler
+    from core.runtime.lockdep import LockRank, checked_lock
+
+    queued: list[object] = []
+    monkeypatch.setattr(cpu_sampler, "_CPU_SAMPLE_LOCK", _NeverTaken())
+    monkeypatch.setattr(cpu_sampler, "done_by_the_walker", queued.append)
+    monkeypatch.setattr(cpu_sampler, "_CPU_SAMPLED_AT", 0.0)
+    monkeypatch.setattr(cpu_sampler, "_CPU_REFRESH_QUEUED", False)
+    monkeypatch.setattr(cpu_sampler, "_CPU_EVER_MEASURED", True)
+    monkeypatch.setattr(cpu_sampler, "_CPU_LAST_VALUE", 37.5)
+    lock = checked_lock("test.locked_resource_read", rank=LockRank.LEAF)
+
+    def read_locked():
+        with lock:
+            return cpu_sampler.measured_cpu_percent()
+
+    async def read_on_loop():
+        return read_locked()
+
+    assert read_locked() == 37.5
+    assert asyncio.run(read_on_loop()) == 37.5
+    assert queued == []
+    monkeypatch.setattr(cpu_sampler, "_CPU_EVER_MEASURED", False)
+    assert read_locked() is None
+
+
 def test_a_reading_never_taken_is_not_served_as_idle(monkeypatch) -> None:
     import asyncio
 

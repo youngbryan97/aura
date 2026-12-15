@@ -15,7 +15,7 @@ from typing import Any
 
 import psutil
 
-from core.runtime.lockdep import LockRank, checked_lock
+from core.runtime.lockdep import LockRank, checked_lock, get_validator
 from core.runtime.walks_on_one_thread import done_by_the_walker
 
 logger = logging.getLogger("Runtime.ResourceObservation")
@@ -199,9 +199,15 @@ def measured_cpu_percent() -> float | None:
     path that boot polls continuously, and a half-second wait per call took the
     runtime past the launcher's boot deadline and put it in a restart loop.
 
-    On her event loop it never takes the sampler's lock: see
-    ``_cpu_percent_without_waiting``. None means no reading has been taken yet.
+    The event loop can queue a refresh, and code holding a checked lock can
+    read the published measurement. Neither waits for the sampler.
+    None means no reading has been taken yet.
     """
+    if get_validator().held_names():
+        # Observation can be requested from a subsystem already in a
+        # critical section. Refreshing here would acquire another leaf lock
+        # and may scan processes or sleep while that subsystem is locked.
+        return _CPU_LAST_VALUE if _CPU_EVER_MEASURED else None
     if _on_her_event_loop():
         return _cpu_percent_without_waiting()
     # One sampler, and one snapshot for every thread that asks.

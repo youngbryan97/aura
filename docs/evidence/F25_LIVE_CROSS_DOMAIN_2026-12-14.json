@@ -102,5 +102,14 @@
     "final_requested_output_contract_kind": "counted_parts",
     "final_requested_output_contract_satisfied": true,
     "live": false
+  },
+  "post_trial_runtime_integrity": {
+    "observed_local_time": "16:54:04",
+    "revision": "1689d3ff591d49417081a4b77790f97a04b04368",
+    "taint": "L",
+    "first_reported_lock_violation": "rank_inversion",
+    "held": "vector_memory_engine.encode",
+    "requested": "resource_observation.cpu_sampler",
+    "repair": "A caller holding a checked lock reads the already published CPU measurement. Fresh sampling is owned by an unlocked caller or the sampler's worker."
   }
 }
