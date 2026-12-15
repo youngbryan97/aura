@@ -103,11 +103,26 @@ def test_attainable_ranges_require_independent_nonconstant_operands():
     with pytest.raises(ValueError, match="arithmetic replay"):
         check_quantity_guarantee(replace(exact, result=QuantityBounds.of(1)), "=", QuantityBounds.of(1))
 
-    enclosure = compute_knowledge(replace(request, bindings=difference.bindings), context)
-    assert enclosure.result == QuantityBounds.of(-6, 9)
+    square_via_alias = compute_knowledge(replace(request, bindings=difference.bindings), context)
+    assert square_via_alias.result == QuantityBounds.of(0, 9)
+    assert square_via_alias.exact_on_input_box
+    assert check_quantity_guarantee(square_via_alias, ">=", QuantityBounds.of(0))["status"] == "proved"
+
+    translated = replace(difference, model=replace(model, expression="(a - 1) * (b + 2)"))
+    translated_product = compute_knowledge(translated, context)
+    assert translated_product.result == QuantityBounds.of("-9/4", 10)
+    assert translated_product.exact_on_input_box
+    assert check_quantity_guarantee(translated_product, ">", QuantityBounds.of("-9/4"))[
+        "counterexample_output_si"
+    ] == "-9/4"
+
+    enclosure = compute_knowledge(
+        replace(difference, model=replace(model, expression="a * b * a")), context,
+    )
+    assert enclosure.result == QuantityBounds.of(-18, 27)
     assert enclosure.to_dict()["exact_on_input_box"] is False
     assert check_quantity_guarantee(enclosure, ">=", QuantityBounds.of(0))["status"] == "unresolved"
-    refutation = check_quantity_guarantee(enclosure, ">", QuantityBounds.of(9))
+    refutation = check_quantity_guarantee(enclosure, ">", QuantityBounds.of(27))
     assert refutation["status"] == "refuted"
     assert refutation["counterexample_output_si"] is None
 

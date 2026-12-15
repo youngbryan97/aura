@@ -190,7 +190,7 @@ def _evaluate_expression(
     axes = {name: bindings[name] if bindings is not None else name for name in values}
     quantities = {axes[name]: value for name, value in values.items()}
 
-    def affine(node: ast.AST, dimension: Dimension) -> _QuantityEvaluation | None:
+    def affine_terms(node: ast.AST) -> tuple[dict[str, Fraction], Fraction] | None:
         source = ast.get_source_segment(text, node)
         if source is None:
             return None
@@ -201,17 +201,42 @@ def _evaluate_expression(
         weights: dict[str, Fraction] = {}
         for name, weight in coefficients.items():
             identity = axes[name]
-            weights[identity] = weights.get(identity, Fraction(0)) + weight
+            bounds = quantities[identity]
+            if bounds.lower == bounds.upper:
+                constant += weight * bounds.lower
+            else:
+                weights[identity] = weights.get(identity, Fraction(0)) + weight
+        return {identity: weight for identity, weight in weights.items() if weight}, constant
+
+    def affine(node: ast.AST, dimension: Dimension) -> _QuantityEvaluation | None:
+        if (terms := affine_terms(node)) is None:
+            return None
+        weights, constant = terms
         low = high = constant
-        varying = set()
         for identity, weight in weights.items():
             bounds = quantities[identity]
             ends = weight * bounds.lower, weight * bounds.upper
             low += min(ends)
             high += max(ends)
-            if weight and bounds.lower != bounds.upper:
-                varying.add(identity)
-        return _QuantityEvaluation(QuantityBounds(low, high, dimension), frozenset(varying))
+        return _QuantityEvaluation(QuantityBounds(low, high, dimension), frozenset(weights))
+
+    def quadratic_product(node: ast.BinOp, axis: str, dimension: Dimension) -> _QuantityEvaluation | None:
+        left, right = affine_terms(node.left), affine_terms(node.right)
+        if left is None or right is None:
+            return None
+        first, a = left
+        second, b = right
+        if set(first) != {axis} or set(second) != {axis}:
+            return None
+        m, n = first[axis], second[axis]
+        quadratic, linear = m * n, m * b + n * a
+        interval = quantities[axis]
+        vertex = -linear / (2 * quadratic)
+        points = [interval.lower, interval.upper]
+        if interval.lower < vertex < interval.upper:
+            points.append(vertex)
+        values = [(quadratic * point + linear) * point + a * b for point in points]
+        return _QuantityEvaluation(QuantityBounds(min(values), max(values), dimension), frozenset((axis,)))
 
     def walk(node: ast.AST) -> _QuantityEvaluation:
         if isinstance(node, ast.Name):
@@ -244,9 +269,12 @@ def _evaluate_expression(
             if bounds.lower == bounds.upper:
                 return _QuantityEvaluation(bounds)
             shared = left.axes & right.axes
-            if shared and (optimized := affine(node, bounds.dimension)) is not None:
+            optimized = affine(node, bounds.dimension) if shared else None
+            if isinstance(node.op, ast.Mult) and len(shared) == len(left.axes | right.axes) == 1:
+                optimized = quadratic_product(node, next(iter(shared)), bounds.dimension)
+            if optimized is not None:
                 if not bounds.lower <= optimized.bounds.lower <= optimized.bounds.upper <= bounds.upper:
-                    raise ValueError("affine result contradicts interval evaluation")
+                    raise ValueError("exact result contradicts interval evaluation")
                 return optimized
             return _QuantityEvaluation(bounds, left.axes | right.axes,
                                        left.attained and right.attained and not shared)
