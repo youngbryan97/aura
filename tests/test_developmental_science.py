@@ -48,14 +48,14 @@ def test_a_growing_gap_that_lesioning_erases_is_the_claim():
     verdict = _campaign(grown_slope=0.03, lesion_slope=0.0)
     assert verdict.effect == "compounding"
     assert verdict.lesion_restores_baseline
-    assert "lesioning the acquired artifacts erases it" in verdict.statement
+    assert "within half of the measured advantage" in verdict.statement
 
 
 def test_a_growing_gap_that_survives_lesioning_is_something_else():
     verdict = _campaign(grown_slope=0.03, lesion_slope=0.03)
     assert verdict.effect == "compounding"
     assert verdict.lesion_restores_baseline is False
-    assert "something else is causing it" in verdict.statement
+    assert "did not restore scores to the baseline margin" in verdict.statement
 
 
 def test_repeating_answers_across_blocks_voids_the_campaign():
@@ -103,6 +103,74 @@ def test_a_campaign_with_no_lesion_arm_says_it_has_no_causal_claim():
 def test_the_three_arms_running_one_task_is_not_contamination():
     verdict = _campaign(grown_slope=0.03)
     assert verdict.contaminated_fraction == 0.0
+
+
+def test_developmental_score_refuses_unpaired_cases_duplicate_arms_and_conflicting_answers():
+    campaign = DevelopmentalCampaign()
+    for block in range(8):
+        case = f"case-{block}"
+        campaign.record(block, case, Arm.GROWN, block / 10)
+        campaign.record(block, case, Arm.RESET, 0.0, seed=1)
+    assert campaign.verdict().void
+    assert campaign.verdict().paired_tasks == 0
+
+    campaign = DevelopmentalCampaign()
+    campaign.record(0, "case", Arm.GROWN, 0.8, answer_key="a")
+    campaign.record(0, "case", Arm.GROWN, 0.9, answer_key="a")
+    campaign.record(0, "case", Arm.RESET, 0.3, answer_key="b")
+    assert "incompatible, duplicate or missing" in campaign.verdict().statement
+
+
+def test_matching_total_context_does_not_erase_per_case_imbalance():
+    campaign = DevelopmentalCampaign()
+    for index in range(6):
+        for variant, tokens in enumerate((100, 900)):
+            task = f"{index}:{variant}"
+            campaign.record(index, task, Arm.GROWN, 0.3, context_tokens=tokens)
+            campaign.record(index, task, Arm.RESET, 0.3, context_tokens=1000 - tokens)
+    verdict = campaign.verdict()
+    assert verdict.void and not verdict.context_parity
+
+
+def test_leak_detection_survives_reverse_order_and_applies_to_every_arm():
+    campaign = DevelopmentalCampaign()
+    for block in reversed(range(8)):
+        case = f"case-{block}"
+        campaign.record(block, case, Arm.GROWN, block / 10)
+        campaign.record(block, case, Arm.RESET, 0.0, answer_key="reused-answer")
+    assert campaign.verdict().paired_tasks == 1
+    assert campaign.verdict().contaminated_fraction == 7 / 8
+    assert campaign.verdict().void
+
+
+def test_lesion_claim_requires_observations_for_the_same_cases():
+    campaign = DevelopmentalCampaign()
+    for block in range(8):
+        case = f"case-{block}"
+        campaign.record(block, case, Arm.GROWN, block / 10)
+        campaign.record(block, case, Arm.RESET, 0.0)
+    campaign.record(0, "case-0", Arm.GROWN_LESIONED, 0.0)
+    verdict = campaign.verdict()
+    assert verdict.effect == "compounding"
+    assert verdict.lesion_complete is False
+    assert verdict.lesion_restores_baseline is None
+    assert verdict == campaign.verdict()
+
+
+def test_developmental_campaign_enforces_declared_runtime_budgets():
+    from core.evaluation.matched_budget import ConditionBudget
+
+    campaign = DevelopmentalCampaign(budgets=(
+        ConditionBudget(Arm.GROWN, "same-model", max_wall_clock_s=10),
+        ConditionBudget(Arm.RESET, "same-model", max_wall_clock_s=1),
+    ))
+    for block in range(8):
+        case = f"case-{block}"
+        campaign.record(block, case, Arm.GROWN, block / 10)
+        campaign.record(block, case, Arm.RESET, 0.0)
+    verdict = campaign.verdict()
+    assert verdict.void and verdict.budget_parity is False
+    assert verdict.paired_tasks == 8
 
 
 # ── organ accounting ──────────────────────────────────────────────────────
