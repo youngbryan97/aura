@@ -103,6 +103,50 @@ async def test_protected_storage_prevents_provisioning_or_healing_without_key_ad
     assert not (tmp_path / "shard_cache.enc").exists()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damaged", [False, True])
+async def test_healing_restores_the_original_share_and_reopens_without_the_backup(tmp_path, monkeypatch, damaged):
+    manager = _manager(tmp_path)
+    secret = b"m" * 32
+    original = split_secret(secret, threshold=3, num_shares=5)
+    primary = {1: original[1], 2: original[2]}
+    if damaged:
+        primary[3] = bytes(value ^ 1 for value in original[3])
+    cache = {3: original[3]}
+    writes = []
+
+    def reader(index):
+        async def read():
+            return (index, primary[index]) if index in primary else (None, None)
+        return read
+
+    async def save(index, shard):
+        writes.append((index, shard))
+        primary[index] = shard
+
+    expected = hashlib.sha256(secret + manager.hardware_base).digest()
+
+    async def admit(candidate):
+        return candidate == expected
+
+    monkeypatch.setattr(manager, "_load_keychain", reader(1))
+    monkeypatch.setattr(manager, "_load_zshrc", reader(2))
+    monkeypatch.setattr(manager, "_load_file", reader(3))
+    monkeypatch.setattr(manager, "_save_keychain", save)
+    monkeypatch.setattr(manager, "_save_zshrc", save)
+    monkeypatch.setattr(manager, "_save_file", save)
+    monkeypatch.setattr(manager, "_load_shard_cache", lambda: cache.copy())
+    monkeypatch.setattr(manager, "_save_shard_cache", cache.update)
+    assert await manager.initialize(allow_provision=False, admit_key=admit)
+    assert writes == [(3, original[3])]
+    assert reconstruct_secret(primary) == secret
+
+    cache.clear()
+    manager.derived_key = None
+    assert await manager.initialize(allow_provision=False, admit_key=admit)
+    assert manager.derived_key == expected and len(writes) == 1
+
+
 def test_domain_separated_subkeys_are_stable_distinct_and_bound_to_root(
     tmp_path: Path,
 ) -> None:

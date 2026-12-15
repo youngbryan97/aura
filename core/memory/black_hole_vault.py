@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from core.governance_context import local_internal_governed_scope
 from core.memory import embedding_model
-from core.memory.black_hole import decode_payload, encode_payload
+from core.memory.black_hole import BlackHoleDecodeError, decode_payload, encode_payload
 from core.memory.horcrux import HorcruxManager
 from core.memory.retention_policy import MemoryRetentionPolicy, black_hole_retention_policy
 from core.runtime.errors import record_degradation
@@ -145,7 +145,11 @@ class BlackHoleVault(_LetsMemoriesGo):
             if encrypted is None:
                 return False
             key = base64.b64encode(candidate).decode("ascii")
-            rows = json.loads(decode_payload(encrypted, key, strict=True)["decoded"])
+            try:
+                decoded = decode_payload(encrypted, key, strict=True)
+            except BlackHoleDecodeError:
+                return False
+            rows = json.loads(decoded["decoded"])
             if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise ValueError("encrypted vault has an invalid record collection")
             admitted.extend(rows)

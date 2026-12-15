@@ -12,6 +12,7 @@ import secrets
 import time
 import uuid as uuidlib
 from collections.abc import Awaitable, Callable
+from itertools import combinations, product
 from pathlib import Path
 
 from core.runtime.atomic_writer import atomic_write_text
@@ -100,24 +101,32 @@ def split_secret(secret_bytes: bytes, threshold: int, num_shares: int) -> dict[i
             shares[x].append(eval_poly(poly, x))
     return {k: bytes(v) for k, v in shares.items()}
 
-def lagrange_interpolate(x, x_s, y_s):
-    num_points = len(x_s)
-    result = 0
-    for i in range(num_points):
-        x_i = x_s[i]
-        y_i = y_s[i]
+def _lagrange_weights(x: int, coordinates: list[int]) -> list[int]:
+    weights = []
+    for i, x_i in enumerate(coordinates):
         num = 1
         den = 1
-        for j in range(num_points):
+        for j, x_j in enumerate(coordinates):
             if i == j:
                 continue
-            x_j = x_s[j]
             num = gf_mul(num, gf_add(x, x_j))
             den = gf_mul(den, gf_add(x_i, x_j))
-        result = gf_add(result, gf_mul(y_i, gf_div(num, den)))
+        weights.append(gf_div(num, den))
+    return weights
+
+
+def _weighted_value(values, weights: list[int]) -> int:
+    result = 0
+    for value, weight in zip(values, weights, strict=True):
+        result = gf_add(result, gf_mul(value, weight))
     return result
 
-def reconstruct_secret(shares_dict: dict[int, bytes]) -> bytes:
+
+def lagrange_interpolate(x, x_s, y_s):
+    return _weighted_value(y_s, _lagrange_weights(x, x_s))
+
+
+def _share_at(shares_dict: dict[int, bytes], position: int) -> bytes:
     if not shares_dict:
         return b""
     x_s = list(shares_dict.keys())
@@ -130,11 +139,24 @@ def reconstruct_secret(shares_dict: dict[int, bytes]) -> bytes:
         if len(y) != secret_len:
             raise ValueError(f"Inconsistent shard lengths: first shard is {secret_len} bytes, but shard {x_s[i]} is {len(y)} bytes.")
             
-    secret = bytearray()
-    for byte_idx in range(secret_len):
-        y_s = [int(shard[byte_idx]) for shard in y_arrays]
-        secret.append(lagrange_interpolate(0, x_s, y_s))
-    return bytes(secret)
+    weights = _lagrange_weights(position, x_s)
+    return bytes(_weighted_value(values, weights) for values in zip(*y_arrays, strict=True))
+
+
+def reconstruct_secret(shares_dict: dict[int, bytes]) -> bytes:
+    return _share_at(shares_dict, 0)
+
+
+def _recovery_bases(shares: dict[int, bytes], alternate: dict[int, bytes], threshold: int):
+    """Enumerate distinct observed coordinates and their available values."""
+    options = {
+        index: tuple(dict.fromkeys(held[index] for held in (shares, alternate) if index in held))
+        for index in sorted(shares.keys() | alternate.keys())
+    }
+    for coordinates in combinations(options, threshold):
+        for values in product(*(options[index] for index in coordinates)):
+            if len({len(shard) for shard in values}) == 1:
+                yield dict(zip(coordinates, values, strict=True))
 
 # ═══════════════════════════════════════════════════════════
 # HARDWARE ENTANGLEMENT
@@ -430,6 +452,7 @@ class HorcruxManager:
                 raw_shards[x5] = s5
 
         # --- CACHE FALLBACK ---
+        cached = None
         if len(raw_shards) < self.threshold:
             logger.warning("Keychain/File harvest insufficient (%d/%d). Checking Shard Cache...", 
                            len(raw_shards), self.threshold)
@@ -443,7 +466,7 @@ class HorcruxManager:
         if raw_shards:
             lengths: dict[int, list[int]] = {}
             for sid, data in raw_shards.items():
-                if data:
+                if 1 <= sid <= self.num_shares and data:
                     shard_len = len(data)
                     lengths.setdefault(shard_len, []).append(sid)
             if lengths:
@@ -452,15 +475,15 @@ class HorcruxManager:
                     shards[sid] = raw_shards[sid]
 
         if len(shards) >= self.threshold:
-            master_key = reconstruct_secret(shards)
-            candidate = hashlib.sha256(master_key + self.hardware_base).digest()
-            if admit_key is not None and not await admit_key(candidate):
+            result = await self._recover_basis(shards, admit_key, cached)
+            if result is None:
+                logger.error("Horcrux recovery found no admissible threshold basis; key custody is unchanged.")
                 return False
-            self.derived_key = candidate
+            basis, self.derived_key = result
             logger.info("✓ Master Key reconstructed (%d shards).", len(shards))
             # Background healing and cache update
-            await self.heal(master_key, primary_shards)
-            self._save_shard_cache(shards)
+            await self.heal(basis, primary_shards)
+            self._save_shard_cache({index: _share_at(basis, index) for index in shards.keys() | basis.keys()})
             return True
 
         # DEV mode fallback
@@ -472,7 +495,6 @@ class HorcruxManager:
             if admit_key is not None and not await admit_key(candidate):
                 return False
             self.derived_key = candidate
-            await self.heal(master_key, primary_shards)
             return True
 
         if not shards and allow_provision and admit_key is None:
@@ -483,6 +505,34 @@ class HorcruxManager:
 
         logger.error("Critical: Insufficient shards (%d). System locked.", len(shards))
         return False
+
+    async def _recover_basis(
+        self, shares: dict[int, bytes], admit_key: Callable[[bytes], Awaitable[bool]] | None,
+        cached: dict[int, bytes] | None,
+    ) -> tuple[dict[int, bytes], bytes] | None:
+        first = dict(list(shares.items())[:self.threshold])
+        candidate = hashlib.sha256(reconstruct_secret(first) + self.hardware_base).digest()
+        if admit_key is None:
+            if all(_share_at(first, index) == value for index, value in shares.items() if index not in first):
+                return first, candidate
+            return None
+        if await admit_key(candidate):
+            return first, candidate
+
+        # Only an authenticated retained artifact can resolve conflicting
+        # shares. A primary and its cached value are alternatives at one
+        # coordinate, never independent votes toward the threshold.
+        checked = {candidate}
+        alternates = self._load_shard_cache() if cached is None else cached
+        alternates = {index: shard for index, shard in alternates.items() if 1 <= index <= self.num_shares and shard}
+        for basis in _recovery_bases(shares, alternates, self.threshold):
+            candidate = hashlib.sha256(reconstruct_secret(basis) + self.hardware_base).digest()
+            if candidate in checked:
+                continue
+            checked.add(candidate)
+            if await admit_key(candidate):
+                return basis, candidate
+        return None
 
     async def shatter_new(self, hint_answer=None):
         if not hint_answer:
@@ -503,17 +553,15 @@ class HorcruxManager:
         
         return self._generate_mnemonic(5, shares[5])
 
-    async def heal(self, master_key, current_shards):
-        if not master_key:
-            return
-        shares = split_secret(master_key, self.threshold, self.num_shares)
+    async def heal(self, basis: dict[int, bytes], current_shards: dict[int, bytes]) -> None:
+        """Restore coordinates on the polynomial the retained shares already use."""
+        if len(basis) != self.threshold:
+            raise ValueError("healing requires an established threshold basis")
         tasks = []
-        if 1 not in current_shards:
-            tasks.append(self._save_keychain(1, shares[1]))
-        if 2 not in current_shards:
-            tasks.append(self._save_zshrc(2, shares[2]))
-        if 3 not in current_shards:
-            tasks.append(self._save_file(3, shares[3]))
+        for position, save in ((1, self._save_keychain), (2, self._save_zshrc), (3, self._save_file)):
+            shard = _share_at(basis, position)
+            if current_shards.get(position) != shard:
+                tasks.append(save(position, shard))
         if tasks:
             await asyncio.gather(*tasks)
 
