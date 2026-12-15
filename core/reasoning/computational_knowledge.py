@@ -9,10 +9,10 @@ import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from typing import Any, Literal
 
 from core.engineering.units import DIMENSIONLESS, Dimension, DimensionError, rational_unit_scale
 from core.verify.invariants import invariant
-from typing import Any, Literal
 
 
 def _sha(value: dict[str, Any]) -> Any:
@@ -308,6 +308,31 @@ class ComputationRequest:
             raise ValueError("computation request lacks a model or named premise bindings")
 
 
+def _shared_affine_range(request: ComputationRequest, context: KnowledgeContext,
+                         enclosure: QuantityBounds) -> QuantityBounds | None:
+    """Combine coefficients by premise before optimizing over the input box."""
+    from core.reasoning.linear_arithmetic import linear_form
+
+    try:
+        coefficients, constant = linear_form(request.model.expression)
+    except ValueError:
+        return None  # Nonlinear dependencies retain the original enclosure.
+    weights: dict[str, Fraction] = {}
+    for name, identity in request.bindings:
+        weights[identity] = weights.get(identity, Fraction(0)) + coefficients.get(name, Fraction(0))
+    low = high = constant
+    for identity, weight in weights.items():
+        bounds = context.premise(identity).value
+        if not isinstance(bounds, QuantityBounds):
+            raise ValueError("an affine input requires a quantity")
+        ends = weight * bounds.lower, weight * bounds.upper
+        low += min(ends)
+        high += max(ends)
+    if not enclosure.lower <= low <= high <= enclosure.upper:
+        raise ValueError("affine result contradicts interval evaluation")
+    return QuantityBounds(low, high, enclosure.dimension)
+
+
 @dataclass(frozen=True, slots=True)
 class ComputedKnowledge:
     request: ComputationRequest
@@ -336,7 +361,7 @@ class ComputedKnowledge:
             value = self.context.premise(identity).value
             if isinstance(value, QuantityBounds) and value.lower != value.upper:
                 if identity in used:
-                    return False
+                    return _shared_affine_range(self.request, self.context, self.result) == self.result
                 used.add(identity)
         return True
 
@@ -364,6 +389,7 @@ def check_quantity_guarantee(
     knowledge: ComputedKnowledge, relation: QuantityRelation, threshold: QuantityBounds,
 ) -> dict[str, Any]:
     """Check a universal comparison over the computed model and its supplied premises."""
+    knowledge = verify_computed_knowledge(knowledge, scope=knowledge.context.scope, now=knowledge.context.now)
     if threshold.dimension != knowledge.result.dimension or threshold.lower != threshold.upper:
         raise DimensionError("quantity guarantee requires a point in the result's dimension")
     holds = _SATISFYING_ORDERS[relation]
@@ -434,6 +460,10 @@ def compute_knowledge(request: ComputationRequest, context: KnowledgeContext) ->
             raise ValueError("computed inputs extend outside the model's declared domain")
         values[name] = value
     result = _expression(model.expression, values)
+    identities = [bindings[node.id] for node in ast.walk(ast.parse(model.expression, mode="eval"))
+                  if isinstance(node, ast.Name) and values[node.id].lower != values[node.id].upper]
+    if len(set(identities)) != len(identities):
+        result = _shared_affine_range(request, context, result) or result
     if result.dimension != rational_unit_scale(model.output_unit)[1]:
         raise DimensionError("computed consequence lost the model's dimensions")
     return ComputedKnowledge(request, context, result, used,

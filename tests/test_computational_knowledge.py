@@ -93,8 +93,18 @@ def test_attainable_ranges_require_independent_nonconstant_operands():
     assert check_quantity_guarantee(product, "!=", QuantityBounds.of(0))["status"] == "unresolved"
 
     difference = replace(request, model=replace(model, expression="a - b"), bindings=(("a", "a"), ("b", "a")))
-    enclosure = compute_knowledge(difference, context)
-    assert enclosure.result == QuantityBounds.of(-5, 5)
+    cancellation = compute_knowledge(difference, context)
+    assert cancellation.result == QuantityBounds.of(0)
+    assert check_quantity_guarantee(cancellation, "=", QuantityBounds.of(0))["status"] == "proved"
+    scaled = replace(difference, model=replace(model, expression="1.00000000000000001 * a - b"))
+    exact = compute_knowledge(scaled, context)
+    assert exact.result == QuantityBounds.of("-2e-17", "3e-17")
+    assert exact.exact_on_input_box
+    with pytest.raises(ValueError, match="arithmetic replay"):
+        check_quantity_guarantee(replace(exact, result=QuantityBounds.of(1)), "=", QuantityBounds.of(1))
+
+    enclosure = compute_knowledge(replace(request, bindings=difference.bindings), context)
+    assert enclosure.result == QuantityBounds.of(-6, 9)
     assert enclosure.to_dict()["exact_on_input_box"] is False
     assert check_quantity_guarantee(enclosure, ">=", QuantityBounds.of(0))["status"] == "unresolved"
     refutation = check_quantity_guarantee(enclosure, ">", QuantityBounds.of(9))

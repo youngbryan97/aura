@@ -28,9 +28,11 @@ import ast
 import itertools
 import logging
 from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from core.reasoning.proof_kernel import KernelVerdict, register_checker
 
@@ -70,7 +72,7 @@ class LinConstraint:
         }
 
     @staticmethod
-    def from_dict(data: Mapping[str, Any]) -> "LinConstraint":
+    def from_dict(data: Mapping[str, Any]) -> LinConstraint:
         return LinConstraint(
             coeffs=tuple((str(v), Fraction(c)) for v, c in data["coeffs"]),
             rhs=Fraction(data["rhs"]),
@@ -108,8 +110,8 @@ def parse_constraint(text: str) -> list[LinConstraint]:
             continue
         # Guard against splitting "<=" at "<" etc. — ops are tried longest-first.
         lhs_txt, rhs_txt = text[:idx], text[idx + len(op):]
-        lhs = _parse_linear(lhs_txt)
-        rhs = _parse_linear(rhs_txt)
+        lhs = linear_form(lhs_txt)
+        rhs = linear_form(rhs_txt)
         # Move everything left: (lhs - rhs) OP 0  →  coeffs ≤ const form.
         coeffs = dict(lhs[0])
         for v, c in rhs[0].items():
@@ -127,15 +129,24 @@ def parse_constraint(text: str) -> list[LinConstraint]:
     raise ValueError(f"no comparison operator in constraint: {text!r}")
 
 
-def _parse_linear(expr: str) -> tuple[dict[str, Fraction], Fraction]:
+def linear_form(expr: str) -> tuple[dict[str, Fraction], Fraction]:
     """Parse a linear expression into (coeffs, constant), exactly."""
-    tree = ast.parse(expr.strip(), mode="eval")
+    expr = expr.strip()
+    tree = ast.parse(expr, mode="eval")
 
     def walk(node: ast.AST) -> tuple[dict[str, Fraction], Fraction]:
         if isinstance(node, ast.Expression):
             return walk(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return {}, Fraction(str(node.value))
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            return {}, Fraction(node.value)
+        if isinstance(node, ast.Constant) and type(node.value) is float:
+            literal = ast.get_source_segment(expr, node)
+            if not literal or len(literal) > 2048:
+                raise ValueError("linear literal exceeds the arithmetic budget")
+            decimal = Decimal(literal)
+            if abs(decimal.as_tuple().exponent) > 4096:
+                raise ValueError("linear exponent exceeds the arithmetic budget")
+            return {}, Fraction(decimal)
         if isinstance(node, ast.Name):
             return {node.id: Fraction(1)}, Fraction(0)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
@@ -189,7 +200,7 @@ class FarkasCertificate:
         return {"multipliers": [[i, str(m)] for i, m in self.multipliers]}
 
     @staticmethod
-    def from_dict(data: Mapping[str, Any]) -> "FarkasCertificate":
+    def from_dict(data: Mapping[str, Any]) -> FarkasCertificate:
         return FarkasCertificate(
             multipliers=tuple((int(i), Fraction(m)) for i, m in data["multipliers"])
         )
