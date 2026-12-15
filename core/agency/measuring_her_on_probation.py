@@ -36,6 +36,17 @@ __all__ = ["comparison_due", "start_a_comparison_when_due"]
 HOME = LEDGER.parent
 
 
+def _launchers() -> Path:
+    """Where the script that starts an outside comparison is written: her own state. The harness's folder takes no
+    write of hers, the live runtime's among them (core/runtime/state_ownership.py, 18 November 2026). Until 15 December
+    2026 the script was written there, so each comparison she began was refused before it ran, and her change on
+    probation since 26 November was never compared. The run's log and results are still the harness's, written there
+    by its own process."""
+    from core.runtime.state_ownership import state_root
+
+    return state_root() / "outside_comparisons"
+
+
 def _latest_baseline(ledger: Path | None = None) -> dict[str, Any]:
     try:
         entries = _entries(ledger or LEDGER) or []
@@ -219,7 +230,7 @@ def start_a_comparison_when_due() -> dict[str, Any]:
         baseline = {**baseline, "run": against}
     else:
         name = f"probation-{time.strftime('%Y%m%d-%H%M')}-{standing.slug[:40]}"
-    script = HOME / f"compare-{name}.sh"
+    script = _launchers() / f"compare-{name}.sh"
     with local_internal_governed_scope("measuring_her_on_probation.start", domain="tool_execution",
                                        receipt_prefix="outside-comparison",
                                        constraints={"artifact": "aura.outside_comparison.v1", "operation": "start"}):
