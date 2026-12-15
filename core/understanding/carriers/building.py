@@ -344,7 +344,8 @@ async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
 
     from core.making.experiment_browser import ExperimentBrowser
 
-    async with async_playwright() as started:
+    started = await async_playwright().start()
+    try:
         flags = [
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--host-resolver-rules=MAP * ~NOTFOUND",
@@ -354,20 +355,29 @@ async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
             yield ExperimentBrowser(browser, experiment) if experiment is not None else browser
         finally:
             await _closed(browser)
+    finally:
+        await _close_browser_resource(started.stop, "browser driver")
 
 
 async def _closed(browser: Any) -> None:
-    """Close a browser whose driver may already be gone. Closing it then raises, and the raise would stand in for
-    whatever the work had met first. LIVE 12 December 2026: the driver went while a program ran, and the error from
-    closing ended her autonomy conductor."""
+    await _close_browser_resource(browser.close, "browser")
+
+
+async def _close_browser_resource(close: Callable[[], Any], resource: str) -> None:
+    """Bound cleanup without replacing a trial failure or an owner's cancellation."""
     from playwright.async_api import Error as PlaywrightError
 
     from core.runtime.errors import record_degradation
+    from core.runtime.page_gateway import await_browser_call
 
     try:
-        await browser.close()
+        await await_browser_call(close(), timeout=5.0)
+    except TimeoutError as exc:
+        record_degradation("making", exc, action=f"timed out while closing the {resource}",
+                           enforce_failure_policy=False)
     except PlaywrightError as exc:
-        record_degradation("making", exc, action="left a browser whose driver was already gone")
+        record_degradation("making", exc, action=f"could not close the {resource} after a Playwright error",
+                           enforce_failure_policy=False)
 
 
 def _made_here(folder: Path) -> bool:
