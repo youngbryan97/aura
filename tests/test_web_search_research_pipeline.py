@@ -928,3 +928,30 @@ async def test_uncached_retrieval_bypasses_retained_artifacts_and_candidate_hits
         assert result["ok"] is False and not result.get("results")
     assert allowed_cache_reads == [False, False]
     assert legacy_queries == [query, query]
+
+
+def test_cached_mixed_results_rebuild_only_from_observed_pages(tmp_path):
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from core.search.research_pipeline import SearchArtifact
+
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "retained.jsonl"))
+    text = "The survey measured three ridges on the northern slope."
+    page = {"title": "Survey", "url": "https://example.org/map", "text": text,
+            "evidence_kind": "article_body", "fetched": True, "fetched_at": 100,
+            "document_sha256": sha256(text.encode()).hexdigest()}
+    listing = {"title": "Listing", "url": "https://example.org/listing", "text": "Unopened listing.",
+               "evidence_kind": "search_snippet", "fetched": False}
+    artifact = SearchArtifact(
+        "archive", "survey ridges", "survey ridges", "Contaminated summary.", "Contaminated summary.",
+        ["Unopened listing."], [listing], [listing, page], 100, 100, 100, 0.9, False, listing["url"],
+    )
+    result = pipeline._artifact_to_result(artifact, cached=True)
+    assert result["answer"] == text and result["source"] == page["url"]
+    assert result["chunks"] == [page] and result["facts"] == [text]
+    assert all(result[key] and "listing" not in str(result[key]).lower()
+               for key in ("results", "answer", "citations", "content", "result", "message"))
+    legacy = pipeline._artifact_to_result(replace(artifact, evidence=[]), cached=True)
+    assert legacy["results"] and legacy["facts"] == legacy["citations"] == []
+    assert "unverified" in legacy["answer"] and not legacy["answer_verified"]

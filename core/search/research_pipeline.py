@@ -1765,6 +1765,21 @@ class ResearchSearchPipeline:
         )
 
     def _artifact_to_result(self, artifact: SearchArtifact, *, cached: bool) -> dict[str, Any]:
+        passages = observed_page_passages(artifact.evidence)
+        if passages:
+            # Reconstruct from retained observations. Old artifacts could mix
+            # a successful read with snippets and cache the composite as facts.
+            answer, facts = self._deterministic_synthesis(artifact.query, passages)
+            cited = {row["url"]: row["title"] for row in passages}
+            citations = [{"title": title, "url": url} for url, title in cited.items()]
+            evidence = passages
+            mode = "replayed_page_observations"
+        else:
+            answer = f"Earlier search summary (unverified): {artifact.answer or artifact.summary}" if (
+                artifact.answer or artifact.summary
+            ) else ""
+            facts, citations, evidence = [], [], []
+            mode = "replayed_prior_search"
         hits = [
             SearchHit(
                 title=_normalize_text(str(item.get("title") or ""), limit=220),
@@ -1773,29 +1788,29 @@ class ResearchSearchPipeline:
                 source_engine="retained_memory",
                 position=index,
             )
-            for index, item in enumerate(artifact.citations, start=1)
+            for index, item in enumerate(citations or artifact.citations, start=1)
             if item.get("url")
         ]
         result = {
             "ok": True,
             "query": artifact.query,
             "results": [asdict(hit) for hit in hits],
-            "answer": artifact.answer,
-            "facts": artifact.facts,
+            "answer": answer,
+            "facts": facts,
             "confidence": 0.0,
             "answer_verified": False,
-            "citations": artifact.citations,
-            "summary": artifact.summary or artifact.answer,
-            "source": artifact.source or (artifact.citations[0]["url"] if artifact.citations else ""),
+            "citations": citations,
+            "summary": answer,
+            "source": citations[0]["url"] if citations else "",
             "mode": "cached",
             "count": len(hits),
-            "chunks": artifact.evidence,
-            "content": "\n\n".join(str(item.get("text") or "") for item in artifact.evidence[:3]),
+            "chunks": evidence,
+            "content": "\n\n".join(item["text"] for item in evidence[:3]),
             "cached": cached,
-            "synthesis_mode": "replayed_prior_search",
+            "synthesis_mode": mode,
             "artifact_id": artifact.artifact_id,
         }
-        result["result"] = result["answer"] or result["content"] or self._format_hits(hits)
+        result["result"] = answer or result["content"] or self._format_hits(hits)
         result["message"] = self._format_message(artifact.query, result)
         return result
 
