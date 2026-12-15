@@ -107,5 +107,20 @@
     "The supplier reply identified the conditional 18 to 33 range and challenged the guarantee. Its illustrative midpoint failed to specify which variable would be uniform. The reply was lengthy despite the brevity request.",
     "The sensor reply separated parsing from measurement and corrected the product to 198. A new controlled test could establish current behavior. The historical claim still needs evidence from the original event."
   ],
-  "limits": "The final two replies split an opening Markdown heading. The checks cover delivery and runtime integrity. They leave semantic accuracy and subsequent commits unverified."
+  "limits": "The final two replies split an opening Markdown heading. The checks cover delivery and runtime integrity. They leave semantic accuracy and subsequent commits unverified.",
+  "later_observations": {
+    "event_loop_lag_ms": [
+      2589,
+      3185
+    ],
+    "asyncio": "Four unobserved TargetClosedError futures appeared at 01:29:40 UTC on December 15 following two HTTP 403 responses and two browser shutdowns.",
+    "integrity": "A subsequent poll reported failure pressure 0.94 while conversation remained ready. Two concurrent isolated Chromium navigations to locally fulfilled 403 responses did not reproduce the error.",
+    "checked_at": "2026-12-15T01:34:16.708613+00:00",
+    "health": {
+      "status": "ok",
+      "conversation_ready": true,
+      "proof_readiness_healthy": true,
+      "integrity_blockers": []
+    }
+  }
 }

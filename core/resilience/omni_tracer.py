@@ -21,8 +21,7 @@ import sys
 import threading
 import time
 import traceback
-from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from core.governance_context import local_internal_governed_scope
 from core.runtime import resource_psutil as psutil
@@ -125,7 +124,7 @@ _HOOKED = False
 def _ensure_trace_dir():
     _TRACE_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-def _get_system_context() -> Dict[str, Any]:
+def _get_system_context() -> dict[str, Any]:
     try:
         vm = psutil.virtual_memory()
         proc = psutil.Process(os.getpid())
@@ -171,10 +170,10 @@ def _omni_writer_loop():
                     source="resilience.omni_tracer.trace",
                 )
             del batch
-        except (OSError, IOError):
+        except OSError:
             time.sleep(1)
 
-def write_trace(source: str, error_type: str, message: str, trace: str = "", severity: Optional[str] = None):
+def write_trace(source: str, error_type: str, message: str, trace: str = "", severity: str | None = None):
     global _OMNI_THREAD
     if _OMNI_THREAD is None:
         with _OMNI_LOCK:
@@ -228,10 +227,18 @@ def write_trace(source: str, error_type: str, message: str, trace: str = "", sev
             _exc,
         )
 
+_loop_report = threading.local()
+
+
 class OmniLogHandler(logging.Handler):
     """Intercepts high-severity logs and dumps them to the Omni-Trace."""
     def emit(self, record):
         if record.levelno >= logging.ERROR:
+            # The default loop handler logs the exception we just recorded.
+            # Preserve that log for other handlers without charging it twice.
+            reported = getattr(_loop_report, "exception", None)
+            if reported is not None and record.exc_info and record.exc_info[1] is reported:
+                return
             try:
                 msg = self.format(record)
                 trace = ""
@@ -268,17 +275,22 @@ def _asyncio_exception_handler(loop, context):
     exc = context.get("exception")
     trace = ""
     error_type = "AsyncioError"
-    if exc:
+    if exc is not None:
         error_type = type(exc).__name__
         trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     write_trace("asyncio_handler", error_type, msg, trace)
-    loop.default_exception_handler(context)
+    previous = getattr(_loop_report, "exception", None)
+    _loop_report.exception = exc
+    try:
+        loop.default_exception_handler(context)
+    finally:
+        _loop_report.exception = previous
 
 def _install_loop_handler(loop: asyncio.AbstractEventLoop) -> None:
     loop.set_exception_handler(_asyncio_exception_handler)
 
 
-def install_asyncio_exception_handler(loop: Optional[asyncio.AbstractEventLoop] = None) -> bool:
+def install_asyncio_exception_handler(loop: asyncio.AbstractEventLoop | None = None) -> bool:
     """Attach the Omni async exception sink to the active loop when available."""
     try:
         _install_loop_handler(loop or asyncio.get_running_loop())
