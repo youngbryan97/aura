@@ -2684,3 +2684,39 @@ def test_explicit_cache_byte_limit_applies_without_a_token_limit():
 
     assert lru.retained_bytes() == 10
     assert lru.retained_entries() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relieved_by_worker_exit", [True, False])
+async def test_foreground_memory_admission_measures_worker_exit_before_collecting(
+    monkeypatch, relieved_by_worker_exit,
+):
+    import threading
+    from types import SimpleNamespace
+
+    from core.brain import inference_gate
+
+    samples = iter([False, relieved_by_worker_exit, True])
+    checks = []
+    collected = []
+
+    def observe(tier):
+        checks.append(tier)
+        return {"can_admit": next(samples), "reason": "test memory pressure"}
+
+    async def shed():
+        return None
+
+    monkeypatch.setattr(inference_gate, "gc", SimpleNamespace(
+        collect=lambda: collected.append(threading.get_ident()),
+    ))
+    gate = SimpleNamespace(
+        _headroom_snapshot=observe, _shed_background_workers_for_memory_pressure=shed,
+    )
+    admitted = await inference_gate.InferenceGate._enforce_foreground_admission(gate, "primary")
+    assert admitted["can_admit"]
+    if relieved_by_worker_exit:
+        assert not collected and len(checks) == 2
+    else:
+        assert len(collected) == 1 and collected[0] != threading.get_ident()
+        assert len(checks) == 3

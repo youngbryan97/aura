@@ -107,7 +107,14 @@ def test_a_reboot_releases_the_owner_its_token_was_committed_under(monkeypatch):
     cortex. The reboot cleared the id before the release, an observation named a generation-2 owner, and the
     release of generation 1's token under that name was refused."""
     import asyncio
+    from types import SimpleNamespace
 
+    from core.brain.llm import mlx_client_worker_lifecycle as lifecycle
+
+    def unexpected_collection():
+        pytest.fail("worker reboot scanned the parent heap")
+
+    monkeypatch.setattr(lifecycle, "gc", SimpleNamespace(collect=unexpected_collection), raising=False)
     client, committed, asked = _a_client_holding_token(monkeypatch, 29550, released=True)
 
     asyncio.run(client.reboot_worker(reason="scheduled_fragmentation_recycle", mark_failed=False))

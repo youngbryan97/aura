@@ -2784,6 +2784,33 @@ def test_resource_governor_handles_ledger_lock_and_corruption_without_degradatio
     assert ledger.recovered is True
 
 
+
+@pytest.mark.asyncio
+async def test_resource_governor_reads_unknown_rss_and_runs_maintenance_off_loop(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    from core.resilience.resource_governor import ResourceGovernor
+
+    observed_on = []
+    loop_thread = threading.get_ident()
+
+    def memory(*, include_process_tree):
+        assert not include_process_tree
+        observed_on.append(threading.get_ident())
+        return SimpleNamespace(available=False, total_bytes=64 * 1024**3)
+
+    observer = SimpleNamespace(memory=memory, process=lambda _pid: None)
+    monkeypatch.setattr("core.runtime.resource_observation.get_resource_observer", lambda: observer)
+    governor = ResourceGovernor()
+    monkeypatch.setattr(governor, "_cap_collections", lambda: 0)
+    monkeypatch.setattr(governor, "_compact_ledger", lambda: observed_on.append(threading.get_ident()) or False)
+    report = await governor.govern()
+
+    assert report["memory"] == {"status": "unknown"}
+    assert len(observed_on) == 2 and loop_thread not in observed_on
+
+
 def test_startup_audio_check_skips_optional_pyaudio_when_hearing_disabled(monkeypatch):
     from core.senses.sensory_registry import (
         SensoryCapabilityFlags,

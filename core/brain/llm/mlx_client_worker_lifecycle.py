@@ -21,7 +21,6 @@ import asyncio
 import copy
 import fcntl
 import functools
-import gc
 import multiprocessing as mp
 import os
 import sys
@@ -1658,9 +1657,8 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
                 self._listener_task = None
             self._cancel_lane_renewal_task()
 
-            # [OOM FIX] Force memory reclaim after killing heavy model process
-            gc.collect()
-
+            # The worker's memory was reclaimed by process exit. Walking the
+            # parent heap here pauses chat while the lifecycle lock is held.
             # RECREATE QUEUES TO PREVENT ZOMBIE THREADS STEALING MESSAGES
             self._replace_ipc_queues()
 

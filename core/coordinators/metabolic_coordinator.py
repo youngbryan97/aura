@@ -5,7 +5,6 @@ autonomous thought triggers, RL training, and self-update.
 Extracted from orchestrator.py as part of the orchestrator ownership split.
 """
 import asyncio
-import gc
 import json
 import logging
 import math
@@ -133,7 +132,6 @@ class MetabolicCoordinator(_TriggersTheImpulses):
 
         # Background Resource Guard
         self._bg_llm_semaphore = asyncio.Semaphore(1) # Guard background LLM slots
-        self._last_gc_time = 0
         self._is_processing = False  # Re-entry Guard
 
         # Proactive Cleanup
@@ -1180,19 +1178,6 @@ class MetabolicCoordinator(_TriggersTheImpulses):
                 except _METABOLIC_BOUNDARY_ERRORS as e:
                     _record_metabolic_degradation(e, action="vector salience pruning skipped")
                     logger.debug("Vector pruning skipped: %s", e)
-
-        # ZENITH LOCKDOWN: Periodic Garbage Collection
-        if orch.status.cycle_count % 500 == 0:
-            try:
-                from core.runtime import resource_psutil as psutil
-                mem_percent = psutil.virtual_memory().percent
-                # Proactive GC if RAM > 85% or every 30s-ish
-                if mem_percent > 85 or (time.time() - self._last_gc_time > 30):
-                    logger.debug("Metabolic RAM-aware GC Triggered (RAM: %s%%).", mem_percent)
-                    gc.collect()
-                    self._last_gc_time = time.time()
-            except ImportError:
-                gc.collect()
 
     def deduplicate_history(self):
         """Remove consecutive identical messages."""

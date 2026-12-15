@@ -105,13 +105,13 @@ class ResourceGovernor:
             logger.warning("ResourceGovernor: _cap_collections error: %s", e)
 
         try:
-            report["ledger_compacted"] = self._compact_ledger()
+            report["ledger_compacted"] = await asyncio.to_thread(self._compact_ledger)
         except (RuntimeError, AttributeError, TypeError, ValueError) as e:
             record_degradation('resource_governor', e)
             logger.warning("ResourceGovernor: _compact_ledger error: %s", e)
 
         try:
-            report["memory"] = self._check_memory_pressure()
+            report["memory"] = await asyncio.to_thread(self._check_memory_pressure)
         except (RuntimeError, AttributeError, TypeError, ValueError) as e:
             record_degradation('resource_governor', e)
             logger.warning("ResourceGovernor: _check_memory_pressure error: %s", e)
@@ -364,17 +364,16 @@ class ResourceGovernor:
         try:
             from core.resilience.cognitive_ledger import get_cognitive_ledger
             ledger = get_cognitive_ledger()
-            conn = ledger._conn
-            if conn is None:
-                return False
-
             compacted = False
 
             # WAL checkpoint (TRUNCATE reclaims disk space)
             with ledger._lock:
+                conn = ledger._conn
+                if conn is None:
+                    return False
                 try:
-                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    compacted = True
+                    result = conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
+                    compacted = result is not None and result[0] == 0
                 except (sqlite3.Error, OSError) as e:
                     if self._handle_ledger_maintenance_error(ledger, e, operation="wal_checkpoint"):
                         return False
@@ -384,6 +383,9 @@ class ResourceGovernor:
             # Prune transitions older than _LEDGER_PRUNE_DAYS (keep snapshots)
             cutoff_ts = time.time() - (_LEDGER_PRUNE_DAYS * 86400)
             with ledger._lock:
+                conn = ledger._conn
+                if conn is None:
+                    return compacted
                 try:
                     cursor = conn.execute(
                         "SELECT COUNT(*) FROM transitions WHERE ts < ?",
@@ -441,16 +443,16 @@ class ResourceGovernor:
         result: dict[str, Any] = {"status": "unknown"}
 
         try:
-            from core.runtime import resource_psutil as psutil
-        except ImportError:
-            result["status"] = "psutil_unavailable"
-            return result
+            from core.runtime.resource_observation import get_resource_observer
 
-        try:
-            process = psutil.Process(os.getpid())
-            rss_bytes = process.memory_info().rss
-            total_bytes = psutil.virtual_memory().total
-            rss_pct = (rss_bytes / total_bytes) * 100 if total_bytes > 0 else 0
+            observer = get_resource_observer()
+            memory = observer.memory(include_process_tree=False)
+            process = observer.process(os.getpid())
+            if not memory.available or memory.total_bytes <= 0 or process is None:
+                return result
+            rss_bytes = process.rss_bytes
+            total_bytes = memory.total_bytes
+            rss_pct = (rss_bytes / total_bytes) * 100
 
             result.update({
                 "rss_mb": round(rss_bytes / (1024 * 1024), 1),

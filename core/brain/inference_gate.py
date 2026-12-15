@@ -4413,8 +4413,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             snapshot.get("reason", ""),
         )
         await self._shed_background_workers_for_memory_pressure()
-        gc.collect()
         tightened = self._headroom_snapshot(requested_tier)
+        if not tightened["can_admit"]:
+            await asyncio.to_thread(gc.collect)
+            tightened = self._headroom_snapshot(requested_tier)
         if not tightened["can_admit"] and protected_foreground and requested_tier != "secondary":
             logger.warning(
                 "Protected foreground request proceeding under reduced headroom for tier=%s "
@@ -5557,8 +5559,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                             force=True,
                             reason="foreground_cortex_warmup_admission",
                         )
-                        gc.collect()
                         warmup_deferral = self._cortex_warmup_deferral_reason("foreground")
+                        if warmup_deferral:
+                            await asyncio.to_thread(gc.collect)
+                            warmup_deferral = self._cortex_warmup_deferral_reason("foreground")
                     if warmup_deferral:
                         # A deferral says "not yet", not "no". Raising here
                         # spent the turn instantly and handed the person a
@@ -5799,9 +5803,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 logger.warning(
                     "[RECOVERY] 3 failed attempts. Forcing deep GC and stale process cleanup..."
                 )
-                import gc
-
-                gc.collect()
+                await asyncio.to_thread(gc.collect)
                 # Bind the kill to the exact client + process handle observed
                 # NOW, and refuse when the worker is legitimately loading or
                 # serving — an unowned kill here was the doom-loop trigger

@@ -183,3 +183,20 @@ async def test_autonomous_thought_uses_safe_interval_when_runtime_value_is_inval
     assert tracker.tasks[0][0] == "metabolic.autonomous_thought"
 
 
+
+
+def test_periodic_history_maintenance_does_not_collect_the_whole_heap(monkeypatch):
+    from core.coordinators import metabolic_coordinator
+
+    def unexpected_collection():
+        pytest.fail("history maintenance scanned the whole heap")
+
+    monkeypatch.setattr(metabolic_coordinator, "gc", SimpleNamespace(collect=unexpected_collection), raising=False)
+    monkeypatch.setattr("core.runtime.resource_psutil.virtual_memory", lambda: SimpleNamespace(percent=90))
+    orch = SimpleNamespace(
+        status=SimpleNamespace(cycle_count=500), conversation_history=[
+            {"content": "first"}, {"content": "first"}, {"content": "second"},
+        ],
+    )
+    MetabolicCoordinator(orch=orch).manage_memory_hygiene()
+    assert orch.conversation_history == [{"content": "first"}, {"content": "second"}]
