@@ -357,3 +357,41 @@ async def test_reachable_trace_covers_every_discovered_choice_without_requiring_
         "path": [{"before": "loading", "action": "advance", "after": "alternate"}],
     }
     assert "world" not in changed.receipt["worker_evidence"]
+
+
+def test_new_trace_rechecks_a_retained_policy_only_against_its_current_scope(monkeypatch):
+    from core.cognition import finite_trace_model as traces
+
+    source = {
+        "start": "intake", "coverage": "reachable",
+        "states": {
+            "intake": {"observation": "ready", "legal_actions": ["sort"]},
+            "done": {"observation": "finished", "terminal": 1, "legal_actions": []},
+            "other": {"observation": "empty", "terminal": -1, "legal_actions": []},
+            "elsewhere": {"observation": "waiting", "legal_actions": ["recount"]},
+        },
+        "observations": [{"before": "intake", "action": "sort", "after": "done"}],
+    }
+    first = traces.learn_finite_trace(traces.FiniteTraceSpec.model_validate(source))
+    saved = first["abstraction"]
+    more = [*source["observations"], {"before": "elsewhere", "action": "recount", "after": "other"}]
+    with monkeypatch.context() as patch:
+        patch.setattr(traces, "abstract_finite_world", lambda _world: pytest.fail("unchanged model was solved again"))
+        same = traces.learn_finite_trace(traces.FiniteTraceSpec.model_validate({
+            **source, "observations": more, "prior_certificate": saved,
+        }))
+    assert same["reuse"] == "rechecked"
+    assert same["trace_sha256"] != first["trace_sha256"]
+    assert same["abstraction"] == saved
+
+    changed = traces.learn_finite_trace(traces.FiniteTraceSpec.model_validate({
+        **source, "observations": [{**more[0], "after": "other"}], "prior_certificate": saved,
+    }))
+    assert changed["reuse"] == "recomputed"
+    assert changed["abstraction"]["outcomes"][changed["abstraction"]["start_class"]] == (-1, 1)
+
+    conflict = traces.learn_finite_trace(traces.FiniteTraceSpec.model_validate({
+        **source, "observations": [more[0], {**more[0], "after": "other"}], "prior_certificate": saved,
+    }))
+    assert conflict["status"] == "unresolved"
+    assert "abstraction" not in conflict and "reuse" not in conflict

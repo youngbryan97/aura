@@ -8,7 +8,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteObservationWorld, abstract_finite_world
+from core.cognition.finite_state_abstraction import (
+    FINITE_STATE_LIMIT,
+    FiniteObservationWorld,
+    abstract_finite_world,
+    recheck_finite_abstraction,
+)
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 
@@ -38,6 +43,7 @@ class FiniteTraceSpec(BaseModel):
     states: dict[str, StateObservation] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
     observations: list[TransitionObservation] = Field(max_length=4096)
     coverage: Literal["inventory", "reachable"] = "inventory"
+    prior_certificate: dict[str, Any] | None = None
     show_certificate: bool = False
 
 
@@ -85,7 +91,8 @@ def _next_observation(
 
 def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
     """Compile a model when every choice in the requested scope has one observed successor."""
-    hidden_fields = {"show_certificate"}
+    retained = spec.prior_certificate
+    hidden_fields = {"show_certificate", "prior_certificate"}
     if spec.coverage == "inventory":
         hidden_fields.add("coverage")
     body = spec.model_dump(mode="json", exclude=hidden_fields)
@@ -138,5 +145,11 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         for (state, action), successors in seen.items():
             graph[state]["transitions"][action] = next(iter(successors))
         world = FiniteObservationWorld.model_validate({"start": spec.start, "states": graph})
-        result.update(world=world.model_dump(mode="json"), abstraction=abstract_finite_world(world))
+        if retained is not None and recheck_finite_abstraction(world, retained):
+            result.update(abstraction=retained, reuse="rechecked")
+        else:
+            result["abstraction"] = abstract_finite_world(world)
+            if retained is not None:
+                result["reuse"] = "recomputed"
+        result["world"] = world.model_dump(mode="json")
     return {**result, "receipt_sha256": canonical_request_hash(result)}

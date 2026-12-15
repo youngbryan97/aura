@@ -3450,6 +3450,13 @@ inputs only once the corresponding observation is present in the prompt.
 An isolated composition test checks those exact messages. The repaired
 mixed reply still needs a signed-app repeat.
 
+A later trace can supply an earlier policy certificate. The checker rebuilds
+the in-scope transitions from the current trials and verifies the certificate
+against that model. An added observation outside the reachable scope can
+change the trace hash while leaving the policy valid. A changed successor
+forces a new proof. Conflicting trials leave the result open even with a prior
+certificate.
+
 The Floor can return the greatest common divisor of an integer polynomial's
 values as one result. Its positive factors describe every valid modulus at
 once. The all-zero polynomial admits every positive modulus. The same sparse

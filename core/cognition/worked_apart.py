@@ -626,6 +626,10 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "model unresolved", str(exc), {"status": "unresolved"}
     if receipt["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(receipt["abstraction"], asked, show_certificate=False)
+        if receipt.get("reuse") == "rechecked":
+            method += " The prior certificate was rechecked against this transition model."
+        elif receipt.get("reuse") == "recomputed":
+            method += " The prior certificate did not cover this model. The worker proved the result from the current trials."
     else:
         answer = "model unresolved"
         method = f"{receipt['observed_state_actions']} of {receipt['declared_state_actions']} legal choices were observed."
