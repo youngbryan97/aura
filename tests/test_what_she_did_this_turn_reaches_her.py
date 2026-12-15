@@ -162,3 +162,37 @@ def test_unconfirmed_effect_survives_from_tool_result_to_chat(inner):
         assert unconfirmed.outcome == "unconfirmed"
         assert unconfirmed.turned() == unconfirmed
         assert unconfirmed.said() == "The outcome of example execute remains unconfirmed."
+
+
+def test_http_call_transcript_carries_the_admitted_body_for_its_exact_address():
+    import json
+    from hashlib import sha256
+
+    from core.conversation.surface_disposition import her_calls_this_turn, record_tool_receipt
+    from core.conversation.turn_evidence_custody import record_turn_world_source
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    address = "https://example.org/a"
+    other = "https://example.org/b"
+    material = "a" * 64
+    with bind_turn(TurnOutcome("t-http")) as turn, bind_turn_evidence_custody(session_id="s", turn_id="t-http"):
+        for url in (address, other):
+            assert record_tool_receipt("http_request", object_ref=url, ok=True, evidence="HTTP 200 observed")
+        turn.record_receipt("supporting_document_read", {
+            "address_digest": sha256(address.encode()).hexdigest(),
+            "material_digest": material,
+        })
+        assert record_turn_world_source({
+            "requested_url": address, "location": "https://example.org/redirect",
+            "evidence_kind": "article_body", "material_digest": material, "text": "This is a placeholder.",
+        })
+        assert record_turn_world_source({
+            "location": other, "evidence_kind": "article_body",
+            "material_digest": material, "text": "A distinct document.",
+        })
+        tool_a, tool_b = [json.loads(row["content"]) for row in her_calls_this_turn() if row["role"] == "tool"]
+    assert "HTTP 200" in tool_a["came_to"]
+    assert tool_a["observed_document"]["material_digest"] == material
+    assert "<UNTRUSTED" in tool_a["observed_document"]["passage"]
+    assert "This is a placeholder." in tool_a["observed_document"]["passage"]
+    assert "observed_document" not in tool_b

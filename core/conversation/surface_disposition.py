@@ -373,6 +373,30 @@ def states_what_her_calls_returned(reply: Any) -> bool:
     return bool(numbers & set(re.findall(r"\d{2,}", str(reply or "").replace(",", ""))))
 
 
+def _observed_http_documents() -> dict[str, dict[str, str]]:
+    """Join admitted document bodies to their exact read request addresses."""
+    from hashlib import sha256
+
+    from core.conversation.turn_evidence_custody import turn_world_sources
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if turn is None:
+        return {}
+    observed = {
+        (receipt["payload"].get("address_digest"), receipt["payload"].get("material_digest"))
+        for receipt in turn.receipts() if receipt["kind"] == "supporting_document_read"
+    }
+    documents = {}
+    for source in turn_world_sources():
+        address = source.get("requested_url") or source.get("location", "")
+        material = source.get("material_digest")
+        if (address and material and source.get("evidence_kind") == "article_body" and source.get("passage")
+                and (sha256(address.encode()).hexdigest(), material) in observed):
+            documents[address] = source
+    return documents
+
+
 def her_calls_this_turn() -> list[dict[str, Any]]:
     """This turn's calls as her own transcript, for after the person's message: each call she made, in the form her
     template gives a call of hers, then what it came back with as its result. [] when none ran.
@@ -392,6 +416,9 @@ def her_calls_this_turn() -> list[dict[str, Any]]:
     for key, receipt in _this_turns_receipts():
         calls.setdefault(key, []).append(receipt)
 
+    from core.security.prompt_fencing import fence
+
+    documents = _observed_http_documents() if any(key[0] == "http_request" for key in calls) else {}
     messages: list[dict[str, Any]] = []
     for index, ((tool, action, object_ref, status, came_to), receipts) in enumerate(calls.items()):
         call_id = f"call_this_turn_{index}"
@@ -402,6 +429,12 @@ def her_calls_this_turn() -> list[dict[str, Any]]:
             result["status"] = status
             if made:
                 result["returned"] = str(made["returned"])
+        if (made is None and tool == "http_request" and status == "done"
+                and (source := documents.get(object_ref)) is not None):
+            result["observed_document"] = {
+                "material_digest": source["material_digest"],
+                "passage": fence(source["passage"], label="observed HTTP response body"),
+            }
         if len(receipts) > 1:
             result["times"] = len(receipts)
         messages.append({"role": "assistant", "content": "", "tool_calls": [
