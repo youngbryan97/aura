@@ -18912,6 +18912,45 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
 
 
 @pytest.mark.asyncio
+async def test_a_partial_native_result_survives_an_unmet_shape_contract(monkeypatch):
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_no_reply import recover_runtime_answer
+
+    exchanges = []
+
+    async def log_exchange(message, reply, **_kwargs):
+        exchanges.append((message, reply))
+
+    async def record_output(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr("interface.routes.chat_no_reply._chat_preflight._log_exchange", log_exchange)
+    monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", record_output)
+    request = "Give the range and explain how to apply it, in exactly one sentence."
+    original = request + "\n\n[Included material for context]"
+    finding = "The range is 5 to 7 metres."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="partly-answered", turn_id=turn.turn_id):
+        assert record_supporting_reply_evidence(
+            request, producer="quantity bounds", source="supplied interval", observed=finding,
+            scope="The bounds follow from the stated model.",
+        )
+        response = await recover_runtime_answer(
+            original, evidence_message=request, lane={}, failed_status="requested_output_contract_not_proven",
+            exchange_id=None, required_output_kind="sentence_count",
+        )
+    assert response is not None
+    payload = json.loads(response.body)
+    assert payload["status"] == "supporting_evidence_delivered"
+    assert finding in payload["response"]
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert payload["live_turn_contract"]["final_requested_output_contract_proven"] is False
+    assert exchanges == [(original, payload["response"])]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("extra_context", ["", "Background material. " * 240])
 async def test_registered_specialist_runs_independently_of_prose_parsing(monkeypatch, extra_context):
     from core.conversation.supporting_evidence import supporting_reply_evidence

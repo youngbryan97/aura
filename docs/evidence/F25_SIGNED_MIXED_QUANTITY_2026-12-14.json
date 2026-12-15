@@ -37,5 +37,16 @@
     "full_mind_path": true,
     "reply_sha256": "4fb41cb13acc636341518665f2dbace93819a6fd67afd134ac74822e120f2601",
     "review": "The answer gave the correct range and incorrectly said the result could be guaranteed to reach 6 m. It also included unwitnessed Python code. The full-mind contract does not establish that an answer agrees with the native theorem."
+  },
+  "mixed_retest": {
+    "source_verified_commit": "3ad4a80300c5ade565d9c6ea8c6a6fe207c48858",
+    "elapsed_s": 120.01,
+    "status": "desktop_cognitive_engine_unavailable",
+    "proof_readiness_after": true,
+    "integrity_blockers_after": [],
+    "full_mind_path": false,
+    "final_requested_output_contract_proven": true,
+    "reply_sha256": "cf41c0535febaf2c5dc18758148673a081caa6c9fac6797952799f29936d8547",
+    "review": "The fallback reply correctly gave 5 to 7 metres, explained the repeated variable, and refuted the guarantee. The normal generation had stated an incorrect interval and did not pass the final response checks."
   }
 }

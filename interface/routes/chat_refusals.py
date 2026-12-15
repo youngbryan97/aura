@@ -301,6 +301,7 @@ async def _refuse_an_empty_canonical_reply(
             if not is_benchmark:
                 recovered = await _chat_no_reply.recover_runtime_answer(
                     _original_user_message,
+                    evidence_message=_semantic_user_message,
                     lane=lane,
                     failed_status="canonical_chat_no_reply",
                     exchange_id=pending_exchange_id,
@@ -426,6 +427,7 @@ async def _fail_closed_on_an_unproven_full_mind_contract(
             if not is_benchmark:
                 recovered = await _chat_no_reply.recover_runtime_answer(
                     semantic_message if original_message is None else original_message,
+                    evidence_message=semantic_message,
                     lane=lane_status,
                     failed_status="desktop_full_mind_contract_not_proven",
                     exchange_id=pending_exchange_id,
@@ -614,6 +616,7 @@ async def _fail_closed_on_an_unproven_output_contract(
         recovered = await _chat_no_reply.recover_runtime_answer(
             semantic_message if original_message is None else original_message, lane=lane_status, failed_status=status,
             exchange_id=pending_exchange_id, session_id=session_id, required_output_kind=required_kind,
+            evidence_message=semantic_message,
         )
         if recovered is not None:
             return recovered

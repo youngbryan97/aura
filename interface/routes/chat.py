@@ -5510,6 +5510,7 @@ async def _the_lane_formed_no_reply(
     """Recover native findings or report what the lane could serve."""
     recovered = await _chat_no_reply.recover_runtime_answer(
         user_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id, session_id=session_id,
+        evidence_message=semantic_message,
     )
     if recovered is not None:
         return recovered
@@ -11388,6 +11389,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 recovered = await _chat_no_reply.recover_runtime_answer(
                     _original_user_message, lane=lane_status, failed_status="runtime_notice",
                     exchange_id=pending_exchange_id, session_id=_chat_session_id,
+                    evidence_message=_semantic_user_message,
                 )
                 if recovered is not None:
                     return recovered

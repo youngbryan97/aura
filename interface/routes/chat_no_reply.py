@@ -189,7 +189,7 @@ def no_reply_payload(
 
 async def recover_runtime_answer(
     message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
-    required_output_kind: str | None = None,
+    required_output_kind: str | None = None, evidence_message: str | None = None,
 ) -> JSONResponse | None:
     """Deliver native findings or computation gaps when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
@@ -204,14 +204,13 @@ async def recover_runtime_answer(
     custody = current_turn_evidence_custody()
     if custody is None or (session_id and session_id != custody.session_id):
         return None
-    answer = custody.complete_answer(message)
+    request = message if evidence_message is None else evidence_message
+    answer = custody.complete_answer(request)
     if answer is not None:
         text, status, confidence = answer.text, answer.status, answer.confidence
     else:
-        if required_output_kind:
-            return None
-        support = supporting_reply_evidence(message)
-        dispositions = supporting_reply_dispositions(message)
+        support = supporting_reply_evidence(request)
+        dispositions = supporting_reply_dispositions(request)
         if not (support or dispositions):
             return None
         text = "\n\n".join(part for part in (
@@ -222,15 +221,14 @@ async def recover_runtime_answer(
     proof: dict[str, Any] = {}
     verified = await asyncio.to_thread(
         _enforce_final_requested_output_contract,
-        proof, user_message=message, reply_text=text,
+        proof, user_message=request, reply_text=text,
         desktop_execution_contract=False if required_output_kind else None,
     )
-    if verified != text or proof.get("final_requested_output_contract_satisfied") is not True:
-        return None
-    if required_output_kind and (
-        proof.get("final_requested_output_contract_required") is not True
-        or proof.get("final_requested_output_contract_kind") != required_output_kind
-    ):
+    output_proven = verified == text and proof.get("final_requested_output_contract_satisfied") is True
+    if required_output_kind:
+        output_proven = bool(output_proven and proof.get("final_requested_output_contract_required") is True
+                             and proof.get("final_requested_output_contract_kind") == required_output_kind)
+    if answer is not None and not output_proven:
         return None
     metadata = {
         "answer_provenance": answer_provenance_from_turn(
@@ -249,7 +247,7 @@ async def recover_runtime_answer(
     used_generation = bool(custody.generations() or receipt and receipt.model_generation)
     record_response_path(status, model_generation=used_generation)
     if answer is None:
-        record_observed_response(message, text, status=status, complete=False)
+        record_observed_response(request, text, status=status, complete=False)
     await _emit_chat_output_receipt(
         text, cause="chat_response",
         metadata={"status": status, "path": "native_answer_recovery",
@@ -267,7 +265,14 @@ async def recover_runtime_answer(
             "response_authority_proven": True,
             "semantic_completion_satisfied": answer is not None,
             "model_generation_used": used_generation,
-            "final_requested_output_contract_proven": True,
+            "final_requested_output_contract_evaluated": proof.get("final_requested_output_contract_evaluated") is True,
+            "final_requested_output_contract_required": bool(required_output_kind or proof.get("final_requested_output_contract_required")),
+            "final_requested_output_contract_kind": required_output_kind or proof.get("final_requested_output_contract_kind"),
+            "final_requested_output_contract_satisfied": output_proven,
+            "final_requested_output_contract_reasons": (
+                [] if output_proven else proof.get("final_requested_output_contract_reasons") or ["bounded_native_observation"]
+            ),
+            "final_requested_output_contract_proven": output_proven,
             "recovered_from": failed_status,
         },
     })
@@ -480,6 +485,7 @@ async def what_a_turn_with_no_reply_returns(
 
     recovered = await recover_runtime_answer(
         original_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id, session_id=session_id,
+        evidence_message=semantic_message,
     )
     if recovered is not None:
         return recovered
