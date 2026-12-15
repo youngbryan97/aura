@@ -3433,3 +3433,9 @@ requires a consistent trial for every legal choice it reaches. It reports the
 scope in the receipt. A missing trial in a disconnected part of the inventory
 leaves the full-inventory request open. Moving an observed transition into that
 part also leaves the reachable request open until the new choices are measured.
+
+An open trace locates the nearest missing or inconsistent trial along observed
+transitions with a single successor. The receipt includes the path to that
+choice as a proposed observation. In a compound conversation, the same gap
+stays attached to its originating input and reaches the reply without granting
+completion to the underlying problem.

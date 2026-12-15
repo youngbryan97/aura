@@ -19139,6 +19139,29 @@ async def test_marked_mathematics_survives_unavailable_or_overbudget_prose_parse
 
 
 @pytest.mark.asyncio
+async def test_mixed_specialist_request_carries_the_actual_observation_gap():
+    from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    request = _supporting_native_problem("finite trace model", {
+        "start": "waiting", "coverage": "reachable",
+        "states": {"waiting": {"observation": "ready", "legal_actions": ["advance"]}},
+        "observations": [], "show_certificate": True,
+    })
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="scoped-transition", turn_id=turn.turn_id):
+        await record_computational_support(request)
+        assert supporting_reply_evidence(request) == ""
+        disposition = supporting_reply_dispositions(request)
+        assert "no checked result" in disposition
+        assert "Observe 'advance' at 'waiting'." in disposition
+        assert "receipt_sha256" not in disposition
+        assert supporting_reply_dispositions("another request") == ""
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("notation", "producer", "disposition"), [
     ("max x in [0, 22]: x*(22-x)", "floor", "deferred"),
     ("max x in [0, 22]: x*(22-x)", "floor", "unresolved"),

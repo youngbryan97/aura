@@ -30,10 +30,12 @@ def record_supporting_reply_evidence(
 
 def record_supporting_computation_disposition(
     request: str, *, producer: str, source: str, status: Literal["deferred", "unresolved"],
-    evidence_roots: tuple[str, ...], consumes_input: bool = False,
+    evidence_roots: tuple[str, ...], consumes_input: bool = False, detail: str = "",
 ) -> bool:
     """Report a specialist's admission or completion gap with no claimed result."""
     observation = f"The {producer} computation in this request is {status}. The runtime has no checked result from it."
+    if detail := detail.strip():
+        observation += f" {detail}"
     return _record_scoped_support(
         _DISPOSITION_KIND, request, producer, source, observation, "", evidence_roots, consumes_input,
     )

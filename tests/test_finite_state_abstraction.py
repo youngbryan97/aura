@@ -318,6 +318,7 @@ async def test_trace_worker_acquires_checks_and_reuses_a_transition_model():
     assert conflict.receipt["worker_evidence"]["conflicts"] == [
         {"state": "return", "action": "discard", "successors": ["lost", "sorted"]},
     ]
+    assert "next_observation" not in conflict.receipt["worker_evidence"]
 
 
 @pytest.mark.asyncio
@@ -351,4 +352,8 @@ async def test_reachable_trace_covers_every_discovered_choice_without_requiring_
     changed = await prove("alternate", "reachable")
     assert not changed.complete
     assert changed.receipt["worker_evidence"]["missing"] == [["alternate", "return"]]
+    assert changed.receipt["worker_evidence"]["next_observation"] == {
+        "state": "alternate", "action": "return", "kind": "observe",
+        "path": [{"before": "loading", "action": "advance", "after": "alternate"}],
+    }
     assert "world" not in changed.receipt["worker_evidence"]

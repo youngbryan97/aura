@@ -142,9 +142,14 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
     way = result.receipt["way"]
     concern = Concern(problem.source, way, task="conversation", private=True, has_s=budget, no_more_than="pure_compute")
     if not result.complete:
+        method = result.receipt.get("method", "")
+        detail = method.partition("\n\n```json\n")[0]
+        if len(detail) > 720:
+            detail = detail[:719] + "…"
         record_supporting_computation_disposition(
             request, producer=result.backend, source=problem.source,
             status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True,
+            detail=detail,
         )
         publish_closed_invocation(concern, way, result.receipt, verified=False)
         return

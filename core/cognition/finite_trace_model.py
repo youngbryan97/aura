@@ -57,6 +57,32 @@ def _reachable_states(
     return reached
 
 
+def _next_observation(
+    start: str, states: Mapping[str, StateObservation], successors: Mapping[tuple[str, str], set[str]],
+) -> dict[str, Any] | None:
+    """Find the nearest open choice along transitions with a single observed successor."""
+    route: dict[str, tuple[str, str] | None] = {start: None}
+    pending = deque([start])
+    while pending:
+        state = pending.popleft()
+        for action in sorted(states[state].legal_actions):
+            outcomes = successors.get((state, action), set())
+            if len(outcomes) != 1:
+                path = []
+                cursor = state
+                while (preceding := route[cursor]) is not None:
+                    before, step = preceding
+                    path.append({"before": before, "action": step, "after": cursor})
+                    cursor = before
+                return {"state": state, "action": action, "path": list(reversed(path)),
+                        "kind": "reconcile" if outcomes else "observe"}
+            following = next(iter(outcomes))
+            if following not in route:
+                route[following] = (state, action)
+                pending.append(following)
+    return None
+
+
 def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
     """Compile a model when every choice in the requested scope has one observed successor."""
     hidden_fields = {"show_certificate"}
@@ -103,7 +129,10 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
     }
     if spec.coverage == "reachable":
         result.update(coverage=spec.coverage, states_in_scope=len(scoped_states), states_in_inventory=len(spec.states))
-    if not missing and not conflicts:
+    if missing or conflicts:
+        if (next_observation := _next_observation(spec.start, scoped_states, seen)) is not None:
+            result["next_observation"] = next_observation
+    else:
         graph = {name: {**row.model_dump(exclude={"legal_actions"}), "transitions": {}}
                  for name, row in scoped_states.items()}
         for (state, action), successors in seen.items():
