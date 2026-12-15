@@ -498,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
                           default=Path(__file__).resolve().parents[1])
     p_create.add_argument("--out", type=Path, default=default_out)
     p_create.add_argument("--keep", type=int, default=7)
+    p_create.add_argument("--result-json", action="store_true", help="write the created archive identity as the final line")
 
     p_verify = sub.add_parser("verify", help="restore-verify an archive")
     p_verify.add_argument("--out", type=Path, default=default_out)
@@ -515,7 +516,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd == "create":
-        create_backup(args.root, args.out, keep=args.keep, live_data=live_data_dir())
+        archive = create_backup(args.root, args.out, keep=args.keep, live_data=live_data_dir())
+        if args.result_json:
+            print(json.dumps({"archive": archive.name}))
         return 0
     if args.cmd == "drill":
         return drill(args.out, args.archive)

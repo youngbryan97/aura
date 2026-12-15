@@ -6,9 +6,11 @@ of critical state to ensure Data Safety & Recovery on Apple Silicon.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sqlite3
+import stat
 import sys
 import time
 from datetime import datetime
@@ -63,11 +65,9 @@ class BackupManager:
         self._maintenance_registered = False
         self._backup_in_progress = False
         self._vacuum_in_progress = False
-        self._last_backup_at = 0.0
         self._last_vacuum_at = 0.0
         self._last_vacuum_attempt_at = 0.0
         self._last_vacuum_failures: list[str] = []
-        self._last_backup_path: Path | None = None
         self.vacuum_interval_s = 3600.0 * 12
         self.backup_interval_s = 3600.0 * 24
 
@@ -115,24 +115,29 @@ class BackupManager:
             deduped.append(item)
         return deduped
 
-    def _list_backups_sync(self) -> list[Path]:
-        backups: list[tuple[float, Path]] = []
-        # The verified tool's ring. The raw-zip archives this listed before
-        # were never produced by a live runtime; the tool prunes its own ring
-        # past --keep, and rotation here is the second bound on the same set.
-        for path in self.backup_dir.glob("aura_state_*.tar.gz"):
+    def _scan_archive_ring(self) -> list[tuple[float, Path]]:
+        """Read the ring and its timestamps in one filesystem observation."""
+        backups = []
+        for path in self.backup_dir.iterdir():
+            if not path.name.startswith("aura_state_") or not path.name.endswith(".tar.gz"):
+                continue
             try:
-                if path.is_file():
-                    backups.append((os.path.getmtime(path), path))
-            except OSError as exc:
-                _record_backup_degradation(
-                    exc,
-                    action="skipped unreadable backup archive while listing backups",
-                    severity="warning",
-                    extra={"path": str(path)},
-                )
-        backups.sort(key=lambda item: item[0])
-        return [path for _, path in backups]
+                entry = path.stat()
+            except FileNotFoundError:
+                # Rotation can remove an entry after the directory listing.
+                continue
+            if stat.S_ISREG(entry.st_mode):
+                backups.append((entry.st_mtime, path))
+        return sorted(backups)
+
+    async def _read_archive_ring(self) -> list[tuple[float, Path]] | None:
+        try:
+            return await asyncio.to_thread(self._scan_archive_ring)
+        except _BACKUP_RECOVERABLE_ERRORS as exc:
+            _record_backup_degradation(
+                exc, action="left backup inventory and freshness unknown", severity="warning",
+            )
+            return None
 
     def _maintenance_block_reason(self) -> str:
         try:
@@ -227,7 +232,7 @@ class BackupManager:
             self._vacuum_in_progress = False
 
     async def create_backup(self) -> Path | None:
-        """Creates a zip archive of the data directory."""
+        """Create and verify one consistent state archive."""
         if self._backup_in_progress:
             logger.info("Backup already in progress; skipping overlapping run.")
             return None
@@ -253,11 +258,9 @@ class BackupManager:
             # each file, writes a manifest line, prunes its own ring, and
             # `verify` re-hashes and quick_checks what it wrote.
             final_path = await asyncio.to_thread(self._run_verified_backup)
-            if final_path is not None and final_path.exists():
+            if final_path is not None:
                 logger.info("Backup created and verified: %s", final_path)
                 await self._enforce_rotation()
-                self._last_backup_at = time.time()
-                self._last_backup_path = final_path
                 return final_path
             _record_backup_degradation(
                 RuntimeError("verified backup produced no archive"),
@@ -299,7 +302,7 @@ class BackupManager:
                                            constraints={"artifact": "aura.state_backup.v1", "operation": "create"}):
             created = gateway.run(
                 [python, str(tool), "create", "--root", str(repo_root), "--out", str(self.backup_dir),
-                 "--keep", str(self.max_backups)],
+                 "--keep", str(self.max_backups), "--result-json"],
                 capture_output=True,
                 text=True,
                 timeout=3600.0,
@@ -313,15 +316,20 @@ class BackupManager:
                 severity="degraded",
             )
             return None
-        newest = sorted(
-            self.backup_dir.glob("aura_state_*.tar.gz"),
-            key=lambda item: item.stat().st_mtime,
-            reverse=True,
-        )
-        if not newest:
+        try:
+            record = json.loads(str(created.stdout or "").splitlines()[-1])
+            name = record["archive"]
+            if (not isinstance(name, str) or Path(name).name != name
+                    or not name.startswith("aura_state_") or not name.endswith(".tar.gz")):
+                raise ValueError("the create result did not name a state archive")
+        except (IndexError, KeyError, TypeError, ValueError) as exc:
+            _record_backup_degradation(
+                exc, action="the backup tool returned no usable archive identity", severity="warning",
+            )
             return None
+        archive = self.backup_dir / name
         verified = gateway.run(
-            [python, str(tool), "verify", "--out", str(self.backup_dir), "--archive", str(newest[0])],
+            [python, str(tool), "verify", "--out", str(self.backup_dir), "--archive", str(archive)],
             capture_output=True,
             text=True,
             timeout=1800.0,
@@ -334,37 +342,15 @@ class BackupManager:
                 RuntimeError(str(verified.stdout or verified.stderr)[-500:]),
                 action="kept the archive but reported that verification refused it",
                 severity="degraded",
-                extra={"archive": str(newest[0])},
+                extra={"archive": str(archive)},
             )
             return None
-        return newest[0]
-
-    def _newest_verified_archive_at(self) -> float:
-        """When the ring last got an archive, so a restart does not reset the clock.
-
-        The job registered with `last_run=now` at every boot: the first
-        backup was a day after boot, and the desktop restarts more often
-        than that. Seventy-seven boots in the log, and not one "Creating
-        backup" line.
-        """
-        try:
-            newest = max(
-                (item.stat().st_mtime for item in self.backup_dir.glob("aura_state_*.tar.gz")),
-                default=0.0,
-            )
-        except OSError as exc:
-            logger.debug(
-                "the backup directory could not be read, so no backup time is known (%s: %s)",
-                type(exc).__name__,
-                exc,
-            )
-            return 0.0
-        return float(newest)
+        return archive
 
     async def _enforce_rotation(self):
         """Enforces the maximum number of retained backups."""
         try:
-            backups = await asyncio.to_thread(self._list_backups_sync)
+            backups = [path for _, path in await asyncio.to_thread(self._scan_archive_ring)]
 
             while len(backups) > self.max_backups:
                 oldest = backups.pop(0)
@@ -384,7 +370,8 @@ class BackupManager:
         target_age = float(max_age_s or (self.backup_interval_s * 1.5))
         if self._backup_in_progress:
             return None
-        if self._last_backup_at and (time.time() - self._last_backup_at) <= target_age:
+        ring = await self._read_archive_ring()
+        if ring is None or (ring and time.time() - ring[-1][0] <= target_age):
             return None
         return await self.create_backup()
 
@@ -410,8 +397,8 @@ class BackupManager:
         # Measured from the newest archive on disk, not from this boot. A
         # ring with nothing in it is due after a short grace, under the
         # maintenance policy that already defers during an active window.
-        newest_wall = self._newest_verified_archive_at()
-        age = (time.time() - newest_wall) if newest_wall > 0 else self.backup_interval_s
+        ring = await self._read_archive_ring()
+        age = time.time() - ring[-1][0] if ring else self.backup_interval_s
         grace_s = 15 * 60.0
         backup_last_run = now - max(0.0, min(self.backup_interval_s - grace_s, age))
         await scheduler.register(
@@ -431,26 +418,15 @@ class BackupManager:
 
     async def get_health(self):
         """Service health check."""
-        try:
-            backups = await asyncio.to_thread(self._list_backups_sync)
-        except _BACKUP_RECOVERABLE_ERRORS as exc:
-            _record_backup_degradation(
-                exc,
-                action="reported degraded backup health after backup listing failed",
-                severity="warning",
-            )
-            backups = []
-        latest_backup = backups[-1] if backups else self._last_backup_path
-        latest_backup_age_s = (
-            max(0.0, time.time() - self._last_backup_at) if self._last_backup_at else None
-        )
+        ring = await self._read_archive_ring()
+        latest_at, latest = ring[-1] if ring else (None, None)
         return {
-            "status": "online",
-            "backup_count": len(backups),
+            "status": "unknown" if ring is None else "online",
+            "backup_count": None if ring is None else len(ring),
             "max_backups": self.max_backups,
-            "latest_backup": latest_backup.name if latest_backup else None,
-            "latest_backup_age_s": latest_backup_age_s,
-            "last_backup_at": self._last_backup_at or None,
+            "latest_backup": latest.name if latest else None,
+            "latest_backup_age_s": max(0.0, time.time() - latest_at) if latest_at is not None else None,
+            "last_backup_at": latest_at,
             "last_vacuum_at": self._last_vacuum_at or None,
             "last_vacuum_attempt_at": self._last_vacuum_attempt_at or None,
             "last_vacuum_failures": list(self._last_vacuum_failures),

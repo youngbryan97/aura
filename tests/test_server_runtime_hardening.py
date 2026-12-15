@@ -5069,7 +5069,7 @@ async def test_backup_manager_get_health_offloads_backup_listing(monkeypatch, tm
 
     assert health["backup_count"] == 1
     assert health["latest_backup"] == backup_path.name
-    assert calls == ["_list_backups_sync"]
+    assert calls == ["_scan_archive_ring"]
 
 
 @pytest.mark.asyncio

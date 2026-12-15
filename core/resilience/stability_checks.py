@@ -587,41 +587,33 @@ class _ChecksEachSubsystem:
 
             health = await manager.get_health()
             if not health.get("scheduler_registered", False):
+                action = None
                 if hasattr(manager, "on_start_async") and self._repair_allowed("backup_scheduler_registration", 60.0):
                     await manager.on_start_async()
+                    action = "requested_backup_scheduler_registration"
                 return HealthCheckResult(
-                    "backup_manager",
-                    False,
-                    "Backup maintenance was not registered with scheduler",
-                    severity="warning",
-                    action_taken="re-registered_backup_maintenance",
+                    "backup_manager", False, "Backup maintenance was not registered with scheduler",
+                    severity="warning", action_taken=action,
                 )
+            if health.get("status") == "unknown":
+                return HealthCheckResult("backup_manager", False, "Backup freshness is unknown", "warning")
 
             latest_age_s = health.get("latest_backup_age_s")
             uptime = max(0.0, time.time() - float(getattr(self.orchestrator, "start_time", time.time()) or time.time()))
             backup_interval_s = float(health.get("backup_interval_s", 86400.0) or 86400.0)
-
-            if latest_age_s is None and uptime > (backup_interval_s * 1.5) and hasattr(manager, "ensure_recent_backup"):
-                if self._repair_allowed("backup_creation", 300.0):
-                    await manager.ensure_recent_backup(max_age_s=backup_interval_s)
-                return HealthCheckResult(
-                    "backup_manager",
-                    False,
-                    "No backup found after extended uptime",
-                    severity="warning",
-                    action_taken="triggered_backup_creation",
-                )
-
-            if latest_age_s is not None and latest_age_s > (backup_interval_s * 2.0) and hasattr(manager, "ensure_recent_backup"):
-                if self._repair_allowed("backup_refresh", 300.0):
-                    await manager.ensure_recent_backup(max_age_s=backup_interval_s)
-                return HealthCheckResult(
-                    "backup_manager",
-                    False,
-                    f"Latest backup is stale ({latest_age_s:.0f}s old)",
-                    severity="warning",
-                    action_taken="triggered_backup_refresh",
-                )
+            issue = None
+            if latest_age_s is None and uptime > backup_interval_s * 1.5:
+                issue = ("backup_creation", "No backup found after extended uptime")
+            elif latest_age_s is not None and latest_age_s > backup_interval_s * 2.0:
+                issue = ("backup_refresh", f"Latest backup is stale ({latest_age_s:.0f}s old)")
+            if issue is not None:
+                repair, detail = issue
+                if hasattr(manager, "ensure_recent_backup") and self._repair_allowed(repair, 300.0):
+                    archive = await manager.ensure_recent_backup(max_age_s=backup_interval_s)
+                    if archive is not None:
+                        return HealthCheckResult("backup_manager", True, f"Created and verified backup {archive.name}",
+                                                 action_taken=repair)
+                return HealthCheckResult("backup_manager", False, detail, "warning")
 
             latest_label = health.get("latest_backup") or "none_yet"
             return HealthCheckResult("backup_manager", True, f"Backup maintenance OK: latest={latest_label}")
