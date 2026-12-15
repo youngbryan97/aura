@@ -637,7 +637,8 @@ def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_cert
         else f"From the start, best play yields outcome {value} in {turns} moves."
     )
     if moves:
-        terminal += f" The best first actions are {json.dumps(moves)}."
+        description = "The actions that preserve the draw" if turns < 0 else "The best first actions"
+        terminal += f" {description} are {json.dumps(moves)}."
     method = f"Every class preserves observations, legal actions and successor classes in the supplied model. {terminal}"
     if show_certificate:
         method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"

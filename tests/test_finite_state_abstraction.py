@@ -208,3 +208,25 @@ def test_state_correspondence_follows_actions_and_outcomes_instead_of_labels():
     target["states"]["moved_east"]["transitions"]["advance"] = "moved_blocked"
     with pytest.raises(ValueError, match="merges distinct legal choices"):
         transfer_finite_abstraction(source, artifact, FiniteObservationWorld.model_validate(target), None, actions)
+
+
+def test_draw_strategy_avoids_a_forced_loss_and_transfers_from_legacy_proofs():
+    world = FiniteObservationWorld.model_validate({
+        "start": "start", "states": {
+            "start": {"observation": "choice", "transitions": {"wait": "start", "cross": "loss", "stop": "draw"}},
+            "loss": {"observation": "settled", "terminal": -1},
+            "draw": {"observation": "settled", "terminal": 0},
+        },
+    })
+    current = abstract_finite_world(world)
+    start = current["start_class"]
+    assert current["outcomes"][start] == (0, -1)
+    assert current["optimal_actions"][start] == ["stop", "wait"]
+    old = {key: value for key, value in current.items() if key != "receipt_sha256"}
+    old["schema"] = "aura.finite_state_abstraction.v1"
+    old["optimal_actions"] = [[] for _ in current["outcomes"]]
+    old["receipt_sha256"] = canonical_request_hash(old)
+    assert recheck_finite_abstraction(world, old)
+    transferred = transfer_finite_abstraction(world, old, world, None, {})
+    assert transferred["optimal_actions"][transferred["start_class"]] == ["stop", "wait"]
+    assert recheck_finite_abstraction(world, transferred)

@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
-_RECEIPT_SCHEMA = "aura.finite_state_abstraction.v1"
+_LEGACY_SCHEMA = "aura.finite_state_abstraction.v1"
+_RECEIPT_SCHEMA = "aura.finite_state_abstraction.v2"
 _RECEIPT_FIELDS = {
     "schema", "status", "world_sha256", "class_by_state", "classes", "states",
     "outcomes", "optimal_actions", "start_class",
@@ -108,7 +109,7 @@ def _checked_policy(
         if not score:
             if distance != -1:
                 raise ValueError("a nonterminal draw has no certified terminal distance")
-            policy.append([])
+            policy.append(sorted(action for action, (value, _) in reachable.items() if not value))
             continue
         matching = {action: length for action, (value, length) in reachable.items() if value == score}
         end = min(matching.values()) if score == own else max(matching.values())
@@ -160,7 +161,7 @@ def _read_certificate(
     supplied = dict(receipt)
     digest = supplied.pop("receipt_sha256", None)
     fields = supplied.keys() - {"reused_from"}
-    if (fields != _RECEIPT_FIELDS or supplied["schema"] != _RECEIPT_SCHEMA
+    if (fields != _RECEIPT_FIELDS or supplied["schema"] not in (_RECEIPT_SCHEMA, _LEGACY_SCHEMA)
             or supplied["status"] != "proved" or digest != canonical_request_hash(supplied)
             or supplied["world_sha256"] != canonical_request_hash(world.model_dump(mode="json"))):
         raise ValueError("the retained proof does not match the supplied world")
@@ -182,7 +183,10 @@ def _read_certificate(
                 or row[0] not in (-1, 0, 1) or not -1 <= row[1] < len(quotient)):
             raise ValueError("the proof contains an invalid outcome or distance")
         outcomes.append((row[0], row[1]))
-    if supplied["optimal_actions"] != _checked_policy(quotient, partition, outcomes):
+    policy = _checked_policy(quotient, partition, outcomes)
+    if supplied["schema"] == _LEGACY_SCHEMA:
+        policy = [actions if score else [] for actions, (score, _) in zip(policy, outcomes, strict=True)]
+    if supplied["optimal_actions"] != policy:
         raise ValueError("the proof's actions do not match its outcome certificate")
     return partition, outcomes, quotient
 
