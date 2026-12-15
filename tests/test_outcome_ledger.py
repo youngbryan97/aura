@@ -1,6 +1,8 @@
 """Outcome Ledger: delayed-receipt credit assignment with expected-vs-observed + persistence."""
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from core.cognition.outcome_ledger import (
@@ -103,7 +105,30 @@ def test_startup_expires_stale_pending_receipts_before_recovery(tmp_path):
 
     assert l2.pending() == []
     assert l2.stats()["startup_expired_count"] == 1
+    assert l2.stats()["unobserved_count"] == 1
+    assert l2.stats()["expectation_calibration"] is None
     assert l2.resolve(rid, observed=1.0) is None
+
+
+def test_calibration_reuses_measured_pairs_after_restart(tmp_path):
+    path = str(tmp_path / "calibration.db")
+    first = OutcomeLedger(path)
+    now = time.time()
+    observed = first.open("observed", expected=0.8, now=now - 20)
+    first.resolve(observed, observed=0.4, now=now - 10)
+    first.open("unobserved", expected=0.9, horizon_s=1.0, now=now - 20)
+    pending = first.open("still open", expected=0.2, now=now - 5)
+
+    recovered = OutcomeLedger(path)
+    assert recovered.stats()["expectation_calibration"] == pytest.approx(0.4)
+    assert recovered.stats()["observation_rate"] == pytest.approx(0.5)
+    recovered.resolve(pending, observed=0.2, now=now)
+
+    newest = OutcomeLedger(path).stats()
+    assert newest["expectation_calibration"] == pytest.approx(0.2)
+    assert newest["observation_rate"] == pytest.approx(2 / 3, abs=0.0001)
+    assert newest["measured_count"] == 2
+    assert newest["unobserved_count"] == 1
 
 
 def test_pending_load_cap_does_not_prevent_resolution_by_id(tmp_path, monkeypatch):

@@ -901,16 +901,14 @@ def _live_mind_generation_controls(
         ("phenomenal_knowing", "controls", "phenomenal_knowing"),
         0.0,
     )
-    expectation_error = _nested_float(
-        snapshot, ("outcome_ledger", "expectation_calibration"), 0.0
-    )
     workspace_ignited = bool(_nested_value(snapshot, ("global_workspace", "ignited"), False))
 
     curiosity = max(curiosity_drive, dominant_intensity if dominant_label == "curiosity" else 0.0)
+    # Historical action error reports the accuracy of past expectations.
+    # Current distress comes from the current affect and somatic observations.
     distress = max(
         pain,
         dominant_intensity if dominant_label in {"anxiety", "frustration", "upset"} else 0.0,
-        expectation_error,
     )
 
     temperature = 0.58

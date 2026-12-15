@@ -374,6 +374,7 @@ class OutcomeLedger:
         try:
             now = time.time()
             with connecting(self._connect()) as conn:
+                conn.execute("BEGIN IMMEDIATE")
                 expired = conn.execute(
                     "UPDATE outcome_receipts "
                     "SET observed = 0.0, resolved_at = ?, status = 'expired', "
@@ -381,10 +382,18 @@ class OutcomeLedger:
                     "WHERE status = 'pending' AND (? - opened_at) >= horizon_s",
                     (now, now),
                 ).rowcount
-                if expired:
-                    conn.commit()
-                self._startup_expired_count = int(expired or 0)
-                self._pending_db_count = int(
+                # Reload evidence from the same snapshot that retired the
+                # expired receipts. Restarting does not erase the measured
+                # errors or turn an unobserved outcome into a negative label.
+                measured, absolute_error = conn.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(ABS(observed - expected)), 0.0) "
+                    "FROM outcome_receipts WHERE status = 'resolved' AND observation = 'measured' "
+                    "AND observed BETWEEN 0 AND 1 AND expected BETWEEN 0 AND 1",
+                ).fetchone()
+                unobserved = conn.execute(
+                    "SELECT COUNT(*) FROM outcome_receipts WHERE status = 'expired'",
+                ).fetchone()[0]
+                pending_count = int(
                     conn.execute(
                         "SELECT COUNT(*) FROM outcome_receipts WHERE status = 'pending'"
                     ).fetchone()[0]
@@ -397,6 +406,11 @@ class OutcomeLedger:
                     "WHERE status = 'pending' ORDER BY opened_at DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
+                conn.commit()
+            self._startup_expired_count = int(expired or 0)
+            self._calib_n, self._calib_err_sum = measured, absolute_error
+            self._unobserved_n = unobserved
+            self._pending_db_count = pending_count
             self._pending_load_truncated = self._pending_db_count > len(rows)
             for rid, action, cat, exp, sj, opened, horizon, cj, repeat_count in rows:
                 sources = [CreditSource(**s) for s in json.loads(sj or "[]")]
@@ -932,7 +946,7 @@ class OutcomeLedger:
                 "unobserved_count": self._unobserved_n,
                 "observation_rate": round(self.observation_rate(), 4),
                 "collapsed_opens": self._collapsed_opens,
-                "expectation_calibration": round(self.expectation_calibration(), 4),
+                "expectation_calibration": round(self.expectation_calibration(), 4) if self._calib_n else None,
                 "db_path": self._db_path,
             }
 

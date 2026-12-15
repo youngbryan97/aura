@@ -665,19 +665,6 @@ class BeliefGraph:
         if len(self.causal_links) > 1000:
             self.causal_links = self.causal_links[-1000:]
 
-        # Metacognitive Feedback Loop
-        try:
-            from core.container import ServiceContainer
-            calibrator = ServiceContainer.get("metacognitive_calibrator", default=None)
-            if calibrator:
-                # We don't have the original prediction confidence here yet,
-                # but we can record the binary outcome for now.
-                # In Phase 16, this will be matched with the prediction from predict_outcome.
-                calibrator.record_prediction(confidence=0.5, actual_correctness=1.0 if success else 0.0)
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('belief_graph', e)
-            logger.debug("BeliefGraph: Metacognitive feedback failed: %s", e)
-
         # Goal Reinforcement
         try:
             # We check if any goal matches the action or context

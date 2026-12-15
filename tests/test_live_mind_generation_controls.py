@@ -68,6 +68,19 @@ def test_live_mind_generation_controls_reduce_sampling_under_distress():
     assert pressured["clean_user_surface_recurrent_loops"] == 2
 
 
+def test_past_action_calibration_does_not_raise_current_conversational_distress():
+    from core.brain.cognitive_engine import _live_mind_generation_controls
+
+    context = _ready_live_mind_context(curiosity=0.2, distress=0.05)
+    calm = _live_mind_generation_controls(context)
+    context["mind_snapshot"]["outcome_ledger"] = {
+        "expectation_calibration": 0.49,
+        "measured_count": 35_212,
+    }
+
+    assert _live_mind_generation_controls(context) == calm
+
+
 def test_bound_live_mind_contract_requests_only_worker_authorized_depth(monkeypatch):
     from core.brain.cognitive_engine import _bind_live_mind_generation_contract
 

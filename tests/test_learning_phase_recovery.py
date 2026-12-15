@@ -11,12 +11,6 @@ from core.runtime.errors import get_degradation_tracker
 from core.state.aura_state import AuraState
 
 
-class _BrokenCalibrator:
-    def record_prediction(self, *, confidence: float, actual_correctness: float) -> None:
-        self.record_prediction_calls = getattr(self, "record_prediction_calls", 0) + 1
-        raise RuntimeError("calibrator offline")
-
-
 def _state_with_response() -> AuraState:
     state = AuraState()
     state.cognition.last_response = "This response is long enough to trigger learning."
@@ -41,22 +35,30 @@ def isolated_learning_state():
     get_degradation_tracker().reset()
 
 
-def test_learning_phase_marks_calibration_failure_in_state():
-    ServiceContainer.register_instance("metacognitive_calibrator", _BrokenCalibrator())
+@pytest.mark.parametrize("follow_up", ["Can you show me how?", "That's wrong", "What does the word 'stop' mean?"])
+def test_conversation_turns_do_not_fabricate_calibration_or_training_feedback(follow_up):
+    def unearned_calibration(**_kwargs):
+        pytest.fail("a conversational follow-up has no matching measured outcome")
+
+    ServiceContainer.register_instance("metacognitive_calibrator", SimpleNamespace(record_prediction=unearned_calibration))
     phase = LearningPhase(SimpleNamespace())
-    phase._perform_standard_learning = _passthrough
+    samples = []
+    phase._learner = SimpleNamespace(record_tick=lambda **kwargs: samples.append(kwargs))
     phase._map_cross_domain = _passthrough
     phase._wire_conversation_learning = _noop
 
     state = _state_with_response()
-    result = asyncio.run(phase.execute(state, objective="explain it again"))
+    state.cognition.working_memory = [
+        {"role": "user", "content": "What will happen?"},
+        {"role": "assistant", "content": "The speed will increase."},
+        {"role": "user", "content": follow_up},
+    ]
+    result = asyncio.run(phase.execute(state, objective=follow_up))
 
     assert result is state
-    marker = state.response_modifiers["learning_phase"]
-    assert marker["status"] == "degraded"
-    assert marker["failures"][-1]["stage"] == "metacognitive_calibration"
-    assert state.health["learning_phase"]["stage"] == "metacognitive_calibration"
-    assert get_degradation_tracker().recent(subsystem="learning_phase")[-1].action
+    (sample,) = samples
+    assert sample["user_input"] == follow_up
+    assert "follow_up" not in sample and "confusion" not in sample
 
 
 def test_learning_phase_preserves_state_when_standard_learning_fails():
