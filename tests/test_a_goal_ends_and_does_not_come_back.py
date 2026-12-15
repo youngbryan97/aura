@@ -593,3 +593,19 @@ def test_an_initiative_a_restart_put_back_is_not_taken_up_where_its_goal_has_end
     # The one a restart put back for an ended goal is gone; the one still open, and the one formed now, are taken up.
     assert kept == [restored[1], formed_now]
     assert state.cognition.pending_initiatives == kept
+
+
+def test_a_goal_whose_setter_no_longer_holds_it_is_brought_out_and_no_other(her) -> None:
+    """What set a goal says when it no longer holds (core/agency/what_keeps_failing_her.py). Only open goals in those
+    words from that setter end, and why is kept on each."""
+    engine = her.begins()
+    words = "Mend what in my own code keeps failing this way: her outside-check gate refused a draft of hers"
+    set_by_it = _made(engine, words, status="queued", source="what_keeps_failing_her")
+    another_setter = _made(engine, words, status="queued", source="executive_authority")
+    other_words = _made(engine, words + " again", status="queued", source="what_keeps_failing_her")
+
+    (ending,) = engine.what_set_it_holds_no_more(words.upper() + ".", source="what_keeps_failing_her")
+    assert ending.goal_id == set_by_it
+    assert _how(engine, set_by_it) == ("abandoned", WORK_GONE)
+    assert _how(engine, another_setter)[0] == _how(engine, other_words)[0] == "queued"
+    assert engine.what_set_it_holds_no_more(words, source="what_keeps_failing_her") == []

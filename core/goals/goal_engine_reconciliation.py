@@ -25,6 +25,7 @@ from core.goals.what_ends_a_goal import (
     ended_elsewhere,
     endings,
     held,
+    its_work_ended,
     put_down,
     taken_up_at,
     worded,
@@ -232,6 +233,17 @@ class _GoalReconciliationMixin:
                     else:
                         ended.setdefault(text, str(goal_id))
         return {text: goal_id for text, goal_id in ended.items() if text not in open_now}
+
+    def what_set_it_holds_no_more(self, said: str, *, source: str) -> list[Ending]:
+        """Each open goal in the words ``said`` that ``source`` set, brought out because what set it no longer holds."""
+        from .goal_engine import ACTIVE_GOAL_STATUSES
+
+        words = worded(said)
+        if self._conn is None or not words:
+            return []
+        gone = [goal for goal in self._fetch_records(statuses=ACTIVE_GOAL_STATUSES, limit=None)
+                if goal.source == source and worded(goal.objective or goal.name) == words]
+        return self._bring_out([its_work_ended(goal) for goal in gone], {goal.id: goal for goal in gone})
 
     def turned_to(self, goal_id: str) -> list[Ending]:
         """She has turned to ``goal_id`` as her objective, or to none where it is empty: every other goal she had as

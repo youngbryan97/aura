@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 __all__ = ["COPY", "DONE", "DONE_ALREADY", "HER_OBJECTIVE", "PUT_DOWN", "WORK_GONE", "Ending", "Holding", "ended_elsewhere",
-           "endings", "held", "put_down", "shown_done", "something_done", "taken_up_at", "worded"]
+           "endings", "held", "its_work_ended", "put_down", "shown_done", "something_done", "taken_up_at", "worded"]
 
 DONE, DONE_ALREADY, COPY = "done", "done already", "a copy of another"
 WORK_GONE, PUT_DOWN = "its work is gone", "put down"
@@ -115,6 +115,11 @@ def put_down(goal: Any) -> Ending:
     if something_done(goal):
         return Ending(goal.id, PUT_DOWN, "paused", _SET_ASIDE)
     return Ending(goal.id, PUT_DOWN, "abandoned", _WHY[PUT_DOWN])
+
+
+def its_work_ended(goal: Any) -> Ending:
+    """How a goal comes out when what set it no longer holds: what it was given to do has ended before it was done."""
+    return Ending(goal.id, WORK_GONE, "abandoned", _WHY[WORK_GONE])
 
 
 def worded(text: Any) -> str:

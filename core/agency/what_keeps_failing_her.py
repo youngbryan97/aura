@@ -81,6 +81,8 @@ def ways_she_fails(records: Iterable[Any], *, same_way: int = SAME_WAY) -> list[
 
 
 _THE_GOAL = "Mend what in my own code keeps failing this way: "
+#: Who set such a goal, as her goal store keeps it.
+_SOURCE = "what_keeps_failing_her"
 
 
 def the_goal_of(way: AWayShefails) -> str:
@@ -105,6 +107,7 @@ async def set_what_keeps_failing_her() -> list[str]:
         record_degradation("what_keeps_failing_her", exc, severity="warning",
                            action="her goal records could not be read, so no way she fails was set as a goal")
         return []
+    await _let_go_of_ways_that_stop_nothing(records)
     set_now: list[str] = []
     for way in ways_she_fails(records):
         goal = the_goal_of(way)
@@ -126,6 +129,42 @@ async def set_what_keeps_failing_her() -> list[str]:
     return set_now
 
 
+async def _let_go_of_ways_that_stop_nothing(records: list[Any]) -> list[str]:
+    """Each goal to mend a way she failed, where no goal of hers stands stopped that way now, ended in her own source and
+    in her goal store. A draft of it that waits on her yes is left to that. The slugs let go.
+
+    LIVE 15 December 2026 one such goal was still open from 26 November. The three goals her outside check had refused
+    all passed it later, two of them merged that day, and nothing ended the goal to mend the check (Master Todo F24). It
+    is set again if the way stops her again, as one mended is.
+    """
+    from core.agency import her_goal_at_work as goals
+
+    still = {way.how for way in ways_she_fails(records, same_way=1)}
+    gone = [record for record in records if record.status in (goals.WORKING, goals.STALLED)
+            and (how := what_it_stops_on(record.goal)) and how not in still]
+    for record in gone:
+        record.status = goals.DONE
+        record.came_of_it = {"words": "", "at": time.time(), "stops_nothing": True}
+        await goals.save(record)
+        await _ended_in_her_store(record.goal)
+        logger.info("A way her work kept failing stops none of her goals now, so its goal is ended: %s",
+                    what_it_stops_on(record.goal)[:80])
+    return [record.slug for record in gone]
+
+
+async def _ended_in_her_store(goal: str) -> None:
+    from core.container import ServiceContainer
+
+    engine = ServiceContainer.get("goal_engine", default=None)
+    if engine is None or not hasattr(engine, "what_set_it_holds_no_more"):
+        return
+    try:
+        await asyncio.to_thread(engine.what_set_it_holds_no_more, goal, source=_SOURCE)
+    except (OSError, RuntimeError, ValueError) as exc:
+        record_degradation("what_keeps_failing_her", exc, severity="warning",
+                           action="a goal to mend a way she no longer fails was ended in her own source, not in her store")
+
+
 async def _offered_to_her_own_time(goal: str, way: AWayShefails) -> None:
     """The goal in her goal store, where her own time finds the goals it chooses among (core/agency/what_she_could_do.py)."""
     from core.container import ServiceContainer
@@ -134,7 +173,7 @@ async def _offered_to_her_own_time(goal: str, way: AWayShefails) -> None:
     if engine is None or not hasattr(engine, "add_goal"):
         return
     try:
-        await engine.add_goal(goal, goal, source="what_keeps_failing_her", priority=0.7,
+        await engine.add_goal(goal, goal, source=_SOURCE, priority=0.7,
                               metadata={"stopped": list(way.goals), "how": way.how})
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("what_keeps_failing_her", exc, severity="warning",

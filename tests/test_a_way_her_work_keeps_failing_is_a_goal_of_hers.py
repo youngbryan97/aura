@@ -68,3 +68,47 @@ def test_a_way_she_fails_is_set_once_as_a_goal_with_what_it_showed(monkeypatch):
     records.append(_stalled("d", at=40.0))
     assert asyncio.run(failing.set_what_keeps_failing_her()) == [slug], "it stopped her again after the mend"
     assert kept[slug].status == goals.WORKING and kept[slug].offers_before[-1]["merged_at"] == 20.0
+
+
+def test_a_way_that_stops_none_of_her_goals_now_ends_its_goal_and_is_set_again_if_it_returns(monkeypatch):
+    """LIVE 15 December 2026 a goal to mend her outside check had been open since 26 November, though every draft the
+    check had refused passed it later. Nothing ended it."""
+    kept: dict[str, goals.GoalRecord] = {}
+    ended_in_store: list[str] = []
+
+    async def save(record):
+        kept[record.slug] = record
+
+    async def ended(goal):
+        ended_in_store.append(goal)
+    records = [_stalled("a"), _stalled("b"), _stalled("c")]
+    monkeypatch.setattr(goals, "all_records", lambda: [*records, *kept.values()])
+    monkeypatch.setattr(goals, "load", lambda slug: kept.get(slug))
+    monkeypatch.setattr(goals, "save", save)
+    monkeypatch.setattr(failing, "_ended_in_her_store", ended)
+    (slug,) = asyncio.run(failing.set_what_keeps_failing_her())
+
+    records[0].status = records[1].status = goals.MERGED
+    assert asyncio.run(failing.set_what_keeps_failing_her()) == []
+    assert kept[slug].status == goals.WORKING and ended_in_store == [], "one goal still stands stopped that way"
+
+    records[2].status = goals.MERGED
+    assert asyncio.run(failing.set_what_keeps_failing_her()) == []
+    assert kept[slug].status == goals.DONE and kept[slug].came_of_it["stops_nothing"] is True
+    assert ended_in_store == [kept[slug].goal]
+    assert asyncio.run(failing.set_what_keeps_failing_her()) == [] and len(ended_in_store) == 1, "ended once"
+
+    records.extend(_stalled(one, at=50.0) for one in "def")
+    assert asyncio.run(failing.set_what_keeps_failing_her()) == [slug], "it stopped her again"
+    assert kept[slug].status == goals.WORKING
+
+
+def test_a_draft_of_the_mend_that_waits_on_her_yes_is_left_to_it(monkeypatch):
+    kept: dict[str, goals.GoalRecord] = {}
+    goal = failing.the_goal_of(failing.AWayShefails(_NOT_MADE_AGAIN, ("a", "b", "c"), (), 10.0))
+    waiting = goals.GoalRecord(goal=goal, slug=goals.slug_of(goal), status=goals.OFFERED, offer={"commit": "x"})
+
+    async def save(record):
+        kept[record.slug] = record
+    monkeypatch.setattr(goals, "save", save)
+    assert asyncio.run(failing._let_go_of_ways_that_stop_nothing([waiting])) == [] and kept == {}
