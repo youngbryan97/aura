@@ -2537,11 +2537,14 @@ async def _run_chat_preflight(
                     turn_sensory_evidence=_turn_sensory_evidence, timing_ms=_timing_ms,
                     evidence_profile=_evidence_profile, native_answer=native_answer,
                 )
-            if not _state_native_owner:
-                from interface.routes.chat_supporting_evidence import record_computational_support
+        if not (is_benchmark or conversation_only_surface or _state_native_owner):
+            from interface.routes.chat_supporting_evidence import record_computational_support
 
-                await record_computational_support(_original_user_message)
-                _finish_timing("specialist_support")
+            # A file adds another obligation to the turn. The message's own
+            # formal inputs can still produce scoped findings before any file
+            # text is loaded into the composition below.
+            await record_computational_support(_original_user_message)
+            _finish_timing("specialist_support")
 
         if not is_benchmark and not _state_native_owner:
             from interface.routes.chat_what_is_asked import begin_what_talk_needs

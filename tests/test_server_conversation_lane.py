@@ -18808,6 +18808,53 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
 
 
 @pytest.mark.asyncio
+async def test_attachment_conversation_keeps_explicit_computation_separate_from_file_text(monkeypatch, tmp_path):
+    from core.conversation import attachments
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    message = _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
+    message += "\n\nCompare the result with the attached notes."
+    file_text = _supporting_native_problem("quantity", {"value": 3600, "unit": "km/h", "to": "m/s"})
+    monkeypatch.setattr(attachments, "attachments_dir", lambda: tmp_path)
+    attachment = await attachments.keep("notes.md", file_text.encode(), "text/markdown")
+    seen = []
+
+    async def observe(*_args, **_kwargs):
+        custody = current_turn_evidence_custody()
+        support = supporting_reply_evidence(message)
+        assert custody.complete_answer(message) is None
+        assert "yielded 1 m/s" in support
+        assert "1000 m/s" not in support
+        assert not supporting_reply_evidence(file_text)
+        seen.append(support)
+        return None
+
+    async def no_recovery(*_args, **_kwargs):
+        return ""
+
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", observe)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", observe)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_recovery)
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=message, session_id="conversion-and-file", attachments=[attachment["id"]]),
+        SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+                        client=SimpleNamespace(host="test")),
+        None,
+        None,
+    )
+    assert seen
+    payload = json.loads(response.body)
+    assert payload["status"] == "supporting_evidence_delivered"
+    assert "yielded 1 m/s" in payload["response"]
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+
+
+@pytest.mark.asyncio
 async def test_an_independent_problem_is_still_checked_after_the_previous_worker_fails(monkeypatch):
     from core.conversation.supporting_evidence import supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
