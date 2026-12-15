@@ -4445,6 +4445,15 @@ _OBSERVED_NATIVE_QUANTITY = (
         "inputs": {"support": [{"inputs": [[1, 5]], "output": 4}],
                    "probes": [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]], "depth": 2},
     }), "computed behaviors would remain"),
+    (json.dumps({
+        "schema": "aura.native_problem.v1",
+        "backend": "finite state abstraction",
+        "inputs": {"start": "before", "states": {
+            "before": {"observation": "unsettled", "transitions": {"finish": "after"}},
+            "other": {"observation": "unsettled", "transitions": {"finish": "after"}},
+            "after": {"observation": "satisfied", "terminal": 1},
+        }},
+    }), "2 exact classes covering 3 states"),
 ])
 async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatch, message, expected):
     from uuid import uuid4

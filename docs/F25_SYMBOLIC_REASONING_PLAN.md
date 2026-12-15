@@ -3363,8 +3363,9 @@ receipt or a changed transition model.
 In a paired local check, 30 generated worlds each contained 40 states. The
 derived graphs used at most 10 classes each and agreed with an independent
 uncompressed solver on every tested outcome, best-play distance and optimal
-action set. In a
-separate case, changing one action's destination split a previously equivalent
-state and invalidated its earlier receipt. These are controlled finite
+action set. Changing one action's destination split a previously equivalent
+state and invalidated its earlier receipt. The owner chat test delivered the
+checked result without a model generation, then replayed the same turn ID.
+These are controlled finite
 observations. Open environments still need a way to obtain the missing state
 and transition evidence.
