@@ -17,7 +17,7 @@ import sqlite3  # noqa: F401  (read at call time by the lifted module)
 import threading
 import time
 from collections.abc import Callable, Mapping
-from heapq import nlargest
+from contextlib import closing
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -1975,7 +1975,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             seen.add(w)
             words.append(w)
         words = words[:5]
-        if not words:
+        if not words or limit <= 0:
             return []
 
         conditions = ["(LOWER(context) LIKE ? OR LOWER(action) LIKE ? OR LOWER(outcome) LIKE ?)"] * len(words)
@@ -2014,19 +2014,46 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             if accepted:
                 return accepted
 
-            or_conditions = " OR ".join(conditions)
-            if admits is None:
-                rows = conn.execute(recent + " WHERE " + or_conditions, [recent_scan_limit, *params])
-            else:
-                rows = conn.execute(all_episodes + "(" + or_conditions + ")", params)
+            # Rank short row identities first. The partial-match path used
+            # to deserialize metadata for every row in the corpus whose
+            # description matched even one term. The caller still applies
+            # its full read policy to each candidate before it is returned.
+            def count_terms(context: str, action: str, outcome: str) -> int:
+                haystack = " ".join((context, action, outcome)).lower()
+                return sum(word in haystack for word in words)
 
-            def scored_episodes():
-                for episode in episodes(rows):
-                    haystack = " ".join((episode.context, episode.action, episode.outcome)).lower()
-                    if (matched := sum(word in haystack for word in words)) > 0:
-                        yield matched, episode.timestamp, episode
-
-            return [episode for _, _, episode in nlargest(limit, scored_episodes(), key=lambda row: row[:2])]
+            conn.create_function("episode_contains_terms", 3, count_terms, deterministic=True)
+            try:
+                scan = (
+                    "SELECT rowid AS id, context, action, outcome, timestamp FROM episodes "
+                    "WHERE source_authoritative=1"
+                )
+                bounds = [recent_scan_limit] if admits is None else []
+                if bounds:
+                    scan += " ORDER BY timestamp DESC LIMIT ?"
+                matches = (
+                    "SELECT id, timestamp, episode_contains_terms(context, action, outcome) AS matched "
+                    "FROM (" + scan + ") WHERE (" + " OR ".join(conditions) + ")"
+                )
+                with closing(conn.execute(
+                    "SELECT id FROM (" + matches + ") WHERE matched > 0 ORDER BY matched DESC, timestamp DESC, id",
+                    [*bounds, *params],
+                )) as ranked:
+                    accepted = []
+                    for identity in ranked:
+                        row = conn.execute(
+                            "SELECT * FROM episodes WHERE rowid = ? AND source_authoritative=1", (identity["id"],),
+                        ).fetchone()
+                        if row is None:
+                            continue
+                        episode = self._row_to_episode(row)
+                        if admits is None or admits(episode):
+                            accepted.append(episode)
+                            if len(accepted) == limit:
+                                break
+                return accepted
+            finally:
+                conn.create_function("episode_contains_terms", 3, None)
 
     @staticmethod
     def _query_needs_keyword_fallback(query: str) -> bool:

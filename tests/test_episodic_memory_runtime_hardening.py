@@ -463,3 +463,33 @@ def test_episode_projection_preserves_scope_and_speakers_after_unlocking(tmp_pat
     assert metadata["episode_id"] == identity
     assert metadata["session_id"] == "scope-1" and metadata["principal_id"] == "owner-1"
     assert metadata["principal_surface"] == "owner" and metadata["conversation_revision"] == 2
+
+
+def test_partial_recall_deserializes_only_ranked_candidates_until_scope_fills(tmp_path, monkeypatch):
+    memory = EpisodicMemory(db_path=str(tmp_path / "recall-rank.db"))
+    with memory._get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO episodes(episode_id, timestamp, context, action, outcome, success) "
+            "VALUES (?, ?, ?, '', '', 1)",
+            [(f"low-{index}", index, "ridge") for index in range(200)] + [
+                ("restricted", 203, "ridge basalt"),
+                ("allowed", 202, "ridge basalt"),
+                ("second", 201, "ridge basalt"),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO episodes(episode_id, timestamp, context, action, outcome, success, source_authoritative) "
+            "VALUES ('superseded', 204, 'ridge basalt mica', '', '', 1, 0)"
+        )
+
+    row_to_episode = memory._row_to_episode
+    parsed = []
+
+    def count(row):
+        parsed.append(row["episode_id"])
+        return row_to_episode(row)
+
+    monkeypatch.setattr(memory, "_row_to_episode", count)
+    got = memory._keyword_search("ridge basalt mica", 2, admits=lambda row: row.episode_id != "restricted")
+    assert [row.episode_id for row in got] == ["allowed", "second"]
+    assert parsed == ["restricted", "allowed", "second"]
