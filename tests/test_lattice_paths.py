@@ -226,3 +226,25 @@ def test_blocked_origin_does_not_prevent_checking_other_origins():
     assert proof["samples"] == 0 and proof["stopped_at"] == 0
     assert proof["reason"] == "blocker" and proof["last_position"] is None
     assert proof["origins_for_full_horizon"]["blocked_example"] == {"step": 0, "origin": (0,)}
+
+
+def test_injective_affine_frame_preserves_the_proof_and_compiles_the_image():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    answer = LatticePathSpec.model_validate({
+        **INPUTS, "co_moving_linear_map": [[1, 1], [-2, 0], [0, 3]],
+        "co_moving_shifts": [[-3, 3], [0, 0], [4, 5]],
+    }).prove(fuel=500)
+    assert answer["stopped_at"] == 2
+    region = answer["coordinate_transport"]
+    assert region["phase_coordinates"] == (((9, 0), (-4, -2), (21, -3)),)
+    assert region["last_position"] == (9, -6, 18)
+    assert answer["last_position_box"] == [(6, 12), (-6, -6), (22, 23)]
+
+
+def test_map_that_collapses_an_axis_cannot_reuse_blocking_proof():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    spec = LatticePathSpec.model_validate({**INPUTS, "co_moving_linear_map": [[1, 1], [2, 2]]})
+    with pytest.raises(ValueError, match="merges distinct"):
+        spec.prove(fuel=500)

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from itertools import zip_longest
 from math import comb, prod
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork
+from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork, require_injective_integer_frame
 from core.cognition.lattice_motion import affine_step_interval
 
 Interval = tuple[int, int]
@@ -260,6 +261,21 @@ def _periodic_reach(
                         reason, work.spent), tuple(paths)
 
 
+
+def _map_paths(
+    phases: tuple[tuple[Polynomial, ...], ...], matrix: list[list[int]], work: AffineWork,
+) -> tuple[tuple[Polynomial, ...], ...]:
+    require_injective_integer_frame(matrix, len(phases[0]), work)
+    mapped = []
+    for path in phases:
+        columns = tuple(zip_longest(*path, fillvalue=0))
+        work.charge(len(columns) * len(matrix) * len(path))
+        image = tuple(tuple(sum(a * b for a, b in zip(row, column, strict=True)) for column in columns)
+                      for row in matrix)
+        work.check(*(value for poly in image for value in poly))
+        mapped.append(image)
+    return tuple(mapped)
+
 def describe_lattice_reach(result: dict[str, object]) -> str:
     last = result["last_step"]
     reason = result["reason"]
@@ -272,6 +288,8 @@ def describe_lattice_reach(result: dict[str, object]) -> str:
         stop = result["stopped_at"]
         obstruction = "a blocked region" if reason == "blocker" else "the domain boundary"
         summary = f"The reachable samples run through step {last}. Step {stop} meets {obstruction}."
+    if result.get("coordinate_transport"):
+        summary += " The same prefix is proved in the image of the supplied coordinate map."
     if (placements := result.get("placement_count")) is not None:
         summary += f" This step interval applies to all {placements} shifts of the entire frame."
     origins = result.get("origins_for_full_horizon")
@@ -300,6 +318,7 @@ class LatticePathSpec(BaseModel):
     # Later residues use separate displacement polynomials in the cycle index.
     following_phases: list[list[list[int]]] = Field(default_factory=list, max_length=31)
     check_fixed_frame_origins: bool = False
+    co_moving_linear_map: list[list[int]] | None = Field(default=None, max_length=32)
     co_moving_shifts: list[list[int]] | None = Field(default=None, max_length=32)
 
     def prove(self, *, fuel: int, max_bits: int = 4096) -> dict[str, object]:
@@ -320,26 +339,40 @@ class LatticePathSpec(BaseModel):
                     paths, self.origin, tuple(map(tuple, self.bounds)), self.horizon,
                     tuple(tuple(map(tuple, box)) for box in self.blockers), work,
                 )
+            placement_end = last_position
+            output_axes = len(self.origin)
+            if self.co_moving_linear_map is not None:
+                mapped = _map_paths(paths, self.co_moving_linear_map, work)
+                output_axes = len(mapped[0])
+                placement_end = (tuple(_evaluate(axis, cycle, work) for axis in mapped[residue])
+                                 if last_position is not None else None)
+                family["coordinate_transport"] = {
+                    "linear_map": self.co_moving_linear_map,
+                    "phase_coordinates": mapped,
+                    "last_position": placement_end,
+                    "scope": "Image of the whole frame, including bounds and every blocker. "
+                             "Membership is preserved on the image of the source lattice.",
+                }
             if self.co_moving_shifts is not None:
                 shifts = self.co_moving_shifts
-                if len(shifts) != len(self.origin) or any(len(axis) != 2 or axis[0] > axis[1] for axis in shifts):
+                if len(shifts) != output_axes or any(len(axis) != 2 or axis[0] > axis[1] for axis in shifts):
                     raise ValueError("the shifts need an ordered interval for every coordinate")
                 work.charge(len(shifts))
                 work.check(*(coordinate for axis in shifts for coordinate in axis))
                 placements = prod(hi - lo + 1 for lo, hi in shifts)
                 total = placements * (result.last_step + 1)
                 work.check(total)
-                family = {
+                family.update({
                     "co_moving_shifts": shifts,
                     "placement_count": placements,
                     "placement_sample_pairs": total,
                     "last_position_box": (
-                        [(point + lo, point + hi) for point, (lo, hi) in zip(last_position, shifts, strict=True)]
-                        if last_position is not None else None
+                        [(point + lo, point + hi) for point, (lo, hi) in zip(placement_end, shifts, strict=True)]
+                        if placement_end is not None else None
                     ),
                     "translation_rule": "Add each shift to the base path, bounds, and all blockers. "
                                         "The same step interval applies to every shifted frame.",
-                }
+                })
         except AffineProofLimit as exc:
             return {"status": "unresolved", "reason": str(exc), "proof_steps": work.spent}
         return {"status": "proved", **asdict(result), "samples": result.last_step + 1,

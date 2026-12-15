@@ -73,6 +73,17 @@ def _reduced_rows(
     return result, tuple(pivots)
 
 
+
+def require_injective_integer_frame(rows: Sequence[Sequence[int]], axes: int, work: AffineWork) -> None:
+    """Prove that the map cannot identify two different source coordinates."""
+    if len(rows) < axes or any(len(row) != axes for row in rows):
+        raise ValueError("the coordinate map must have one column per source axis and enough output axes")
+    work.charge(len(rows) * axes)
+    work.check(*(value for row in rows for value in row))
+    _, pivots = _reduced_rows(rows, axes, work)
+    if len(pivots) != axes:
+        raise ValueError("the coordinate map merges distinct source positions")
+
 def _bounds(axis: IntegerChoices) -> tuple[int, int]:
     if isinstance(axis, IntegerProgressions):
         return axis.pieces[0][0], axis.pieces[-1][-1]

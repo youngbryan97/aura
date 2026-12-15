@@ -634,6 +634,14 @@ original step counter. This supports sampled spirals with polynomial radius
 and a finite cycle of directions. The proof concerns sampled lattice points.
 Continuous collision between samples needs a swept-volume check.
 
+The same construction accepts an integer linear coordinate map of full
+column rank. It multiplies the polynomial coefficients by the map once and
+carries the reachable prefix into the exact image of the original lattice.
+The image can have more dimensions than the source. The proof covers
+reflections, shears and integer scalings because the boundary and blockers
+move under the same map. It does not establish membership in an enclosing
+box or claim to preserve physical distances.
+
 For a fixed environment, the same path can also be read backward. Its exact
 coordinate extrema give the full box of origins that keep every sample
 within the boundary for the requested horizon. Each blocker is then checked
