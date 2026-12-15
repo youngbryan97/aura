@@ -152,7 +152,7 @@ async def test_an_end_that_is_near_still_shortens_a_paced_turn() -> None:
 
 
 @pytest.mark.asyncio
-async def test_every_game_begun_is_paced_as_one_pursuit_runs(monkeypatch) -> None:
+async def test_every_game_begun_is_paced_by_a_game_s_own_time(monkeypatch) -> None:
     window = _a_board(monkeypatch, [])
     real = playing.play_pieces_by_kind
     given: list = []
@@ -164,4 +164,16 @@ async def test_every_game_begun_is_paced_as_one_pursuit_runs(monkeypatch) -> Non
     monkeypatch.setattr(playing, "play_pieces_by_kind", play)
     now = time.monotonic()
     await boards.played_a_board_of_pieces(window.owner, now + 2.0, {}, finishes_at=now + 600.0)
-    assert given == [pytest.approx(watched_goal.time_for())]
+    assert given == [pytest.approx(watched_goal.time_for_a_game())]
+
+
+def test_a_game_s_pace_is_not_a_pursuit_s_cycles(tmp_path, monkeypatch) -> None:
+    """How long a desktop pursuit's cycles have been measured taking changes the time a pursuit is given, and not the
+    time a game is paced over."""
+    paced = watched_goal.time_for_a_game()
+    for cycle in (0.5, 14.0, 875.0):
+        monkeypatch.setattr(watched_goal, "_MEASURED_AT", tmp_path / f"cycle-{cycle}.json")
+        monkeypatch.setitem(watched_goal._A_CYCLE, "seconds", 0.0)
+        watched_goal.a_cycle_took(cycle)
+        assert watched_goal.time_for_a_game() == paced
+    assert paced >= watched_goal.time_for()

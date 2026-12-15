@@ -202,6 +202,18 @@ def time_for(cycles: int = PURSUIT_CYCLES) -> float:
     return max(PURSUIT_SECONDS, min(PURSUIT_CEILING_S, float(cycles) * measured))
 
 
+def time_for_a_game() -> float:
+    """How long a game against another side is paced over: the most anyone is asked to wait for one watched goal.
+
+    A game's turns are not a pursuit's cycles, and how long she thinks on each is what decides it. LIVE 13 and 14
+    December 2026 against Stockfish at full strength, her games were paced over this hour, through a cycle written
+    down as 875 s that reached the ceiling: about 60 s a move, 29 to 39 plies deep by her eleventh to fortieth moves,
+    and four draws in five games. From 18:29 on 14 December that cycle was no longer read, the pace fell to the 600 s
+    a pursuit is given with none measured, 9.1 s a move and 21 to 26 plies deep, and she lost all five games.
+    """
+    return PURSUIT_CEILING_S
+
+
 def time_until_met() -> float:
     """How long a goal that names its own end may run: as long as its cycles take.
 
