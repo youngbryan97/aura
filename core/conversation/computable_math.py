@@ -40,6 +40,7 @@ __all__ = [
     "operation_outside",
     "evaluate_closed_arithmetic",
     "complete_integer_arithmetic",
+    "contains_arithmetic_notation",
     "COMPUTABLE_FORMS",
     "ComputedNumber",
     "computable_result",
@@ -215,6 +216,23 @@ _ASKS_TO_COMPUTE_RE = re.compile(
 _MAX_WORDS_BEFORE_EXPRESSION = 3
 
 
+def _arithmetic_notation(text: str) -> str:
+    body = _normalize_notation(text)
+    for pattern, symbol in _WORD_OPERATORS:
+        body = pattern.sub(symbol, body)
+    return body.strip()
+
+
+def contains_arithmetic_notation(text: str) -> bool:
+    """Detect a potential written term before reading the request's question clauses."""
+    if len(text) > 4096:
+        return False
+    return any(
+        any(mark in match[0] for mark in "+-*/%")
+        for match in _ARITHMETIC_EXPRESSION_RE.finditer(_arithmetic_notation(text))
+    )
+
+
 class _ArithmeticPattern:
     """Normalises words to operators before looking for an expression.
 
@@ -225,12 +243,7 @@ class _ArithmeticPattern:
     def search(self, text: str, *, entire_request: bool = False) -> re.Match[str] | None:
         if len(text) > 4096:
             return None
-        body = _normalize_notation(text).strip()
-        for pattern, symbol in _WORD_OPERATORS:
-            body = pattern.sub(symbol, body)
-        # Remove whitespace introduced by replacing a word at the beginning
-        # or end. Offsets refer exclusively to this normalized body.
-        body = body.strip()
+        body = _arithmetic_notation(text)
         found = _ARITHMETIC_EXPRESSION_RE.search(body)
         if found is None:
             return None

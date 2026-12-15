@@ -19407,3 +19407,28 @@ async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypat
     assert contract["answer_delivery_proven"] is True
     assert contract["model_native_output"] is False
     assert contract["final_text_authorship"] == "settled_affect_baseline_serialization"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("expression", "checked"), [
+    ("What is 41 times 29?", "41 * 29 = 1189"),
+    ("What is 65 divided by 12?", "65 / 12 = 65/12"),
+    ('The handout says "What is 41 times 29?"', ""),
+    ("Can you discuss seeds from 1986 to 1993?", ""),
+])
+async def test_mixed_support_reads_spelled_operators_as_exact_independent_questions(expression, checked):
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    request = expression + " What else would you need to estimate winter survival?"
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="winter", turn_id=turn.turn_id) as custody:
+        await record_computational_support(request)
+        evidence = supporting_reply_evidence(request, producer="rational_arithmetic")
+        if checked:
+            assert checked in evidence
+        else:
+            assert not evidence
+        assert not custody.generations()

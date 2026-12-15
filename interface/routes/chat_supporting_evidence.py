@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from core.conversation.computable_math import complete_arithmetic_term
+from core.conversation.computable_math import complete_arithmetic_term, contains_arithmetic_notation
 from core.conversation.supporting_evidence import (
     record_supporting_computation_disposition,
     record_supporting_reply_evidence,
@@ -89,7 +89,7 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
     for start, end in quoted:
         prose[start:end] = " " * (end - start)
     plain = "".join(prose)
-    if not any(mark in plain for mark in "+-*/%×÷−^="):
+    if not any(mark in plain for mark in "+-*/%×÷−^=") and not contains_arithmetic_notation(plain):
         return _WrittenSubproblems(tuple(observations), tuple(formal))
     parts = the_questions_put_to_her(plain, separate_clauses=True) or []
     for clause in dict.fromkeys(parts):
@@ -211,7 +211,8 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
 
 async def record_computational_support(request: str) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
-    if not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")):
+    if not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")
+            or contains_arithmetic_notation(request)):
         return
     try:
         async with asyncio.timeout(time_for_supporting_read(7.0)):
