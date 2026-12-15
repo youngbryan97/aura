@@ -3095,6 +3095,17 @@ carried its startup lock taint.
 
 ### Transfer and reliability evidence, 14 December 2026
 
+On source-verified signed revision `c402860c8`, the desktop HTTP chat
+ingress read a named reference and explained what its limitation meant
+for a training handout. The reply passed the full-mind contract with one
+foreground generation, no repair or completion retry, and no proof
+integrity blockers. It took 166.14 seconds, of which the generation
+worker measured 16.88 seconds of prefill and 32.98 seconds of decode.
+See the [signed probe](evidence/F25_SIGNED_REFERENCE_QUESTION_2026-12-14.json).
+Subsequent isolated tests cover parallel reads of explicitly supplied
+addresses. A completed document survives an interrupted sibling, and
+the finished set follows the order in the request.
+
 The local procedure path fits a program to observed examples, checks it on
 separate examples and saves the checked artifact. An isolated chat test
 reopened the artifact in a fresh task and checked it again before applying

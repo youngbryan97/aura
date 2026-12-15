@@ -1,0 +1,25 @@
+{
+  "scope": "Signed app runtime via desktop HTTP chat ingress, synthetic dedicated session",
+  "revision": "c402860c855437c2092e89942aac070ef41fa549",
+  "source_verified": true,
+  "request": "I am reviewing a training handout. Please open https://example.org/ and check whether the page invites operational use. Tell me what you found on the page and what that means for the handout.",
+  "http": 200,
+  "delivery_state": "completed",
+  "duration_s": 166.14,
+  "logged_foreground_generation": {
+    "prefill_s": 16.88,
+    "decode_s": 32.98,
+    "generated_tokens": 507
+  },
+  "proof_readiness_before": true,
+  "proof_readiness_after": true,
+  "integrity_blockers_before": [],
+  "integrity_blockers_after": [],
+  "full_mind_path": true,
+  "full_mind_missing_proofs": [],
+  "foreground_model_generation_count": 1,
+  "completion_retry_count": 0,
+  "repair_retry_attempt_count": 0,
+  "reply_sha256": "0679b7fd1b3b7ca9d9b247e6397d5e5ed545750f9d6127123193959001412e70",
+  "review": "The response quoted the page and answered its application to the handout, distinguishing illustrative citation from reliance for testing or monitoring."
+}

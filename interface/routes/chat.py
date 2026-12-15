@@ -7542,8 +7542,10 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
     from interface.routes.chat_floor_analysis import question_after_source_computation
 
     evidence_question = question_after_source_computation(_semantic_user_message) or _semantic_user_message
-    named_url_evidence = await _collect_named_url_evidence(evidence_question)
-    if named_url_evidence and not world_evidence_owns_urls and named_url_evidence.get("ok"):
+    named_url_evidence = None
+    if not world_evidence_owns_urls:
+        named_url_evidence = await _collect_named_url_evidence(evidence_question)
+    if named_url_evidence and named_url_evidence.get("ok"):
         effective_user_message = (
             f"{effective_user_message}\n\n"
             "[PAGE THE USER NAMED]\n"
@@ -7554,7 +7556,7 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
             "This is the document they addressed. Answer from it, and say so "
             "plainly if it does not contain what they asked for."
         )
-    elif named_url_evidence and not world_evidence_owns_urls:
+    elif named_url_evidence:
         effective_user_message = (
             f"{effective_user_message}\n\n"
             "[PAGE THE USER NAMED]\n"

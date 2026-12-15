@@ -904,3 +904,49 @@ async def test_one_search_deadline_does_not_discard_another_completed_read(monke
     assert "scored 83 points" in evidence.render()
     assert evidence.searched == [fast, slow]
     assert evidence.read == ["https://example.org/miami"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish_first", [False, True])
+async def test_supplied_documents_publish_completed_reads_before_siblings_finish(judge, finish_first):
+    from core.conversation import what_the_world_says as world
+
+    first, second = "https://example.org/primary", "https://example.org/supplement"
+    evidence = world.WorldEvidence()
+    first_started, first_may_finish, first_closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def fetch(address):
+        if address == first:
+            first_started.set()
+            try:
+                await first_may_finish.wait()
+            finally:
+                first_closed.set()
+        return {
+            "ok": True,
+            "text": BAM if address == second else "The original record states where and when the game was played.",
+            "evidence_kind": "article_body",
+        }
+
+    pending = asyncio.create_task(gather_world_evidence(
+        f"Compare {first} and {second}.", store=_Corpus(), fetch=fetch, progress=evidence,
+    ))
+    try:
+        async with asyncio.timeout(5):
+            await first_started.wait()
+            while not evidence.read:
+                await asyncio.sleep(0.005)
+            assert evidence.read == [second]
+            assert evidence.sources[0].location == second
+            if finish_first:
+                first_may_finish.set()
+                await pending
+                assert evidence.read == [first, second]
+                assert [source.location for source in evidence.sources[:2]] == [first, second]
+    finally:
+        if not pending.done():
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+    assert first_closed.is_set()
+    assert not evidence.unreadable

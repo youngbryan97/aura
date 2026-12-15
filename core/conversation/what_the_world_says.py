@@ -644,7 +644,11 @@ async def gather_world_evidence(
 
         excluded = await asyncio.to_thread(literals_under_denial, request)
     # A supplied document is available for reading within the caller's scope.
-    for url in [url for url in urls if url not in excluded][:3]:
+    # Give each address the same deadline and keep completed sibling observations
+    # immediately, even when an earlier address is still waiting on IO.
+    named = list(dict.fromkeys(url for url in urls if url not in excluded))[:3]
+
+    async def read_named(index: int, url: str) -> tuple[int, WorldSource | None, bool]:
         page = None
         if fetch is not None:
             try:
@@ -653,18 +657,40 @@ async def gather_world_evidence(
                 logger.info("Fetching %s gave nothing to read: %s", url, type(exc).__name__ if isinstance(exc, TimeoutError) else exc)
                 page = None
         if page and str(page.get("text") or "").strip():
-            evidence.read.append(url)
             source = world_source_from_retrieval({**page, "url": url}, terms, origin="the page you sent")
             if source is not None:
-                evidence.sources.append(replace(source, text=passage_of(page["text"], terms, limit=2 * _PASSAGE_CHARS)))
-            continue
+                source = replace(source, text=passage_of(page["text"], terms, limit=2 * _PASSAGE_CHARS))
+            return index, source, True
         title = wikipedia_title(url)
         hit = await asyncio.to_thread(store.by_title, title) if title else None
         body = await asyncio.to_thread(store.body, hit.doc_id) if hit else ""
         if body:
-            evidence.sources.append(WorldSource(f"offline Wikipedia copy of the page you sent{_as_of(store)}", hit.title, url, passage_of(body, terms, limit=2 * _PASSAGE_CHARS), full_text=body))
-        else:
-            evidence.unreadable.append(url)
+            source = WorldSource(
+                f"offline Wikipedia copy of the page you sent{await asyncio.to_thread(_as_of, store)}",
+                hit.title, url, passage_of(body, terms, limit=2 * _PASSAGE_CHARS), full_text=body,
+            )
+            return index, source, False
+        return index, None, False
+
+    existing_sources, existing_reads, existing_unreadable = (
+        list(evidence.sources), list(evidence.read), list(evidence.unreadable),
+    )
+    documents: dict[int, tuple[WorldSource | None, bool]] = {}
+    readers = [asyncio.create_task(read_named(index, url)) for index, url in enumerate(named)]
+    try:
+        for finished in asyncio.as_completed(readers):
+            index, source, fetched = await finished
+            documents[index] = source, fetched
+            completed = sorted(documents.items())
+            evidence.sources = existing_sources + [source for _, (source, _) in completed if source is not None]
+            evidence.read = existing_reads + [named[i] for i, (_, fetched) in completed if fetched]
+            evidence.unreadable = existing_unreadable + [
+                named[i] for i, (source, fetched) in completed if source is None and not fetched
+            ]
+    finally:
+        for task in readers:
+            task.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
 
     from core.language.search_request import read_search_request
 
