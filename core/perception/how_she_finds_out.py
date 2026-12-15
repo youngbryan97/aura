@@ -165,6 +165,8 @@ class Finding:
     before: Mapping[str, float] = field(default_factory=dict)
     after: Mapping[str, float] = field(default_factory=dict)
     because: str = ""
+    # Costs are expressed in the same unit as the question's value.
+    attempted: tuple[tuple[str, float, str], ...] = ()
 
     @property
     def looked(self) -> bool:
@@ -188,6 +190,7 @@ class Finding:
             "bits_gained": round(self.bits_gained, 5),
             "considered": [one.to_dict() for one in self.considered],
             "because": self.because,
+            "attempted": [{"way": way, "cost": cost, "status": status} for way, cost, status in self.attempted],
         }
 
 
@@ -420,76 +423,61 @@ def _find_out(
                 else "fewer than two hypotheses; there is nothing to tell apart"
             ),
         )
-    best = next((one for one in ranked if one.take), None)
-    if best is None:
-        return Finding(
-            subject=subject,
-            considered=ranked,
-            before=dict(beliefs),
-            after=dict(beliefs),
-            because=ranked[0].because,
-        )
-    way, instrument = instruments[best.observation]
-    with _LOCK:
-        still_registered = _INVENTORY.get(best.observation) is way
-    if not still_registered:
-        return Finding(
-            subject=subject,
-            considered=ranked,
-            before=dict(beliefs),
-            after=dict(beliefs),
-            because=f"{best.observation} left the inventory between ranking and taking",
-        )
+    from core.perception.expected_information_gain import posterior
+
+    admitted = tuple(score for score in ranked if score.take)
+    if not admitted:
+        return Finding(subject, considered=ranked, before=dict(beliefs), after=dict(beliefs), because=ranked[0].because)
+
+    # Even a perfect reading can yield at most the current entropy.
+    remaining = ranked[0].prior_bits * value_per_bit
+    attempted = []
+    last_way, last_saw, reason = "", "", "No further informative observation fits the remaining budget."
+    for candidate in admitted:
+        way, instrument = instruments[candidate.observation]
+        with _LOCK:
+            registered = _INVENTORY.get(candidate.observation) is way
+        if not registered:
+            attempted.append((candidate.observation, 0.0, "registration_changed"))
+            continue
+        if candidate.cost > remaining:
+            attempted.append((way.name, 0.0, "outside_remaining_budget"))
+            reason = "No further informative observation fits the remaining budget."
+            continue
+        remaining -= candidate.cost
+        saw, status, reason = _take_observation(way, subject)
+        attempted.append((way.name, candidate.cost, status))
+        if status == "unavailable":
+            continue
+        last_way, last_saw = way.name, saw or ""
+        if saw is None:
+            continue
+        try:
+            updated = posterior(beliefs, instrument.likelihoods[saw], exact=True)
+        except ValueError:
+            attempted[-1] = (way.name, candidate.cost, "model_mismatch")
+            reason = f"{way.name} returned a reading its model could not account for."
+            continue
+        spent["admitted"] = f"{way.name} said {saw}"
+        return Finding(subject, way.name, saw, ranked, dict(beliefs), updated, candidate.because, tuple(attempted))
+    return Finding(subject, last_way, last_saw, ranked, dict(beliefs), dict(beliefs), reason, tuple(attempted))
+
+
+def _take_observation(way: WayOfFindingOut, subject: str) -> tuple[str | None, str, str]:
+    """Distinguish a working instrument from something it could not read."""
     try:
         saw = way.take(subject)
     except (AttributeError, RuntimeError, TypeError, ValueError, OSError) as exc:
-        # Unavailable, not wrong. Counting this against the instrument would
-        # teach her that a camera nobody plugged in is an unreliable camera,
-        # and the reliability she ranks on would then be measuring whether
-        # the subsystem was up rather than whether the reading was right.
-        logger.info("%s could not be taken: %s", way.name, exc)
+        logger.info("%s could not be taken: %s", way.name, type(exc).__name__)
         with _LOCK:
             way.unavailable += 1
-        return Finding(
-            subject=subject,
-            considered=ranked,
-            before=dict(beliefs),
-            after=dict(beliefs),
-            because=f"{way.name} could not be made: {exc}",
-        )
+        return None, "unavailable", f"{way.name} was unavailable."
     with _LOCK:
         way.last_used = time.time()
-    if saw is None or saw not in way.outcomes:
-        return Finding(
-            subject=subject,
-            way=way.name,
-            considered=ranked,
-            before=dict(beliefs),
-            after=dict(beliefs),
-            because=(
-                f"{way.name} came back with {saw!r}, which is not one of the "
-                "outcomes it declared; a way that cannot say what it saw saw nothing"
-            ),
-        )
-    from core.perception.expected_information_gain import posterior
-
-    try:
-        updated = posterior(beliefs, instrument.likelihoods[saw], exact=True)
-    except ValueError as exc:
-        return Finding(
-            subject=subject, way=way.name, saw=saw, considered=ranked, before=dict(beliefs), after=dict(beliefs),
-            because=f"{way.name} returned {saw!r}, but its model could not account for that reading: {exc}",
-        )
-    spent["admitted"] = f"{way.name} said {saw}"
-    return Finding(
-        subject=subject,
-        way=way.name,
-        saw=saw,
-        considered=ranked,
-        before=dict(beliefs),
-        after=updated,
-        because=best.because,
-    )
+        if saw is None or saw not in way.outcomes:
+            way.unavailable += 1
+            return None, "no_declared_outcome", f"{way.name} did not return a declared observation."
+    return saw, "observed", ""
 
 
 def how_it_went(name: str, *, right: bool) -> WayOfFindingOut | None:

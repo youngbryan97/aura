@@ -238,6 +238,30 @@ def test_a_way_that_cannot_say_what_it_saw_saw_nothing():
     assert found.after == found.before
 
 
+@pytest.mark.parametrize("remaining_can_afford_read", [True, False])
+def test_an_unavailable_instrument_leaves_the_next_observation_available(remaining_can_afford_read):
+    reads = []
+
+    def observed(subject):
+        reads.append(subject)
+        return "a"
+
+    missed = _a_way("first", 0.55, sees=None, right=12)
+    alternative = register_a_way(WayOfFindingOut(
+        "second", ("x",), 0.30 if remaining_can_afford_read else 0.58, ("a", "b"), observed, right=10,
+    ))
+    draws = iter((0.999, 0.86 if remaining_can_afford_read else 0.98))
+    result = find_out("x", UNSURE, draw=lambda _a, _b: next(draws))
+    assert missed.unavailable == 1 and (missed.right, missed.wrong) == (12, 0)
+    assert result.attempted[0] == ("first", 0.55, "no_declared_outcome")
+    if remaining_can_afford_read:
+        assert result.way == alternative.name and result.after["a"] > UNSURE["a"]
+        assert reads == ["x"] and result.attempted[1] == ("second", 0.30, "observed")
+    else:
+        assert result.after == result.before and reads == []
+        assert result.attempted[1] == ("second", 0.0, "outside_remaining_budget")
+
+
 def test_no_inventory_is_a_stated_answer_not_a_silence():
     found = find_out("x", UNSURE)
     assert not found.looked
