@@ -648,7 +648,6 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                 "timescale_reconciliation": live_mind.get("timescale_reconciliation"),
                 "governance": live_mind.get("governance"),
             }
-            contract = str(runtime_context.get("mind_context_contract") or "").strip()
             timescale_block = ""
             timescale = live_mind.get("timescale_reconciliation")
             if isinstance(timescale, dict) and timescale:
@@ -664,14 +663,9 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             cls._append_system_block(
                 messages,
                 "LIVE MIND CONTEXT",
-                (
-                    f"{_compact_prompt_payload(compact_mind, limit=3200)}\n"
-                    "This is causal grounding for the reply, not text to recite. "
-                    "Use memory, current state, substrate, governance, and the live lane as one context. "
-                    "Do not answer as a generic assistant persona."
-                    + (f"\n{timescale_block}" if timescale_block else "")
-                    + (f"\n{contract}" if contract else "")
-                ),
+                # Her state as data. The sentences after it told her model how to read it ("This is causal grounding
+                # for the reply, not text to recite ...", "Do not answer as a generic assistant persona.") (F06).
+                f"{_compact_prompt_payload(compact_mind, limit=3200)}" + (f"\n{timescale_block}" if timescale_block else ""),
             )
 
         speech_frame = runtime_context.get("live_speech_grounding_frame")
@@ -694,8 +688,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     messages,
                     "LIVE SPEECH GROUNDING",
                     (
-                        f"{_compact_prompt_payload(compact_frame, limit=1200)}\n"
-                        "This frame is grounding, not prose to repeat. Convert it into ordinary speech only when it helps."
+                        f"{_compact_prompt_payload(compact_frame, limit=1200)}"
                     ),
                 )
 

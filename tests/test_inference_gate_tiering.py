@@ -1894,7 +1894,7 @@ def test_live_desktop_prompt_keeps_measurements_without_style_instructions():
     )
 
     assert "## LIVE DESKTOP RESPONSE CONTRACT" in block
-    assert "Use live_mind_context as causal grounding" in block
+    assert "Use live_mind_context as causal grounding" not in block
     assert "Do not invent a pitch" not in block
     assert "Do not answer as a generic assistant" not in block
     assert "DERIVED RUNTIME SIGNALS" in block

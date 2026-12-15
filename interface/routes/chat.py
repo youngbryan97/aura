@@ -2259,12 +2259,9 @@ def _run_cognitive_engine_chat_turn_trace_binding_finished_at(capability_invento
                 "live_runtime_payload_required": not state_native_output_owner,
             }
         )
-        if not state_native_output_owner:
-            context["mind_context_contract"] = (
-                "Use live_mind_context as causal grounding for this reply. "
-                "Do not answer as a raw assistant, do not ignore the current user turn, "
-                "and do not claim a subsystem state that contradicts live_mind_context."
-            )
+        # Her live-mind context goes with the turn as data. The orders that went with it ("Do not answer as a raw
+        # assistant, do not ignore the current user turn ...") reached her model on the full phase path until
+        # 14 December 2026, six times that day (tools/what_instructs_her.py, F06).
     if capability_inventory_contract:
         context.update(
             {

@@ -633,11 +633,7 @@ class _BuildsAndFitsThePrompt:
             return ""
 
         sections: list[str] = []
-        mind_contract = InferenceGate._contract_safe(
-            context.get("mind_context_contract"), 900
-        )
-        if mind_contract:
-            sections.append(f"Mind-context contract: {mind_contract}")
+        # The route's mind-context contract was orders to her model and is no longer written (F06).
 
         live_mind_context = context.get("live_mind_context")
         if isinstance(live_mind_context, dict):
