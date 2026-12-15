@@ -9319,9 +9319,22 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             # [STABILITY v50] The 20+ consciousness subsystems queried here can
             # individually hang on lock contention or slow I/O. One deadline
             # covers the full assembly AND the compact fallback.
+            #
+            # A dispatch nobody is waiting on is given her readings of herself
+            # only where it turns to her, as a turn of hers is (F06,
+            # core/brain/what_she_is_given.py). LIVE 14 December 2026 her
+            # curriculum practice sent 77 tasks such as "Compute 61 * 65. Answer
+            # with just the number.", each inside 4,694 characters on average of her
+            # physiology, affect and goals: 361,449 of the day's 410,387
+            # characters that told her model who to be or what to do.
+            from core.brain.what_she_is_given import _turns_to_her
+
             living_mind_context = (
                 ""
                 if live_context_already_grounded
+                # Nobody asked a background dispatch anything, so its visible
+                # request is empty; what it turns to is in its own words.
+                or (is_background and not _turns_to_her(prompt))
                 else await self._assemble_live_context(
                     visible_user_prompt, origin, full=True
                 )

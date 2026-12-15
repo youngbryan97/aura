@@ -2144,6 +2144,57 @@ async def test_unstamped_already_grounded_claim_cannot_suppress_live_sampling():
     gate._assemble_live_context.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_a_background_task_not_about_her_is_sent_without_her_readings():
+    """LIVE 14 December 2026 each curriculum task went inside 4,694 characters of her state (F06)."""
+    gate = InferenceGate()
+    cortex = _RecordingClient("3965")
+    gate._mlx_client = cortex
+    gate._assemble_live_context = AsyncCallProbe(
+        side_effect=AssertionError("a task that is not about her needs none of her readings")
+    )
+
+    with replace("core.brain.llm.mlx_client.get_mlx_client", return_value=_FakeClient("fallback")):
+        with replace("core.brain.llm.model_registry.get_brainstem_path", return_value="/models/brainstem"):
+            with replace("core.brain.llm.model_registry.get_fallback_path", return_value="/models/fallback"):
+                answered = await gate.generate(
+                    "Compute 61 * 65. Answer with just the number.",
+                    context={
+                        "purpose": "curriculum_practice",
+                        "origin": "curriculum_loop",
+                        "is_background": True,
+                        "background_prompt_profile": "curriculum",
+                        "allow_mesh_cognition": False,
+                    },
+                )
+
+    assert answered, "the dispatch was deferred, so it never reached the choice this test is about"
+    gate._assemble_live_context.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_background_turn_about_her_still_reads_her():
+    gate = InferenceGate()
+    cortex = _RecordingClient("Steady, and a little restless.")
+    gate._mlx_client = cortex
+    gate._assemble_live_context = AsyncCallProbe(return_value="runtime-owned live state")
+
+    with replace("core.brain.llm.mlx_client.get_mlx_client", return_value=_FakeClient("fallback")):
+        with replace("core.brain.llm.model_registry.get_brainstem_path", return_value="/models/brainstem"):
+            with replace("core.brain.llm.model_registry.get_fallback_path", return_value="/models/fallback"):
+                await gate.generate(
+                    "How are you feeling right now?",
+                    context={
+                        "purpose": "reflection",
+                        "origin": "curriculum_loop",
+                        "is_background": True,
+                        "allow_mesh_cognition": False,
+                    },
+                )
+
+    gate._assemble_live_context.assert_awaited_once()
+
+
 def test_grounding_budget_prioritizes_contract_and_task_over_ambient_state():
     fitted = InferenceGate._fit_grounding_blocks(
         contract_blocks=["contract-evidence"],

@@ -683,6 +683,9 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                 return str(getattr(out, "text", out) or "")
 
             report = await loop_svc.run_cycle(_solve, k=2)
+            # What came of each cycle, so a change to how its tasks are put can be measured beside the cycles before it.
+            logger.info("curriculum cycle: %d proposed, %d answered, %d verified, %d kept, %d refused",
+                        report.proposed, report.solved, report.verified, report.captured, report.refused)
             if report.verified:
                 self._emit_feed(
                     "Curriculum Practice",
