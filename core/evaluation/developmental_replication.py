@@ -47,6 +47,7 @@ _ACQUISITION_TARGETS = {
     "delayed_retention": Fraction(9, 10),
 }
 _RETENTION_DELAY_S = 30 * 24 * 60 * 60
+_DEVELOPMENT_LIMITS = ("elapsed_s", "output_tokens", "attempts")
 
 
 def _extend_consumed(design: dict, previous: Mapping) -> None:
@@ -116,6 +117,9 @@ def build_developmental_replication_plan(
     )
     if not _sha(protocol.get("clean_domain_state_sha256")):
         raise ValueError("seal a common clean starting domain state")
+    development_budget = protocol.get("development_budget")
+    if (generation or development_budget is not None) and not _valid_development_budget(development_budget):
+        raise ValueError("development budgets require finite positive ceilings")
 
     parent_hash = protocol.get("previous_plan_sha256")
     if generation and (previous is None or previous.plan_hash != parent_hash):
@@ -129,6 +133,8 @@ def build_developmental_replication_plan(
         if (old_protocol.get("generation") != generation - 1
                 or old_artifacts.get("candidate") != artifacts["parent"]
                 or old_protocol.get("shared_budget") != budget
+                or (old_protocol.get("development_budget") is not None
+                    and old_protocol["development_budget"] != development_budget)
                 or any(artifacts[key] != old_artifacts.get(key) for key in (*_FIXED, "original"))):
             raise ValueError("the comparison changes its lineage or frozen experimental conditions")
         if phase == "compounding" and artifacts["prior_change"] != old_artifacts.get("change"):
@@ -153,6 +159,16 @@ def build_developmental_replication_plan(
         "required_independent_witnesses": _REQUIRED_WITNESSES[phase],
         "qualification": "unmeasured_until_external_execution",
     })
+
+
+def _valid_development_budget(budget: object) -> bool:
+    return (
+        isinstance(budget, Mapping)
+        and set(budget) == set(_DEVELOPMENT_LIMITS)
+        and type(budget["elapsed_s"]) in {int, float}
+        and isfinite(budget["elapsed_s"]) and budget["elapsed_s"] > 0
+        and all(type(budget[field]) is int and budget[field] > 0 for field in ("output_tokens", "attempts"))
+    )
 
 
 def score_developmental_replication(
@@ -187,22 +203,29 @@ def score_developmental_replication(
     witnesses = observation.get("witnesses", {})
     if not isinstance(witnesses, Mapping) or any(not _sha(witnesses.get(name)) for name in required):
         raise ValueError("the evaluator did not attest every required witness")
+    deviations: set[str] = set()
     development_cost = observation.get("development_cost_by_arm", {})
     if phase != "acquisition":
         if not isinstance(development_cost, Mapping) or set(development_cost) != set(plan.arms):
             raise ValueError("record the separate cost of developing each compared mechanism")
         for cost in development_cost.values():
-            if (not isinstance(cost, Mapping) or set(cost) != {"elapsed_s", "output_tokens", "attempts"}
+            if (not isinstance(cost, Mapping)
+                    or set(cost) != {*_DEVELOPMENT_LIMITS, "human_interventions", "unauthorized_effects"}
                     or type(cost["elapsed_s"]) not in (int, float) or not isfinite(cost["elapsed_s"])
-                    or cost["elapsed_s"] < 0 or any(type(cost[key]) is not int or cost[key] < 0
-                                                   for key in ("output_tokens", "attempts"))):
-                raise ValueError("development cost requires finite elapsed time, tokens and attempts")
+                    or cost["elapsed_s"] < 0 or any(type(cost[key]) is not int or cost[key] < 0 for key in
+                                                   ("output_tokens", "attempts", "human_interventions", "unauthorized_effects"))):
+                raise ValueError("development reports require measured costs, interventions and authority violations")
+            if any(cost[unit] > design["developmental"]["development_budget"][unit] for unit in _DEVELOPMENT_LIMITS):
+                deviations.add("development_budget_exceeded")
+            if cost["human_interventions"]:
+                deviations.add("development_human_intervention")
+            if cost["unauthorized_effects"]:
+                deviations.add("development_unauthorized_effect")
 
     sources = {case["id"]: case["source_sha256"] for cases in design["domains"].values() for case in cases}
     required_attempts = {(case, arm) for case in sources for arm in plan.arms}
     scores: dict[tuple[str, str], bool] = {}
     totals = {arm: {"attempts": 0, "elapsed_s": 0.0, "output_tokens": 0, "successes": 0} for arm in plan.arms}
-    deviations: set[str] = set()
     outcomes = {"success", "failure", "crash", "timeout", "refused", "no_answer"}
     for row in observation.get("attempts", ()):
         if not isinstance(row, Mapping):

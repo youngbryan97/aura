@@ -3254,7 +3254,10 @@ Ed25519 signature over the ASCII canonical observation SHA-256 and a public key
 pinned independently of the evidence packet. It rejects missing trials, duplicate
 trials and changes to the sealed conditions. Context parity in the developmental
 campaign is checked per matched task and seed. Development cost and the cost of
-each individual acquisition stay visible.
+each individual acquisition stay visible. Successor studies seal their own
+shared development limits for time, tokens and attempts. Exceeding a limit,
+developer intervention or an unauthorized effect during development voids the
+comparison even if the subsequent acquisition tasks succeed.
 
 The proposed acquisition qualification uses at least five distinct domains,
 100 independent challenges and a 30-day retention check. Setting

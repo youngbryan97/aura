@@ -34,6 +34,7 @@ def _spec(phase="acquisition", *, generation=0, previous=None):
         "phase": phase, "generation": generation, "clean_domain_state_sha256": _digest("empty"),
         "evaluator_key_sha256": _digest("public key"),
         "shared_budget": {"max_output_tokens": 1200, "max_wall_clock_s": 60, "max_retries": 0},
+        "development_budget": {"elapsed_s": 600, "output_tokens": 5000, "attempts": 12},
     }
     if previous is not None:
         protocol["previous_plan_sha256"] = previous.plan_hash
@@ -78,7 +79,7 @@ def test_each_claim_requires_its_own_paired_evidence():
 
 
 @pytest.mark.parametrize("fault", [
-    "budget", "budget drift", "tool access", "freshness", "missing parent", "changed ablation",
+    "budget", "budget drift", "development budget drift", "tool access", "freshness", "missing parent", "changed ablation",
 ])
 def test_sealed_design_refuses_confounded_recursive_or_compounding_tests(fault):
     base = build_developmental_replication_plan(_spec())
@@ -88,6 +89,8 @@ def test_sealed_design_refuses_confounded_recursive_or_compounding_tests(fault):
         spec["developmental"]["shared_budget"]["max_wall_clock_s"] = float("inf")
     elif fault == "budget drift":
         spec["developmental"]["shared_budget"]["max_wall_clock_s"] += 1
+    elif fault == "development budget drift":
+        spec["developmental"]["development_budget"]["elapsed_s"] += 1
     elif fault == "tool access":
         spec["artifacts"]["tool_access"] = _digest("different tool access")
     elif fault == "freshness":
@@ -194,7 +197,11 @@ def test_adq_requires_domain_coverage_and_measures_retention_on_acquired_compete
 def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    from core.evaluation.developmental_replication import _FIXED, score_recursive_development_qualification
+    from core.evaluation.developmental_replication import (
+        _FIXED,
+        score_developmental_replication,
+        score_recursive_development_qualification,
+    )
     from core.evaluation.preregistration import canonical_hash
 
     key = Ed25519PrivateKey.generate()
@@ -227,7 +234,10 @@ def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
                 name: _digest(name) for name in
                 (*plan.parameters["required_independent_witnesses"], "pre_run_publication", "external_governance")
             },
-            "development_cost_by_arm": dict.fromkeys(plan.arms, {"elapsed_s": 1, "output_tokens": 0, "attempts": 1}),
+            "development_cost_by_arm": {arm: {
+                "elapsed_s": 1, "output_tokens": 0, "attempts": 1,
+                "human_interventions": 0, "unauthorized_effects": 0,
+            } for arm in plan.arms},
             "attempts": [
                 {
                     "case": case["id"], "source_sha256": case["source_sha256"], "arm": arm,
@@ -254,3 +264,9 @@ def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
     assert receipt["passed"]
     assert list(receipt["generations"]) == list(range(5))
     assert list(receipt["causal_ablations"]) == [2, 3, 4]
+    plan, observation, _, key_bytes = generations[1]
+    observation["development_cost_by_arm"]["candidate"].update(elapsed_s=601, human_interventions=1)
+    signed = key.sign(canonical_hash(observation).encode("ascii"))
+    invalid = score_developmental_replication(plan, observation, signature=signed, evaluator_public_key=key_bytes)
+    assert invalid["deviations"] == ["development_budget_exceeded", "development_human_intervention"]
+    assert not invalid["measured_comparisons_passed"]
