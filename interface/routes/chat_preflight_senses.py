@@ -59,6 +59,17 @@ def _record_the_microphone_reading(words: Any, request: Any = None) -> dict[str,
     return reading
 
 
+def camera_control_reading(turn_on: bool, state: dict[str, Any]) -> str:
+    """What came of switching her camera this turn, as data: what was asked, whether it was done, and what failed."""
+    lines = ["[CAMERA CONTROL THIS TURN]", f"asked: switch {'on' if turn_on else 'off'}"]
+    if state.get("ok"):
+        lines += [f"done: yes, by the {state.get('mode') or 'camera'} path", f"camera now: {'on' if turn_on else 'off'}"]
+    else:
+        lines += ["done: no", f"failure: {state.get('error') or 'unknown'}",
+                  f"camera now: {'on' if state.get('enabled') else 'off'}"]
+    return "\n".join(lines)
+
+
 async def _run_chat_preflight_sight_how_many(_original_user_message: str, _turn_sensory_evidence: dict[str, Any] | None, body: Any) -> dict[str, Any] | None:
     # Sight. "How many fingers am I holding up" is answerable only by
     # looking, now, at this resolution — the presence lane's thumbnail
@@ -111,46 +122,17 @@ async def _run_chat_preflight_sight_how_many(_original_user_message: str, _turn_
             )
             record_turn_sensory_evidence(_turn_sensory_evidence)
             record_turn_grounding(sensory_evidence_grounding_block(_turn_sensory_evidence))
-            if _seen.ok:
-                body.message = (
-                    "[you just looked through the camera. This is what "
-                    f"you can see right now: {_seen.answer}\n"
-                    "Answer them from this — it is your own observation, "
-                    "so say it as one. Do not describe it as an image or "
-                    "a frame, and do not add anything you cannot see.]\n\n"
-                    f"{body.message}"
-                )
-            else:
-                body.message = (
-                    "[you understood that they asked you to inspect the "
-                    "physical scene and you attempted a fresh camera "
-                    "observation. It did not complete. The concrete "
-                    f"failure was {_seen.cause}: {_seen.detail}. "
-                    "You therefore do not know whether another person "
-                    "is physically present. Absence of a frame is not "
-                    "evidence that nobody is there. Say what you can and "
-                    "cannot establish naturally, without reciting sensor "
-                    "status fields or pretending you observed the room.]\n\n"
-                    f"{body.message}"
-                )
+            # What she saw, or why she could not, reaches her turn as the evidence recorded above
+            # (core/brain/what_she_brings_to_a_turn.py), beside what the person said and not inside it. Here it was also
+            # written in front of their words with orders on how to speak of it (F06).
         elif _sight.kind in ("camera_on", "camera_off"):
             _camera_state = await _chat_preflight._apply_camera_control(_sight.kind == "camera_on")
-            if _camera_state.get("ok"):
-                body.message = (
-                    f"[you have just switched the camera "
-                    f"{'on' if _sight.kind == 'camera_on' else 'off'} yourself, "
-                    f"using the {_camera_state.get('mode', 'camera')} path — it is "
-                    "done, not pending. Say so briefly the way a person confirms "
-                    "an action.]\n\n"
-                    f"{body.message}"
-                )
-            else:
-                body.message = (
-                    "[the camera control did not complete. Do not claim it did. "
-                    f"The concrete failure was: {_camera_state.get('error', 'unknown')}. "
-                    "Explain that briefly and retain the user's requested state.]\n\n"
-                    f"{body.message}"
-                )
+            # What came of it travels as a reading beside what the person said, as what was read for a turn does
+            # (core/conversation/turn_evidence_custody.py). It was written in front of their words with orders: "Do not
+            # claim it did", "Say so briefly the way a person confirms an action" (F06).
+            from core.conversation.turn_evidence_custody import record_turn_world_evidence
+
+            record_turn_world_evidence(camera_control_reading(_sight.kind == "camera_on", _camera_state))
     except _CHAT_RECOVERABLE_ERRORS as _sight_exc:
         record_degradation("chat.sight", _sight_exc)
         logger.debug("Chat sight preflight skipped: %s", _sight_exc)

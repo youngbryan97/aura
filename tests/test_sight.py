@@ -485,8 +485,9 @@ def test_a_sight_question_reaches_the_camera_before_the_reply() -> None:
     source = chat_lane_source()
     assert "from core.language.sight_intent import classify as _classify_sight" in source
     assert "from core.senses.sight import look as _look" in source
-    # What she is handed is a reading to speak from, not an answer to repeat.
-    assert "it is your own observation" in source
+    # What she is handed is a reading to speak from, beside what the person said, and nothing told her about it (F06).
+    assert "record_turn_sensory_evidence(" in source
+    assert "it is your own observation" not in source
 
 
 def test_turning_the_camera_on_moves_the_control_not_just_the_record() -> None:
@@ -501,8 +502,9 @@ def test_turning_the_camera_on_moves_the_control_not_just_the_record() -> None:
 
     assert "def _apply_camera_control(" in chat
     assert "await apply_camera_privacy(" in chat
-    assert "if _camera_state.get(\"ok\")" in chat
-    assert "Do not claim it did" in chat
+    # What came of it is a reading of hers (test_switching_the_camera_leaves_their_words_and_records_what_came_of_it).
+    assert "record_turn_world_evidence(camera_control_reading(" in chat
+    assert "Do not claim it did" not in chat
     assert '"type": "camera_privacy"' in chat
     # And the surface acts on it.
     assert "type === 'camera_privacy'" in client
@@ -843,3 +845,36 @@ def test_a_refusal_needs_no_camera_permission_and_only_answers_a_pending_request
     response = asyncio.run(routes.api_camera_capture(refusal, None))
     assert response.status_code == 200 and b'"delivered":false' in response.body
     assert sight_module.get_capture_broker()._pending == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("worked", [True, False])
+async def test_switching_the_camera_leaves_their_words_and_records_what_came_of_it(monkeypatch, worked) -> None:
+    """What came of it was written in front of the person's words with orders: "Do not claim it did" (F06)."""
+    from types import SimpleNamespace
+
+    from interface.routes import chat_preflight
+    from interface.routes.chat_preflight_senses import _run_chat_preflight_sight_how_many
+
+    message = "Turn on the camera"
+    assert classify(message, action_only=True).kind == "camera_on"
+    state = {"ok": True, "enabled": True, "mode": "privacy"} if worked else {
+        "ok": False, "enabled": False, "error": "RuntimeError: the device is busy"}
+
+    async def switched(turn_on):
+        assert turn_on is True
+        return state
+
+    read: list[str] = []
+    monkeypatch.setattr(chat_preflight, "_apply_camera_control", switched)
+    monkeypatch.setattr("core.conversation.turn_evidence_custody.record_turn_world_evidence",
+                        lambda evidence: read.append(evidence) or True)
+    body = SimpleNamespace(message=message)
+    await _run_chat_preflight_sight_how_many(message, None, body)
+
+    assert body.message == message
+    assert len(read) == 1 and read[0].startswith("[CAMERA CONTROL THIS TURN]")
+    if worked:
+        assert "done: yes, by the privacy path" in read[0] and "camera now: on" in read[0]
+    else:
+        assert "done: no" in read[0] and "the device is busy" in read[0] and "camera now: off" in read[0]

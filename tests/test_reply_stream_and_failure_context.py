@@ -220,7 +220,9 @@ def test_the_block_carries_readings_and_never_a_sentence_to_say() -> None:
     )
     assert "probe to 1.1.1.1:53 failing for 240s" in block
     assert "903 local files are playable" in block
-    assert "in your own words" in block
+    # Facts only: nothing told to her about how to speak of them (F06).
+    for order in ("in your own words", "Do not claim", "Say what happened"):
+        assert order not in block
     # No phrasing she is expected to repeat.
     for canned in ("I'm sorry", "I am unable", "I can't help", "Unfortunately"):
         assert canned.lower() not in block.lower()

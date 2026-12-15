@@ -253,27 +253,15 @@ def record_capability_failure(
 
 
 def render_failure_block(failures: Sequence[CapabilityFailure]) -> str:
-    """Turn recorded facts into the context block her turn reasons over.
+    """Turn recorded facts into the context block her turn reasons over: the facts, and nothing said to her.
 
-    The instruction is about *stance*, not wording. It tells her the facts are
-    hers to explain and that she should not pretend the thing worked; it does
-    not hand her a sentence, because a sentence handed over is a canned
-    response no matter how good it is.
+    It closed on orders to her model ("Say what happened in your own words ... Do not claim the attempt succeeded"),
+    which is the prompting Bryan's standing rule forbids (F06). A failure, its cause and what still works are the facts.
     """
     if not failures:
         return ""
     lines = [f"  - {failure.as_facts()}" for failure in failures]
-    return (
-        "[what just failed, as facts rather than phrasing:\n"
-        + "\n".join(lines)
-        + "\nThese are real readings from this machine, taken during this turn. "
-        "Say what happened in your own words, as part of the answer rather than "
-        "as an error notice — the same way you would mention any other thing you "
-        "found out. Be specific about the cause; you know it, so vagueness here "
-        "reads as evasion. Do not claim the attempt succeeded, do not invent a "
-        "result you did not get, and do not generalise past what actually failed "
-        "— if something is still available, it is still available.]"
-    )
+    return "[what just failed, as facts:\n" + "\n".join(lines) + "]"
 
 
 def pending_failure_context() -> str:
