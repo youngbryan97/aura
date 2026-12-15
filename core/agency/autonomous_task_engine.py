@@ -1318,6 +1318,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """Use the runtime's plan builders and report where they leave an objective unresolved."""
         from core.cognition.floor_execution import FLOOR_TASK_TOOL, FloorInputDeferred, read_floor_input
 
+        from core.cognition.native_problem import read_native_problem
+
+        if FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and read_native_problem(goal) is not None:
+            step = TaskStep(f"{plan_id}_s0", "Solve the supplied specialist problem", FLOOR_TASK_TOOL,
+                            {"problem": goal}, "The specialist returns a checked finding", parallel_safe=True)
+            return TaskPlan(plan_id, goal, [step], "", context=dict(context or {}))
         try:
             admitted = FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and await read_floor_input(goal)
         except FloorInputDeferred as exc:
@@ -2544,6 +2550,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             """Compile the admitted goal again and hand the observation to the shared proof worker."""
             from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 
+            from core.cognition.native_problem import work_out_native_problem
             from core.runtime.chat_delivery_journal import canonical_request_hash
 
             roots = frozenset()
@@ -2553,6 +2560,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 origin, problem = "task-floor-file", problem.text
             if not isinstance(problem, str):
                 return {"ok": False, "error": "The proof needs a supplied problem or an observed text file"}
+            native = await work_out_native_problem(problem, within_s=60.0, source_roots=tuple(sorted(roots)))
+            if native is not None:
+                if native.receipt["status"] == "deferred":
+                    return {"ok": False, "status": "deferred", "reason": native.text}
+                if not native.complete:
+                    return {"ok": False, "error": native.text}
+                return {"ok": True, "verified": True, "summary": native.text, "computation_receipt": native.receipt}
             try:
                 admitted = await read_floor_input(problem)
             except FloorInputDeferred as exc:
@@ -2729,7 +2743,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         _prove_floor.effect_scope = "pure_compute"
         _prove_floor.result_input_types = {"problem": ObservedFileText}
         _prove_floor.result_ports = {"source_text": ResultPort(AttributedSourceText, checked_floor_source_text)}
-        _prove_floor.result_transform = ResultTransform("solve", "problem", "Prove the integer problem carried by the source.")
+        _prove_floor.result_transform = ResultTransform("solve", "problem", "Solve the supplied formal problem using its registered contract.")
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})
         _write_file.result_input_types = {"content": AttributedSourceText}

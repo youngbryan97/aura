@@ -185,6 +185,21 @@ def checked_floor_source_text(result: Any) -> AttributedSourceText:
     """Carry an established proof summary with the digest of its checked receipt."""
     if not isinstance(result, Mapping) or result.get("ok") is not True or result.get("verified") is not True:
         raise ValueError("the Floor problem did not reach a checked result")
+    if (receipt := result.get("computation_receipt")) is not None:
+        from core.runtime.chat_delivery_journal import canonical_request_hash
+
+        if not isinstance(receipt, Mapping):
+            raise ValueError("the specialist receipt is invalid")
+        body = dict(receipt)
+        digest = body.pop("receipt_sha256", None)
+        if (body.get("schema") != "aura.native_problem_result.v1" or body.get("status") != "checked"
+                or body.get("complete") is not True or digest != canonical_request_hash(body)
+                or not all(isinstance(body.get(field), str) and body[field]
+                           for field in ("asked", "answer", "method"))):
+            raise ValueError("the specialist receipt does not establish a result")
+        asked = body["asked"]
+        summary = f"{asked[:1].upper()}{asked[1:]} yielded {body['answer']}. {body['method']}"
+        return AttributedSourceText(f"Specialist finding sha256:{digest}\n{summary}")
     summary, digest = result.get("summary"), result.get("proof_sha256")
     if not isinstance(summary, str) or not summary.strip() or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("the Floor result needs its observed summary and receipt identity")

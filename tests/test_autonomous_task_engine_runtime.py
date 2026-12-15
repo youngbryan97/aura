@@ -640,8 +640,12 @@ async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("contains_problem", [True, False])
-async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(monkeypatch, tmp_path, contains_problem):
+@pytest.mark.parametrize(("kind", "expected"), [
+    ("floor", "exact maximum is 90"),
+    ("specialist", "yielded 1 m/s"),
+    ("open", ""),
+])
+async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monkeypatch, tmp_path, kind, expected):
     from core.agency.task_recovery import current_task_scope
     from core.cognition import invoking_herself
     from core.skills.file_operation import FileOperationSkill
@@ -653,8 +657,13 @@ async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(mon
                                    input_model=form, schema_def=form.model_json_schema(), effect_scope="state_mutation")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
     source = tmp_path / "measurements.txt"
-    source.write_text("max x in [0, 19]: x*(19-x)\n" if contains_problem else "A note without a complete problem.\n",
-                      encoding="utf-8")
+    content = {
+        "floor": "max x in [0, 19]: x*(19-x)\n",
+        "specialist": json.dumps({"schema": "aura.native_problem.v1", "backend": "quantity",
+                                  "inputs": {"value": 3.6, "unit": "km/h", "to": "m/s"}}),
+        "open": "A note without a complete problem.\n",
+    }[kind]
+    source.write_text(content, encoding="utf-8")
     goal = f"Read {source} and solve it and then save the result to proof.txt."
     reads, writes = [], []
 
@@ -672,6 +681,10 @@ async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(mon
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    if kind == "specialist":
+        direct = await engine.execute_goal(content)
+        assert direct.succeeded and direct.steps_total == 1 and expected in direct.summary
+        assert not writes and not reads
     plan = await engine._decompose_goal(goal, "compute", None)
     assert [step.tool for step in plan.steps] == ["read_file", "prove_floor", "write_file"]
     assert plan.steps[1].result_bindings == {"problem": ResultBinding("compute_s0", "file_text")}
@@ -685,13 +698,13 @@ async def test_a_file_observation_supplies_an_integer_problem_to_later_steps(mon
 
     settled = await engine.execute_goal(goal, context={"resume_plan_id": resumed.plan_id})
 
-    assert settled.succeeded is contains_problem and settled.plan_id == plan.plan_id
+    assert settled.succeeded is bool(expected) and settled.plan_id == plan.plan_id
     assert reads == [str(source)]
-    if contains_problem:
+    if expected:
         written, = writes
         assert written["path"] == "proof.txt"
-        assert "exact maximum is 90" in written["content"]
-        assert "exact maximum is 90" in settled.summary
+        assert expected in written["content"] and expected in settled.summary
+        assert written["content"].startswith("Specialist finding sha256:" if kind == "specialist" else "Floor proof sha256:")
     else:
         assert writes == []
         assert "No complete integer problem could be bound" in settled.summary

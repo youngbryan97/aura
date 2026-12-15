@@ -89,7 +89,7 @@ async def _work_observed_native_problem(
     except (OSError, ValueError, RuntimeError) as exc:
         record_degradation("chat.observed_native_problem", exc, enforce_failure_policy=False,
                            action="kept the checked result after its activity record failed")
-    status = "native_problem_checked" if answer.complete else "native_problem_unresolved"
+    status = f"native_problem_{answer.receipt['status']}"
     return OperationOutput(answer.text, answer.complete, status=status)
 
 
