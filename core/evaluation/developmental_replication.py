@@ -48,6 +48,7 @@ _ACQUISITION_TARGETS = {
 }
 _RETENTION_DELAY_S = 30 * 24 * 60 * 60
 _DEVELOPMENT_LIMITS = ("elapsed_s", "output_tokens", "attempts")
+_ACQUISITION_COST_FIELDS = ("elapsed_s", "output_tokens", "retries")
 _MECHANISM_BY_ARM = {
     "retained": "original", "frozen": "original", "withheld": "original", "development_disabled": "original",
     "candidate": "candidate", "parent": "parent", "original": "original",
@@ -126,6 +127,18 @@ def build_developmental_replication_plan(
     if (generation or development_budget is not None) and not _valid_development_budget(development_budget):
         raise ValueError("development budgets require finite positive ceilings")
 
+    efficiency = protocol.get("acquisition_efficiency")
+    if efficiency is not None:
+        if (not isinstance(efficiency, Mapping)
+                or set(efficiency) != {"metric", "minimum_gain", "maximum_loss_rate", "minimum_matched_successes"}
+                or efficiency["metric"] not in _ACQUISITION_COST_FIELDS
+                or type(efficiency["minimum_matched_successes"]) is not int
+                or efficiency["minimum_matched_successes"] < 1
+                or any(type(efficiency[field]) not in {int, float}
+                       or not 0 < efficiency[field] < 1
+                       for field in ("minimum_gain", "maximum_loss_rate"))):
+            raise ValueError("seal one acquisition cost metric, minimum gain and maximum loss rate")
+
     parent_hash = protocol.get("previous_plan_sha256")
     if generation and (previous is None or previous.plan_hash != parent_hash):
         raise ValueError("a mechanism comparison must extend its declared sealed predecessor")
@@ -138,6 +151,7 @@ def build_developmental_replication_plan(
         if (old_protocol.get("generation") != generation - 1
                 or old_artifacts.get("candidate") != artifacts["parent"]
                 or old_protocol.get("shared_budget") != budget
+                or (generation > 1 and old_protocol.get("acquisition_efficiency") != efficiency)
                 or (old_protocol.get("development_budget") is not None
                     and old_protocol["development_budget"] != development_budget)
                 or any(artifacts[key] != old_artifacts.get(key) for key in (*_FIXED, "original"))):
@@ -303,6 +317,9 @@ def score_developmental_replication(
 
     rows = []
     alpha = plan.parameters["per_comparison_alpha"]
+    efficiency = design["developmental"].get("acquisition_efficiency")
+    if efficiency is not None:
+        alpha /= 3  # The success comparison and both efficiency checks share one error budget.
     for comparison in design["comparisons"]:
         treatment, control = comparison["treatment"], comparison["control"]
         for domain, cases in design["domains"].items():
@@ -319,13 +336,38 @@ def score_developmental_replication(
                     "tasks": len(both), "by_arm": {
                         arm: {
                             name: sum(costs[task, arm][index] for task in both)
-                            for index, name in enumerate(("elapsed_s", "output_tokens", "retries"))
+                            for index, name in enumerate(_ACQUISITION_COST_FIELDS)
                         }
                         for arm in (treatment, control)
                     },
                 },
             })
-    measured = not deviations and all(row["passed"] for row in rows)
+            if efficiency is not None:
+                selected = _ACQUISITION_COST_FIELDS.index(efficiency["metric"])
+                ratio = 1 - Fraction(str(efficiency["minimum_gain"]))
+                margins = [
+                    ratio * Fraction(str(costs[task, control][selected]))
+                    - Fraction(str(costs[task, treatment][selected]))
+                    for task in both
+                ]
+                lower_cost = sum(margin > 0 for margin in margins)
+                too_costly = sum(margin < 0 for margin in margins)
+                cost_p = binomial_tail(lower_cost, lower_cost + too_costly, 0.5)
+                # Any task solved only by the control counts against preservation,
+                # including tasks the candidate timed out on. These tasks do not
+                # disappear merely because a common successful cost is unavailable.
+                preserved_p = binomial_tail(len(pairs) - losses, len(pairs), 1 - efficiency["maximum_loss_rate"])
+                rows[-1]["acquisition_efficiency"] = {
+                    "metric": efficiency["metric"], "matched_successes": len(both),
+                    "lower_cost_pairs": lower_cost, "under_target_pairs": too_costly,
+                    "cost_p": cost_p, "preservation_p": preserved_p, "alpha": alpha,
+                    "passed": (len(both) >= efficiency["minimum_matched_successes"]
+                               and cost_p <= alpha and preserved_p <= alpha),
+                }
+    measured = not deviations and all(
+        row["passed"] if efficiency is None else row["acquisition_efficiency"]["passed"]
+        for row in rows
+    )
     qualification = None
     if design["developmental"].get("qualification") == "ADQ":
         qualification = _score_acquisition_milestones(observation, sources, scores, measured=measured)

@@ -3491,3 +3491,21 @@ the request reading explicitly and exercise the governed executor seam.
 A separate owner-ingress test exercises registered web binding and retains
 only the observed search results. The signed app was still on
 `cb0b1e3b9` during this verification.
+
+A request can give the observation worker a remaining resource budget and one
+integer cost per probe. Each candidate first observation and each possible
+follow-up must fit the same remaining budget. The worker minimizes the worst
+remaining behavior count among the affordable choices. If every probe costs
+too much, it returns the budget gap without claiming that the procedure was
+learned. The registered worker tests both selection and budget exhaustion
+with zero model generations.
+
+A developmental comparison can seal an acquisition efficiency endpoint.
+The design names the cost metric, the minimum reduction, the minimum number
+of jointly solved tasks and the maximum tolerable rate of tasks lost to the
+control. The scorer checks the paired costs on jointly solved tasks and
+checks losses across every sealed trial. A controlled signed fixture passes
+when both arms solve the same tasks at different costs. It fails when the
+faster arm times out on enough tasks, even though it remains faster on the
+tasks both arms solve. These are checks on the evaluator. Independent
+campaign observations are still required to measure Aura's performance.

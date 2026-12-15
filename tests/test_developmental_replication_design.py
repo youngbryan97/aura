@@ -205,6 +205,28 @@ def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs(
     assert not intervened["measured_comparisons_passed"]
 
 
+    spec["developmental"]["acquisition_efficiency"] = {
+        "metric": "elapsed_s", "minimum_gain": 0.2, "maximum_loss_rate": 0.15,
+        "minimum_matched_successes": 50,
+    }
+    plan = build_developmental_replication_plan(spec)
+    observed["plan_sha256"] = plan.plan_hash
+    for row in observed["attempts"]:
+        row.update(outcome="success", human_interventions=0, elapsed_s=1 if row["arm"] == "retained" else 3)
+    scored = score(sign())
+    assert scored["measured_comparisons_passed"]
+    assert all(row["acquisition_efficiency"]["passed"] and not row["passed"] for row in scored["comparisons"])
+
+    lost_cases = {case["id"] for case in spec["domains"]["science"][:20]}
+    for row in observed["attempts"]:
+        if row["arm"] == "retained" and row["case"] in lost_cases:
+            row["outcome"] = "timeout"
+    scored = score(sign())
+    verdict = next(row["acquisition_efficiency"] for row in scored["comparisons"] if row["domain"] == "science")
+    assert verdict["matched_successes"] == 60 and verdict["cost_p"] < verdict["alpha"]
+    assert verdict["preservation_p"] > verdict["alpha"] and not scored["measured_comparisons_passed"]
+
+
 def test_adq_requires_domain_coverage_and_measures_retention_on_acquired_competencies():
     from core.evaluation.developmental_replication import _RETENTION_DELAY_S, _score_acquisition_milestones
 
