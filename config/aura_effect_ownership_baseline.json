@@ -12193,14 +12193,6 @@
       "scope": "<module>.BlackHoleVault.__init__"
     },
     {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/black_hole_vault.py",
-      "scope": "<module>.BlackHoleVault._quarantine_unreadable_vault"
-    },
-    {
       "callee": "os.makedirs",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17658,6 +17650,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "e89456fe62384c938715f57a8005c7ec0b546c0e1c8e4c3e1396abe0da89658d",
+  "inventory_sha256": "9248567fb7e6c3d6e0fd2d48a7a9294217453842ed9582d9a50c69f40ba6448a",
   "schema_version": 1
 }

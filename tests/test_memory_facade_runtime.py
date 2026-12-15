@@ -687,6 +687,7 @@ def test_black_hole_vault_delete_memories_supports_episode_metadata(monkeypatch)
     ]
     vault._dirty = False
     saves = []
+    monkeypatch.setattr(vault, "_ensure_ready", lambda: True)
     monkeypatch.setattr(vault, "_save_vault", lambda: saves.append(True))
 
     deleted = BlackHoleVault.delete_memories(
@@ -717,24 +718,47 @@ def test_black_hole_strict_decode_raises_without_runtime_degradation(
     assert degradations == []
 
 
-def test_black_hole_vault_quarantines_unreadable_encrypted_file(tmp_path) -> None:
-    vault = BlackHoleVault.__new__(BlackHoleVault)
-    vault.data_dir = str(tmp_path)
-    vault.memories_file = str(tmp_path / "event_horizon.json")
-    vault.key = "active-test-key"
-    vault.memories = [{"text": "stale"}]
-    vault._fallback_mode = False
+def test_black_hole_vault_recovers_an_encrypted_record_after_rejected_key_admission(tmp_path, monkeypatch) -> None:
+    import base64
 
-    (tmp_path / "event_horizon.json").write_text("not-valid-ciphertext", encoding="utf-8")
+    from core.memory import black_hole_vault
+    from core.memory.black_hole import encode_payload
 
-    BlackHoleVault._load_vault(vault)
+    matching_key = b"m" * 32
 
-    assert vault.memories == []
-    assert vault._fallback_mode is True
-    assert not (tmp_path / "event_horizon.json").exists()
-    quarantined = list(tmp_path.glob("event_horizon.json.quarantine-*"))
-    assert len(quarantined) == 1
-    assert quarantined[0].read_text(encoding="utf-8") == "not-valid-ciphertext"
+    class Recovery:
+        derived_key = None
+        candidate = b"x" * 32
+
+        async def initialize(self, *, allow_provision, admit_key):
+            assert not allow_provision
+            if await admit_key(self.candidate):
+                self.derived_key = self.candidate
+                return True
+            return False
+
+        def get_key_string(self):
+            return base64.b64encode(self.derived_key).decode("ascii")
+
+    keys = Recovery()
+    monkeypatch.setattr(black_hole_vault, "HorcruxManager", lambda **_: keys)
+    path = tmp_path / "event_horizon.json"
+    ciphertext = encode_payload('[{"id":"retained","text":"Checked years ago."}]',
+                                base64.b64encode(matching_key).decode("ascii"))["encoded"]
+    path.write_text(ciphertext, encoding="utf-8")
+    vault = BlackHoleVault(str(tmp_path))
+
+    assert not vault.add_memory("new observation")
+    with pytest.raises(RuntimeError, match="no admitted key"):
+        vault.clear()
+    assert vault.get_stats()["status"] == "unavailable"
+    assert keys.derived_key is None and path.read_text(encoding="utf-8") == ciphertext
+
+    keys.candidate = matching_key
+    assert vault._ensure_ready()
+    assert vault.get_stats()["status"] == "active"
+    assert vault.get("retained")["text"] == "Checked years ago."
+    assert path.read_text(encoding="utf-8") == ciphertext
 
 
 @pytest.mark.asyncio

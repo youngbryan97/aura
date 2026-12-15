@@ -17,7 +17,7 @@ def _vault(monkeypatch):
     vault.key = "test-vault-key"
     vault.memories = [{"id": "a"}, {"id": "b"}]
     vault._dirty = True
-    monkeypatch.setattr(vault, "_ensure_ready", lambda: None)
+    monkeypatch.setattr(vault, "_ensure_ready", lambda: True)
     return vault
 
 

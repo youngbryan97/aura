@@ -11,7 +11,7 @@ import re
 import secrets
 import time
 import uuid as uuidlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from core.runtime.atomic_writer import atomic_write_text
@@ -400,7 +400,11 @@ class HorcruxManager:
             return None, None
 
     # --- Core Logic (ZENITH: ASYNC) ---
-    async def initialize(self, recovery_phrase=None, hint_answer=None) -> bool:
+    async def initialize(
+        self, recovery_phrase=None, hint_answer=None, *,
+        allow_provision: bool = True,
+        admit_key: Callable[[bytes], Awaitable[bool]] | None = None,
+    ) -> bool:
         """Harvest shards using async non-blocking I/O. Fallback to cache if Keychain stalls."""
         tasks = [
             self._load_keychain(),
@@ -449,7 +453,10 @@ class HorcruxManager:
 
         if len(shards) >= self.threshold:
             master_key = reconstruct_secret(shards)
-            self.derived_key = hashlib.sha256(master_key + self.hardware_base).digest()
+            candidate = hashlib.sha256(master_key + self.hardware_base).digest()
+            if admit_key is not None and not await admit_key(candidate):
+                return False
+            self.derived_key = candidate
             logger.info("✓ Master Key reconstructed (%d shards).", len(shards))
             # Background healing and cache update
             await self.heal(master_key, primary_shards)
@@ -461,11 +468,14 @@ class HorcruxManager:
         if config.env == Environment.DEV and shards:
             logger.warning("[DEV MODE] Recovering from %d shards.", len(shards))
             master_key = reconstruct_secret(shards)
-            self.derived_key = hashlib.sha256(master_key + self.hardware_base).digest()
+            candidate = hashlib.sha256(master_key + self.hardware_base).digest()
+            if admit_key is not None and not await admit_key(candidate):
+                return False
+            self.derived_key = candidate
             await self.heal(master_key, primary_shards)
             return True
 
-        if not shards:
+        if not shards and allow_provision and admit_key is None:
             logger.warning("No shards found. Initializing new Horcrux.")
             mnemonic = await self.shatter_new(hint_answer)
             print(f"\n[SECURITY] RECOVERY PHRASE: {mnemonic}\n")

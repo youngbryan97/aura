@@ -1,21 +1,22 @@
 import asyncio
+import base64
 import hashlib
 import json
 import logging
 import math
 import os
-import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from copy import deepcopy
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Dict, List, Optional
 
 from core.governance_context import local_internal_governed_scope
 from core.memory import embedding_model
-from core.memory.black_hole import BlackHoleDecodeError, decode_payload, encode_payload
+from core.memory.black_hole import decode_payload, encode_payload
 from core.memory.horcrux import HorcruxManager
 from core.memory.retention_policy import MemoryRetentionPolicy, black_hole_retention_policy
 from core.runtime.errors import record_degradation
@@ -72,7 +73,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         self.memories_file = os.path.join(self.data_dir, "event_horizon.json")
         
         self.horcrux = HorcruxManager(base_dir=os.path.dirname(self.data_dir))
-        self.key = "fallback-locked-key"
+        self.key = ""
         self.memories = []
         self._retention_policy = black_hole_retention_policy()
         self._max_memories = self._retention_policy.max_items
@@ -81,6 +82,8 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._fallback_mode = False
         self._collection = self  # Compatibility surface, not a Chroma collection.
         self._mutation_lock = checked_lock("black_hole_vault.mutation.mutation", reentrant=True)
+        self._initialization_lock = checked_lock("black_hole_vault.initialization")
+        self._initialization: Future[bool] | None = None
         self._initialized = False
         self._init_error: Optional[str] = None
         self._ensure_ready()
@@ -91,103 +94,77 @@ class BlackHoleVault(_LetsMemoriesGo):
 
     async def initialize(self) -> bool:
         """Async initialization for Horcrux and Vault."""
-        if not await self.horcrux.initialize():
-            logger.error("Horcrux failed to initialize! Black Hole Vault is locked.")
-            return False
-            
-        self.key = self.horcrux.get_key_string()
-        await asyncio.to_thread(self._load_vault)
-        self._initialized = True
-        self._init_error = None
-        return True
+        return await asyncio.to_thread(self._run_initialize_blocking)
 
     def _run_initialize_blocking(self) -> bool:
-        """Run async Horcrux bootstrap from sync callers safely."""
+        """One initializer owns recovery, without holding a lock during I/O."""
+        with self._initialization_lock:
+            if self._initialized and self.horcrux.derived_key:
+                return True
+            pending = self._initialization
+            if pending is None:
+                flight: Future[bool] = Future()
+                self._initialization = flight
+        if pending is not None:
+            return pending.result()
+        available = False
+        try:
+            available = asyncio.run(self._open_vault())
+        except (*_VAULT_LOAD_ERRORS, AttributeError) as exc:
+            self._init_error = type(exc).__name__
+            self._fallback_mode = True
+            record_degradation("black_hole_vault.load", exc,
+                               action="left the encrypted vault in place and blocked new vault writes")
+        finally:
+            flight.set_result(available)
+            with self._initialization_lock:
+                self._initialization = None
+        return available
+
+    def _ensure_ready(self) -> bool:
+        if self._initialized and self.horcrux.derived_key:
+            return True
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return bool(asyncio.run(self.initialize()))
+            return self._run_initialize_blocking()
+        # Async callers use the lifecycle initializer rather than joining a
+        # Keychain reader on the application loop.
+        return False
 
-        result: Dict[str, Any] = {}
+    async def _open_vault(self) -> bool:
+        self._initialized = False
+        try:
+            encrypted = Path(self.memories_file).read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            encrypted = None
 
-        def _runner() -> None:
-            try:
-                result["ok"] = bool(asyncio.run(self.initialize()))
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:  # pragma: no cover - defensive fallback
-                result["error"] = exc
+        admitted: list[dict[str, Any]] = []
 
-        thread = threading.Thread(
-            target=_runner,
-            name="BlackHoleVaultInit",
-            daemon=True,
-        )
-        thread.start()
-        thread.join()
+        async def check_key(candidate: bytes) -> bool:
+            if encrypted is None:
+                return False
+            key = base64.b64encode(candidate).decode("ascii")
+            rows = json.loads(decode_payload(encrypted, key, strict=True)["decoded"])
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise ValueError("encrypted vault has an invalid record collection")
+            admitted.extend(rows)
+            return True
 
-        if "error" in result:
-            raise result["error"]
-        return bool(result.get("ok"))
-
-    def _ensure_ready(self) -> None:
-        if self._initialized and self.horcrux.derived_key:
-            return
-        if self.horcrux.derived_key:
+        if not await self.horcrux.initialize(
+            allow_provision=encrypted is None, admit_key=check_key if encrypted is not None else None,
+        ):
+            self._init_error = "vault key unavailable"
+            self._fallback_mode = True
+            return False
+        with self._mutation_guard():
             self.key = self.horcrux.get_key_string()
+            self.memories = admitted
+            self._ensure_memory_ids_locked()
             self._initialized = True
+            self._fallback_mode = False
             self._init_error = None
-            return
-        try:
-            if not self._run_initialize_blocking():
-                self._init_error = "Horcrux initialization returned False"
-                logger.warning("BlackHoleVault running in degraded mode: %s", self._init_error)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            record_degradation('black_hole_vault', exc)
-            self._init_error = str(exc)
-            logger.warning("BlackHoleVault initialization degraded: %s", exc)
-            
-    def _load_vault(self):
-        if not os.path.exists(self.memories_file):
-            self.memories = []
-            return
-        try:
-            with open(self.memories_file, "r", encoding="utf-8") as f:
-                encrypted_data = f.read().strip()
-            if not encrypted_data:
-                self.memories = []
-                return
-            res = decode_payload(encrypted_data, self.key, strict=True)
-            raw_json = res.get("decoded", "")
-            self.memories = json.loads(raw_json) if raw_json else []
-            self._ensure_memory_ids(persist=True)
-        except BlackHoleDecodeError as exc:
-            quarantined = self._quarantine_unreadable_vault(reason=type(exc).__name__)
-            logger.warning(
-                "BlackHoleVault quarantined unreadable encrypted memory file: %s",
-                quarantined or "quarantine_failed",
-            )
-            self._fallback_mode = True
-            self.memories = []
-        except _VAULT_LOAD_ERRORS as e:
-            record_degradation("black_hole_vault.load", e)
-            logger.warning("Failed to load vault (falling back to empty): %s", e)
-            self._fallback_mode = True
-            self.memories = []
-
-    def _quarantine_unreadable_vault(self, *, reason: str) -> str:
-        stamp = time.strftime("%Y%m%d_%H%M%S")
-        base = f"{self.memories_file}.quarantine-{stamp}-{reason}"
-        target = base
-        counter = 1
-        while os.path.exists(target):
-            counter += 1
-            target = f"{base}-{counter}"
-        try:
-            os.replace(self.memories_file, target)
-            return target
-        except OSError as exc:
-            record_degradation("black_hole_vault.quarantine", exc)
-            logger.warning("Failed to quarantine unreadable vault file: %s", exc)
-            return ""
+        return True
             
     def _mutation_guard(self):
         """Return the one lock that owns the in-memory collection."""
@@ -227,7 +204,8 @@ class BlackHoleVault(_LetsMemoriesGo):
 
     def _save_vault(self) -> None:
         """Wait for the caller's snapshot while leaving memory operations free to proceed."""
-        self._ensure_ready()
+        if not self._ensure_ready():
+            raise RuntimeError("black hole vault has no admitted key")
         deadline = time.monotonic() + _VAULT_WRITE_TIMEOUT_S
         while True:
             with self._mutation_guard():
@@ -305,7 +283,8 @@ class BlackHoleVault(_LetsMemoriesGo):
         **kwargs,
     ):
         """Standard interface matching VectorMemory and legacy content= callers."""
-        self._ensure_ready()
+        if not self._ensure_ready():
+            return False
         if text is None:
             text = kwargs.get("content")
         content = str(text) if text else ""
@@ -420,9 +399,8 @@ class BlackHoleVault(_LetsMemoriesGo):
         self, query: str, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool] | None,
     ) -> List[Dict[str, Any]]:
         """Rank and rehearse only records admitted by the current reader."""
-        if limit <= 0:
+        if limit <= 0 or not self._ensure_ready():
             return []
-        self._ensure_ready()
         snapshot = self._snapshot()
         if admits is not None:
             eligible = []

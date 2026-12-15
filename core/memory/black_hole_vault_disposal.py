@@ -30,6 +30,8 @@ class _LetsMemoriesGo:
 
     def clear(self) -> Any:
         """Standard interface: Reset the vault."""
+        if not self._ensure_ready():
+            raise RuntimeError("black hole vault has no admitted key")
         with self._mutation_guard():
             self.memories = []
             self._dirty = True
@@ -38,6 +40,8 @@ class _LetsMemoriesGo:
 
     def delete(self, ids: List[str]) -> Any:
         """Standard interface: Delete memories by ID."""
+        if not self._ensure_ready():
+            raise RuntimeError("black hole vault has no admitted key")
         id_set = {str(memory_id) for memory_id in ids}
         with self._mutation_guard():
             self.memories = [
@@ -57,6 +61,8 @@ class _LetsMemoriesGo:
         **kwargs: Any,
     ) -> int:
         """VectorMemory-compatible deletion shim used by episodic pruning."""
+        if not self._ensure_ready():
+            raise RuntimeError("black hole vault has no admitted key")
         with self._mutation_guard():
             deleted = self._delete_memories_locked(ids=ids, filter_metadata=filter_metadata, **kwargs)
         if deleted:
@@ -110,5 +116,5 @@ class _LetsMemoriesGo:
             "max_vectors": self._policy().max_items,
             "retention_policy": self._policy().to_dict(),
             "engine": "black_hole_vault",
-            "status": "active"
+            "status": "active" if getattr(self, "_initialized", True) else "unavailable",
         }

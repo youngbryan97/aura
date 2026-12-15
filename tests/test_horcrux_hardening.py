@@ -73,6 +73,36 @@ def test_file_and_hint_shards_round_trip(tmp_path: Path) -> None:
     assert manager._load_hint_sync("wrong") != (4, b"hint-shard")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recoverable_shards", [False, True])
+async def test_protected_storage_prevents_provisioning_or_healing_without_key_admission(
+    tmp_path: Path, monkeypatch, recoverable_shards,
+) -> None:
+    manager = _manager(tmp_path)
+    shards = split_secret(b"m" * 32, threshold=3, num_shares=5) if recoverable_shards else {}
+
+    def reader(index):
+        async def read():
+            return (index, shards[index]) if index in shards else (None, None)
+        return read
+
+    async def unexpected_write(*_args):
+        pytest.fail("rejected storage recovery must leave key custody unchanged")
+
+    async def reject(key):
+        assert key == hashlib.sha256(b"m" * 32 + manager.hardware_base).digest()
+        return False
+
+    monkeypatch.setattr(manager, "_load_keychain", reader(1))
+    monkeypatch.setattr(manager, "_load_zshrc", reader(2))
+    monkeypatch.setattr(manager, "_load_file", reader(3))
+    monkeypatch.setattr(manager, "heal", unexpected_write)
+    monkeypatch.setattr(manager, "shatter_new", unexpected_write)
+    assert not await manager.initialize(allow_provision=False, admit_key=reject)
+    assert manager.derived_key is None
+    assert not (tmp_path / "shard_cache.enc").exists()
+
+
 def test_domain_separated_subkeys_are_stable_distinct_and_bound_to_root(
     tmp_path: Path,
 ) -> None:
