@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.cognition.finite_state_abstraction import FiniteObservationWorld
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
@@ -366,6 +367,12 @@ async def lattice_path(concern: Concern) -> Worked | DeferredWork | None:
             "uses measured examples to choose a supplied probe that best separates exact procedure behaviors")
 async def procedure_observation(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("procedure observation", _ObservationChoice, concern)
+
+
+@_exact_way("finite state abstraction", FiniteObservationWorld, "deriving a finite state abstraction",
+            "finds exactly interchangeable states from a complete observed transition model")
+async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite state abstraction", FiniteObservationWorld, concern)
 
 
 @_exact_way("lattice tiles", LatticeTilesSpec, "proving what a tile permutation preserves",

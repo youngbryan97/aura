@@ -3349,3 +3349,22 @@ and angle scale cancellation. A malformed supplied unit remains unresolved.
 The historical v15 binder suite also completed its post-change regression
 through owner ingress with 32 specified results, 10 typed gaps and zero
 wrong dispatches.
+
+### Learning state representations from complete transition observations
+
+The finite abstraction worker derives state classes by refining the observed
+labels, action sets and successor classes until they stabilize. It independently
+checks every member against its class representative before sending the
+compressed graph to the existing best-play solver. Optimal actions lift back
+to every state in their class. The receipt binds the partition and results
+to the supplied world. Rechecking rejects a modified
+receipt or a changed transition model.
+
+In a paired local check, 30 generated worlds each contained 40 states. The
+derived graphs used at most 10 classes each and agreed with an independent
+uncompressed solver on every tested outcome, best-play distance and optimal
+action set. In a
+separate case, changing one action's destination split a previously equivalent
+state and invalidated its earlier receipt. These are controlled finite
+observations. Open environments still need a way to obtain the missing state
+and transition evidence.

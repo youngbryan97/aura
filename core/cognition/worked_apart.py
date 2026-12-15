@@ -605,6 +605,28 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
     return "choose the next observation", value, method, evidence
 
 
+def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_world
+
+    world = FiniteObservationWorld.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    receipt = abstract_finite_world(world)
+    value, turns = receipt["outcomes"][receipt["start_class"]]
+    moves = receipt["optimal_actions"][receipt["start_class"]]
+    terminal = (
+        "The supplied model establishes no forced terminal outcome from the start." if turns < 0
+        else f"From the start, best play yields outcome {value} in {turns} moves."
+    )
+    if moves:
+        terminal += f" The best first actions are {json.dumps(moves)}."
+    states, classes = receipt["states"], receipt["classes"]
+    return (
+        "derive behavior classes from the observed finite world",
+        f"{classes} exact classes covering {states} states",
+        f"Every class preserves observations, legal actions and successor classes in the supplied model. {terminal}",
+        receipt,
+    )
+
+
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
@@ -613,6 +635,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
+    "finite state abstraction": _finite_state_abstraction,
     "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }
