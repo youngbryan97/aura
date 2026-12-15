@@ -1,0 +1,371 @@
+{
+  "scope": "Signed app runtime via desktop HTTP chat ingress, synthetic dedicated session",
+  "boot": {
+    "status": "warming",
+    "conversation_ready": false,
+    "proof_readiness_healthy": true,
+    "integrity_blockers": [],
+    "runtime_revision": {
+      "schema": "aura.runtime_revision.v2",
+      "required": true,
+      "verified": true,
+      "source_verified": true,
+      "source_current": true,
+      "revision_token": "699c6fa07a1386d3057f1b9b224535040cebd39072e63572580fff1166c14fc7",
+      "expected_source_root_sha256": "d21e084a89351dd8fddf49678be04bec16d47941f78531bb6b227b48ab210be1",
+      "actual_source_root_sha256": "d21e084a89351dd8fddf49678be04bec16d47941f78531bb6b227b48ab210be1",
+      "expected_commit_sha": "c402860c855437c2092e89942aac070ef41fa549",
+      "actual_commit_sha": "c402860c855437c2092e89942aac070ef41fa549",
+      "expected_workspace_state_sha256": "396465363352af66b6811882c8eaed971993ad5bf51a0a7c43d2e16acb9e1e8c",
+      "actual_workspace_state_sha256": "396465363352af66b6811882c8eaed971993ad5bf51a0a7c43d2e16acb9e1e8c",
+      "expected_shell_assets_sha256": "5af294511204a115734f5c1917269484e853f78209a679c1255f7d2babdfa33b",
+      "actual_shell_assets_sha256": "5af294511204a115734f5c1917269484e853f78209a679c1255f7d2babdfa33b",
+      "capture_stable": true,
+      "launch_mode": "signed_app",
+      "issues": [],
+      "shell_revision_token": "3435434ceecd1fe4e85c1e4319223588253a328398d5516bab615582d9671a16"
+    }
+  },
+  "turns": [
+    {
+      "case": "learned_frame",
+      "http": 200,
+      "elapsed_s": 1.98,
+      "recovered": false,
+      "revision": "c402860c855437c2092e89942aac070ef41fa549",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "request": {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+          "origin": [
+            2,
+            7
+          ],
+          "offsets": [
+            [
+              0,
+              1
+            ],
+            [
+              0,
+              -1
+            ]
+          ],
+          "bounds": [
+            [
+              0,
+              8
+            ],
+            [
+              0,
+              8
+            ]
+          ],
+          "blockers": [
+            [
+              [
+                4,
+                4
+              ],
+              [
+                5,
+                5
+              ]
+            ]
+          ],
+          "horizon": 5,
+          "following_phases": [],
+          "check_fixed_frame_origins": false,
+          "co_moving_linear_map": null,
+          "frame_correspondences": [
+            {
+              "before": [
+                2,
+                3
+              ],
+              "after": [
+                19,
+                3,
+                16
+              ]
+            },
+            {
+              "before": [
+                3,
+                3
+              ],
+              "after": [
+                21,
+                2,
+                16
+              ]
+            },
+            {
+              "before": [
+                2,
+                6
+              ],
+              "after": [
+                22,
+                3,
+                25
+              ]
+            },
+            {
+              "before": [
+                4,
+                6
+              ],
+              "after": [
+                26,
+                1,
+                25
+              ]
+            }
+          ],
+          "co_moving_shifts": null,
+          "kind": "lattice_path"
+        },
+        "fuel": 50000,
+        "space": 1024
+      },
+      "status": "floor_proved",
+      "receipt": {
+        "coordinate_transport": {
+          "inferred_from_pairs": true,
+          "last_position": [
+            24,
+            2,
+            25
+          ],
+          "linear_map": [
+            [
+              2,
+              1
+            ],
+            [
+              -1,
+              0
+            ],
+            [
+              0,
+              3
+            ]
+          ],
+          "offset": [
+            12,
+            5,
+            7
+          ],
+          "phase_coordinates": [
+            [
+              [
+                23,
+                1
+              ],
+              [
+                3,
+                -1
+              ],
+              [
+                28,
+                -3
+              ]
+            ]
+          ],
+          "scope": "Image of the whole frame, including bounds and every blocker. Membership is preserved on the image of the source lattice."
+        },
+        "coordinates": [
+          [
+            2,
+            1
+          ],
+          [
+            7,
+            -1
+          ]
+        ],
+        "kind": "lattice_path",
+        "last_position": [
+          3,
+          6
+        ],
+        "last_step": 1,
+        "period": 1,
+        "phase_coordinates": [
+          [
+            [
+              2,
+              1
+            ],
+            [
+              7,
+              -1
+            ]
+          ]
+        ],
+        "proof_steps": 174,
+        "reason": "blocker",
+        "receipt_sha256": "c73439aa5ac22d4628bc497d32e6be0304b46322f29d78bce5de0c0d829764ee",
+        "request_sha256": "7114bb2a8e3e3f399464b301c7f8d0fd444a267fda803ce06de481549197aa95",
+        "samples": 2,
+        "schema": "aura.floor_analysis.v1",
+        "status": "proved",
+        "stopped_at": 2,
+        "work": 174
+      },
+      "reply_sha256": "0389963786f51d0620fa8abb326892c7e4450f31681f1017b9dd951b0f6106b0",
+      "contract": {
+        "foreground_model_generation_count": 0,
+        "response_authority_proven": true,
+        "response_authority_kind": "native_floor_receipt",
+        "final_text_authorship": "native_floor_receipt",
+        "final_requested_output_contract_proven": true,
+        "full_mind_path": false
+      }
+    },
+    {
+      "case": "tile_seam",
+      "http": 200,
+      "elapsed_s": 0.84,
+      "recovered": false,
+      "revision": "c402860c855437c2092e89942aac070ef41fa549",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "request": {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+          "tile_shape": [
+            100000000000000000000,
+            12,
+            13
+          ],
+          "grid_shape": [
+            2,
+            2,
+            4
+          ],
+          "cycles": [
+            [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                1,
+                1,
+                1
+              ]
+            ]
+          ],
+          "regions": [
+            {
+              "tile": [
+                0,
+                0,
+                0
+              ],
+              "bounds": [
+                [
+                  3,
+                  4
+                ],
+                [
+                  2,
+                  5
+                ],
+                [
+                  0,
+                  1
+                ]
+              ]
+            }
+          ],
+          "kind": "lattice_tiles"
+        },
+        "fuel": 50000,
+        "space": 1024
+      },
+      "status": "floor_proved",
+      "receipt": {
+        "kind": "lattice_tiles",
+        "moved_positions": 31200000000000000000000,
+        "positions": 249600000000000000000000,
+        "proof_steps": 12,
+        "receipt_sha256": "6e8665e3a2a2a2aa09171c146504cb86d3ff307f4e5d3157ea50b4a4e1bfe880",
+        "regions": [
+          {
+            "global_bounds": [
+              [
+                100000000000000000003,
+                100000000000000000004
+              ],
+              [
+                14,
+                17
+              ],
+              [
+                13,
+                14
+              ]
+            ],
+            "source_tile": [
+              0,
+              0,
+              0
+            ],
+            "target_tile": [
+              1,
+              1,
+              1
+            ]
+          }
+        ],
+        "request_sha256": "466c840ebfc59fd7731e23491089b75f58e46ed7d064571900ff8f852d87f56d",
+        "schema": "aura.floor_analysis.v1",
+        "scope": "tile-local coordinate transport; cross-tile and world-fixed constraints require separate proof",
+        "seam_counterexample": {
+          "from_tile": [
+            0,
+            0,
+            0
+          ],
+          "image_difference": [
+            -99999999999999999999,
+            -12,
+            -13
+          ],
+          "old_difference": [
+            1,
+            0,
+            0
+          ],
+          "seam_axis": 0,
+          "to_tile": [
+            1,
+            0,
+            0
+          ]
+        },
+        "status": "proved",
+        "unit_adjacency_preserved": false,
+        "work": 12
+      },
+      "reply_sha256": "910a424a6a402aca0281ed7bbd2fe8488a9e53eb34feeee503eaaffaf7128da8",
+      "contract": {
+        "foreground_model_generation_count": 0,
+        "response_authority_proven": true,
+        "response_authority_kind": "native_floor_receipt",
+        "final_text_authorship": "native_floor_receipt",
+        "final_requested_output_contract_proven": true,
+        "full_mind_path": false
+      }
+    }
+  ]
+}

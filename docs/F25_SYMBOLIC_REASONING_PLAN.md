@@ -663,6 +663,14 @@ fixed in the world, valuations and cross-seam behavior need their own proof.
 The board line engine uses the same integer affine interval calculation, and
 the exact chat specialist accepts the path contract.
 
+The [14 December signed runtime probe](evidence/F25_SIGNED_LATTICE_TRANSPORT_2026-12-14.json)
+on `c402860c8` returned two native Floor receipts through desktop chat.
+One recovered an affine frame from four paired points and transported the
+reachable positions into three dimensions in 1.98 seconds. The other moved
+31.2 sextillion lattice positions by permuting two tiles and gave a changed
+seam in 0.84 seconds. Both used zero model generations and kept proof
+integrity healthy.
+
 ## Discover and certify invariants
 
 - **Accept a typed transition specification.** It declares state fields, legal actions, when environment choices are made, disturbances, entry and exit predicates, bad states and valuation. Each claim names the transition model and its version. An alternating or simultaneous game specifies when the policy can observe the environment. For an intermediate regime, check all entries, including re-entry. A transition that exits can require a separate postcondition or remain outside the claim's scope.
