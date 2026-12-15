@@ -54,6 +54,14 @@ class TestDecimalSurvivesFormatRepair:
         )
 
 
+def test_heading_repair_preserves_levels_and_inline_literals():
+    reply = "## The calculation\n\nMeasured values.\n\n### Scope\n\nKeep `example## heading` verbatim."
+    assert normalize_user_facing_format(reply) == reply
+    assert normalize_user_facing_format("Measured values.## Scope\n\nThese are bounds.") == (
+        "Measured values.\n## Scope\n\nThese are bounds."
+    )
+
+
 class TestWordProblemsAreDeterminateTurns:
     """Steering must stand down for a question with one right answer.
 

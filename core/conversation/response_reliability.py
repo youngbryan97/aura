@@ -2617,8 +2617,12 @@ def _normalize_prose_format(text: str) -> str:
     # "AI Just Crossed the Terrifying Line - Now What?" reached the chat with
     # "- Now What?" as a list item of its own.
     text = re.sub(r"(?<=[A-Za-z0-9)\]])-\s+(?=[A-Z(\[*_\"'])", "\n- ", text)
-    # Markdown headings welded to the previous sentence get their own line too.
-    text = re.sub(r"(?<=[^\n])\s*(#{1,6}\s+)", r"\n\1", text)
+    # Split a welded ATX heading at the start of its marker run. Rewriting
+    # inside that run split real level-two headings into two level-one lines.
+    headings = list(re.finditer(r"(?<=[^\s#\\])(?=#{1,6}[ \t]+\S)", _mask_inline_code(text)))
+    for heading in reversed(headings):
+        offset = heading.start()
+        text = text[:offset] + "\n" + text[offset:]
     # A sentence welded to the previous one: "= 12 marbles.Probability of
     # drawing…". Lowercase-or-digit, full stop, capital — the standard shape,
     # and one the local model produces constantly.
