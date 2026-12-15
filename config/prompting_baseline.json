@@ -129,8 +129,8 @@
    "strings": 2
   },
   "core/brain/aura_persona.py": {
-   "characters": 13612,
-   "strings": 6
+   "characters": 3126,
+   "strings": 3
   },
   "core/brain/cognitive_context_manager.py": {
    "characters": 269,

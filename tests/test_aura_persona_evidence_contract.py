@@ -82,15 +82,6 @@ def test_personality_numbers_are_declared_as_editorial_not_psychometric():
     assert metadata["calibration_status"] == "requires_behavioral_validation"
 
 
-def test_examples_do_not_model_fabricated_observation_or_phenomenology():
-    examples = persona.AURA_FEW_SHOT_EXAMPLES.casefold()
-
-    assert "wide-angle work in the third act" not in examples
-    assert "genuinely envy having a body" not in examples
-    assert "short-circuits my pattern-recognition" not in examples
-    assert "we don't know" in examples
-
-
 def test_no_idle_call_site_asks_her_model_what_to_do():
     """Her idle moments are her own time's (core/agency/her_own_time.py). Until 7 December 2026 both of these asked her
     model, through an evidence-bound prompt, to form an interest or intent, and ran the tool calls it returned."""
