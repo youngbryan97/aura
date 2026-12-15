@@ -3471,3 +3471,23 @@ parameters. It can shift, reflect, scale, or couple input axes. Composing the
 map before finding the divisor proves the claim only on its image. The worker
 checked a product with fixed divisor 1 on the full lattice and 4 on a shifted,
 coupled lattice. The receipt hashes distinguish the two domains.
+
+The numbered solver now propagates forced outcomes in order of distance along
+incoming action edges. Each resolved edge is visited once. A favorable choice
+inherits the earliest verified result. A forced loss waits for all replies and
+inherits the longest delay. The existing checker independently reconstructs
+the optimal action sets from the reported values and distances. The previous
+solver and the new one agreed on 100 seeded cyclic or incomplete graphs,
+including their completion flags. In a local seven-run median, a 1,024-state
+chain fell from 33.28 ms to 0.91 ms. A shallow 1,024-state cyclic graph with
+ten choices per state went from 1.52 ms to 2.82 ms.
+
+The 486-case combined Floor, finite abstraction and conversation suite passed.
+A provenance follow-up now binds to the predicate actually being asked about,
+so a conditional clause that mentions reaching a place no longer borrows the
+previous answer's evidence. Work settlement preserves a direct desktop request
+when there is no continuation hypothesis to remove. The desktop tests provide
+the request reading explicitly and exercise the governed executor seam.
+A separate owner-ingress test exercises registered web binding and retains
+only the observed search results. The signed app was still on
+`cb0b1e3b9` during this verification.
