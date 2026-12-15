@@ -72,13 +72,14 @@ def test_a_stale_gather_belongs_to_a_previous_question():
 
 
 def test_a_timed_out_search_answers_from_what_it_fetched():
+    from core.search.research_pipeline import SearchPage
     from interface.routes.chat import _recovered_search_result
 
     record_gathered(
         "who runs hugging face",
         [
-            {"title": "About", "url": "https://example.invalid/a", "text": "Founded in 2016."},
-            {"title": "Team", "url": "https://example.invalid/b", "text": "Led by the founders."},
+            SearchPage("https://example.invalid/a", "About", "Founded in 2016."),
+            SearchPage("https://example.invalid/b", "Team", "Led by the founders."),
         ],
     )
     recovered = _recovered_search_result("who runs hugging face", TimeoutError())
@@ -170,4 +171,15 @@ async def test_cancellation_keeps_completed_pages_before_the_batch_finishes(monk
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert take_gathered().sources[0].text == "A completed observation."
+        from hashlib import sha256
+
+        from interface.routes.chat_desktop_evidence import (
+            _pages_from_search,
+            _recovered_search_result,
+        )
+
+        result = _recovered_search_result("map", TimeoutError())
+        page, = _pages_from_search(result)
+        assert page["text"] == "A completed observation." and page["evidence_kind"] == "article_body"
+        assert result["chunks"][0]["document_sha256"] == sha256(page["text"].encode()).hexdigest()
+        assert result["chunks"][0]["fetched_at"] > 0

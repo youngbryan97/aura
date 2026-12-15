@@ -630,7 +630,8 @@ def _recovered_search_result(query: str, exc: BaseException) -> dict[str, Any]:
             "status": "required_search_failed",
             "error": str(exc) or exc.__class__.__name__,
         }
-    sources = list(held.sources)
+    sources = held.sources
+    documents = [item.document for item in sources if item.document is not None]
     logger.info(
         "Search interrupted (%s), retaining %d results.", type(exc).__name__,
         len(sources),
@@ -643,18 +644,18 @@ def _recovered_search_result(query: str, exc: BaseException) -> dict[str, Any]:
         "error": "",
         "note": (
             ("The search ran out of time. " if isinstance(exc, TimeoutError) else "The search was interrupted. ")
-            + f"I opened {sum(bool(item.text) for item in sources)} "
-            f"of the {len(sources)} results. Other details come from search listings."
+            + f"I opened {len(documents)} "
+            f"of the {len(sources)} results."
         ),
         "count": len(sources),
         "results": [
             {"title": item.title, "url": item.url, "snippet": item.text[:400] or item.snippet,
-             "fetched": bool(item.text), "evidence_kind": "article_body" if item.text else "search_snippet"}
+             "fetched": item.document is not None,
+             "evidence_kind": "article_body" if item.document is not None else "search_snippet"}
             for item in sources
         ],
-        "citations": [
-            {"title": item.title, "url": item.url} for item in sources if item.url and item.text
-        ],
+        "citations": [{"title": row["title"], "url": row["url"]} for row in documents],
+        "chunks": documents,
         "content": "\n\n".join(
             f"{item.title or item.url}\n{(item.text or item.snippet)[:1200]}" for item in sources
         ),

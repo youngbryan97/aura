@@ -324,6 +324,21 @@ class SearchPage:
     resolved_url: str = ""
     canonical_url: str = ""
 
+    def observed_document(self) -> dict[str, Any]:
+        """Describe the full reading even when a consumer keeps only an excerpt."""
+        return {
+            "url": self.url,
+            "title": self.title,
+            "fetched": True,
+            "fetched_at": self.fetched_at,
+            "document_chars": len(self.text),
+            "document_sha256": hashlib.sha256(self.text.encode("utf-8", errors="replace")).hexdigest(),
+            "material_digest": source_text_digest(self.text) if self.resolved_url else "",
+            "resolved_url": self.resolved_url,
+            "canonical_url": self.canonical_url,
+            "evidence_kind": "article_body",
+        }
+
 
 @dataclass(slots=True)
 class SearchArtifact:
@@ -1256,22 +1271,12 @@ class ResearchSearchPipeline:
                     )
                 continue
 
-            raw_digest = hashlib.sha256(page.text.encode("utf-8", errors="replace")).hexdigest()
-            material_digest = source_text_digest(page.text) if page.resolved_url else ""
+            document = page.observed_document()
             for chunk in self._chunk_page(page):
                 ranked.append(
                         {
-                            "title": page.title,
-                            "url": page.url,
+                            **document,
                             "text": chunk,
-                            "evidence_kind": "article_body",
-                            "fetched": True,
-                            "fetched_at": page.fetched_at,
-                            "document_chars": len(page.text),
-                            "document_sha256": raw_digest,
-                            "material_digest": material_digest,
-                            "resolved_url": page.resolved_url,
-                            "canonical_url": page.canonical_url,
                             "score": self._score_chunk(
                                 query_tokens,
                                 quoted_phrases,

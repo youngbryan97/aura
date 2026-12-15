@@ -34,6 +34,7 @@ class GatheredSource:
     url: str
     text: str = ""
     snippet: str = ""
+    document: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -67,6 +68,8 @@ def _holder() -> dict[str, _Gathered]:
 
 def record_gathered(query: object, sources: Any) -> int:
     """Note the pages a search has in hand. Returns how many were kept."""
+    from core.search.page_text import observed_page_passages
+
     kept: list[GatheredSource] = []
     for item in list(sources or []):
         if isinstance(item, dict):
@@ -81,7 +84,13 @@ def record_gathered(query: object, sources: Any) -> int:
             snippet = str(getattr(item, "snippet", "") or "").strip()
         if not (url or text or snippet):
             continue
-        kept.append(GatheredSource(title=title, url=url, text=text[:4000], snippet=snippet[:600]))
+        document = None
+        describe = getattr(item, "observed_document", None)
+        if callable(describe) and text:
+            candidate = {**describe(), "text": text[:4000]}
+            if observed_page_passages((candidate,)):
+                document = candidate
+        kept.append(GatheredSource(title=title, url=url, text=text[:4000], snippet=snippet[:600], document=document))
     if not kept:
         return 0
     _holder()["last"] = _Gathered(query=str(query or ""), at=time.time(), sources=tuple(kept))
