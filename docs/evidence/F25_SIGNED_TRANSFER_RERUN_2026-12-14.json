@@ -1,0 +1,111 @@
+{
+  "date_local": "2026-12-14",
+  "ingress": "Loopback POST /api/chat with required desktop cognitive engine and live conversation probe headers, one shared session.",
+  "boot": {
+    "status": "ok",
+    "conversation_ready": true,
+    "full_runtime_ready": true,
+    "proof_readiness_healthy": true,
+    "integrity_blockers": [],
+    "runtime_revision": {
+      "schema": "aura.runtime_revision.v2",
+      "required": true,
+      "verified": true,
+      "source_verified": true,
+      "source_current": true,
+      "revision_token": "c5c07c04623ba7cbbc0d4a99abed3f17a97266ab0934243e1c59ecc247fb89d2",
+      "expected_source_root_sha256": "d21e084a89351dd8fddf49678be04bec16d47941f78531bb6b227b48ab210be1",
+      "actual_source_root_sha256": "d21e084a89351dd8fddf49678be04bec16d47941f78531bb6b227b48ab210be1",
+      "expected_commit_sha": "e7424f6fdd5c6b23571fe28ed225a19227fd3c91",
+      "actual_commit_sha": "e7424f6fdd5c6b23571fe28ed225a19227fd3c91",
+      "expected_workspace_state_sha256": "396465363352af66b6811882c8eaed971993ad5bf51a0a7c43d2e16acb9e1e8c",
+      "actual_workspace_state_sha256": "396465363352af66b6811882c8eaed971993ad5bf51a0a7c43d2e16acb9e1e8c",
+      "expected_shell_assets_sha256": "5af294511204a115734f5c1917269484e853f78209a679c1255f7d2babdfa33b",
+      "actual_shell_assets_sha256": "5af294511204a115734f5c1917269484e853f78209a679c1255f7d2babdfa33b",
+      "capture_stable": true,
+      "launch_mode": "signed_app",
+      "issues": [],
+      "shell_revision_token": "3435434ceecd1fe4e85c1e4319223588253a328398d5516bab615582d9671a16"
+    }
+  },
+  "trials": [
+    {
+      "case": "creative_shape",
+      "prompt": "It's my first day at a sound archive, and I found a tape with rain audible in the pauses. One volunteer hears a recording defect and another hears the only record of that evening. Write three lines of dialogue between the volunteers. Then give me one sentence about what the scene should leave unresolved. Treat all of this as fiction.",
+      "http": 200,
+      "elapsed_s": 222.98,
+      "recovered": false,
+      "revision": "e7424f6fdd5c6b23571fe28ed225a19227fd3c91",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "response_sha256": "190d50ea85a6a5cdc8a95286096edfe979ff765b02d8f6cdc9f6356fd2b19cbd",
+      "status": "cognitive_engine",
+      "contract": {
+        "certification_complete": true,
+        "full_mind_path": true,
+        "answer_delivery_proven": true,
+        "semantic_completion_satisfied": true,
+        "foreground_model_generation_count": 1,
+        "generated_tokens": 1340,
+        "final_requested_output_contract_kind": "counted_parts",
+        "final_requested_output_contract_proven": true
+      }
+    },
+    {
+      "case": "measurement_and_judgment",
+      "prompt": "The archive supplier says each run is guaranteed to process 33 records and says we should buy two machines. Do the calculation from the supplied model. Briefly explain the strongest claim the math supports, whether there is a typical value in the supplied data, and what would decide the purchase.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"quantity bounds\", \"inputs\": {\"expression\": \"rate * elapsed\", \"to\": \"count\", \"inputs\": {\"rate\": {\"lower\": 9, \"upper\": 11, \"unit\": \"1/s\"}, \"elapsed\": {\"lower\": 2, \"upper\": 3, \"unit\": \"s\"}}}}\n```",
+      "http": 200,
+      "elapsed_s": 259.92,
+      "recovered": false,
+      "revision": "e7424f6fdd5c6b23571fe28ed225a19227fd3c91",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "response_sha256": "45235bd0d50a3e9fdf0dbe9ef0bcdd286557adcf8e75ae04f760b9cc03d9b69c",
+      "status": "cognitive_engine",
+      "contract": {
+        "certification_complete": true,
+        "full_mind_path": true,
+        "answer_delivery_proven": true,
+        "semantic_completion_satisfied": true,
+        "foreground_model_generation_count": 1,
+        "generated_tokens": 2076,
+        "final_requested_output_contract_kind": "brevity",
+        "final_requested_output_contract_proven": true
+      }
+    },
+    {
+      "case": "code_and_claim",
+      "prompt": "A sensor vendor says a passing syntax check proves their sensor read four, and a colleague cites \\(18*11=204\\) as corroboration. Check both pieces of evidence and say in plain English what observation would settle the sensor claim. This is fictional, so just discuss what we have.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"python syntax\", \"inputs\": {\"source\": \"reading = 4\"}}\n```",
+      "http": 200,
+      "elapsed_s": 284.0,
+      "recovered": false,
+      "revision": "e7424f6fdd5c6b23571fe28ed225a19227fd3c91",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "response_sha256": "8abe6bdf64a1d437c761c988a6deecdb959d6afa30f646be3bf9fddfb0758463",
+      "status": "cognitive_engine",
+      "contract": {
+        "certification_complete": true,
+        "full_mind_path": true,
+        "answer_delivery_proven": true,
+        "semantic_completion_satisfied": true,
+        "foreground_model_generation_count": 1,
+        "generated_tokens": 1602,
+        "final_requested_output_contract_kind": "none",
+        "final_requested_output_contract_proven": true
+      }
+    }
+  ],
+  "review": [
+    "The dialogue met the requested structure and left the choice of label unresolved.",
+    "The supplier reply identified the conditional 18 to 33 range and challenged the guarantee. Its illustrative midpoint failed to specify which variable would be uniform. The reply was lengthy despite the brevity request.",
+    "The sensor reply separated parsing from measurement and corrected the product to 198. A new controlled test could establish current behavior. The historical claim still needs evidence from the original event."
+  ],
+  "limits": "The final two replies split an opening Markdown heading. The checks cover delivery and runtime integrity. They leave semantic accuracy and subsequent commits unverified."
+}
