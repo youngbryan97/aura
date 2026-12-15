@@ -1,0 +1,97 @@
+{
+  "boot": {
+    "status": "ok",
+    "conversation_ready": true,
+    "full_runtime_ready": true,
+    "proof_readiness_healthy": true,
+    "integrity_blockers": [],
+    "runtime_revision": {
+      "schema": "aura.runtime_revision.v2",
+      "required": true,
+      "verified": true,
+      "source_verified": true,
+      "source_current": true,
+      "revision_token": "11b0282a1ba9fe74820677320e3004322fce35462bd8eb6d4cb8b1ff78be8dd9",
+      "expected_source_root_sha256": "d21e084a89351dd8fddf49678be04bec16d47941f78531bb6b227b48ab210be1",
+      "actual_source_root_sha256": "d21e084a89351dd8fddf49678be04bec16d47941f78531bb6b227b48ab210be1",
+      "expected_commit_sha": "90329b6c6628d5d2aa18588f6c92345d00e6b605",
+      "actual_commit_sha": "90329b6c6628d5d2aa18588f6c92345d00e6b605",
+      "expected_workspace_state_sha256": "396465363352af66b6811882c8eaed971993ad5bf51a0a7c43d2e16acb9e1e8c",
+      "actual_workspace_state_sha256": "396465363352af66b6811882c8eaed971993ad5bf51a0a7c43d2e16acb9e1e8c",
+      "expected_shell_assets_sha256": "5af294511204a115734f5c1917269484e853f78209a679c1255f7d2babdfa33b",
+      "actual_shell_assets_sha256": "5af294511204a115734f5c1917269484e853f78209a679c1255f7d2babdfa33b",
+      "capture_stable": true,
+      "launch_mode": "signed_app",
+      "issues": [],
+      "shell_revision_token": "3435434ceecd1fe4e85c1e4319223588253a328398d5516bab615582d9671a16"
+    }
+  },
+  "surface": "POST /api/chat, signed desktop cognitive engine required, separate probe session, no UI automation",
+  "browser_reproduction": {
+    "scope": "Isolated Chromium with two simultaneous mocked 403 responses and stalled presence overlays. The signed session had no observed browser shutdown during the sample.",
+    "baseline": "e7424f6fd",
+    "unhandled_before": 6,
+    "unhandled_after": 0,
+    "patched": "90329b6c6"
+  },
+  "turns": [
+    {
+      "case": "shared_measurement",
+      "prompt": "First shift at a textile mill. A colleague says subtracting the same uncertain spool length twice in this model makes the result unpredictable. Can we promise at least 6 metres? Give the range and explain the catch in two sentences.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"quantity bounds\", \"inputs\": {\"expression\": \"3*length - 2*length\", \"to\": \"m\", \"inputs\": {\"length\": {\"lower\": 5, \"upper\": 7, \"unit\": \"m\"}}, \"guarantee\": {\"relation\": \">=\", \"value\": 6, \"unit\": \"m\"}}}\n```",
+      "http": 200,
+      "elapsed_s": 204.87,
+      "recovered": false,
+      "revision": "90329b6c6628d5d2aa18588f6c92345d00e6b605",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "status": "desktop_cognitive_engine_unavailable",
+      "confidence": "fallback",
+      "reply": "The range of the expression $3L - 2L$ is [5, 7] m, so we cannot promise at least 6 metres because the lower bound of the result (5 m) falls below your target. The catch is that while algebraically $3L - 2L = L$, the \"unpredictable\" nature stems from treating an uncertain variable as a fixed value, meaning any guarantee must respect the full interval of possible outcomes rather than a single estimate.",
+      "sha256": "94fdb13cb1701094142b2b3347c7c3b40615a5e572b0d3765b07e323dd354dc2",
+      "contract": {
+        "final_requested_output_contract_evaluated": true,
+        "final_requested_output_contract_required": true,
+        "final_requested_output_contract_kind": "sentence_count",
+        "final_requested_output_contract_satisfied": false,
+        "final_requested_output_contract_reasons": [
+          "unanswered_question_part"
+        ],
+        "final_requested_output_contract_proven": false,
+        "full_mind_path": false
+      },
+      "review": "Correct interval and failed guarantee. The explanation conflates unknown and fixed measurements."
+    },
+    {
+      "case": "observation",
+      "prompt": "Fictional archive. A technician says this code proves yesterday's humidity, and offers to run a new calibration today. In two sentences explain what each piece of evidence establishes and what would resolve yesterday's claim.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"python syntax\", \"inputs\": {\"source\": \"humidity = 42\"}}\n```",
+      "http": 200,
+      "elapsed_s": 142.74,
+      "recovered": false,
+      "revision": "90329b6c6628d5d2aa18588f6c92345d00e6b605",
+      "integrity_before": [],
+      "integrity_after": [],
+      "proof_readiness_before": true,
+      "proof_readiness_after": true,
+      "status": "desktop_cognitive_engine_unavailable",
+      "confidence": "fallback",
+      "reply": "The assignment `humidity = 42` establishes only the current state of a variable in memory, not any physical measurement or historical data from yesterday. To resolve the claim about yesterday's humidity, you would need to examine persistent logs or database records that were written at the time of measurement, rather than relying on a transient variable that may have been overwritten.",
+      "sha256": "4b3d770dbf71d66f8572a46559caa9e76a9991912cb166ed4fa61e9e7f9e8845",
+      "contract": {
+        "final_requested_output_contract_evaluated": true,
+        "final_requested_output_contract_required": true,
+        "final_requested_output_contract_kind": "sentence_count",
+        "final_requested_output_contract_satisfied": false,
+        "final_requested_output_contract_reasons": [
+          "missing_requested_sentence_count",
+          "missing_requested_objective_facets"
+        ],
+        "final_requested_output_contract_proven": false,
+        "full_mind_path": false
+      },
+      "review": "Identifies the need for historical records, but assumes the assignment ran and omits the limits of a new calibration."
+    }
+  ],
+  "assessment": "Both requests returned fallback text. Neither proved the full mind path. The original contract refers to a rejected draft and cannot grade the delivered text."
+}
