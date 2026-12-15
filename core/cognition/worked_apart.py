@@ -692,13 +692,17 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
 def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_certificate: bool) -> _EngineAnswer:
     value, turns = receipt["outcomes"][receipt["start_class"]]
     moves = receipt["optimal_actions"][receipt["start_class"]]
-    terminal = (
-        "The supplied model establishes no forced terminal outcome from the start." if turns < 0
-        else f"From the start, best play yields outcome {value} in {turns} moves."
-    )
+    if turns < 0:
+        terminal = "At the start, the model's optimal choices have value 0. No terminal distance was established."
+    elif turns == 0:
+        terminal = f"The starting state is already terminal, with value {value}."
+    else:
+        actions = "action" if turns == 1 else "actions"
+        terminal = f"With optimal choices in the model, the starting state reaches terminal value {value} in {turns} {actions}."
     if moves:
-        description = "The actions that preserve the draw" if turns < 0 else "The best first actions"
-        terminal += f" {description} are {json.dumps(moves)}."
+        description = "An optimal first action is" if len(moves) == 1 else "The optimal first actions are"
+        named = json.dumps(moves[0] if len(moves) == 1 else moves)
+        terminal += f" {description} {named}."
     method = f"Every class preserves observations, legal actions and successor classes in the supplied model. {terminal}"
     if show_certificate:
         method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"

@@ -201,7 +201,7 @@ async def test_goal_pursuit_uses_the_registered_specialist_without_inquiry(monke
     assert outcome.verified is covered and outcome.completed is covered
     detail = outcome.receipts[0].steps[0].detail
     if covered:
-        assert "best play yields outcome 1" in detail and "Receipt sha256" in detail
+        assert "terminal value 1 in 1 action" in detail and "Receipt sha256" in detail
     else:
         assert "unobserved choice is 'advance'" in detail
 

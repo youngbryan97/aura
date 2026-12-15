@@ -140,8 +140,8 @@ async def test_the_registered_abstraction_worker_proves_the_same_classes():
     )
     assert result is not None and result.complete
     assert "6 exact classes covering 8 states" in result.text
-    assert "outcome 1 in 2 moves" in result.text
-    assert '["advance"]' in result.text
+    assert "terminal value 1 in 2 actions" in result.text
+    assert 'An optimal first action is "advance".' in result.text
 
 
 def test_unobserved_successors_are_open_and_cycles_are_retained():
@@ -223,7 +223,7 @@ async def test_registered_transfer_reopens_a_certificate_in_a_fresh_worker():
 
     result = await run(derive=True)
     assert result is not None and result.complete
-    assert '["new_advance"]' in result.text
+    assert 'An optimal first action is "new_advance".' in result.text
     target["states"]["moved_right"]["transitions"]["new_land"] = "moved_failure"
     withheld = await run()
     assert withheld is not None and not withheld.complete
@@ -301,6 +301,7 @@ async def test_trace_worker_acquires_checks_and_reuses_a_transition_model():
 
     answer = await solve("finite trace model", {**trace, "show_certificate": True})
     assert answer.complete
+    assert "terminal value 1 in 1 action." in answer.text
     artifact = answer.receipt["worker_evidence"]
     assert artifact["trace_sha256"] != gap["trace_sha256"]
     assert artifact["abstraction"]["classes"] == 3
@@ -308,7 +309,7 @@ async def test_trace_worker_acquires_checks_and_reuses_a_transition_model():
         "source": artifact["world"], "receipt": artifact["abstraction"],
         "target": {**artifact["world"], "start": "return"},
     })
-    assert reused.complete and '["sort"]' in reused.text
+    assert reused.complete and 'An optimal first action is "sort".' in reused.text
 
     conflict = await solve("finite trace model", {
         **trace, "observations": [*observations, {**observations[-1], "after": "sorted"}],
@@ -395,3 +396,15 @@ def test_new_trace_rechecks_a_retained_policy_only_against_its_current_scope(mon
     }))
     assert conflict["status"] == "unresolved"
     assert "abstraction" not in conflict and "reuse" not in conflict
+
+
+def test_closed_abstraction_describes_neutral_value_without_claiming_a_terminal_distance():
+    from core.cognition.worked_apart import _finite_abstraction_result
+
+    certificate = {"start_class": 0, "outcomes": [(0, -1)], "optimal_actions": [["wait"]],
+                   "states": 1, "classes": 1}
+    _, _, method, result = _finite_abstraction_result(certificate, "derive the checked policy", show_certificate=False)
+    assert "optimal choices have value 0" in method
+    assert "No terminal distance was established." in method
+    assert 'An optimal first action is "wait".' in method
+    assert result is certificate
