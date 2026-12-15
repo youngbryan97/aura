@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import json
+import random
+
+import pytest
+
+from core.learning.active_procedure import compile_observation_pool, what_to_observe
+from core.learning.procedure_induction import ProcedureInducer, TaskInstance, accuracy
+
+
+def _population():
+    rng = random.Random(291)
+    fixtures = (
+        ("calibration", lambda: tuple(rng.randrange(-6, 10) for _ in range(3)),
+         lambda row: row[0] * (row[1] - row[2])),
+        ("sensor clearance", lambda: (tuple(rng.randrange(-9, 10) for _ in range(rng.randrange(2, 6))),),
+         lambda row: max(row[0]) - min(row[0])),
+        ("token transformation", lambda: (tuple(rng.randrange(0, 7) for _ in range(rng.randrange(2, 6))),),
+         lambda row: tuple(reversed(row[0][1:]))),
+    )
+    for name, sample, reference in fixtures:
+        rows = {}
+        while len(rows) < 30:
+            rows.setdefault(sample(), None)
+        yield name, tuple(rows)[:18], tuple(rows)[18:], reference
+
+
+@pytest.mark.parametrize(("name", "pool_rows", "holdout", "reference"), list(_population()),
+                         ids=("calibration", "clearance", "token-transform"))
+def test_two_chosen_observations_acquire_a_transferable_procedure(name, pool_rows, holdout, reference):
+    pool = compile_observation_pool(pool_rows)
+    learned = ()
+    independently_checked = tuple(TaskInstance(row, reference(row)) for row in holdout)
+    for _ in range(2):
+        possible = tuple(row for row in pool_rows if row not in tuple(item.inputs for item in learned))
+        repeated_search = what_to_observe(learned, possible)
+        choice = pool.choose(learned)
+        assert repeated_search == choice
+        assert choice.probe in possible
+        assert 0 < choice.worst_remaining < choice.viable_behaviors
+        learned += (TaskInstance(choice.probe, reference(choice.probe)),)
+    fitted = ProcedureInducer().induce(learned).program
+    passive = tuple(TaskInstance(row, reference(row)) for row in pool_rows[:len(learned)])
+    passive_fit = ProcedureInducer().induce(passive).program
+    assert accuracy(fitted, independently_checked) == 1
+    assert ProcedureInducer().induce(()).program is None
+    if name == "token transformation":
+        assert passive_fit is None or accuracy(passive_fit, independently_checked) < 1
+    # The same computed pool serves both choices. Withholding the pool repeats
+    # exactly the same computation to produce each choice.
+    assert pool.evaluated > 0
+    assert all(row.inputs not in pool_rows for row in independently_checked)
+
+
+def test_partial_search_cannot_certify_its_only_observed_hypothesis():
+    support = (TaskInstance((1,), 1),)
+    choices = ((4,), (12,))
+    limited = what_to_observe(support, choices, fuel=1)
+    assert limited.viable_behaviors == 1 and not limited.complete_search
+    assert limited.consensus is None
+    with pytest.raises(ValueError, match="distinct"):
+        what_to_observe(support, ((1,), (7,)))
+
+
+@pytest.mark.asyncio
+async def test_registered_worker_chooses_an_observation_without_witnessing_its_output():
+    from core.cognition.native_problem import work_out_native_problem
+
+    problem = json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "procedure observation",
+        "inputs": {"support": [{"inputs": [[1, 5]], "output": 4}],
+                   "probes": [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]], "depth": 2},
+    })
+    result = await work_out_native_problem(problem, within_s=4)
+    assert result is not None and result.complete
+    found = result.receipt["worker_evidence"]
+    assert found["search_complete"]
+    assert found["probe"] in [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]]
+    assert 0 < found["worst_remaining"] < found["viable_behaviors"]
+    assert "output" not in found
+
+
+@pytest.mark.asyncio
+async def test_selected_observations_persist_through_a_new_worker_and_require_the_artifact(tmp_path):
+    from core.cognition.worked_apart import Worked, worked_apart
+    from core.learning.observed_procedure import APPLICATION_SCHEMA, EXAMPLES_SCHEMA
+
+    _, rows, hidden, reference = next(fixture for fixture in _population() if fixture[0] == "token transformation")
+    pool = compile_observation_pool(rows)
+    observations = ()
+    for _ in range(2):
+        probe = pool.choose(observations).probe
+        observations += (TaskInstance(probe, reference(probe)),)
+
+    def example(instance):
+        return {"inputs": instance.inputs, "output": instance.output}
+
+    raw = json.dumps({
+        "schema": EXAMPLES_SCHEMA, "support": [example(item) for item in observations],
+        "checks": [example(TaskInstance(row, reference(row))) for row in hidden[:2]],
+    })
+    source = tmp_path / "observed.json"
+    source.write_text(raw, encoding="utf-8")
+    fitted = await worked_apart(
+        "observed_procedure", {"text": source.read_text(), "path": str(source), "apply": False}, within_s=4,
+    )
+    assert isinstance(fitted, Worked) and fitted.established
+    artifact = tmp_path / "artifact.json"
+    artifact.write_text(json.dumps(fitted.evidence), encoding="utf-8")
+    new = hidden[2]
+    experience = {"schema": APPLICATION_SCHEMA, "inputs": new}
+    for retained in (True, False):
+        payload = {**experience, "artifact": json.loads(artifact.read_text()) if retained else None}
+        applied = await worked_apart(
+            "observed_procedure", {"text": json.dumps(payload), "path": str(artifact), "apply": True}, within_s=4,
+        )
+        assert isinstance(applied, Worked) and applied.established is retained
+        if retained:
+            assert applied.evidence["result"] == list(reference(new))
+            assert applied.evidence["input_previously_checked"] is False

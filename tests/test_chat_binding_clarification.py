@@ -4431,7 +4431,16 @@ _OBSERVED_NATIVE_QUANTITY = (
 
 
 @pytest.mark.asyncio
-async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatch):
+@pytest.mark.parametrize(("message", "expected"), [
+    (_OBSERVED_NATIVE_QUANTITY, "yielded 1 m/s"),
+    (json.dumps({
+        "schema": "aura.native_problem.v1",
+        "backend": "procedure observation",
+        "inputs": {"support": [{"inputs": [[1, 5]], "output": 4}],
+                   "probes": [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]], "depth": 2},
+    }), "computed behaviors would remain"),
+])
+async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatch, message, expected):
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
@@ -4444,13 +4453,13 @@ async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatc
                         lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("typed problem reached inference")))
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"typed-problem-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
-    body = chat.ChatRequest(message=_OBSERVED_NATIVE_QUANTITY)
+    body = chat.ChatRequest(message=message)
     first = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert first["status"] == "native_problem_checked", first
     assert first["delivery_state"] == "completed"
     assert first["live_turn_contract"]["semantic_completion_satisfied"] is True
     assert first["live_turn_contract"]["model_generation_used"] is False
-    assert "yielded 1 m/s" in first["response"]
+    assert expected in first["response"]
     second = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert second["response"] == first["response"] and second["turn_id"] == first["turn_id"]
 

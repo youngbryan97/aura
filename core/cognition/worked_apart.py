@@ -540,6 +540,40 @@ def _observed_procedure(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     return operation, status, summary, receipt
 
 
+def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.learning.active_procedure import what_to_observe
+    from core.learning.procedure_induction import PRIMITIVE_SET_SHA, TaskInstance
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    support = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in given["support"])
+    probes = tuple(tuple(row) for row in given["probes"])
+    result = what_to_observe(support, probes, depth=given["depth"])
+    scope = f"within the supplied pool and expression depth {given['depth']}"
+    if result.probe is not None:
+        value = f"observe {json.dumps(result.probe)} next"
+        method = f"At most {result.worst_remaining} of {result.viable_behaviors} computed behaviors would remain {scope}"
+    elif result.consensus is not None:
+        value = result.consensus.describe()
+        method = f"One predicted behavior remains {scope}"
+    else:
+        value = "no discriminating observation"
+        method = f"No alternative predictions were established {scope}"
+    if not result.complete_search:
+        method += ". The bounded search did not finish"
+    evidence = {
+        "status": "proved" if result.complete_search else "unresolved",
+        "problem_sha256": canonical_request_hash(dict(given)),
+        "primitive_set": PRIMITIVE_SET_SHA,
+        "probe": result.probe,
+        "viable_behaviors": result.viable_behaviors,
+        "worst_remaining": result.worst_remaining,
+        "evaluated": result.evaluated,
+        "search_complete": result.complete_search,
+        "consensus": result.consensus.to_dict() if result.consensus else None,
+    }
+    return "choose the next observation", value, method, evidence
+
+
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
@@ -547,6 +581,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
+    "procedure observation": _procedure_observation,
     "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }

@@ -3278,3 +3278,42 @@ Synthetic tests establish that the machinery accepts matched evidence and
 rejects contaminated or mismatched comparisons. Acquisition on real unfamiliar
 tasks, delayed retention, repeated recursive gains and causal compounding each
 remain to be independently demonstrated.
+
+### Choosing what to observe during procedure acquisition
+
+A registered native worker can now choose among a supplied pool of safe
+observations. It predicts outcomes with the same exact primitive vocabulary
+used in procedure induction. It selects the observation that leaves the
+fewest behavior classes in the worst case. Pruning uses exact result vectors
+over the declared pool. A closed pool can retain those vectors and narrow them
+when new evidence arrives. A bounded search can leave a gap open.
+
+A local pilot used 24 seeds per family, a limit of two acquired observations,
+and 12 unseen inputs per seed. Each reference function computed outcomes in
+the evaluator. The acquisition code received only the permitted inputs and
+the observations it had obtained. [Reproduction tool](../tools/campaigns/observation_acquisition_pilot.py)
+
+| Simulated family | Fixed-order transfer | Discriminating transfer |
+| --- | ---: | ---: |
+| Calibration | 161/288 | 288/288 |
+| Sensor clearance | 264/288 | 288/288 |
+| Token transformation | 242/288 | 288/288 |
+| Inventory reconciliation | 179/288 | 180/288 |
+| Resource scheduling | 217/288 | 226/288 |
+
+Reusing the compiled pool produced the same choices, fitted programs and
+held-out scores for all 120 paired tasks. It reduced prediction work from
+7,263,504 to 3,631,752 primitive evaluations. The fixed-order arm used 240
+observations and less CPU time. The discriminating arm used 221 observations
+and left two calibration selections unresolved under its bound. That arm
+subsequently fit a procedure to the available evidence. The two weaker
+families identify where this acquisition method still needs more evidence.
+
+A separate integration test used the chosen observations to derive an
+artifact, checked examples unavailable to the fit and reopened the artifact
+in a fresh worker. The retained artifact answered an unchanged unseen task.
+Withholding it left that task open. The owner chat route also returned a
+checked observation choice with zero model generations. These local results
+measure one typed acquisition mechanism and the effect of removing its
+retained computation. Independent acquisition and recursive qualification
+remain separate evidence requirements.

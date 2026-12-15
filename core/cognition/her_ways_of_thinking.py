@@ -194,6 +194,17 @@ class _PythonSyntax(Form):
     source: str = Field(min_length=1)
 
 
+class _ObservedExample(Form):
+    inputs: list[int | list[int]] = Field(min_length=1, max_length=8)
+    output: int | list[int]
+
+
+class _ObservationChoice(Form):
+    support: list[_ObservedExample] = Field(max_length=23)
+    probes: list[list[int | list[int]]] = Field(min_length=1, max_length=24)
+    depth: int = Field(default=2, ge=1, le=3)
+
+
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     """``text`` as a problem of mathematics, where the whole of it is one and says what is to be done with it: a
     calculation to work out, or an equation in one unknown to solve. None where it is words, or leaves that open."""
@@ -348,6 +359,12 @@ async def quantity_bounds(concern: Concern) -> Worked | DeferredWork | None:
             "finds the exact reachable prefix of a translated integer path under boundaries and blocked regions")
 async def lattice_path(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice path", LatticePathSpec, concern)
+
+
+@_exact_way("procedure observation", _ObservationChoice, "choosing a discriminating observation",
+            "uses measured examples to choose a supplied probe that best separates exact procedure behaviors")
+async def procedure_observation(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("procedure observation", _ObservationChoice, concern)
 
 
 @_exact_way("lattice tiles", LatticeTilesSpec, "proving what a tile permutation preserves",
