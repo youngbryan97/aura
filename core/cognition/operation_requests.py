@@ -89,6 +89,23 @@ def operation_clauses(said: str) -> OperationClauses | None:
     return OperationClauses(parts, ordered_after=frozenset(ordered_after))
 
 
+def question_boundary_after_operation(said: str) -> int | None:
+    """Find a complete opening sentence followed only by independent questions."""
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(sentences := tuple(document.sents)) < 2:
+        return None
+    boundary = _back(written, sentences[1].start_char - ahead)
+    remainder = said[boundary:].strip()
+    if boundary <= 0 or not remainder or the_acts_asked_of_her(remainder) != []:
+        return None
+    questions = the_questions_put_to_her(remainder)
+    return boundary if questions is not None and len(questions) == len(sentences) - 1 else None
+
+
 @dataclass(frozen=True, slots=True)
 class ResultConsumer:
     """A requested operation on an earlier result with an optional destination."""

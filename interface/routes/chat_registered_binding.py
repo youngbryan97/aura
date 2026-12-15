@@ -43,7 +43,11 @@ from interface.routes.chat_file_binding import (
     read_file_operation,
     run_bound_file_operation,
 )
-from interface.routes.chat_floor_analysis import SourceComputationRequest, run_bound_source_computation
+from interface.routes.chat_floor_analysis import (
+    SourceComputationRequest,
+    question_after_source_computation,
+    run_bound_source_computation,
+)
 from interface.routes.chat_inquiry_clarification import (
     BindingClarification,
     InquiryReading,
@@ -271,6 +275,25 @@ def _read_operation_group(
     return clauses.denied, tuple(readings)
 
 
+async def _gather_contextual_source_computation(said: str) -> None:
+    """Supply checked evidence for a separate question following a read and computation."""
+    from core.cognition.operation_requests import question_boundary_after_operation
+
+    def read() -> tuple[int, SourceComputationRequest] | None:
+        if (boundary := question_boundary_after_operation(said)) is None:
+            return None
+        if isinstance(producer := _read_operation_group(said[:boundary].strip()), SourceComputationRequest):
+            if producer.source.arguments is not None and producer.source.pending is None:
+                return boundary, producer
+        return None
+
+    with share_registered_argument_schemas(), share_inquiry_sources():
+        bound = await asyncio.to_thread(read)
+    if bound is not None:
+        boundary, producer = bound
+        await run_bound_source_computation(said, producer, budget_s=_MAX_GROUP_SECONDS, question_at=boundary)
+
+
 async def _serve_operation_group(said: str) -> JSONResponse | None:
     began = time.monotonic()
     try:
@@ -477,6 +500,9 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     if identified_count != 1 and (group := await _serve_operation_group(said)) is not None:
         return group
     if identified_count == 0:
+        await _gather_contextual_source_computation(said)
+        if question_after_source_computation(said):
+            return None
         with share_registered_argument_schemas():
             pending_transport = await asyncio.to_thread(_read_unresolved_transport, said)
         if pending_transport is not None:

@@ -2554,10 +2554,14 @@ async def _run_chat_preflight(
         # channel; a future late-delivery feature needs its own visible turn
         # and independently sealed receipt.
 
+        from interface.routes.chat_floor_analysis import question_after_source_computation
+
+        # Look for additional evidence in the question that still needs a reply.
+        remaining_question = question_after_source_computation(_original_user_message)
         # 1) File-reference loading
         if not is_benchmark and not conversation_only_surface and not _state_native_owner:
             try:
-                _refs = extract_file_references(body.message)
+                _refs = extract_file_references(remaining_question or body.message)
                 if _refs:
                     # The message is what makes the excerpt relevant. Without
                     # it the loader can only return the head of the file, which
@@ -2566,7 +2570,7 @@ async def _run_chat_preflight(
                     _block = await _chat_memory_state._await_bounded_chat_blocking(
                         build_file_context_block,
                         _refs,
-                        query=body.message,
+                        query=remaining_question or body.message,
                         timeout_s=_CHAT_BLOCKING_PREFLIGHT_TIMEOUT_S,
                         operation_name="referenced_file_context",
                         completion_grace_s=_CHAT_BLOCKING_PREFLIGHT_TIMEOUT_S,

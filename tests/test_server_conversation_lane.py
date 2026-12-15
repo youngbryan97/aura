@@ -18793,6 +18793,74 @@ async def test_native_support_only_starts_a_registered_well_formed_problem(monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("contents", "expected"), [
+    ("max x in [0, 22]: x*(22-x)", "exact maximum is 121"),
+    ("The source is missing its formula.", "did not return a checked result"),
+])
+async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader_question(monkeypatch, contents, expected):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from core.cognition import invoking_herself
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.ethics.conscience import Verdict
+    from core.runtime.what_this_turn_asks import this_turn
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills import http_request
+    from interface.routes import chat as chat_routes
+    from interface.routes import chat_capability_inventory
+
+    url = "https://example.org/capacity"
+    message = f"Fetch {url} and solve it. How should we plan for spare capacity?"
+    skill = http_request.HttpRequestSkill
+    form = skill.input_model
+    registration = SimpleNamespace(name=skill.name, enabled=True, effect_scope="external_io",
+                                   skill_class=skill, input_model=form, schema_def=form.model_json_schema())
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda **_: {skill.name: registration})
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    attempts = []
+
+    async def transport(method, address, **_kwargs):
+        attempts.append((method, address))
+        return {"status_code": 200, "url": url, "content": contents.encode(), "ok": True}
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == skill.name
+        assert extra_context["authorised_effect_scope"] == "read_only"
+        return await skill().execute(arguments)
+
+    async def no_cognitive_reply(*_args, **_kwargs):
+        asked = this_turn()
+        assert asked is not None and asked.said == message and not asked.acts
+        assert expected in supporting_reply_evidence(message, producer="source_computation")
+        return None
+
+    monkeypatch.setattr(http_request, "request_public_http", transport)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    def unexpected_reader():
+        pytest.fail("a model was asked to decide what to do")
+
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client", unexpected_reader)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_cognitive_reply)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", no_cognitive_reply)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", AsyncMock(return_value=""))
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"source-and-context-{uuid4().hex}"},
+                              client=SimpleNamespace(host="test"))
+    body = chat_routes.ChatRequest(message=message)
+    first = json.loads((await chat_routes.api_chat(body, request, None, None)).body)
+    assert first["status"] == "supporting_evidence_delivered", first
+    assert expected in first["response"] and "the rest" in first["response"].lower()
+    assert first["live_turn_contract"]["semantic_completion_satisfied"] is False
+    replay = json.loads((await chat_routes.api_chat(chat_routes.ChatRequest(message=message), request, None, None)).body)
+    assert replay["turn_id"] == first["turn_id"] and replay["response"] == first["response"]
+    assert attempts == [("GET", url)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("problem_kind", ["minimax", "observation"])
 async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(monkeypatch, problem_kind):
     from interface import server as server_module

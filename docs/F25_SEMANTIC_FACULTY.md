@@ -147,6 +147,16 @@ a file or fetch an address and solve the observed problem now uses the
 same contracts. The result receipt binds to the complete source and its
 read receipt. The unit and uncertainty workers withhold a checked result
 when the calculation overflows or a required derivative cannot be measured.
+Conditional estimates keep the supplied intervals and compatible units.
+Python syntax findings identify parser acceptance or the reported location
+of a syntax error.
+
+When a read and computation precede an independent question, the
+conversation uses the checked finding and continues from that question.
+The same source is read once across replay. Missing or invalid input leaves
+an explicit unresolved computation. A complete typed request can be
+delivered directly, and a resumed task can pass a checked finding to its
+next step under the original source receipt.
 
 ## Irony, amusement, and play
 

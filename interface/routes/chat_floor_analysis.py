@@ -116,8 +116,24 @@ async def run_explicit_native_problem(said: str) -> JSONResponse | None:
     return observed_capability_response(said, result.text, status=result.status, complete=result.complete)
 
 
+def question_after_source_computation(said: str) -> str:
+    """Project the independently parsed question from its original turn."""
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if turn is None:
+        return ""
+    digest = sha256(said.encode()).hexdigest()
+    for row in turn.receipts():
+        payload = row["payload"]
+        if (row["kind"] == "source_computation_for_question" and payload["request_sha256"] == digest
+                and 0 < (at := payload["question_at"]) < len(said)):
+            return said[at:].strip()
+    return ""
+
+
 async def run_bound_source_computation(
-    said: str, request: SourceComputationRequest, *, budget_s: float,
+    said: str, request: SourceComputationRequest, *, budget_s: float, question_at: int | None = None,
 ) -> JSONResponse | None:
     """Bind a governed text observation to a pure computation on the entire input."""
     from core.cognition.invoking_herself import discoverable_skills
@@ -213,7 +229,10 @@ async def run_bound_source_computation(
             "proof_sha256": answer.receipt["receipt_sha256"] if answer.receipt else None,
             "complete": answer.complete,
         }, once=True)
-        return OperationOutput(_render_floor_answer(answer, admitted), answer.complete, status=answer.status)
+        return OperationOutput(
+            answer.text if question_at is not None else _render_floor_answer(answer, admitted),
+            answer.complete, status=answer.status,
+        )
 
     try:
         async with asyncio.timeout(time_for_supporting_read(budget_s)):
@@ -226,6 +245,31 @@ async def run_bound_source_computation(
         record_degradation("chat.bound_source_computation", exc, enforce_failure_policy=False)
         output = OperationOutput("The read or computation did not return checked evidence.",
                                  status="floor_unresolved" if procedure is None else "procedure_open")
+    if question_at is not None:
+        from core.conversation.supporting_evidence import record_supporting_reply_evidence
+
+        roots = tuple(
+            row["payload"].get(key, "") for row in turn.receipts()
+            for kind, key in (
+                ("observed_native_problem", "receipt_sha256"),
+                ("file_procedure_computation", "procedure_receipt_sha256"),
+                (f"{medium}_floor_proof", "proof_sha256"),
+            )
+            if row["kind"] == kind and row["payload"].get(key)
+        )
+        supporting_source = said[:question_at].strip()
+        turn.record_receipt("source_computation_for_question", {
+            "request_sha256": sha256(said.encode()).hexdigest(),
+            "source_sha256": sha256(supporting_source.encode()).hexdigest(), "question_at": question_at,
+            "status": output.status, "complete": output.complete, "evidence_roots": roots,
+        }, once=True)
+        observed = output.text if output.complete and roots else "The source computation did not return a checked result."
+        record_supporting_reply_evidence(
+            said, producer="source_computation", source=supporting_source, observed=observed,
+            scope="Any application to the remaining question needs its own evidence.",
+            evidence_roots=roots,
+        )
+        return None
     record_response_path(output.status, model_generation=False)
     await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
     return observed_capability_response(said, output.text, status=output.status, complete=output.complete, approval=output.approval)
