@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from core.conversation.computable_math import complete_arithmetic_term
-from core.conversation.supporting_evidence import record_supporting_reply_evidence
+from core.conversation.supporting_evidence import (
+    record_supporting_computation_disposition,
+    record_supporting_reply_evidence,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.the_turn_clock import time_for_supporting_read
@@ -111,7 +114,6 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
 
     from core.cognition.invoking_herself import Concern, publish_closed_invocation, record_closed_invocation
     from core.cognition.native_problem import work_out_native_problem
-    from core.conversation.turn_evidence_custody import record_turn_grounding
 
     budget = time_for_supporting_read(3.0)
     began = time.monotonic()
@@ -123,10 +125,9 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
     way = result.receipt["way"]
     concern = Concern(problem.source, way, task="conversation", private=True, has_s=budget, no_more_than="pure_compute")
     if not result.complete:
-        status = result.receipt["status"]
-        record_turn_grounding(
-            f"The {result.backend} computation in this request is {status}. "
-            "The runtime has no checked result from it."
+        record_supporting_computation_disposition(
+            request, producer=result.backend, source=problem.source,
+            status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],),
         )
         publish_closed_invocation(concern, way, result.receipt, verified=False)
         return

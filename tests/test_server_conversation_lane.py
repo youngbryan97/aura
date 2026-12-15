@@ -18819,9 +18819,10 @@ async def test_an_independent_problem_is_still_checked_after_the_previous_worker
 @pytest.mark.asyncio
 async def test_a_deferred_specialist_is_visible_without_becoming_a_finding(monkeypatch):
     from core.cognition.worked_apart import DeferredWork
-    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.supporting_evidence import has_supporting_reply_evidence, supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_grounding_evidence
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_no_reply import recover_runtime_answer
     from interface.routes.chat_supporting_evidence import record_computational_support
 
     async def defer(*_args, **_kwargs):
@@ -18832,8 +18833,13 @@ async def test_a_deferred_specialist_is_visible_without_becoming_a_finding(monke
     def publish(concern, way, receipt, *, verified):
         dispositions.append((concern.private, way, receipt["status"], verified))
 
+    async def keep(*_args, **_kwargs):
+        return None
+
     monkeypatch.setattr("core.cognition.native_problem.worked_apart", defer)
     monkeypatch.setattr("core.cognition.invoking_herself.publish_closed_invocation", publish)
+    monkeypatch.setattr("interface.routes.chat_no_reply._chat_preflight._log_exchange", keep)
+    monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", keep)
     message = _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
     turn = TurnOutcome(origin="user_chat")
     with bind_turn(turn), bind_turn_evidence_custody(session_id="deferred-problem", turn_id=turn.turn_id) as custody:
@@ -18842,7 +18848,17 @@ async def test_a_deferred_specialist_is_visible_without_becoming_a_finding(monke
             "The quantity computation in this request is deferred. The runtime has no checked result from it.",
         )
         assert not supporting_reply_evidence(message)
+        assert not has_supporting_reply_evidence()
         assert custody.complete_answer(message) is None
+        assert await recover_runtime_answer(
+            "An unrelated request.", lane={}, failed_status="failed", exchange_id=None,
+        ) is None
+        reply = await recover_runtime_answer(message, lane={}, failed_status="failed", exchange_id=None)
+        payload = json.loads(reply.body)
+        assert payload["response"] == turn_grounding_evidence()[0]
+        assert payload["status"] == "supporting_computation_unresolved"
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+        assert payload["live_turn_contract"]["response_authority_kind"] == "native_runtime_disposition"
     assert dispositions == [(True, "converting a quantity", "deferred", False)]
 
 

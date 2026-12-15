@@ -191,9 +191,9 @@ async def recover_runtime_answer(
     message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
     required_output_kind: str | None = None,
 ) -> JSONResponse | None:
-    """Deliver checked native findings when the conversation lane could not answer."""
+    """Deliver native findings or computation gaps when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
-    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.verify.turn_receipt import current_receipt, record_response_path
 
@@ -208,10 +208,17 @@ async def recover_runtime_answer(
     if answer is not None:
         text, status, confidence = answer.text, answer.status, answer.confidence
     else:
-        if required_output_kind or not (support := supporting_reply_evidence(message)):
+        if required_output_kind:
             return None
-        text = f"{support}\n\nThe rest of the request is still open."
-        status, confidence = "supporting_evidence_delivered", "observed"
+        support = supporting_reply_evidence(message)
+        dispositions = supporting_reply_dispositions(message)
+        if not (support or dispositions):
+            return None
+        text = "\n\n".join(part for part in (
+            support, dispositions, "The rest of the request is still open." if support else "",
+        ) if part)
+        status = "supporting_evidence_delivered" if support else "supporting_computation_unresolved"
+        confidence = "observed" if support else "unresolved"
     proof: dict[str, Any] = {}
     verified = await asyncio.to_thread(
         _enforce_final_requested_output_contract,
@@ -254,7 +261,9 @@ async def recover_runtime_answer(
         "response_confidence": confidence,
         "conversation_lane": lane,
         "live_turn_contract": {
-            "response_authority_kind": "native_runtime_result",
+            "response_authority_kind": (
+                "native_runtime_disposition" if status == "supporting_computation_unresolved" else "native_runtime_result"
+            ),
             "response_authority_proven": True,
             "semantic_completion_satisfied": answer is not None,
             "model_generation_used": used_generation,
