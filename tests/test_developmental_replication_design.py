@@ -51,7 +51,8 @@ def _spec(phase="acquisition", *, generation=0, previous=None):
         "intact_improver": "candidate", "prior_change_withheld": "without_prior_change",
     }
     protocol["arm_artifacts"] = {
-        arm: {"mechanism": artifacts[mechanisms.get(arm, "original")], "configuration": _digest(arm)}
+        arm: {"mechanism": artifacts[mechanisms.get(arm, "original")],
+              "configuration": _digest(arm if phase == "acquisition" else "matched-control")}
         for arm in arms
     }
     return {
@@ -120,6 +121,14 @@ def test_acquisition_controls_have_separate_configurations():
     entries["withheld"] = dict(entries["retained"])
     with pytest.raises(ValueError, match="distinct control configurations"):
         build_developmental_replication_plan(spec)
+
+
+def test_recursive_comparison_refuses_changed_external_controls():
+    base = build_developmental_replication_plan(_spec())
+    design = _spec("recursive", generation=1, previous=base)
+    design["developmental"]["arm_artifacts"]["candidate"]["configuration"] = _digest("different execution controls")
+    with pytest.raises(ValueError, match="same external control configuration"):
+        build_developmental_replication_plan(design, previous=base)
 
 
 def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs():

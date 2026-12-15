@@ -182,10 +182,16 @@ def _arm_runtime_hashes(design: Mapping, arms: Sequence[str]) -> dict[str, str]:
         role = _MECHANISM_BY_ARM.get(arm)
         if role is not None and entry["mechanism"] != artifacts.get(role):
             raise ValueError(f"arm {arm!r} names a mechanism different from its sealed role")
-    if design["developmental"]["phase"] == "acquisition":
+    phase = design["developmental"]["phase"]
+    if phase == "acquisition":
         conditions = {entries[arm]["configuration"] for arm in ("retained", "frozen", "development_disabled", "withheld")}
         if len(conditions) != 4:
             raise ValueError("acquisition arms must have distinct control configurations")
+    else:
+        required_arms = {arm for pair in _REQUIRED_COMPARISONS[phase] for arm in pair}
+        configurations = {entries[arm]["configuration"] for arm in required_arms & entries.keys()}
+        if len(configurations) != 1:
+            raise ValueError("mechanism comparisons require the same external control configuration")
     return {arm: canonical_hash(entries[arm]) for arm in arms}
 
 
