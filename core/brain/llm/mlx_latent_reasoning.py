@@ -1860,7 +1860,7 @@ class _ReasonsInLatentSpace:
             phi_core = get_runtime_service("phi_core", default=None)
             if phi_core is None:
                 return 0
-            delivered = phi_core.drain_worker_residuals(channel)
+            delivered = phi_core.drain_live_worker_residuals(notified_by=channel)
             self._phi_residual_delivered = int(getattr(self, "_phi_residual_delivered", 0)) + delivered
             return delivered
         except Exception as exc:  # noqa: BLE001 — telemetry may not break a turn

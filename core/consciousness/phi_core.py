@@ -943,6 +943,13 @@ class PhiCore:
             logger.debug("no residual ring to read (%s: %s)", type(exc).__name__, exc)
             return None
 
+    def drain_live_worker_residuals(self, *, notified_by: Any = None) -> int:
+        """Keep one authoritative worker stream across periodic drains and wakeups."""
+        channel = self._locate_worker_residual_channel()
+        if notified_by is not None and notified_by is not channel:
+            return 0
+        return self.drain_worker_residuals(channel)
+
     def drain_worker_residuals(self, channel: Any) -> int:
         """Pull Grassmann states published by the generation worker.
 
@@ -1575,7 +1582,7 @@ class PhiCore:
         # drain the activation-grounded complex stays empty no matter how much
         # the model generates.
         try:
-            self.drain_worker_residuals(self._locate_worker_residual_channel())
+            self.drain_live_worker_residuals()
         except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation('phi_core', exc, severity="warning")
 

@@ -225,6 +225,31 @@ class TestPhiCoreConsumesIt:
 
         assert PhiCore()._locate_worker_residual_channel() is None
 
+    def test_auxiliary_worker_wakeup_does_not_replace_the_selected_series(self, channel, monkeypatch):
+        from core.brain.llm import mlx_client
+        from core.consciousness.phi_core import PhiCore
+        from core.container import ServiceContainer
+
+        auxiliary = create_channel(mp.get_context("spawn"))
+        main_client = SimpleNamespace(_phi_residual_mem=channel)
+        other_client = SimpleNamespace(_phi_residual_mem=auxiliary)
+        monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: main_client if name == "mlx_client" else default)
+        monkeypatch.setattr(mlx_client, "clients_snapshot", lambda: [("auxiliary", other_client)])
+        core = PhiCore()
+        begin_stream(channel, 12)
+        begin_stream(auxiliary, 8)
+        publish_state(auxiliary, 44)
+        assert core.drain_live_worker_residuals(notified_by=auxiliary) == 1
+
+        for value in (1, 2, 3):
+            publish_state(channel, value)
+        assert core.drain_live_worker_residuals() == 3
+        publish_state(auxiliary, 45)
+        assert core.drain_live_worker_residuals(notified_by=auxiliary) == 0
+        publish_state(channel, 4)
+        assert core.drain_live_worker_residuals(notified_by=channel) == 1
+        assert list(core._grassmann_state_history) == [1, 2, 3, 4]
+
 
 class TestTheWiringIsActuallyPresent:
     """A channel nothing passes across the fork changes nothing."""
@@ -335,4 +360,4 @@ class TestTheWiringIsActuallyPresent:
 
         from core.consciousness.phi_core import PhiCore
 
-        assert "drain_worker_residuals" in inspect.getsource(PhiCore.compute_phi)
+        assert "drain_live_worker_residuals" in inspect.getsource(PhiCore.compute_phi)
