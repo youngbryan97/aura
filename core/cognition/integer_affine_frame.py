@@ -372,3 +372,36 @@ class LinearIntegerFrame:
             expression.bounds(worlds.unknowns, work)
             coordinates[name] = expression
         return LinearIntegerFrame(worlds, MappingProxyType(coordinates))
+
+
+def affine_frame_from_pairs(
+    pairs: Sequence[tuple[Sequence[int], Sequence[int]]],
+    axes: int,
+    work: AffineWork,
+) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...]] | None:
+    """Infer a unique integer coordinate map from exact correspondences.
+
+    Insufficient independent points leave the map open. Inconsistent pairs
+    or a map outside the integer lattice contract are rejected.
+    """
+    if not pairs:
+        return None
+    outputs = len(pairs[0][1])
+    if not 1 <= axes <= 32 or not axes <= outputs <= 32:
+        raise ValueError("the correspondence dimensions cannot form an embedding")
+    if any(len(before) != axes or len(after) != outputs for before, after in pairs):
+        raise ValueError("correspondences must share source and target dimensions")
+    work.charge(len(pairs) * (axes + outputs + 1))
+    work.check(*(coordinate for pair in pairs for point in pair for coordinate in point))
+    rows, pivots = _reduced_rows([(*before, 1, *after) for before, after in pairs], axes + 1, work)
+    if any(not any(row[:axes + 1]) and any(row[axes + 1:]) for row in rows):
+        raise ValueError("the coordinate correspondences are inconsistent")
+    if len(pivots) != axes + 1:
+        return None
+    transposed = tuple(zip(*(row[axes + 1:] for row in rows[:axes + 1]), strict=True))
+    if any(value.denominator != 1 for column in transposed for value in column):
+        raise ValueError("the observed affine map has noninteger coefficients")
+    matrix = tuple(tuple(int(value) for value in column[:-1]) for column in transposed)
+    shift = tuple(int(column[-1]) for column in transposed)
+    require_injective_integer_frame(matrix, axes, work)
+    return matrix, shift

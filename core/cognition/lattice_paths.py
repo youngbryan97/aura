@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from itertools import zip_longest
 from math import comb, prod
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork, require_injective_integer_frame
+from core.cognition.integer_affine_frame import (
+    AffineProofLimit,
+    AffineWork,
+    affine_frame_from_pairs,
+    require_injective_integer_frame,
+)
 from core.cognition.lattice_motion import affine_step_interval
 
 Interval = tuple[int, int]
@@ -263,15 +269,19 @@ def _periodic_reach(
 
 
 def _map_paths(
-    phases: tuple[tuple[Polynomial, ...], ...], matrix: list[list[int]], work: AffineWork,
+    phases: tuple[tuple[Polynomial, ...], ...], matrix: Sequence[Sequence[int]],
+    shift: Sequence[int], work: AffineWork,
 ) -> tuple[tuple[Polynomial, ...], ...]:
     require_injective_integer_frame(matrix, len(phases[0]), work)
     mapped = []
     for path in phases:
         columns = tuple(zip_longest(*path, fillvalue=0))
         work.charge(len(columns) * len(matrix) * len(path))
-        image = tuple(tuple(sum(a * b for a, b in zip(row, column, strict=True)) for column in columns)
-                      for row in matrix)
+        image = tuple(
+            tuple(sum(a * b for a, b in zip(row, column, strict=True)) + (offset if power == 0 else 0)
+                  for power, column in enumerate(columns))
+            for row, offset in zip(matrix, shift, strict=True)
+        )
         work.check(*(value for poly in image for value in poly))
         mapped.append(image)
     return tuple(mapped)
@@ -306,6 +316,12 @@ def describe_lattice_reach(result: dict[str, object]) -> str:
     return summary
 
 
+class FrameCorrespondence(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    before: list[int] = Field(min_length=1, max_length=32)
+    after: list[int] = Field(min_length=1, max_length=32)
+
+
 class LatticePathSpec(BaseModel):
     """An explicitly supplied sampled path. Coordinates are in one lattice frame."""
 
@@ -319,6 +335,7 @@ class LatticePathSpec(BaseModel):
     following_phases: list[list[list[int]]] = Field(default_factory=list, max_length=31)
     check_fixed_frame_origins: bool = False
     co_moving_linear_map: list[list[int]] | None = Field(default=None, max_length=32)
+    frame_correspondences: list[FrameCorrespondence] | None = Field(default=None, max_length=64)
     co_moving_shifts: list[list[int]] | None = Field(default=None, max_length=32)
 
     def prove(self, *, fuel: int, max_bits: int = 4096) -> dict[str, object]:
@@ -341,13 +358,31 @@ class LatticePathSpec(BaseModel):
                 )
             placement_end = last_position
             output_axes = len(self.origin)
-            if self.co_moving_linear_map is not None:
-                mapped = _map_paths(paths, self.co_moving_linear_map, work)
+            matrix = self.co_moving_linear_map
+            shift = (0,) * (len(matrix) if matrix is not None else 0)
+            if self.frame_correspondences is not None:
+                if matrix is not None:
+                    raise ValueError("supply a frame map or paired points")
+                inferred = affine_frame_from_pairs(
+                    [(pair.before, pair.after) for pair in self.frame_correspondences],
+                    len(self.origin), work,
+                )
+                if inferred is None:
+                    return {
+                        "status": "unresolved",
+                        "reason": "the paired positions do not determine a unique frame",
+                        "proof_steps": work.spent,
+                    }
+                inferred_matrix, shift = inferred
+                matrix = [list(row) for row in inferred_matrix]
+            if matrix is not None:
+                mapped = _map_paths(paths, matrix, shift, work)
                 output_axes = len(mapped[0])
                 placement_end = (tuple(_evaluate(axis, cycle, work) for axis in mapped[residue])
                                  if last_position is not None else None)
                 family["coordinate_transport"] = {
-                    "linear_map": self.co_moving_linear_map,
+                    "linear_map": matrix, "offset": shift,
+                    "inferred_from_pairs": self.frame_correspondences is not None,
                     "phase_coordinates": mapped,
                     "last_position": placement_end,
                     "scope": "Image of the whole frame, including bounds and every blocker. "

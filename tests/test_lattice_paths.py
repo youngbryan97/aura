@@ -248,3 +248,24 @@ def test_map_that_collapses_an_axis_cannot_reuse_blocking_proof():
     spec = LatticePathSpec.model_validate({**INPUTS, "co_moving_linear_map": [[1, 1], [2, 2]]})
     with pytest.raises(ValueError, match="merges distinct"):
         spec.prove(fuel=500)
+
+
+def test_exact_correspondences_determine_an_affine_frame_and_reject_inconsistent_pairs():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    pairs = [
+        {"before": [2, 3], "after": [19, 3, 16]},
+        {"before": [3, 3], "after": [21, 2, 16]},
+        {"before": [2, 6], "after": [22, 3, 25]},
+        {"before": [4, 6], "after": [26, 1, 25]},
+    ]
+    answer = LatticePathSpec.model_validate({**INPUTS, "frame_correspondences": pairs}).prove(fuel=500)
+    transport = answer["coordinate_transport"]
+    assert transport["inferred_from_pairs"]
+    assert transport["linear_map"] == [[2, 1], [-1, 0], [0, 3]] and transport["offset"] == (12, 5, 7)
+    assert transport["last_position"] == (24, 2, 25) and answer["stopped_at"] == 2
+    short = LatticePathSpec.model_validate({**INPUTS, "frame_correspondences": pairs[:2]}).prove(fuel=500)
+    assert short["status"] == "unresolved"
+    pairs[-1]["after"] = [26, 1, 24]
+    with pytest.raises(ValueError, match="inconsistent"):
+        LatticePathSpec.model_validate({**INPUTS, "frame_correspondences": pairs}).prove(fuel=500)

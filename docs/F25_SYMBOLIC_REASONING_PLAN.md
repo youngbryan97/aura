@@ -640,7 +640,11 @@ carries the reachable prefix into the exact image of the original lattice.
 The image can have more dimensions than the source. The proof covers
 reflections, shears and integer scalings because the boundary and blockers
 move under the same map. It does not establish membership in an enclosing
-box or claim to preserve physical distances.
+box or claim to preserve physical distances. Exact pairs of corresponding
+points can determine the matrix and translation without a fit. The solver
+checks rank, integer coefficients, consistency of every point and injectivity.
+The transferred reach proof still assumes the target geometry is the image of
+the source geometry.
 
 For a fixed environment, the same path can also be read backward. Its exact
 coordinate extrema give the full box of origins that keep every sample
