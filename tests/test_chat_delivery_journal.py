@@ -1534,3 +1534,40 @@ async def test_effect_continuation_is_consumed_once_and_survives_reopen(journal)
     assert not await reopened.claim_continued_effect(original, new, _request_hash("changed effect"))
     assert await reopened.claim_continued_effect(original, new, effect)
     assert not await reopened.claim_continued_effect(original, new, effect)
+
+
+@pytest.mark.asyncio
+async def test_private_control_only_draft_keeps_the_checked_owner_reply_in_the_journal(monkeypatch, journal):
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
+    from interface.routes import chat as chat_mod, chat_preflight
+
+    _patch_route_identity(monkeypatch, journal)
+    calls = []
+
+    async def observed_body(body, _request):
+        calls.append(body.message)
+        record_complete_runtime_answer(CompleteRuntimeAnswer(
+            body.message, "2343", "native_integer_math", "computed",
+        ))
+        return JSONResponse({"response": "⟦affordance:show_sketch prompt=orca⟧", "status": "ok"})
+
+    async def committed(*_args, **_kwargs):
+        return "committed"
+
+    async def no_receipt(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(chat_mod, "_api_chat_turn", observed_body)
+    monkeypatch.setattr(chat_mod, "_emit_chat_output_receipt", no_receipt)
+    monkeypatch.setattr(chat_mod, "read_ahead_of_the_next_turn", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(chat_preflight, "_persist_pending_conversation_user", committed)
+    monkeypatch.setattr(chat_preflight, "_persist_completed_conversation_exchange", committed)
+    request = _request("route-private-control-recovery")
+    body = chat_mod.ChatRequest(message="What is 71 times 33?", session_id="session-1")
+
+    delivered = _payload(await chat_mod.api_chat(body=body, request=request))
+    replayed = _payload(await chat_mod.api_chat(body=body, request=request))
+    assert delivered["response"] == replayed["response"] == "2343"
+    assert delivered["delivery_state"] == replayed["delivery_state"] == "completed"
+    assert delivered["turn_id"] == replayed["turn_id"]
+    assert replayed["delivery_replayed"] and calls == [body.message]

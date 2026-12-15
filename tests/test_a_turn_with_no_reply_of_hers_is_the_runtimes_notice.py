@@ -741,3 +741,46 @@ async def test_replacement_has_its_own_output_assessment():
     assert not _fallback_delivery_contract(measured, question, "The ocean is deep.")[
         "final_requested_output_contract_satisfied"
     ]
+
+
+@pytest.mark.parametrize("case", ["control_only", "ordinary_prose", "clarification", "other_request", "required_shape"])
+async def test_terminal_control_only_draft_can_deliver_an_already_checked_answer(monkeypatch, case):
+    from fastapi.responses import JSONResponse
+
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
+    from interface.routes import chat, chat_no_reply, chat_preflight
+
+    completed = []
+
+    async def complete(exchange, message, text, **_kwargs):
+        completed.append((exchange, message, text))
+
+    async def emit(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", emit)
+    message = "What is 71 times 33?"
+    payload = {"response": "⟦affordance:show_sketch prompt=orca⟧"}
+    if case == "ordinary_prose":
+        payload["response"] += " The answer is 2343."
+    if case == "clarification":
+        payload["awaiting_input"] = True
+    if case == "required_shape":
+        payload["live_turn_contract"] = {"final_requested_output_contract_kind": "json"}
+    dormant = JSONResponse(payload)
+    with bind_turn_evidence_custody(session_id="native-session", turn_id="native-turn") as custody:
+        request = "What is 77 times 33?" if case == "other_request" else message
+        custody.record_complete_answer(CompleteRuntimeAnswer(request, "2343", "native_integer_math", "computed"))
+        result = await chat_no_reply.recover_discarded_control_reply(
+            dormant, message, exchange_id="exchange", session_id="native-session",
+        )
+    if case == "control_only":
+        delivered = json.loads(result.body)
+        assert delivered["response"] == "2343"
+        assert delivered["live_turn_contract"]["response_authority_kind"] == "native_runtime_result"
+        assert delivered["live_turn_contract"]["model_generation_used"] is False
+        assert completed == [("exchange", message, "2343")]
+    else:
+        assert result is dormant
+        assert not completed

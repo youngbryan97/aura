@@ -187,10 +187,46 @@ def no_reply_payload(
     return JSONResponse({**fields, "status": status, **notice}, status_code=status_code, headers=headers)
 
 
+async def recover_discarded_control_reply(
+    response: Any, message: str, *, exchange_id: str | None, session_id: str,
+) -> Any:
+    """Recover a checked answer when the public draft would vanish at the visibility boundary."""
+    import json
+
+    from core.cognition.expressive_affordances import sanitize_affordance_control_syntax
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from interface.routes.chat_delivery import _contains_private_affordance_control_syntax
+
+    if not isinstance(response, JSONResponse) or response.status_code != 200:
+        return response
+    custody = current_turn_evidence_custody()
+    if custody is None or custody.session_id != session_id or custody.complete_answer(message) is None:
+        return response
+    try:
+        payload = json.loads(response.body)
+    except (TypeError, ValueError):
+        return response
+    if not isinstance(payload, dict) or payload.get("awaiting_input") or payload.get("notice"):
+        return response
+    draft = payload.get("response")
+    if not isinstance(draft, str) or not _contains_private_affordance_control_syntax(draft):
+        return response
+    if sanitize_affordance_control_syntax(draft).text:
+        return response
+    contract = payload.get("live_turn_contract")
+    required_kind = contract.get("final_requested_output_contract_kind") if isinstance(contract, dict) else None
+    recovered = await recover_runtime_answer(
+        message, lane=payload.get("conversation_lane"), failed_status="chat_control_only_draft",
+        exchange_id=exchange_id, session_id=session_id, required_output_kind=required_kind,
+        require_complete=True,
+    )
+    return recovered if recovered is not None else response
+
+
 async def recover_runtime_answer(
     message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
     required_output_kind: str | None = None, evidence_message: str | None = None,
-    require_findings: bool = False,
+    require_findings: bool = False, require_complete: bool = False,
 ) -> JSONResponse | None:
     """Deliver native findings or computation gaps when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
@@ -210,6 +246,8 @@ async def recover_runtime_answer(
         return None
     request = message if evidence_message is None else evidence_message
     answer = custody.complete_answer(message, semantic_request=evidence_message)
+    if require_complete and answer is None:
+        return None
     if answer is not None:
         text, status, confidence = answer.text, answer.status, answer.confidence
     else:

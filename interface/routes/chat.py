@@ -7076,6 +7076,9 @@ async def api_chat(
                     _turn = await _api_chat_turn(body, request)
                 _turn = _chat_delivery._no_empty_answer_leaves_this_boundary(_turn, only_owned_notice=True)
                 _served = await _apply_recorded_answer(visible_user_message, _turn)
+                _served = await _chat_no_reply.recover_discarded_control_reply(
+                    _served, visible_user_message, exchange_id=exchange_id, session_id=conversation_session,
+                )
                 _mark_http_turn_served(_turn_outcome, _served, said=visible_user_message)
                 _chat_preflight.capture_terminal_tool_receipts(exchange_id)
                 try:
