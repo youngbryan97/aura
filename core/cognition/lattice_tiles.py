@@ -68,8 +68,43 @@ class LatticeTilesSpec(BaseModel):
             box = [(lo + i * size, hi + i * size) for (lo, hi), i, size
                    in zip(region.bounds, target, self.tile_shape, strict=True)]
             moved.append({"source_tile": source, "target_tile": target, "global_bounds": box})
+        seam = self._changed_seam(destination, work)
         return {
             "status": "proved", "positions": population, "moved_positions": len(destination) * per_tile,
             "regions": moved, "proof_steps": work.spent,
+            "unit_adjacency_preserved": seam is None, "seam_counterexample": seam,
             "scope": "tile-local coordinate transport; cross-tile and world-fixed constraints require separate proof",
         }
+
+
+    def _changed_seam(
+        self, destination: dict[tuple[int, ...], tuple[int, ...]], work: AffineWork,
+    ) -> dict[str, object] | None:
+        # Only edges incident on a moved tile can change. Along an interface,
+        # every adjacent pair has the same difference after translation.
+        for tile, image in destination.items():
+            for axis, size in enumerate(self.grid_shape):
+                for step in (-1, 1):
+                    if not 0 <= tile[axis] + step < size:
+                        continue
+                    neighbor = (*tile[:axis], tile[axis] + step, *tile[axis + 1:])
+                    other = destination.get(neighbor, neighbor)
+                    work.charge(len(tile))
+                    difference = tuple(
+                        (right_image - right - left_image + left) * length + (step if index == axis else 0)
+                        for index, (left, right, left_image, right_image, length)
+                        in enumerate(zip(tile, neighbor, image, other, self.tile_shape, strict=True))
+                    )
+                    if sum(map(abs, difference)) != 1:
+                        return {"from_tile": tile, "to_tile": neighbor, "seam_axis": axis,
+                                "old_difference": tuple(step if i == axis else 0 for i in range(len(tile))),
+                                "image_difference": difference}
+        return None
+
+
+def describe_tile_permutation(result: dict[str, object]) -> str:
+    summary = (f"The tile permutation transports {result['moved_positions']} of {result['positions']} positions "
+               "by preserving every offset inside each tile.")
+    if result["unit_adjacency_preserved"]:
+        return summary + " Undirected unit adjacency is preserved."
+    return summary + " The receipt shows a seam where unit adjacency changes."

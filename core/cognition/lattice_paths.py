@@ -153,16 +153,53 @@ def lattice_reach(
         raise ValueError("the starting point is blocked")
 
     path = tuple((value, *polynomial[1:]) for value, polynomial in zip(origin, offsets, strict=True))
+    last, reason = _reachable_prefix(path, bounds, blockers, horizon, work)
+    return LatticeReach(path, last, last + 1 if last < horizon else None, reason, work.spent)
+
+
+def _reachable_prefix(
+    path: tuple[Polynomial, ...], bounds: Box, blockers: tuple[Box, ...], horizon: int, work: AffineWork,
+) -> tuple[int, str]:
     inside = _box_runs(path, bounds, (0, horizon), work)
-    last = inside[0][1]
-    stop = last + 1 if last < horizon else None
-    reason = "boundary" if stop is not None else "horizon"
+    last = inside[0][1] if inside and inside[0][0] == 0 else -1
+    reason = "boundary" if last < horizon else "horizon"
     for box in blockers:
-        if hits := _box_runs(path, box, (1, last), work):
-            stop = hits[0][0]
-            last = stop - 1
+        if hits := _box_runs(path, box, (0, last), work):
+            last = hits[0][0] - 1
             reason = "blocker"
-    return LatticeReach(path, last, stop, reason, work.spent)
+    return last, reason
+
+
+def _periodic_reach(
+    origin: tuple[int, ...],
+    offsets: tuple[Polynomial, ...],
+    phases: tuple[tuple[Polynomial, ...], ...],
+    bounds: Box,
+    blockers: tuple[Box, ...],
+    horizon: int,
+    work: AffineWork,
+) -> tuple[LatticeReach, tuple[tuple[Polynomial, ...], ...]]:
+    """Interleave exact polynomial pieces by their position in the cycle."""
+    period = 1 + len(phases)
+    first = lattice_reach(origin, offsets, bounds, blockers, horizon // period, work=work)
+    stop = first.stopped_at * period if first.stopped_at is not None else horizon + 1
+    reason = first.reason
+    paths = [first.coordinates]
+    for phase, polys in enumerate(phases, start=1):
+        if len(polys) != len(origin) or any(not 1 <= len(poly) <= 9 for poly in polys):
+            raise ValueError("every phase needs one supported polynomial per axis")
+        work.charge(sum(map(len, polys)))
+        work.check(*(v for poly in polys for v in poly))
+        path = tuple((value + poly[0], *poly[1:]) for value, poly in zip(origin, polys, strict=True))
+        paths.append(path)
+        end = (stop - 1 - phase) // period
+        if end < 0:
+            continue
+        last, cause = _reachable_prefix(path, bounds, blockers, end, work)
+        if last < end:
+            stop, reason = (last + 1) * period + phase, cause
+    return LatticeReach(first.coordinates, stop - 1, stop if stop <= horizon else None,
+                        reason, work.spent), tuple(paths)
 
 
 def describe_lattice_reach(result: dict[str, object]) -> str:
@@ -184,16 +221,21 @@ class LatticePathSpec(BaseModel):
     bounds: list[list[int]] = Field(min_length=1, max_length=32)
     blockers: list[list[list[int]]] = Field(default_factory=list, max_length=256)
     horizon: int = Field(ge=0)
+    # Later residues use separate displacement polynomials in the cycle index.
+    following_phases: list[list[list[int]]] = Field(default_factory=list, max_length=31)
     co_moving_shifts: list[list[int]] | None = Field(default=None, max_length=32)
 
     def prove(self, *, fuel: int, max_bits: int = 4096) -> dict[str, object]:
         work = AffineWork(fuel, max_bits)
         try:
-            result = lattice_reach(
-                tuple(self.origin), tuple(map(tuple, self.offsets)), tuple(map(tuple, self.bounds)),
-                tuple(tuple(map(tuple, box)) for box in self.blockers), self.horizon, work=work,
+            result, paths = _periodic_reach(
+                tuple(self.origin), tuple(map(tuple, self.offsets)),
+                tuple(tuple(map(tuple, phase)) for phase in self.following_phases),
+                tuple(map(tuple, self.bounds)), tuple(tuple(map(tuple, box)) for box in self.blockers),
+                self.horizon, work,
             )
-            last_position = result.at(result.last_step)
+            cycle, residue = divmod(result.last_step, len(paths))
+            last_position = tuple(_evaluate(axis, cycle, work) for axis in paths[residue])
             family = {}
             if self.co_moving_shifts is not None:
                 shifts = self.co_moving_shifts
@@ -216,4 +258,5 @@ class LatticePathSpec(BaseModel):
         except AffineProofLimit as exc:
             return {"status": "unresolved", "reason": str(exc), "proof_steps": work.spent}
         return {"status": "proved", **asdict(result), "samples": result.last_step + 1,
-                "last_position": last_position, "proof_steps": work.spent, **family}
+                "last_position": last_position, "period": len(paths), "phase_coordinates": paths,
+                "proof_steps": work.spent, **family}

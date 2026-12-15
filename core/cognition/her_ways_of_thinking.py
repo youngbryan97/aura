@@ -39,6 +39,7 @@ from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
+from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form"]
@@ -347,6 +348,12 @@ async def quantity_bounds(concern: Concern) -> Worked | DeferredWork | None:
             "finds the exact reachable prefix of a translated integer path under boundaries and blocked regions")
 async def lattice_path(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice path", LatticePathSpec, concern)
+
+
+@_exact_way("lattice tiles", LatticeTilesSpec, "proving what a tile permutation preserves",
+            "transports tile-local positions and checks which permutations preserve unit adjacency")
+async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("lattice tiles", LatticeTilesSpec, concern)
 
 
 @_exact_way("python syntax", _PythonSyntax, "checking Python syntax",

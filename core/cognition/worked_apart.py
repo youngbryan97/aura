@@ -404,6 +404,18 @@ def _lattice_path(given: Mapping[str, Any]) -> _EngineAnswer:
             describe_lattice_reach(result), result)
 
 
+def _lattice_tiles(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.lattice_tiles import LatticeTilesSpec, describe_tile_permutation
+
+    result = LatticeTilesSpec.model_validate({key: value for key, value in given.items() if key != "within_s"}).prove(
+        fuel=50_000,
+    )
+    if result["status"] != "proved":
+        return "check the supplied tile permutation", "unresolved", str(result["reason"]), result
+    return ("check the supplied tile permutation", str(result["moved_positions"]) + " moved positions",
+            describe_tile_permutation(result), result)
+
+
 def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:
     import ast
     import hashlib
@@ -535,7 +547,8 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
-    "quantity bounds": _quantity_bounds, "python syntax": _python_syntax, "lattice path": _lattice_path,
+    "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
+    "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }
 
 

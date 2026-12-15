@@ -150,9 +150,9 @@ def floor_result_text(
         else:
             summary = "The retained source positions include a case where " + receipt["reason"] + "."
     elif receipt["kind"] == "lattice_tiles" and status == "proved":
-        summary = (f"The tile permutation transports {receipt['moved_positions']} of {receipt['positions']} positions "
-                   "by the same offsets within each tile. This proves tile-local positions. "
-                   "Conditions spanning tile boundaries need their own check.")
+        from core.cognition.lattice_tiles import describe_tile_permutation
+
+        summary = describe_tile_permutation(receipt)
     elif receipt["kind"] == "lattice_path" and status == "proved":
         from core.cognition.lattice_paths import describe_lattice_reach
 

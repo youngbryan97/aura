@@ -1446,6 +1446,7 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _transport(request, problem, compiler)
     elif isinstance(problem, (FloorLatticePathProblem, FloorLatticeTilesProblem)):
         answer = problem.prove(fuel=request.fuel, max_bits=_MAX_BITS)
+        answer["work"] = answer["proof_steps"]
     elif isinstance(problem, FloorDivisibilityProblem):
         answer = _divisibility(request, problem, compiler)
     else:

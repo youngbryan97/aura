@@ -615,6 +615,34 @@ faces. Walking checks interior terrain even when the two endpoints have equal
 support heights. These checks exercised isolated runtime and ordinary handler
 entry points.
 
+### Reuse positions across translations and tile permutations
+
+The shared lattice evaluator keeps positions as a function of an origin and
+one integer step. For a relative path \(p(k)\), a translation by \(d\)
+gives \(p(k)+d\) at every admitted step. If the path, its bounds and every
+blocker translate together, the original reach proof applies to the entire
+family. A shift of the mover alone changes its relations to fixed geometry
+and needs a new boundary and blocker check.
+
+The Floor's `lattice_path` request handles signed strides and integer
+polynomial axes through degree eight and 32 dimensions. It splits integer
+polynomials into monotone pieces using finite differences and searches those
+pieces for entries into boxes. The receipt describes the reachable prefix
+and the first blocked or out-of-domain step. A path with several phases uses
+one polynomial per axis and residue and orders the obstruction times on the
+original step counter. This supports sampled spirals with polynomial radius
+and a finite cycle of directions. The proof concerns sampled lattice points.
+Continuous collision between samples needs a swept-volume check.
+
+The Floor's `lattice_tiles` request represents a rectangular grid of
+equal-shaped tiles by its dimensions and sparse disjoint permutation cycles.
+Every local coordinate moves by its tile's translation. The checker visits
+the affected seams to establish whether undirected unit adjacency survives.
+It supplies a counterexample when it changes. Directional rules, obstacles
+fixed in the world, valuations and cross-seam behavior need their own proof.
+The board line engine uses the same integer affine interval calculation, and
+the exact chat specialist accepts the path contract.
+
 ## Discover and certify invariants
 
 - **Accept a typed transition specification.** It declares state fields, legal actions, when environment choices are made, disturbances, entry and exit predicates, bad states and valuation. Each claim names the transition model and its version. An alternating or simultaneous game specifies when the policy can observe the environment. For an intermediate regime, check all entries, including re-entry. A transition that exits can require a separate postcondition or remain outside the claim's scope.

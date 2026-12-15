@@ -121,3 +121,62 @@ def test_one_proof_represents_all_co_moving_origins_without_enumerating():
     assert answer["placement_sample_pairs"] == 2 * answer["placement_count"]
     assert answer["last_position_box"] == [(3-spread, 3+spread), (6-spread, 6+spread)]
     assert answer["proof_steps"] < 200
+
+
+def test_interleaved_spiral_samples_use_one_polynomial_per_phase():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    radius = 10**34
+    answer = LatticePathSpec.model_validate({
+        "origin": [0, 0], "offsets": [[0, 4], [0]],
+        "following_phases": [[[0], [1, 4]], [[-2, -4], [0]], [[0], [-3, -4]]],
+        "bounds": [[-10*radius, 10*radius], [-10*radius, 10*radius]],
+        "blockers": [[[0, 0], [4*radius + 1, 4*radius + 1]]],
+        "horizon": 8*radius,
+    }).prove(fuel=200)
+    # At chronological step k, take the formula for k % 4 and use k // 4.
+    assert answer["period"] == 4
+    assert answer["last_step"] == 4*radius
+    assert answer["stopped_at"] == 4*radius + 1 and answer["reason"] == "blocker"
+    assert answer["last_position"] == (4*radius, 0)
+
+
+def test_a_later_phase_can_leave_the_board_at_its_first_sample():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    answer = LatticePathSpec.model_validate({
+        "origin": [0], "offsets": [[0, 1]], "following_phases": [[[100, -1]]],
+        "bounds": [[0, 5]], "horizon": 6,
+    }).prove(fuel=100)
+    assert answer["stopped_at"] == 1 and answer["reason"] == "boundary"
+    assert answer["last_position"] == (0,)
+
+
+def test_tile_seam_reuse_requires_same_adjacency():
+    from core.cognition.lattice_tiles import LatticeTilesSpec
+
+    swap = [[[0], [1]]]
+    assert LatticeTilesSpec(tile_shape=[1], grid_shape=[2], cycles=swap).prove(fuel=100)[
+        "unit_adjacency_preserved"
+    ]
+    answer = LatticeTilesSpec(tile_shape=[10**28], grid_shape=[2], cycles=swap).prove(fuel=100)
+    assert not answer["unit_adjacency_preserved"]
+    assert abs(answer["seam_counterexample"]["image_difference"][0]) == 2 * 10**28 - 1
+
+
+@pytest.mark.asyncio
+async def test_path_reaches_the_ordinary_floor_chat_handler_with_no_generation():
+    import json
+
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    signed_input = json.dumps({"schema": "aura.floor_problem.v1", "problem": {"kind": "lattice_path", **INPUTS}})
+    with recording_turn("exact-movement", phases_available=()) as turn:
+        result = await read_explicit_floor_problem(signed_input)
+    assert result is not None
+    reply, status = result
+    assert status == "floor_proved" and "Step 2 meets a blocked region" in reply
+    observation, = turn.floor_problem_outcomes
+    assert observation["kind"] == "lattice_path" and observation["work"] > 0
+    assert not turn.model_generation
