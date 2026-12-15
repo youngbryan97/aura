@@ -18701,6 +18701,10 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("request_text", "expected"), [
     ("What is 2400 * 37? How should we plan for spare capacity?", "2400 * 37 = 88800"),
+    ("What is 2400 * 37? Explain how we should use that projection when the scanner is new.",
+     "2400 * 37 = 88800"),
+    (r"A supplier cites \(18*11 = 204\). Check the arithmetic and explain what should be measured before relying on it.",
+     "equality 18*11 = 204 is false. Its sides evaluate to 198 and 204"),
     (r"A supplier cites \(18*11 = 204\). Does that check out, and what should we ask for before relying on the estimate?",
      "equality 18*11 = 204 is false. Its sides evaluate to 198 and 204"),
     (r"The lab used \(0.1 + 0.2 = 0.3\). What can we infer about how closely the instrument holds its calibration?",

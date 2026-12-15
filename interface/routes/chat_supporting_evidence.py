@@ -54,9 +54,6 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
     observations = []
     if not any(mark in request for mark in "+-*/%×÷−^="):
         return _WrittenSubproblems(formal=tuple(formal))
-    parts = the_questions_put_to_her(request, separate_clauses=True) or []
-    if not parts:
-        return _WrittenSubproblems(formal=tuple(formal))
     for match in _MARKED_MATH.finditer(request):
         if any(match.start() < right and left < match.end() for left, right in quoted):
             continue
@@ -72,7 +69,8 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
             observations.append((match[0], f"{expression} = {value}."))
         elif notation.strip():
             formal.append(_FormalSubproblem(match[0], notation, marked=True))
-    for clause in dict.fromkeys(parts if len(parts) > 1 else ()):
+    parts = the_questions_put_to_her(request, separate_clauses=True) or []
+    for clause in dict.fromkeys(parts):
         source = clause.rstrip(" ?")
         start = request.find(source)
         if (start < 0 or request.find(source, start + 1) >= 0
