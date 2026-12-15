@@ -9320,15 +9320,18 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             # curriculum practice sent 77 tasks such as "Compute 61 * 65. Answer
             # with just the number.", each inside 4,694 characters on average of her
             # physiology, affect and goals: 361,449 of the day's 410,387
-            # characters that told her model who to be or what to do.
-            from core.brain.what_she_is_given import _turns_to_her
+            # characters that told her model who to be or what to do. Whether
+            # her recent turns went worse than she expected is read for a turn
+            # of hers, not for this: LIVE 15 December 2026 that reading held,
+            # and each curriculum task still went with 4,718 characters.
+            from core.brain.what_she_is_given import addressed_to_her
 
             living_mind_context = (
                 ""
                 if live_context_already_grounded
                 # Nobody asked a background dispatch anything, so its visible
                 # request is empty; what it turns to is in its own words.
-                or (is_background and not _turns_to_her(prompt))
+                or (is_background and not addressed_to_her(prompt))
                 else await self._assemble_live_context(
                     visible_user_prompt, origin, full=True
                 )

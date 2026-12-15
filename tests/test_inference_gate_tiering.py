@@ -2145,8 +2145,12 @@ async def test_unstamped_already_grounded_claim_cannot_suppress_live_sampling():
 
 
 @pytest.mark.asyncio
-async def test_a_background_task_not_about_her_is_sent_without_her_readings():
-    """LIVE 14 December 2026 each curriculum task went inside 4,694 characters of her state (F06)."""
+@pytest.mark.parametrize("something_is_off", [False, True])
+async def test_a_background_task_not_about_her_is_sent_without_her_readings(something_is_off):
+    """LIVE 14 December 2026 each curriculum task went inside 4,694 characters of her state (F06). LIVE 15 December
+    they still did, at 4,718: her recent turns had gone worse than she expected, and that was read as the task turning
+    to her."""
+    wants = SimpleNamespace(something_is_off=lambda: something_is_off)
     gate = InferenceGate()
     cortex = _RecordingClient("3965")
     gate._mlx_client = cortex
@@ -2154,7 +2158,8 @@ async def test_a_background_task_not_about_her_is_sent_without_her_readings():
         side_effect=AssertionError("a task that is not about her needs none of her readings")
     )
 
-    with replace("core.brain.llm.mlx_client.get_mlx_client", return_value=_FakeClient("fallback")):
+    with replace("core.brain.llm.mlx_client.get_mlx_client", return_value=_FakeClient("fallback")), \
+            replace("core.conation.what_she_wants.get_what_she_wants", return_value=wants):
         with replace("core.brain.llm.model_registry.get_brainstem_path", return_value="/models/brainstem"):
             with replace("core.brain.llm.model_registry.get_fallback_path", return_value="/models/fallback"):
                 answered = await gate.generate(

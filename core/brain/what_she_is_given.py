@@ -91,6 +91,7 @@ def without_self_state(messages: Any) -> Any:
 
 __all__ = [
     "STILL_WORDED",
+    "addressed_to_her",
     "for_her_model",
     "her_turn_is_still_worded",
     "readings_in",
@@ -318,6 +319,14 @@ def _turns_to_her(said: Any) -> bool:
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("whether the turn turns to her could not be read: %s", exc)
         return False
+
+
+def addressed_to_her(said: Any) -> bool:
+    """Whether the words themselves speak to her, in the second person or by name. Nothing of how her turns have gone
+    is read: that is about her turns, and a dispatch nobody is waiting on is not one of them."""
+    from core.brain.llm.context_assembler import _ADDRESSES_HER
+
+    return bool(_ADDRESSES_HER.search(str(said or "")))
 
 
 #: Since the runtime began, by origin: dispatches to her model, and characters in them that tell it who to be or what
