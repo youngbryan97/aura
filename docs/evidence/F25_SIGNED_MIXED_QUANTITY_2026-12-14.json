@@ -63,5 +63,27 @@
     "final_requested_output_contract_proven": true,
     "reply_sha256": "699b4711c87657726c4df0014013b2be1fcb560cc23ff47ef4aaba99b8b7a0f8",
     "review": "The draft treated repeated uses of the same variable as independent errors and omitted the supplied range. The signed runtime delivered it as an unfinished reply."
+  },
+  "signed_delivery_repair_2026_12_15": {
+    "source_verified_commit": "321dc9e45a5d7a421f5abacbbaa81ca7246e210d",
+    "replacement_runtime_pid": 45198,
+    "status": "supporting_evidence_delivered",
+    "delivery": "completed",
+    "proof_readiness_after": true,
+    "integrity_blockers_after": [],
+    "semantic_completion_satisfied": false,
+    "final_requested_output_contract_proven": false,
+    "reply_sha256": "0f99401a4929566d49caaec5618e6d14ecd181b063163745f6eaaaf1a2ad12df",
+    "cold": {
+      "turn_id": "900a44a6e9a5475ba5f0a95877cbcac1",
+      "elapsed_s": 18.04,
+      "model_invoked": false
+    },
+    "warm": {
+      "turn_id": "0f8c542cdc6443378e8674cdf2ff888d",
+      "elapsed_s": 88.892,
+      "model_invoked": true
+    },
+    "review": "Both replies gave the checked range of 5 to 7 metres, explained why repeated references hold the same input value and refuted the guarantee with the attained value of 5 metres. Both left the remaining request open. Neither established the requested two-sentence shape."
   }
 }
