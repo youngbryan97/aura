@@ -77,3 +77,19 @@ def test_filtered_sources_keep_provenance_without_replaying_discarded_material()
     assert "search_snippet" in rendered and "Thomas Wolf" in rendered
     assert "cargo tracking" not in rendered
     assert "citations" not in result and result["count"] == 1
+
+
+def test_desktop_search_carries_observed_passage_through_subject_filter():
+    from interface.routes.chat_desktop_evidence import _pages_from_search
+
+    url = "https://example.org/a/" + "x" * 330
+    passage = "Hugging Face was founded by Clement Delangue, Julien Chaumond, and Thomas Wolf."
+    result = _result(("Shipping news", url, "Ocean cargo tracking."))
+    result["chunks"] = [{"url": url, "title": "Hugging Face company history", "text": passage,
+                         "evidence_kind": "article_body", "fetched": True, "fetched_at": 100,
+                         "document_sha256": "a" * 64}]
+    result["answer"] = "Ocean cargo tracking."
+    kept = _filter_required_search_result_by_subject("Who founded Hugging Face?", result)
+    page, = _pages_from_search(kept)
+    assert page["url"] == url and page["text"] == passage and page["evidence_kind"] == "article_body"
+    assert "Ocean cargo" not in str(kept)

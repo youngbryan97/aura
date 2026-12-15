@@ -422,7 +422,7 @@ def _search_result_entries(result: dict[str, Any]) -> list[dict[str, str]]:
         )
         if not (title or url or snippet):
             continue
-        entry = {"title": title[:180], "url": url[:320], "snippet": snippet[:360]}
+        entry = {"title": title[:180], "url": url, "snippet": snippet[:360]}
         kind = raw.get("evidence_kind")
         if kind in ("article_body", "search_snippet", "offline_reference_snapshot"):
             entry["evidence_kind"] = kind
@@ -440,10 +440,21 @@ def _filter_required_search_result_by_subject(
         return result
     from core.cognition.evidence_relevance import assess_evidence_alignment
 
-    entries = _search_result_entries(result)
+    from core.search.page_text import observed_page_passages
+
+    observed = observed_page_passages(result.get("chunks"))
+    # Assess the excerpt we will deliver. A search listing cannot authorize
+    # unrelated page text merely by pointing at the same address.
+    candidates = [
+        ({"title": row["title"][:180], "url": row["url"], "snippet": row["text"][:360],
+          "evidence_kind": "article_body"}, row) for row in observed
+    ]
+    opened_urls = {entry["url"] for entry, _ in candidates}
+    candidates.extend((entry, None) for entry in _search_result_entries(result) if entry["url"] not in opened_urls)
+    kept_chunks = []
     kept: list[dict[str, str]] = []
     measurements: list[dict[str, Any]] = []
-    for entry in entries:
+    for entry, chunk in candidates[:5]:
         passage = " ".join(
             part
             for part in (
@@ -464,6 +475,14 @@ def _filter_required_search_result_by_subject(
         )
         if verdict.relevant:
             kept.append(entry)
+            if chunk is not None:
+                kept_chunks.append({
+                    **{key: chunk[key] for key in (
+                        "url", "title", "fetched", "fetched_at", "document_sha256", "evidence_kind",
+                        "canonical_url", "resolved_url", "material_digest",
+                    ) if key in chunk},
+                    "text": entry["snippet"],
+                })
 
     summary = " ".join(
         str(
@@ -481,17 +500,20 @@ def _filter_required_search_result_by_subject(
     filtered = {key: result[key] for key in (
         "ok", "skill", "tool", "query", "status", "partial", "cached", "artifact_id",
     ) if key in result}
-    if kept or (not entries and aligned_summary):
+    if kept or (not candidates and aligned_summary):
         filtered["results"] = kept
         filtered["count"] = len(kept)
-        if aligned_summary and len(kept) == len(entries):
+        if kept_chunks:
+            filtered["chunks"] = kept_chunks
+            filtered["citations"] = [{"url": row["url"], "title": row["title"]} for row in kept_chunks]
+        if aligned_summary and not candidates:
             filtered["summary"] = summary
         filtered["evidence_relevance"] = measurements
-        filtered["irrelevant_results_removed"] = len(entries) - len(kept)
+        filtered["irrelevant_results_removed"] = len(measurements) - len(kept)
         return filtered
 
     logger.warning(
-        "Required search returned no subject-aligned evidence: candidates=%d", len(entries),
+        "Required search returned no subject-aligned evidence: candidates=%d", len(measurements),
     )
     filtered.update(
         {
@@ -499,7 +521,7 @@ def _filter_required_search_result_by_subject(
             "status": "required_search_subject_mismatch",
             "error": "search returned no evidence relevant to the request",
             "evidence_relevance": measurements,
-            "irrelevant_results_removed": len(entries),
+            "irrelevant_results_removed": len(measurements),
         }
     )
     return filtered
