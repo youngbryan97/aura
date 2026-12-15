@@ -8,10 +8,18 @@ from functools import lru_cache
 Cell = tuple[int, int]
 
 
+def affine_step_interval(origin: int, stride: int, low: int, high: int) -> tuple[int, int] | None:
+    """Finite inclusive preimage under a nonconstant integer axis map."""
+    if stride < 0:
+        origin, stride, low, high = -origin, -stride, -high, -low
+    first = -((origin - low) // stride)
+    last = (high - origin) // stride
+    return (first, last) if first <= last else None
+
+
 def _axis_reach(value: int, step: int, size: int) -> int:
-    if step > 0:
-        return (size - 1 - value) // step
-    return value // -step
+    interval = affine_step_interval(value, step, 0, size - 1)
+    return interval[1] if interval is not None else 0
 
 
 #: Squares of a line kept at the most; a longer one is gone along as it is asked for, since most of it may never be.

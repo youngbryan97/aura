@@ -1,0 +1,219 @@
+"""Exact reach along a translated polynomial path on an integer lattice."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from math import comb, prod
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.cognition.integer_affine_frame import AffineProofLimit, AffineWork
+from core.cognition.lattice_motion import affine_step_interval
+
+Interval = tuple[int, int]
+Box = tuple[Interval, ...]
+Polynomial = tuple[int, ...]
+
+
+def _merge(runs: list[Interval]) -> list[Interval]:
+    merged: list[Interval] = []
+    for lower, upper in sorted(runs):
+        if merged and lower <= merged[-1][1] + 1:
+            merged[-1] = merged[-1][0], max(upper, merged[-1][1])
+        else:
+            merged.append((lower, upper))
+    return merged
+
+
+def _evaluate(coefficients: Polynomial, at: int, work: AffineWork) -> int:
+    work.charge(len(coefficients))
+    value = 0
+    for coefficient in reversed(coefficients):
+        value = value * at + coefficient
+        work.check(value)
+    return value
+
+
+def _first_at_least(
+    coefficients: Polynomial, target: int, lower: int, upper: int, sign: int, work: AffineWork,
+) -> int:
+    stop = upper + 1
+    while lower < stop:
+        mid = (lower + stop) // 2
+        if sign * _evaluate(coefficients, mid, work) >= target:
+            stop = mid
+        else:
+            lower = mid + 1
+    return lower
+
+
+def _inside(
+    coefficients: Polynomial, band: Interval, lower: int, upper: int, work: AffineWork,
+) -> list[Interval]:
+    if lower > upper or band[0] > band[1]:
+        return []
+    while len(coefficients) > 1 and coefficients[-1] == 0:
+        coefficients = coefficients[:-1]
+    if lower == upper or len(coefficients) == 1:
+        return [(lower, upper)] if band[0] <= _evaluate(coefficients, lower, work) <= band[1] else []
+    if len(coefficients) == 2:
+        work.charge(2)
+        interval = affine_step_interval(*coefficients, *band)
+        if interval is None:
+            return []
+        left, right = max(lower, interval[0]), min(upper, interval[1])
+        return [(left, right)] if left <= right else []
+
+    # Split at sign changes of P(k+1)-P(k). The degree drops at each
+    # recursion. Monotonicity is on integer samples and includes plateaus.
+    delta = tuple(sum(coefficients[j] * comb(j, i) for j in range(i + 1, len(coefficients)))
+                  for i in range(len(coefficients) - 1))
+    work.charge(len(coefficients) ** 2)
+    work.check(*delta)
+    bound = _evaluate(tuple(map(abs, delta)), max(abs(lower), abs(upper)), work)
+    ascending = _inside(delta, (0, bound), lower, upper - 1, work)
+    pieces = []
+    cursor = lower
+    for left, right in ascending:
+        if cursor < left:
+            pieces.append((cursor, left - 1, -1))
+        pieces.append((left, right, 1))
+        cursor = right + 1
+    if cursor < upper:
+        pieces.append((cursor, upper - 1, -1))
+    pieces.append((upper, upper, 1))
+    hits = []
+    for left, right, sign in pieces:
+        low, high = band if sign == 1 else (-band[1], -band[0])
+        first = _first_at_least(coefficients, low, left, right, sign, work)
+        last = _first_at_least(coefficients, high + 1, first, right, sign, work) - 1
+        if first <= last:
+            hits.append((first, last))
+    return _merge(hits)
+
+
+def _box_runs(
+    path: tuple[Polynomial, ...], box: Box, steps: Interval, work: AffineWork,
+) -> list[Interval]:
+    kept = [steps] if steps[0] <= steps[1] else []
+    for coordinate, band in zip(path, box, strict=True):
+        kept = [run for left, right in kept for run in _inside(coordinate, band, left, right, work)]
+        if not kept:
+            break
+    return kept
+
+
+@dataclass(frozen=True, slots=True)
+class LatticeReach:
+    """One reusable formula and its proved prefix under the supplied geometry."""
+
+    coordinates: tuple[Polynomial, ...]
+    last_step: int
+    stopped_at: int | None
+    reason: str
+    proof_steps: int
+
+    def at(self, step: int) -> tuple[int, ...]:
+        if type(step) is not int or not 0 <= step <= self.last_step:
+            raise ValueError("the position is outside the proved prefix")
+        work = AffineWork(1024, 4096)
+        return tuple(_evaluate(axis, step, work) for axis in self.coordinates)
+
+
+def lattice_reach(
+    origin: tuple[int, ...],
+    offsets: tuple[Polynomial, ...],
+    bounds: Box,
+    blockers: tuple[Box, ...],
+    horizon: int,
+    *,
+    work: AffineWork,
+) -> LatticeReach:
+    """Find the first forbidden integer sample without enumerating the path.
+
+    Each axis supplies polynomial coefficients of its displacement in ascending
+    order. Boundary and occupancy apply to samples. Continuous collision
+    between samples requires a separate swept-volume proof.
+    """
+    dimensions = len(origin)
+    if not 1 <= dimensions <= 32 or len(offsets) != dimensions or len(bounds) != dimensions:
+        raise ValueError("path and bounds must agree on a supported dimension")
+    if type(horizon) is not int or horizon < 0 or len(blockers) > 256:
+        raise ValueError("a bounded path needs a nonnegative horizon and bounded blockers")
+    if any(not 1 <= len(axis) <= 9 or axis[0] != 0 for axis in offsets):
+        raise ValueError("each displacement must start at zero and have degree at most eight")
+    if any(len(box) != dimensions or any(lo > hi for lo, hi in box) for box in (bounds, *blockers)):
+        raise ValueError("each box needs ordered boundaries on every axis")
+    work.charge(dimensions * (1 + len(blockers)))
+    work.check(horizon, *origin, *(v for axis in offsets for v in axis),
+               *(v for box in (bounds, *blockers) for pair in box for v in pair))
+    if not all(lo <= value <= hi for value, (lo, hi) in zip(origin, bounds, strict=True)):
+        raise ValueError("the starting point lies outside the domain")
+    if any(all(lo <= value <= hi for value, (lo, hi) in zip(origin, box, strict=True)) for box in blockers):
+        raise ValueError("the starting point is blocked")
+
+    path = tuple((value, *polynomial[1:]) for value, polynomial in zip(origin, offsets, strict=True))
+    inside = _box_runs(path, bounds, (0, horizon), work)
+    last = inside[0][1]
+    stop = last + 1 if last < horizon else None
+    reason = "boundary" if stop is not None else "horizon"
+    for box in blockers:
+        if hits := _box_runs(path, box, (1, last), work):
+            stop = hits[0][0]
+            last = stop - 1
+            reason = "blocker"
+    return LatticeReach(path, last, stop, reason, work.spent)
+
+
+def describe_lattice_reach(result: dict[str, object]) -> str:
+    last = result["last_step"]
+    reason = result["reason"]
+    if reason == "horizon":
+        return f"All samples through step {last} are reachable under the supplied bounds and blockers."
+    stop = result["stopped_at"]
+    obstruction = "a blocked region" if reason == "blocker" else "the domain boundary"
+    return f"The reachable samples run through step {last}. Step {stop} meets {obstruction}."
+
+
+class LatticePathSpec(BaseModel):
+    """An explicitly supplied sampled path. Coordinates are in one lattice frame."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    origin: list[int] = Field(min_length=1, max_length=32)
+    offsets: list[list[int]] = Field(min_length=1, max_length=32)
+    bounds: list[list[int]] = Field(min_length=1, max_length=32)
+    blockers: list[list[list[int]]] = Field(default_factory=list, max_length=256)
+    horizon: int = Field(ge=0)
+    co_moving_shifts: list[list[int]] | None = Field(default=None, max_length=32)
+
+    def prove(self, *, fuel: int, max_bits: int = 4096) -> dict[str, object]:
+        work = AffineWork(fuel, max_bits)
+        try:
+            result = lattice_reach(
+                tuple(self.origin), tuple(map(tuple, self.offsets)), tuple(map(tuple, self.bounds)),
+                tuple(tuple(map(tuple, box)) for box in self.blockers), self.horizon, work=work,
+            )
+            last_position = result.at(result.last_step)
+            family = {}
+            if self.co_moving_shifts is not None:
+                shifts = self.co_moving_shifts
+                if len(shifts) != len(self.origin) or any(len(axis) != 2 or axis[0] > axis[1] for axis in shifts):
+                    raise ValueError("the shifts need an ordered interval for every coordinate")
+                work.charge(len(shifts))
+                work.check(*(coordinate for axis in shifts for coordinate in axis))
+                placements = prod(hi - lo + 1 for lo, hi in shifts)
+                total = placements * (result.last_step + 1)
+                work.check(total)
+                family = {
+                    "co_moving_shifts": shifts,
+                    "placement_count": placements,
+                    "placement_sample_pairs": total,
+                    "last_position_box": [(point + lo, point + hi)
+                                          for point, (lo, hi) in zip(last_position, shifts, strict=True)],
+                    "translation_rule": "Add each shift to the base path, bounds, and all blockers. "
+                                        "The same step interval applies to every shifted frame.",
+                }
+        except AffineProofLimit as exc:
+            return {"status": "unresolved", "reason": str(exc), "proof_steps": work.spent}
+        return {"status": "proved", **asdict(result), "samples": result.last_step + 1,
+                "last_position": last_position, "proof_steps": work.spent, **family}

@@ -394,6 +394,16 @@ def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
     )
 
 
+def _lattice_path(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.lattice_paths import LatticePathSpec, describe_lattice_reach
+
+    result = LatticePathSpec.model_validate({key: value for key, value in given.items() if key != "within_s"}).prove(fuel=50_000)
+    if result["status"] != "proved":
+        return "check the supplied path", "unresolved", str(result["reason"]), result
+    return ("check the supplied lattice path", str(result["samples"]) + " reachable samples",
+            describe_lattice_reach(result), result)
+
+
 def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:
     import ast
     import hashlib
@@ -525,7 +535,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
-    "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
+    "quantity bounds": _quantity_bounds, "python syntax": _python_syntax, "lattice path": _lattice_path,
 }
 
 

@@ -33,6 +33,8 @@ from core.cognition.integer_possibilities import (
     IntegerAffineCoordinate, IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
     affine_predecessors, choices_size, integer_choices,
 )
+from core.cognition.lattice_paths import LatticePathSpec
+from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, OutOfFuel, V, _Meter, build, written_down
 
 _MAX_BITS = 4096
@@ -209,11 +211,19 @@ class FloorDivisibilityProblem(_Request):
     divisor: int = Field(gt=0, lt=1 << _MAX_BITS)
 
 
+class FloorLatticePathProblem(LatticePathSpec):
+    kind: Literal["lattice_path"]
+
+
+class FloorLatticeTilesProblem(LatticeTilesSpec):
+    kind: Literal["lattice_tiles"]
+
+
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
-        | FloorTransportProblem | FloorDivisibilityProblem,
+        | FloorTransportProblem | FloorDivisibilityProblem | FloorLatticePathProblem | FloorLatticeTilesProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -1434,6 +1444,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _observations(request, problem, compiler)
     elif isinstance(problem, FloorTransportProblem):
         answer = _transport(request, problem, compiler)
+    elif isinstance(problem, (FloorLatticePathProblem, FloorLatticeTilesProblem)):
+        answer = problem.prove(fuel=request.fuel, max_bits=_MAX_BITS)
     elif isinstance(problem, FloorDivisibilityProblem):
         answer = _divisibility(request, problem, compiler)
     else:

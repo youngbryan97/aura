@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
+from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form"]
@@ -215,7 +216,7 @@ def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _problem(engine: str, form: type[Form], concern: Concern) -> dict[str, Any] | None:
+def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, Any] | None:
     given: Mapping[str, Any] | None = concern.problems.get(engine)
     if given is None and engine == "mathematics":
         given = _written_as_mathematics(concern.what.strip())
@@ -234,22 +235,22 @@ def _problem(engine: str, form: type[Form], concern: Concern) -> dict[str, Any] 
         return None
 
 
-async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | DeferredWork | None:
+async def _put_to(engine: str, form: type[BaseModel], concern: Concern) -> Worked | DeferredWork | None:
     given = await asyncio.to_thread(_problem, engine, form, concern)
     if given is None:
         return None
     return await worked_apart(engine, given, within_s=concern.has_s)
 
 
-_NATIVE_FORMS: dict[str, tuple[str, type[Form]]] = {}
+_NATIVE_FORMS: dict[str, tuple[str, type[BaseModel]]] = {}
 
 
-def native_problem_form(backend: str) -> tuple[str, type[Form]] | None:
+def native_problem_form(backend: str) -> tuple[str, type[BaseModel]] | None:
     """Look up a worker problem contract registered by the cognitive faculty."""
     return _NATIVE_FORMS.get(backend)
 
 
-def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callable:
+def _exact_way(engine: str, form: type[BaseModel], name: str, purpose: str) -> Callable:
     _NATIVE_FORMS[engine] = name, form
     return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine,
                          available=lambda concern: _problem(engine, form, concern) is not None)
@@ -340,6 +341,12 @@ async def quantity(concern: Concern) -> Worked | DeferredWork | None:
                "encloses a formula's result under supplied input ranges and compatible physical dimensions")
 async def quantity_bounds(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("quantity bounds", _QuantityBounds, concern)
+
+
+@_exact_way("lattice path", LatticePathSpec, "proving positions along a path",
+            "finds the exact reachable prefix of a translated integer path under boundaries and blocked regions")
+async def lattice_path(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("lattice path", LatticePathSpec, concern)
 
 
 @_exact_way("python syntax", _PythonSyntax, "checking Python syntax",

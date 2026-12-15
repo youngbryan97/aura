@@ -4,7 +4,10 @@ from __future__ import annotations
 from typing import Any
 
 from core.cognition.floor_problem import (
-    FloorDivisibilityProblem, FloorGameProblem, FloorProblemRequest, FloorProofOutcome,
+    FloorDivisibilityProblem,
+    FloorGameProblem,
+    FloorProblemRequest,
+    FloorProofOutcome,
 )
 
 
@@ -146,6 +149,14 @@ def floor_result_text(
             summary = "No retained source position maps inside the target space."
         else:
             summary = "The retained source positions include a case where " + receipt["reason"] + "."
+    elif receipt["kind"] == "lattice_tiles" and status == "proved":
+        summary = (f"The tile permutation transports {receipt['moved_positions']} of {receipt['positions']} positions "
+                   "by the same offsets within each tile. This proves tile-local positions. "
+                   "Conditions spanning tile boundaries need their own check.")
+    elif receipt["kind"] == "lattice_path" and status == "proved":
+        from core.cognition.lattice_paths import describe_lattice_reach
+
+        summary = describe_lattice_reach(receipt)
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:
