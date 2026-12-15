@@ -366,9 +366,12 @@ def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
     lower, upper = computed.result.lower / scale, computed.result.upper / scale
     interval = str(lower) if lower == upper else f"[{lower}, {upper}]"
     assumptions = ", ".join(f"{name} in [{row['lower']}, {row['upper']}] {row['unit']}" for name, row in inputs.items())
+    range_kind = ("the attainable range over independently variable inputs"
+                  if computed.exact_on_input_box else "an enclosing range whose endpoints may be unattainable")
     return (
         f"bound {expression} with {assumptions}", f"{interval} {output_unit}",
-        "an enclosing range from unit-checked rational interval arithmetic, conditional on the supplied formula and input ranges",
+        f"{range_kind}, computed with rational interval arithmetic and conditional on the supplied formula and inputs. "
+        "The inputs specify ranges without a probability distribution",
         {"status": "proved", "computation": computed.to_dict()},
     )
 

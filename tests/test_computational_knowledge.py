@@ -55,6 +55,24 @@ def test_valid_formula_registration_does_not_depend_on_dummy_denominator_values(
         compute_knowledge(request, zero)
 
 
+def test_attainable_ranges_require_independent_nonconstant_operands():
+    model = ComputationModel("box.v1", "arithmetic", (("a", "count"), ("b", "count")),
+                             "count", "a * b", (), "rational algebra")
+    context = KnowledgeContext("request", 0., (
+        ScopedPremise("a", "request", QuantityBounds.of(-2, 3), "fixture", "a"),
+        ScopedPremise("b", "request", QuantityBounds.of(2, 7), "fixture", "b"),
+    ))
+    request = ComputationRequest("product", model, (("a", "a"), ("b", "b")))
+    product = compute_knowledge(request, context)
+    assert product.result == QuantityBounds.of(-14, 21)
+    assert product.to_dict()["exact_on_input_box"] is True
+
+    difference = replace(request, model=replace(model, expression="a - b"), bindings=(("a", "a"), ("b", "a")))
+    enclosure = compute_knowledge(difference, context)
+    assert enclosure.result == QuantityBounds.of(-5, 5)
+    assert enclosure.to_dict()["exact_on_input_box"] is False
+
+
 def test_formula_declarations_cannot_change_through_mutable_input_metadata():
     with pytest.raises(ValueError, match="immutable"):
         ComputationModel("mutable", "math", [("a", "count")], "count", "a", (), "test")

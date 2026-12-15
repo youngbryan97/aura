@@ -319,6 +319,30 @@ class ComputedKnowledge:
     premise_ids: tuple[str, ...]
     hard_constraint: bool
 
+    @property
+    def exact_on_input_box(self) -> bool:
+        """Whether the endpoints are attainable in the product of the supplied intervals.
+
+        The admitted operators preserve exact ranges over independent operands
+        on their defined domains. A nonconstant premise that occurs twice can
+        couple those operands, including when bound to two different names.
+        """
+        if self.result.lower == self.result.upper:
+            return True
+        bindings = dict(self.request.bindings)
+        used = set()
+        tree = ast.parse(self.request.model.expression, mode="eval")
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Name):
+                continue
+            identity = bindings[node.id]
+            value = self.context.premise(identity).value
+            if isinstance(value, QuantityBounds) and value.lower != value.upper:
+                if identity in used:
+                    return False
+                used.add(identity)
+        return True
+
     def to_dict(self) -> dict[str, Any]:
         body = {"schema": "aura.computed_knowledge.v1", "identity": self.request.identity,
                 "scope": self.context.scope, "context_sha256": _sha(self.context.to_dict()),
@@ -326,7 +350,7 @@ class ComputedKnowledge:
                 "model": self.request.model.identity, "reference": self.request.model.reference,
                 "bindings": self.request.bindings, "assumption_bindings": self.request.assumption_bindings,
                 "premise_ids": self.premise_ids, "result": self.result.to_dict(),
-                "hard_constraint": self.hard_constraint,
+                "hard_constraint": self.hard_constraint, "exact_on_input_box": self.exact_on_input_box,
                 "claim": "enclosing_consequence_conditional_on_scoped_premises_and_model",
                 "source_interpretation_proven": False, "general_transfer_proven": False}
         return {**body, "receipt_sha256": _sha(body)}
