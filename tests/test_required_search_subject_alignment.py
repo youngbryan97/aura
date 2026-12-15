@@ -59,3 +59,21 @@ def test_mixed_results_keep_only_subject_aligned_evidence():
 def test_no_search_result_stays_a_search_failure():
     original = {"ok": False, "error": "network unavailable"}
     assert _filter_required_search_result_by_subject("latest Mistral release", original) is original
+
+
+def test_filtered_sources_keep_provenance_without_replaying_discarded_material():
+    from interface.routes.chat_desktop_evidence import _render_desktop_required_search_evidence
+
+    raw = _result(
+        ("Hugging Face company history", "https://example.org/history",
+         "Hugging Face was founded by Clement Delangue, Julien Chaumond, and Thomas Wolf."),
+        ("ONE shipping", "https://us.one-line.com/", "Ocean Network Express provides cargo tracking."),
+    )
+    raw["results"][0]["evidence_kind"] = "search_snippet"
+    raw.update(message="cargo tracking", citations=[raw["results"][1]],
+               summary="Hugging Face was founded to offer cargo tracking.")
+    result = _filter_required_search_result_by_subject("Who founded Hugging Face?", raw)
+    rendered = _render_desktop_required_search_evidence(query="founders", result=result, contract=None)
+    assert "search_snippet" in rendered and "Thomas Wolf" in rendered
+    assert "cargo tracking" not in rendered
+    assert "citations" not in result and result["count"] == 1

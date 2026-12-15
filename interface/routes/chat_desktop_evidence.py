@@ -400,7 +400,7 @@ def _search_result_entries(result: dict[str, Any]) -> list[dict[str, str]]:
         value = result.get(key)
         if isinstance(value, list):
             raw_entries.extend(value)
-    if not raw_entries and any(
+    if not any(isinstance(result.get(k), list) for k in ("results", "sources", "items")) and any(
         result.get(key) for key in ("url", "source", "title", "summary", "answer")
     ):
         raw_entries.append(result)
@@ -422,7 +422,11 @@ def _search_result_entries(result: dict[str, Any]) -> list[dict[str, str]]:
         )
         if not (title or url or snippet):
             continue
-        entries.append({"title": title[:180], "url": url[:320], "snippet": snippet[:360]})
+        entry = {"title": title[:180], "url": url[:320], "snippet": snippet[:360]}
+        kind = raw.get("evidence_kind")
+        if kind in ("article_body", "search_snippet", "offline_reference_snapshot"):
+            entry["evidence_kind"] = kind
+        entries.append(entry)
     return entries[:5]
 
 
@@ -470,33 +474,25 @@ def _filter_required_search_result_by_subject(
         ).split()
     )
     summary_verdict = assess_evidence_alignment(user_message, summary) if summary else None
-    if kept or (summary_verdict is not None and summary_verdict.relevant):
-        filtered = dict(result)
-        if entries:
-            for key in ("results", "sources", "items"):
-                filtered.pop(key, None)
-            filtered["results"] = kept
+    # A composite answer cannot be attributed to the surviving subset.
+    # Project from the surviving rows so no alternate payload (including
+    # nested chunks or a formatted message) can reintroduce discarded text.
+    aligned_summary = summary_verdict is not None and summary_verdict.relevant
+    filtered = {key: result[key] for key in (
+        "ok", "skill", "tool", "query", "status", "partial", "cached", "artifact_id",
+    ) if key in result}
+    if kept or (not entries and aligned_summary):
+        filtered["results"] = kept
+        filtered["count"] = len(kept)
+        if aligned_summary and len(kept) == len(entries):
+            filtered["summary"] = summary
         filtered["evidence_relevance"] = measurements
-        filtered["irrelevant_results_removed"] = max(0, len(entries) - len(kept))
+        filtered["irrelevant_results_removed"] = len(entries) - len(kept)
         return filtered
 
     logger.warning(
-        "Required search returned no subject-aligned evidence: request=%r candidates=%d",
-        str(user_message or "")[:160],
-        len(entries),
+        "Required search returned no subject-aligned evidence: candidates=%d", len(entries),
     )
-    filtered = dict(result)
-    for key in (
-        "results",
-        "sources",
-        "items",
-        "summary",
-        "answer",
-        "synthesis",
-        "content",
-        "result",
-    ):
-        filtered.pop(key, None)
     filtered.update(
         {
             "ok": False,
@@ -550,7 +546,9 @@ def _render_desktop_required_search_evidence(
             source = entry.get("url") or "no-url"
             title = entry.get("title") or "untitled"
             snippet = entry.get("snippet") or ""
-            lines.append(f"{index}. {title} | {source} | {snippet}".strip())
+            kind = entry.get("evidence_kind")
+            label = f"[{kind}] " if kind else ""
+            lines.append(f"{index}. {label}{title} | {source} | {snippet}".strip())
     elif not ok:
         lines.append(
             f"error: {result.get('error') or result.get('status') or 'web_search returned no usable evidence'}"
@@ -616,7 +614,7 @@ def _recovered_search_result(query: str, exc: BaseException) -> dict[str, Any]:
         # the line below already handles None.
         take_gathered = None  # type: ignore[assignment]
     held = take_gathered() if take_gathered is not None else None
-    if held is None or not held.sources:
+    if held is None or held.query.strip() != query.strip() or not held.sources:
         return {
             "ok": False,
             "status": "required_search_failed",
@@ -624,7 +622,7 @@ def _recovered_search_result(query: str, exc: BaseException) -> dict[str, Any]:
         }
     sources = list(held.sources)
     logger.info(
-        "Search summary ran out of time; answering from the %d source(s) already fetched.",
+        "Search interrupted (%s), retaining %d results.", type(exc).__name__,
         len(sources),
     )
     return {
@@ -634,22 +632,24 @@ def _recovered_search_result(query: str, exc: BaseException) -> dict[str, Any]:
         "query": query,
         "error": "",
         "note": (
-            f"The summary step ran out of time; these {len(sources)} source(s) "
-            "were fetched and are quoted as found."
+            ("The search ran out of time. " if isinstance(exc, TimeoutError) else "The search was interrupted. ")
+            + f"I opened {sum(bool(item.text) for item in sources)} "
+            f"of the {len(sources)} results. Other details come from search listings."
         ),
         "count": len(sources),
         "results": [
-            {"title": item.title, "url": item.url, "snippet": item.snippet or item.text[:400]}
+            {"title": item.title, "url": item.url, "snippet": item.text[:400] or item.snippet,
+             "fetched": bool(item.text), "evidence_kind": "article_body" if item.text else "search_snippet"}
             for item in sources
         ],
         "citations": [
-            {"title": item.title, "url": item.url} for item in sources if item.url
+            {"title": item.title, "url": item.url} for item in sources if item.url and item.text
         ],
         "content": "\n\n".join(
             f"{item.title or item.url}\n{(item.text or item.snippet)[:1200]}" for item in sources
         ),
         "result": "\n\n".join(
-            f"{item.title or item.url} — {(item.snippet or item.text)[:300]}" for item in sources
+            f"{item.title or item.url} — {(item.text or item.snippet)[:300]}" for item in sources
         ),
     }
 
@@ -668,51 +668,54 @@ async def _collect_desktop_required_search_evidence(
     tool_query = await asyncio.to_thread(inferred_public_query, user_message)
     if not tool_query:
         return None
-    try:
-        result = await asyncio.wait_for(
-            _chat_capability_inventory._execute_governed_live_skill(
-                "web_search",
-                {
-                    "query": tool_query,
-                    "num_results": 5,
-                    # The resident cortex is the one synthesis authority for
-                    # this turn.  Deep search invoked it once here and chat
-                    # invoked it again afterward, doubling model work and
-                    # turning a retrieval deadline into a generation timeout.
-                    "deep": False,
-                    # Asked to save: kept. Otherwise the pipeline's own rule
-                    # (current queries and searches that found facts are kept);
-                    # False here meant nothing she looked up was ever learned.
-                    "retain": True if _user_requested_research_memory_save(user_message) else None,
-                    "force_refresh": True,
-                },
-                objective=user_message,
-                extra_context={
-                    "route": "chat.required_search_evidence",
-                    "origin": "desktop_ui",
-                    "source": "desktop_ui",
-                    "effect_scope": "read_only_external_io",
-                    "risk_level": "low",
-                    "foreground_request": True,
-                    "desktop_required_search_evidence": True,
-                    "intent_source": "autonomous_research",
-                    "confidence_tier": "provisional",
-                    "requires_reconciliation": True,
-                    "recent_days": recent_days,
-                },
-            ),
-            timeout=35.0,
-        )
-    except (TimeoutError, RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
-        record_degradation("chat.required_search_evidence", exc)
-        # The deadline covers gathering AND summarising, and cancelling the
-        # task threw away pages that had already been fetched.
-        #
-        # LIVE, 2026-08-22: five sources were in hand when the summary ran
-        # long. The turn reported REPLY PATH BLOCKED and served the canned
-        # apology. Gathering and summarising fail differently, and what was
-        # gathered is still evidence.
-        result = _recovered_search_result(tool_query, exc)
+    from core.search.gathered_sources import gathering_sources
+
+    with gathering_sources():
+        try:
+            result = await asyncio.wait_for(
+                _chat_capability_inventory._execute_governed_live_skill(
+                    "web_search",
+                    {
+                        "query": tool_query,
+                        "num_results": 5,
+                        # The resident cortex is the one synthesis authority for
+                        # this turn.  Deep search invoked it once here and chat
+                        # invoked it again afterward, doubling model work and
+                        # turning a retrieval deadline into a generation timeout.
+                        "deep": False,
+                        # Asked to save: kept. Otherwise the pipeline's own rule
+                        # (current queries and searches that found facts are kept);
+                        # False here meant nothing she looked up was ever learned.
+                        "retain": True if _user_requested_research_memory_save(user_message) else None,
+                        "force_refresh": True,
+                    },
+                    objective=user_message,
+                    extra_context={
+                        "route": "chat.required_search_evidence",
+                        "origin": "desktop_ui",
+                        "source": "desktop_ui",
+                        "effect_scope": "read_only_external_io",
+                        "risk_level": "low",
+                        "foreground_request": True,
+                        "desktop_required_search_evidence": True,
+                        "intent_source": "autonomous_research",
+                        "confidence_tier": "provisional",
+                        "requires_reconciliation": True,
+                        "recent_days": recent_days,
+                    },
+                ),
+                timeout=35.0,
+            )
+        except (TimeoutError, RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+            record_degradation("chat.required_search_evidence", exc)
+            # The deadline covers gathering AND summarising, and cancelling the
+            # task threw away pages that had already been fetched.
+            #
+            # LIVE, 2026-08-22: five sources were in hand when the summary ran
+            # long. The turn reported REPLY PATH BLOCKED and served the canned
+            # apology. Gathering and summarising fail differently, and what was
+            # gathered is still evidence.
+            result = _recovered_search_result(tool_query, exc)
     if not isinstance(result, dict):
         result = {"ok": bool(result), "result": result}
     result.setdefault("skill", "web_search")

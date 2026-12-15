@@ -16,10 +16,13 @@ instead of discarding them.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["GatheredSource", "record_gathered", "take_gathered", "clear_gathered"]
+__all__ = ["GatheredSource", "gathering_sources", "record_gathered", "take_gathered", "clear_gathered"]
 
 #: Older than this and it belongs to a previous question.
 _STALE_SECONDS = 180.0
@@ -40,23 +43,26 @@ class _Gathered:
     sources: tuple[GatheredSource, ...] = ()
 
 
-#: Held outside the context tree.
-#:
-#: LIVE, 2026-08-22, twice in one afternoon. A ContextVar set inside a child
-#: task does not propagate back — asyncio gives children a copy of the
-#: context. The search runs beneath the caller that is timing it, so a holder
-#: created lazily in the child is invisible to the parent reading it, and the
-#: five gathered pages were discarded again on the very turn this module was
-#: written to save. The deferral registry had the identical bug an hour
-#: earlier.
-#:
-#: The query and the timestamp below are what keep one search from reading
-#: another's pages.
-_SHARED: dict[str, _Gathered] = {}
+# Bind the mutable holder before spawning the search. Child tasks inherit
+# that object, while concurrent attempts (even identical queries) own others.
+_ACTIVE: ContextVar[dict[str, _Gathered] | None] = ContextVar("gathered_sources", default=None)
+
+
+@contextmanager
+def gathering_sources() -> Iterator[None]:
+    token = _ACTIVE.set({})
+    try:
+        yield
+    finally:
+        _ACTIVE.reset(token)
 
 
 def _holder() -> dict[str, _Gathered]:
-    return _SHARED
+    held = _ACTIVE.get()
+    if held is None:
+        held = {}
+        _ACTIVE.set(held)
+    return held
 
 
 def record_gathered(query: object, sources: Any) -> int:
@@ -93,4 +99,4 @@ def take_gathered(*, max_age_s: float = _STALE_SECONDS) -> _Gathered | None:
 
 
 def clear_gathered() -> None:
-    _holder().pop("last", None)
+    _ACTIVE.set({})

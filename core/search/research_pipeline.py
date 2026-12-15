@@ -566,6 +566,19 @@ class ResearchSearchPipeline:
             try:
                 async with within_budget:
                     observed = await self._fetch_pages(group, deep=deep, current=current, completed=completed)
+            except asyncio.CancelledError:
+                # The desktop deadline can expire while sibling pages are
+                # still loading. Preserve completed reads in request order.
+                from core.search.gathered_sources import record_gathered
+
+                for hit in group:
+                    if (page := completed.get(hit.url)) is not None:
+                        opened.setdefault(page.resolved_url or page.url, page)
+                try:
+                    record_gathered(cleaned_query, opened.values() or attempted)
+                except (AttributeError, TypeError, ValueError):
+                    logger.warning("Could not retain interrupted reads", exc_info=True)
+                raise
             except TimeoutError:
                 if not within_budget.expired():
                     raise

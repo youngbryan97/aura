@@ -12,7 +12,16 @@ Gathering and summarising are different work with different failure modes.
 
 from __future__ import annotations
 
-from core.search.gathered_sources import clear_gathered, record_gathered, take_gathered
+import asyncio
+
+import pytest
+
+from core.search.gathered_sources import (
+    clear_gathered,
+    gathering_sources,
+    record_gathered,
+    take_gathered,
+)
 
 
 def setup_function() -> None:
@@ -100,8 +109,6 @@ def test_pages_gathered_in_a_child_task_reach_the_timer():
     the very turn it was written to save. The deferral registry had the
     identical bug an hour earlier.
     """
-    import asyncio
-
     async def main() -> object:
         clear_gathered()
 
@@ -117,3 +124,50 @@ def test_pages_gathered_in_a_child_task_reach_the_timer():
     held = asyncio.run(main())
     assert held is not None
     assert [item.url for item in held.sources] == ["https://example.invalid/a"]
+
+
+@pytest.mark.asyncio
+async def test_same_query_simultaneous_attempts_never_borrow_each_others_results():
+    from interface.routes.chat import _recovered_search_result
+
+    barrier = asyncio.Barrier(2)
+
+    async def attempt(label):
+        with gathering_sources():
+            assert take_gathered() is None
+            await asyncio.to_thread(record_gathered, "same", [{"url": "https://example.invalid", "snippet": label}])
+            await barrier.wait()
+            assert not _recovered_search_result("different", TimeoutError())["ok"]
+            result = _recovered_search_result("same", TimeoutError())
+            assert result["citations"] == [] and not result["results"][0]["fetched"]
+            return result["results"][0]["snippet"]
+
+    assert await asyncio.gather(attempt("first"), attempt("second")) == ["first", "second"]
+    assert take_gathered() is None
+
+
+@pytest.mark.asyncio
+async def test_cancellation_keeps_completed_pages_before_the_batch_finishes(monkeypatch):
+    from core.search.research_pipeline import ResearchSearchPipeline, SearchHit, SearchPage
+
+    pipeline = ResearchSearchPipeline()
+    hit = SearchHit("Map", "https://example.org/map")
+    opened = asyncio.Event()
+
+    async def candidates(*args, **kwargs):
+        return [hit]
+
+    async def fetch(group, *, completed, **kwargs):
+        completed[hit.url] = SearchPage(hit.url, hit.title, "A completed observation.")
+        opened.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(pipeline, "_search_candidates", candidates)
+    monkeypatch.setattr(pipeline, "_fetch_pages", fetch)
+    with gathering_sources():
+        task = asyncio.create_task(pipeline.search("map", force_refresh=True, retain=False))
+        await asyncio.wait_for(opened.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert take_gathered().sources[0].text == "A completed observation."
