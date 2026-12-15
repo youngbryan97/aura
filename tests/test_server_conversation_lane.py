@@ -107,6 +107,21 @@ asserting against a half-booted process that legitimately fails closed.
     patch_chat_lane(monkeypatch, "_runtime_inference_available", lambda *a, **k: True)
 
 
+@pytest.fixture
+def understood_desktop_request(monkeypatch):
+    from core.runtime.what_this_turn_asks import Asked, hold
+    from interface.routes import chat
+
+    async def read(said, **_):
+        reading = Asked(said, "on_machine", "act")
+        hold(reading)
+        return reading
+
+    # These are chat/desktop seam tests. The learned request reader has a
+    # resident client in the app, which these isolated executor tests lack.
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", read)
+
+
 def _bound_live_mind_controls_trace():
     return {
         "foreground_model_generation_consumed": True,
@@ -6579,7 +6594,7 @@ async def test_api_chat_desktop_owner_name_recall_routes_through_cognitive_engin
 
 
 @pytest.mark.asyncio
-async def test_api_chat_desktop_surface_plans_with_cognitive_engine_before_execution(monkeypatch):
+async def test_api_chat_desktop_surface_plans_with_cognitive_engine_before_execution(monkeypatch, understood_desktop_request):
     from core.providers import engine_connection_pool as pool_module
     from interface import server as server_module
     from interface.routes import chat as chat_routes
@@ -7021,7 +7036,7 @@ def test_desktop_task_verifier_allows_noncritical_warning_receipts():
 
 
 @pytest.mark.asyncio
-async def test_api_chat_desktop_objective_requires_cognitive_planning(monkeypatch):
+async def test_api_chat_desktop_objective_requires_cognitive_planning(monkeypatch, understood_desktop_request):
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -7955,6 +7970,7 @@ async def test_api_chat_desktop_capability_no_reply_fails_closed_without_invento
 )
 async def test_api_chat_self_sufficient_desktop_objective_skips_cognition(
     monkeypatch,
+    understood_desktop_request,
     objective,
 ):
     from interface import server as server_module
@@ -8063,7 +8079,7 @@ async def test_api_chat_self_sufficient_desktop_objective_skips_cognition(
 
 
 @pytest.mark.asyncio
-async def test_api_chat_desktop_no_reply_executes_self_summary_after_cognitive_attempt(monkeypatch):
+async def test_api_chat_desktop_no_reply_executes_self_summary_after_cognitive_attempt(monkeypatch, understood_desktop_request):
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -16678,7 +16694,7 @@ def test_desktop_required_search_classifier_skips_visible_desktop_objectives():
     assert should_collect is True
     assert query == "tardigrades"
     assert contract is not None
-    assert contract.required_skill == "web_search"
+    assert contract.requires_search is True
 
     should_collect, query, contract = chat_routes._should_collect_desktop_required_search_evidence(
         "Open Chrome and search for three articles about tardigrades."
@@ -16710,157 +16726,60 @@ def test_web_retrieval_retains_only_when_the_person_asks() -> None:
 
 @pytest.mark.asyncio
 async def test_api_chat_desktop_required_search_collects_evidence_before_cognition(monkeypatch):
-    from interface import server as server_module
-    from interface.routes import chat as chat_routes
+    from unittest.mock import AsyncMock
 
-    skill_calls = []
-    cognitive_calls = []
-    completed_exchanges = []
-    output_receipts = []
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.web_search import EnhancedWebSearchSkill
+    from interface.routes import chat, chat_inquiry_clarification
 
-    async def _fake_execute_governed_live_skill(skill_name, params, *, objective, extra_context=None):
-        skill_calls.append(
-            {
-                "skill_name": skill_name,
-                "params": dict(params),
-                "objective": objective,
-                "extra_context": dict(extra_context or {}),
-            }
-        )
-        return {
-            "ok": True,
-            "summary": "Tardigrades are microscopic animals known for cryptobiosis.",
-            "results": [
-                {
-                    "title": "Tardigrades overview",
-                    "url": "https://example.org/tardigrades",
-                    "snippet": "Tardigrades can survive extreme conditions by entering cryptobiosis.",
-                }
-            ],
-            "receipt_id": "search-receipt-1",
-        }
-
-    async def _fake_cognitive_turn(message, *args, **kwargs):
-        cognitive_calls.append(
-            {
-                "message": message,
-                "kwargs": dict(kwargs),
-            }
-        )
-        trace = kwargs.get("turn_trace")
-        if isinstance(trace, dict):
-            trace.update(
-                {
-                    "engine_think_invoked": True,
-                    "cognitive_engine_reply_accepted": True,
-                    "live_mind_context_present": True,
-                    "live_mind_snapshot_present": True,
-                    "live_mind_snapshot_ready": True,
-                    "live_mind_required_subsystems_ok": True,
-                    **_bound_live_mind_controls_trace(),
-                    "response_path": "cognitive_engine",
-                }
-            )
-        # The sources travel beside the message, in the turn's custody, with
-        # the fact that they were saved; the person's words are unchanged, and
-        # no instruction about how to answer rides along with them.
-        from core.conversation.turn_evidence_custody import turn_world_evidence
-
-        beside = "\n".join(turn_world_evidence())
-        assert "[SEARCHED the web for" in beside and "saved to memory" in beside
-        assert "https://example.org/tardigrades" in beside
-        assert "[SEARCHED" not in message and "Use only the evidence above" not in message
-        return "From my conversation memory, tardigrades can enter cryptobiosis."
-
-    async def _fake_begin_exchange(*_args, **_kwargs):
-        return "exchange-search"
-
-    async def _fake_complete_exchange(*args, **kwargs):
-        completed_exchanges.append((args, kwargs))
-        return None
-
-    async def _fake_output_receipt(*args, **kwargs):
-        output_receipts.append((args, kwargs))
-        return None
-
-    class _FakeMemoryFacade:
-        def __init__(self):
-            self.calls = []
-
-        async def commit_interaction(self, *args, **kwargs):
-            self.calls.append((args, kwargs))
-            return "memory-receipt"
-
-    memory = _FakeMemoryFacade()
-
-    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
-    patch_chat_lane(monkeypatch, "_notify_user_spoke", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(_chat_preflight, "_begin_logged_exchange", _fake_begin_exchange)
-    monkeypatch.setattr(_chat_preflight, "_complete_logged_exchange", _fake_complete_exchange)
-    patch_chat_lane(monkeypatch, "_emit_chat_output_receipt", _fake_output_receipt)
-    monkeypatch.setattr(_chat_memory_state, "_what_the_conversation_holds_for", AsyncCallFixture(return_value=""))
-    patch_chat_lane(monkeypatch, "_build_retained_memory_evidence_context", AsyncCallFixture(return_value=""))
-    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", _fake_cognitive_turn)
-    monkeypatch.setattr(_chat_capability_inventory, "_execute_governed_live_skill", _fake_execute_governed_live_skill)
-    monkeypatch.setattr(
-        chat_routes.ServiceContainer,
-        "get",
-        staticmethod(lambda name, default=None: memory if name == "memory_facade" else default),
+    skill = EnhancedWebSearchSkill
+    registration = SimpleNamespace(
+        name=skill.name, enabled=True, effect_scope="read_only", skill_class=skill,
+        input_model=skill.input_model, schema_def=skill.input_model.model_json_schema(),
     )
-    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status",
-        lambda: {
-            "conversation_ready": True,
-            "state": "ready",
-            "desired_model": "Cortex (32B)",
-            "desired_endpoint": "Cortex",
-            "foreground_endpoint": "Cortex",
-            "background_endpoint": "Brainstem",
-        },
-    )
-    _force_full_mind_runtime(monkeypatch, chat_routes)
+    monkeypatch.setattr(chat_inquiry_clarification, "discoverable_skills", lambda **_: {skill.name: registration})
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    dispatch = AsyncMock(return_value={"ok": True, "results": [{
+        "title": "Tardigrades overview",
+        "url": "https://example.org/tardigrades",
+        "snippet": "Tardigrades can survive extreme conditions by entering cryptobiosis.",
+    }]})
+    monkeypatch.setattr(_chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    cognitive_read = AsyncMock(side_effect=AssertionError("A bound source read does not require a model."))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", cognitive_read)
+    retain = AsyncMock(return_value="observed-tardigrades-receipt")
+    container_get = chat.ServiceContainer.get
+    monkeypatch.setattr(chat.ServiceContainer, "get", staticmethod(
+        lambda name, *args, **kwargs: SimpleNamespace(commit_interaction=retain)
+        if name == "memory_facade" else container_get(name, *args, **kwargs)
+    ))
 
-    response = await server_module.api_chat(
-        server_module.ChatRequest(
-            message=(
-                "From the live desktop user lane, use web_search to check one public fact "
-                "about tardigrades and save it as provisional research memory."
-            ),
-            session_id="desktop-search",
-        ),
-        SimpleNamespace(
-            headers={
-                "X-Aura-Surface": "desktop-ui",
-                "X-Aura-Require-CognitiveEngine": "true",
-            },
-            client=SimpleNamespace(host="test"),
-        ),
-        None,
-        None,
+    request = SimpleNamespace(
+        headers={"X-Aura-Surface": "desktop-ui", "X-Idempotency-Key": "desktop-bound-tardigrades"},
+        client=SimpleNamespace(host="test"),
     )
-
+    response = await chat.api_chat(
+        chat.ChatRequest(message="Search the web for tardigrade cryptobiosis and remember the result."),
+        request, None, None,
+    )
     payload = json.loads(response.body)
     assert response.status_code == 200
-    assert payload["status"] == "cognitive_engine"
-    assert "I checked live web evidence" not in payload["response"]
-    assert "Tardigrades can enter cryptobiosis." in payload["response"]
-    assert "From my conversation memory" not in payload["response"]
+    assert payload["status"] == "bound_inquiry_observed", payload
     assert "https://example.org/tardigrades" in payload["response"]
-    assert "provisional research memory" in payload["response"]
-    assert payload["live_turn_contract"]["full_mind_path"] is True
-    assert skill_calls and skill_calls[0]["skill_name"] == "web_search"
-    assert skill_calls[0]["extra_context"]["route"] == "chat.required_search_evidence"
-    assert skill_calls[0]["params"]["query"] == "tardigrades fact"
-    assert skill_calls[0]["params"]["deep"] is False
-    assert skill_calls[0]["params"]["retain"] is True
-    assert cognitive_calls
-    completed = cognitive_calls[0]["kwargs"]["completed_capability_evidence"]
-    assert completed["schema"] == "aura.completed_capability_evidence.v1"
-    assert completed["ok"] is True
-    assert {"web_search", "search_web"}.issubset(
-        set(completed["completed_capabilities"])
-    )
-    assert memory.calls
-    assert output_receipts
+    assert "Saved the observed entries" in payload["response"]
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    dispatch.assert_awaited_once()
+    assert dispatch.await_args.args[0] == skill.name
+    assert dispatch.await_args.args[1]["query"] == "tardigrade cryptobiosis"
+    assert dispatch.await_args.kwargs["extra_context"]["required_inquiry_source"] == "public_web"
+    retain.assert_awaited_once()
+    assert json.loads(retain.await_args.kwargs["outcome"])[0]["url"] == "https://example.org/tardigrades"
+    assert retain.await_args.kwargs["metadata"]["confidence_tier"] == "provisional"
+    cognitive_read.assert_not_awaited()
 
 
 @pytest.mark.asyncio

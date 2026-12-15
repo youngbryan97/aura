@@ -37,6 +37,8 @@ class Settled:
 
 def _without(asked: Asked, *kinds: str) -> Asked:
     """The reading where the turn cannot mean these kinds."""
+    if asked.effect not in kinds and not any(asked.by_effect.get(kind, 0.0) > 0.0 for kind in kinds):
+        return asked
     left = {name: p for name, p in asked.by_effect.items() if name not in kinds}
     total = sum(left.values())
     if not left or total <= 0.0:

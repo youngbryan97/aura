@@ -7206,9 +7206,9 @@ async def _lifted_execute_narrow_desktop_objective_before_cognition(
     # Either way she looks before she speaks — being asked about the
     # screen and having no perception of it is the blindness this
     # lane exists to prevent.
-    if _desktop_objective_self_sufficient_without_cognitive_text(
-        _semantic_user_message
-    ) or _screen_perception_needs_her_answer(_semantic_user_message):
+    if await asyncio.to_thread(
+        _desktop_objective_self_sufficient_without_cognitive_text, _semantic_user_message,
+    ) or await asyncio.to_thread(_screen_perception_needs_her_answer, _semantic_user_message):
         try:
             executed = await _run_desktop_objective_tracked(
                 _semantic_user_message,
@@ -10208,7 +10208,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
             allow_required_desktop_no_reply_repairs = _api_chat_turn_desktop_speech_must(_semantic_user_message)
 
-            if _desktop_objective_executable_after_cognitive_attempt(_semantic_user_message):
+            if await asyncio.to_thread(
+                _desktop_objective_executable_after_cognitive_attempt, _semantic_user_message,
+            ):
                 try:
                     internal_artifact_draft = str(
                         _live_turn_trace.get("desktop_internal_artifact_draft") or ""
