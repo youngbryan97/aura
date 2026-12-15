@@ -280,14 +280,26 @@ def _arrangement(given: Mapping[str, Any]) -> tuple[str, str, str]:
     return asked, f"more than one does, such as {said[0]}, or {said[1]}", "each of these keeps every rule"
 
 
-def _grid(given: Mapping[str, Any]) -> tuple[str, str, str]:
-    from core.reasoning.grid_puzzles import describe_grid_answer, parse_grid_puzzle, solve_grid_puzzle
+def _grid(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.reasoning.grid_puzzles import GridPuzzle, describe_grid_answer, parse_grid_puzzle, solve_grid_puzzle
 
-    puzzle = parse_grid_puzzle(str(given["text"]))
-    if puzzle is None:
-        raise ValueError("not a grid to fill")
+    if "rows" in given:
+        rows = given["rows"]
+        side = len(rows)
+        if (side not in (4, 9) or any(len(row) != side for row in rows)
+                or any(type(cell) is not int or not 0 <= cell <= side for row in rows for cell in row)):
+            raise ValueError("the supplied grid has invalid dimensions or cells")
+        puzzle = GridPuzzle(side, tuple(cell for row in rows for cell in row))
+    else:
+        puzzle = parse_grid_puzzle(str(given["text"]))
+        if puzzle is None:
+            raise ValueError("not a grid to fill")
     settled = solve_grid_puzzle(puzzle, budget_s=max(0.5, float(given["within_s"]) / 2.0))
-    return "the grid filled", describe_grid_answer(puzzle, settled), "proved" if settled.proven else "found, and not proved the only one"
+    checked = settled.proven or len(settled.solutions) > 1
+    status = ("proved" if settled.solution is not None else "refuted") if checked else "unresolved"
+    answer = (describe_grid_answer(puzzle, settled) if checked or settled.solution is not None
+              else "The work ended before a solution or contradiction was established.")
+    return "the grid filled", answer, settled.why, {"status": status, "solutions_seen": len(settled.solutions)}
 
 
 def _how_sure(given: Mapping[str, Any]) -> tuple[str, str, str]:
@@ -304,7 +316,11 @@ def _how_sure(given: Mapping[str, Any]) -> tuple[str, str, str]:
     said = ", ".join(f"{name} = {u.value:g} ± {u.standard:g}" for name, u in inputs.items())
     estimate = f"{budget.result.value:g} ± {budget.result.standard:g}"
     if budget.result.standard > 0:
-        estimate += f", with the largest contribution from {budget.dominant()}"
+        name, _, contribution = max(budget.contributions, key=lambda row: abs(row[2]))
+        if contribution ** 2 > budget.result.standard ** 2 / 2:
+            estimate += f", most of it from {name}"
+        else:
+            estimate += f", with the largest contribution from {name}"
     return (f"{expression} with {said}", estimate,
             "standard uncertainties carried through to first order, taking the inputs not to depend on each other")
 

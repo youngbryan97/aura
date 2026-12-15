@@ -18727,6 +18727,12 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
      "the parser accepted the source"),
     (_supporting_native_problem("python syntax", {"source": "answer = ("}),
      "the parser rejected the source at line 1"),
+    (_supporting_native_problem("grid", {"rows": [[1, 2, 3, 4], [3, 4, 1, 2], [2, 1, 4, 3], [4, 3, 2, 0]]}),
+     "proven the only solution"),
+    (_supporting_native_problem("game", {
+        "numbers": [{"name": "pile", "starts": 5, "least": 0, "most": 5}], "stuck_loses": True,
+        "moves": [{"name": "take", "changes": [{"number": "pile", "by": -1}], "fewest": 1, "most": 2}],
+    }), "the first player wins"),
 ])
 async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(monkeypatch, request_text, expected):
     from core.conversation.supporting_evidence import supporting_reply_evidence

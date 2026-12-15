@@ -140,6 +140,35 @@ class _Quantity(Form):
     to: str = Field(description="The unit it is wanted in: m/s")
 
 
+class _Grid(Form):
+    rows: list[list[int]] = Field(min_length=4, max_length=9)
+
+
+class _GameVariable(Form):
+    name: str
+    starts: int
+    least: int
+    most: int
+
+
+class _GameChange(Form):
+    number: str
+    by: int
+
+
+class _GameMove(Form):
+    name: str
+    changes: list[_GameChange]
+    fewest: int
+    most: int
+
+
+class _Game(Form):
+    numbers: list[_GameVariable]
+    moves: list[_GameMove]
+    stuck_loses: bool
+
+
 class _BoundedInput(Form):
     lower: int | str
     upper: int | str
@@ -183,6 +212,13 @@ def _problem(engine: str, form: type[Form], concern: Concern) -> dict[str, Any] 
     given: Mapping[str, Any] | None = concern.problems.get(engine)
     if given is None and engine == "mathematics":
         given = _written_as_mathematics(concern.what.strip())
+    if given is None and engine == "grid":
+        from core.reasoning.grid_puzzles import parse_grid_puzzle
+
+        puzzle = parse_grid_puzzle(concern.what)
+        if puzzle is not None:
+            given = {"rows": [list(puzzle.cells[start:start + puzzle.side])
+                              for start in range(0, len(puzzle.cells), puzzle.side)]}
     if given is None:
         return None
     try:
@@ -210,12 +246,6 @@ def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callab
     _NATIVE_FORMS[engine] = name, form
     return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine,
                          available=lambda concern: _problem(engine, form, concern) is not None)
-
-
-def _grid_available(concern: Concern) -> bool:
-    from core.reasoning.grid_puzzles import parse_grid_puzzle
-
-    return parse_grid_puzzle(concern.what) is not None
 
 
 def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
@@ -283,12 +313,10 @@ async def arrangement(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("arrangement", _Arrangement, concern)
 
 
-@a_way_she_can("filling in a grid puzzle", "solves a number grid with blanks, such as a Sudoku, and says whether its answer is the only one",
-               available=_grid_available, exact_input=True)
+@_exact_way("grid", _Grid, "filling in a grid puzzle",
+               "solves a square number grid and checks the uniqueness of the solution")
 async def grid(concern: Concern) -> Worked | DeferredWork | None:
-    if not await asyncio.to_thread(_grid_available, concern):
-        return None
-    return await worked_apart("grid", {"text": concern.what}, within_s=concern.has_s)
+    return await _put_to("grid", _Grid, concern)
 
 
 @_exact_way("how sure", _HowSure, "working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
@@ -313,18 +341,10 @@ async def python_syntax(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("python syntax", _PythonSyntax, concern)
 
 
-@a_way_she_can("solving a game of moves",
-               "works out who wins a game two players take turns at, from its rules, and how, or that neither can force a win",
-               available=lambda concern: "game" in concern.problems, exact_input=True)
+@_exact_way("game", _Game, "solving a game of moves",
+               "works out who can force a win in a finite alternating game under the supplied rules")
 async def game(concern: Concern) -> Worked | DeferredWork | None:
-    """A game given in the engine's form, worked out; nothing where none is given. Its rules are never written by her
-    model: a game she is playing holds its own rules, as she learned them, and its own exact solver for what is small
-    enough to work out to the end (core/agency/what_a_small_ending_comes_to.py). LIVE 30 November 2026 a hard decision
-    at chess was put to her model to write as a game of numbers, which chess is not, for 45 s of her turn."""
-    given = concern.problems.get("game")
-    if given is None:
-        return None
-    return await worked_apart("game", given, within_s=concern.has_s)
+    return await _put_to("game", _Game, concern)
 
 
 @_exact_way("total", _Total, "counting the ways to make a total",
