@@ -7989,6 +7989,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     if _owner_text_turn and body.binding_reply_to is None and floor_input is None:
         from interface.routes.chat_bound_self import run_bound_self_description
 
+        from interface.routes.chat_floor_analysis import run_explicit_native_problem
+
+        if (native_problem := await run_explicit_native_problem(_semantic_user_message)) is not None:
+            return native_problem
+
         # A complete question about the runtime can use its own records even
         # when pasted. Only the effect and continuation readers below require
         # the text to have been typed by the owner.
