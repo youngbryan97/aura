@@ -603,8 +603,7 @@ class ResearchSearchPipeline:
         evidence_limit = max(5, wanted_pages)
         chunks = self._rerank_chunks(cleaned_query, admitted_queries, pages, attempted,
                                      evidence_limit=max(8, evidence_limit))
-        allow_model = (ctx.get("consult_model") is True and not evidence_only
-                       and bool(observed_page_passages(chunks[:evidence_limit])))
+        allow_model = ctx.get("consult_model") is True and not evidence_only
         stage_started = time.perf_counter()
         synthesized = await self._synthesize_answer(
             cleaned_query, chunks, ctx, allow_model=allow_model, evidence_limit=evidence_limit,
@@ -1429,12 +1428,18 @@ class ResearchSearchPipeline:
     ) -> dict[str, Any]:
         top_chunks = chunks[:evidence_limit]
         source_reading = query_requires_source_reading(query)
-        cited = {item["url"]: item["title"] for item in top_chunks if item.get("url")}
+        # Discovery snippets survive a failed fetch. One successful page
+        # cannot promote adjacent snippets to observations of other pages.
+        passages = observed_page_passages(top_chunks)
+        material = passages or top_chunks
+        cited = {item["url"]: item["title"] for item in material if item.get("url")}
         citations = [{"title": title, "url": url} for url, title in cited.items()]
 
-        answer, facts = self._deterministic_synthesis(query, top_chunks) if top_chunks else ("", [])
+        answer, facts = self._deterministic_synthesis(query, material) if material else ("", [])
+        if not passages:
+            facts = []
         mode = "deterministic_evidence"
-        if allow_model and top_chunks:
+        if allow_model and passages:
             from core.security.injection_canary import canaried_lane
             from core.security.prompt_fencing import fence
 
@@ -1445,7 +1450,7 @@ class ResearchSearchPipeline:
             ]
             if source_reading:
                 prompt_lines.append("Describe the requested source from the observed passages.")
-            consulted = top_chunks[:5]
+            consulted = passages[:5]
             chars_per_source = 8000 if len(consulted) <= 3 else 4000
             with canaried_lane("research_pipeline.synthesis") as lane:
                 for index, item in enumerate(consulted, start=1):
