@@ -710,6 +710,15 @@ async def _read_named_document(user_message: str, url: str) -> dict[str, Any]:
     logger.info("Read the address the person named: %s (%d chars).", url[:90], len(body))
     from core.utils.readable_text import source_text_digest
 
+    material_digest = await asyncio.to_thread(source_text_digest, body)
+    if turn is not None:
+        turn.record_receipt("supporting_document_read", {
+            "utterance_digest": hashlib.sha256(user_message.encode()).hexdigest(),
+            "address_digest": hashlib.sha256(url.encode()).hexdigest(),
+            "material_digest": material_digest,
+            "characters_observed": len(body),
+            "characters_kept": min(len(body), 20000),
+        }, once=True)
     return {
         "ok": True,
         "url": url,
@@ -717,7 +726,7 @@ async def _read_named_document(user_message: str, url: str) -> dict[str, Any]:
         "text": body[:20000],
         "chars": len(body),
         "evidence_kind": "article_body",
-        "material_digest": await asyncio.to_thread(source_text_digest, body),
+        "material_digest": material_digest,
         "resolved_url": str(payload.get("url") or result.get("url") or url),
     }
 

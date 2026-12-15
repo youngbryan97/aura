@@ -255,3 +255,26 @@ def test_a_page_served_as_html_is_read_as_its_prose(monkeypatch):
     got = asyncio.run(_collect_named_url_evidence("https://en.wikipedia.org/wiki/Bam_Adebayo%27s_83-point_game"))
     assert got["ok"] is True
     assert "<span>" not in got["text"] and "scored 83 points" in got["text"]
+
+
+@pytest.mark.asyncio
+async def test_named_document_receipt_distinguishes_readable_body_and_transport(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_no_reply, chat_turn_evidence
+
+    url = "https://example.org/report"
+    question = f"Read {url} and tell me what it says."
+    body = "This report lists four findings."
+
+    async def read(*_args, **_kwargs):
+        return {"ok": True, "response_received": True, "status": 200, "text": body}
+
+    monkeypatch.setattr(chat_turn_evidence._chat_capability_inventory, "_execute_governed_live_skill", read)
+    with bind_turn(TurnOutcome()) as turn:
+        readback = await chat_turn_evidence._read_named_document(question, url)
+        receipt, = [r["payload"] for r in turn.receipts() if r["kind"] == "supporting_document_read"]
+        assert receipt["material_digest"] == readback["material_digest"]
+        assert receipt["characters_kept"] == len(body)
+        assert "HTTP 200. Aura read text from the response body." in chat_no_reply.observed_source_status(question)
+        assert "four findings" not in str(receipt)
+        assert chat_no_reply.observed_source_status(question + " Again.") == ""

@@ -438,8 +438,7 @@ def _filter_required_search_result_by_subject(
 
     if not bool(result.get("ok")):
         return result
-    from core.cognition.evidence_relevance import assess_evidence_alignment
-
+    from core.cognition.evidence_relevance import assess_evidence_alignments
     from core.search.page_text import observed_page_passages
 
     observed = observed_page_passages(result.get("chunks"))
@@ -454,16 +453,10 @@ def _filter_required_search_result_by_subject(
     kept_chunks = []
     kept: list[dict[str, str]] = []
     measurements: list[dict[str, Any]] = []
-    for entry, chunk in candidates[:5]:
-        passage = " ".join(
-            part
-            for part in (
-                str(entry.get("title") or "").strip(),
-                str(entry.get("snippet") or "").strip(),
-            )
-            if part
-        )
-        verdict = assess_evidence_alignment(user_message, passage)
+    selected = candidates[:5]
+    passages = [f"{entry['title']} {entry['snippet']}".strip() for entry, _ in selected]
+    verdicts = assess_evidence_alignments(user_message, passages)
+    for (entry, chunk), verdict in zip(selected, verdicts, strict=True):
         measurements.append(
             {
                 "title": str(entry.get("title") or "")[:120],
@@ -484,19 +477,14 @@ def _filter_required_search_result_by_subject(
                     "text": entry["snippet"],
                 })
 
-    summary = " ".join(
-        str(
-            result.get("summary")
-            or result.get("answer")
-            or result.get("synthesis")
-            or ""
-        ).split()
-    )
-    summary_verdict = assess_evidence_alignment(user_message, summary) if summary else None
-    # A composite answer cannot be attributed to the surviving subset.
-    # Project from the surviving rows so no alternate payload (including
-    # nested chunks or a formatted message) can reintroduce discarded text.
-    aligned_summary = summary_verdict is not None and summary_verdict.relevant
+    # A composite answer cannot be attributed to a selected subset. The
+    # summary-only compatibility form is evaluated only without source rows.
+    summary = ""
+    aligned_summary = False
+    if not candidates:
+        summary = " ".join(str(result.get("summary") or result.get("answer") or result.get("synthesis") or "").split())
+        if summary:
+            aligned_summary = assess_evidence_alignments(user_message, (summary,))[0].relevant
     filtered = {key: result[key] for key in (
         "ok", "skill", "tool", "query", "status", "partial", "cached", "artifact_id",
     ) if key in result}

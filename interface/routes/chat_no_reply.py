@@ -372,27 +372,34 @@ def observed_source_status(message: str) -> str:
         return ""
     digest = sha256(message.encode()).hexdigest()
     observed: dict[str, tuple[int, bool]] = {}
+    bodies: set[str] = set()
     for receipt in turn.receipts():
-        if receipt["kind"] != "supporting_http_response":
-            continue
         payload = receipt["payload"]
-        status = payload.get("status")
-        if payload.get("utterance_digest") == digest and type(status) is int and 100 <= status <= 599:
-            address = str(payload.get("address_digest") or "")
-            observed[address] = status, payload.get("limited") is True
+        if payload.get("utterance_digest") != digest:
+            continue
+        address = str(payload.get("address_digest") or "")
+        if receipt["kind"] == "supporting_document_read" and address:
+            bodies.add(address)
+        if receipt["kind"] == "supporting_http_response":
+            status = payload.get("status")
+            if type(status) is int and 100 <= status <= 599:
+                observed[address] = status, payload.get("limited") is True
+    readable = " Aura read text from the response body." if bodies == observed.keys() and observed else ""
     if not observed:
-        return ""
+        return "Aura read text from the response body." if bodies else ""
+    if bodies and not readable:
+        readable = " Aura read text from some of the response bodies."
     if len(observed) == 1:
         from core.conversation.what_the_world_says import links_in
 
         address = "One of the addresses" if len(set(links_in(message))) > 1 else "The address"
         status, limited = next(iter(observed.values()))
         body_limit = " The response exceeded the reader’s body limit." if limited else ""
-        return f"{address} you supplied returned HTTP {status}.{body_limit}"
+        return f"{address} you supplied returned HTTP {status}.{body_limit}{readable}"
     statuses = ", ".join(str(status) for status, _ in observed.values())
     limited = any(limited for _, limited in observed.values())
     body_limit = " At least one response exceeded the reader’s body limit." if limited else ""
-    return f"The addresses read for this turn returned HTTP {statuses}.{body_limit}"
+    return f"The addresses read for this turn returned HTTP {statuses}.{body_limit}{readable}"
 
 
 def _remaining_evidence(message: str) -> str:
