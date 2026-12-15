@@ -85,7 +85,7 @@ def _user_state() -> AuraState:
     return state
 
 
-def test_social_context_keeps_cues_when_ava_analysis_fails():
+def test_social_context_keeps_observed_context_when_ava_analysis_fails():
     async def scenario():
         tracker = get_degradation_tracker()
         tracker.reset()
@@ -102,9 +102,7 @@ def test_social_context_keeps_cues_when_ava_analysis_fails():
         assert result is state
         assert ava.analysis_calls == 1
         assert ava.context_calls == 1
-        assert state.cognition.modifiers["interaction_style"] == "balanced_flow"
         assert state.cognition.modifiers["social_context"] == "steady, warm, concise social context"
-        assert "careful" in state.cognition.modifiers["lexical_mirror"]
         assert any(
             "Ava message analysis failed" in record.action
             for record in tracker.recent(subsystem="social_context_phase")
@@ -114,7 +112,7 @@ def test_social_context_keeps_cues_when_ava_analysis_fails():
     asyncio.run(scenario())
 
 
-def test_social_context_keeps_local_cues_when_context_injection_fails():
+def test_social_context_clears_old_length_based_claims_when_context_is_unavailable():
     async def scenario():
         tracker = get_degradation_tracker()
         tracker.reset()
@@ -122,11 +120,12 @@ def test_social_context_keeps_local_cues_when_context_injection_fails():
         phase = SocialContextPhase(SocialContainer(ava=ava))
         state = _user_state()
 
+        state.cognition.modifiers.update(interaction_style="proactive_engagement", desired_brevity="extreme")
         await phase.execute(state, objective="ok")
 
         assert ava.context_calls == 1
-        assert state.cognition.modifiers["interaction_style"] == "proactive_engagement"
-        assert state.cognition.modifiers["desired_brevity"] == "extreme"
+        assert "interaction_style" not in state.cognition.modifiers
+        assert "desired_brevity" not in state.cognition.modifiers
         assert "social_context" not in state.cognition.modifiers
         assert any(
             "context injection failed" in record.action
@@ -147,7 +146,6 @@ def test_social_context_abstains_without_exact_active_estimator():
 
         await phase.execute(state, objective="Please keep this careful and grounded.")
 
-        assert state.cognition.modifiers["interaction_style"] == "balanced_flow"
         assert state.cognition.modifiers["social_context"] == "available context"
         assert "relational_register" not in state.cognition.modifiers
         assert tracker.count("social_context_phase") == 0
@@ -175,10 +173,5 @@ def test_social_context_clamps_calibrated_confidence_and_sets_register():
         assert state.cognition.modifiers["social_state_confidence"] == 1.0
         assert state.cognition.modifiers["social_state_is_hypothesis"] is True
         assert state.cognition.modifiers["relational_register"] == "repair"
-        assert state.cognition.modifiers["lexical_mirror"][:3] == [
-            "let's",
-            "release",
-            "polished",
-        ]
 
     asyncio.run(scenario())

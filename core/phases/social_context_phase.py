@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import re
 from typing import Any
 
 from core.container import ServiceContainer
@@ -30,36 +29,6 @@ _SOCIAL_RECOVERABLE_ERRORS = (
     ConnectionError,
     TimeoutError,
 )
-_WORD_PATTERN = re.compile(r"[A-Za-z][A-Za-z'-]{2,}")
-_STOP_WORDS = {
-    "the",
-    "a",
-    "an",
-    "is",
-    "are",
-    "and",
-    "or",
-    "but",
-    "for",
-    "with",
-    "that",
-    "this",
-    "from",
-    "have",
-    "has",
-    "had",
-    "was",
-    "were",
-    "you",
-    "your",
-    "yours",
-    "i",
-    "me",
-    "my",
-    "mine",
-    "we",
-    "our",
-}
 
 
 def _record_social_degradation(
@@ -147,7 +116,7 @@ class SocialContextPhase(Phase):
             ava = None
             _record_social_degradation(
                 exc,
-                action="continued with local engagement cues after Ava service lookup failed",
+                action="continued with the other social observations after Ava service lookup failed",
                 stage="ava_lookup",
             )
 
@@ -155,7 +124,8 @@ class SocialContextPhase(Phase):
         if state.cognition.current_origin in ("user", "voice", "admin") and ava:
             await self._analyze_user_message(ava, objective_text)
 
-        self._apply_engagement_cues(modifiers, objective_text)
+        for old in ("mirror_length_target", "interaction_style", "desired_brevity", "lexical_mirror"):
+            modifiers.pop(old, None)
         if ava:
             self._synchronize_ava_context(ava, modifiers)
         self._apply_theory_of_mind_register(modifiers)
@@ -173,12 +143,13 @@ class SocialContextPhase(Phase):
             from core.conversation.session_scope import (
                 current_conversation_session,
                 current_conversation_turn,
+                current_user_question,
             )
 
             session_id, turn_id = current_conversation_session(), current_conversation_turn()
             if session_id and turn_id:
                 reading = await asyncio.to_thread(
-                    chat_pragmatic_evidence, message, session_id=session_id, turn_id=turn_id,
+                    chat_pragmatic_evidence, current_user_question() or message, session_id=session_id, turn_id=turn_id,
                 )
                 if reading is not None:
                     modifiers["pragmatic_evidence"] = {**reading, "turn_id": turn_id, "session_id": session_id}
@@ -202,34 +173,6 @@ class SocialContextPhase(Phase):
                 stage="ava_analysis",
             )
 
-    def _apply_engagement_cues(self, modifiers: dict[str, Any], objective: str) -> None:
-        words = _WORD_PATTERN.findall(objective.lower())
-        user_msg_len = len(words)
-
-        modifiers["mirror_length_target"] = user_msg_len
-        if user_msg_len < 4:
-            modifiers["interaction_style"] = "proactive_engagement"
-            modifiers["desired_brevity"] = "extreme"
-            logger.debug("SocialContext: User under-engaging. Pushing proactive engagement.")
-        elif user_msg_len > 100:
-            modifiers["interaction_style"] = "backchannel_heavy"
-            modifiers["desired_brevity"] = "low"
-            logger.debug("SocialContext: User over-explaining. Pushing backchannel logic.")
-        else:
-            modifiers["interaction_style"] = "balanced_flow"
-            modifiers["desired_brevity"] = "moderate"
-
-        seen: set[str] = set()
-        signal_words = []
-        for word in words:
-            if word in _STOP_WORDS or len(word) <= 4 or word in seen:
-                continue
-            seen.add(word)
-            signal_words.append(word)
-            if len(signal_words) >= 5:
-                break
-        modifiers["lexical_mirror"] = signal_words
-
     def _synchronize_ava_context(self, ava: Any, modifiers: dict[str, Any]) -> None:
         context_provider = getattr(ava, "get_context_injection", None)
         if not callable(context_provider):
@@ -239,7 +182,7 @@ class SocialContextPhase(Phase):
         except _SOCIAL_RECOVERABLE_ERRORS as exc:
             _record_social_degradation(
                 exc,
-                action="kept local social cues after Ava context injection failed",
+                action="continued with the other social observations after Ava context injection failed",
                 stage="ava_context",
             )
             return
@@ -275,7 +218,7 @@ class SocialContextPhase(Phase):
         except _SOCIAL_RECOVERABLE_ERRORS as exc:
             _record_social_degradation(
                 exc,
-                action="kept local social cues without calibrated exact-agent register",
+                action="continued without a calibrated register for this person",
                 stage="theory_of_mind",
             )
 

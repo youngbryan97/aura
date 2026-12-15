@@ -1223,6 +1223,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
     @staticmethod
     def _pragmatic_reading(state: AuraState) -> str:
         """Render attributed meaning and conflict without assigning an intention."""
+        import json
+
         from core.conversation.session_scope import (
             current_conversation_session,
             current_conversation_turn,
@@ -1245,6 +1247,20 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             lines.append("- The speaker supplied an interpretation of this utterance: " + ", ".join(modes) + ".")
         if reading.get("incongruent"):
             lines.append("- Attributed accounts in the same scope disagree. The evidence leaves the cause open.")
+        for evidence in reading.get("scoped_evidence", ())[:4]:
+            if not isinstance(evidence, dict) or not (evidence.get("observations") or evidence.get("withholding")):
+                continue
+            proposition = evidence["proposition"]
+            observations = tuple(
+                {"source": source[:160], "agrees": value, "observed_at": at, "value": observed[:160]}
+                for source, value, at, observed in evidence["observations"][:4]
+            )
+            record = {
+                "proposition": {key: value[:160] for key, value in proposition.items()},
+                "status": evidence["status"], "observations": observations,
+                "explicit_withholding": bool(evidence["withholding"]),
+            }
+            lines.append("- Scoped evidence " + json.dumps(record, ensure_ascii=True, sort_keys=True))
         return "\n".join(["## PRAGMATIC EVIDENCE", *lines]) if lines else ""
 
     def _build_compact_router_system_prompt(self, state: AuraState, objective: str = "") -> str:

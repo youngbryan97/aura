@@ -8,7 +8,11 @@ from core.cognition import semantic_runtime
 from core.cognition.concept_handle import ConceptRegistry
 from core.cognition.semantic_development import SemanticDevelopment
 from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
-from core.conversation.session_scope import conversation_session_var, conversation_turn_var
+from core.conversation.session_scope import (
+    conversation_session_var,
+    conversation_turn_var,
+    user_question_var,
+)
 from core.language.contextual_usage import MeaningFeedback, UsageEvent, UsageRelation
 from core.phases.response_generation_unitary import UnitaryResponsePhase
 from core.phases.social_context_phase import SocialContextPhase
@@ -82,7 +86,24 @@ async def test_scoped_disagreement_reaches_the_voice_without_a_stance_label(turn
     rendered = _render(modifiers)
     assert rendered.startswith(HEADING)
     assert "in the same scope disagree" in rendered
+    assert '"value": "closed"' in rendered and '"scope": "inspection-1"' in rendered
+    assert '"source": "sensor"' in rendered and '"status": "observed_false"' in rendered
     assert "deception" not in rendered
+
+
+@pytest.mark.asyncio
+async def test_prompt_context_keeps_the_original_utterance_as_evidence_subject(turn):
+    turn.store.observe_usage(_usage(turn))
+    turn.store.observe_meaning_feedback(
+        MeaningFeedback("clarification", turn.source, "open", "vent", "user_correction", observed_at=12, mode="joke"),
+    )
+    augmented = "A retained measurement goes beside this turn.\n\n" + MESSAGE
+    assert await _read(augmented) == {}
+    token = user_question_var.set(MESSAGE)
+    try:
+        assert "joke" in _render(await _read(augmented))
+    finally:
+        user_question_var.reset(token)
 
 
 @pytest.mark.asyncio
