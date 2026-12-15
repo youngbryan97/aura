@@ -180,3 +180,49 @@ async def test_path_reaches_the_ordinary_floor_chat_handler_with_no_generation()
     observation, = turn.floor_problem_outcomes
     assert observation["kind"] == "lattice_path" and observation["work"] > 0
     assert not turn.model_generation
+
+
+def test_fixed_frame_origin_proof_covers_every_start_in_a_huge_box():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    width = 10**45
+    proof = LatticePathSpec.model_validate({
+        "origin": [1, 1], "offsets": [[0, 1], [0, -4, 1]],
+        "bounds": [[0, width], [0, width]], "horizon": 4, "check_fixed_frame_origins": True,
+    }).prove(fuel=500)
+    # The second axis reaches its minimum at k=2. Using only the two endpoints
+    # would claim starts with second coordinate 0, 1, 2, or 3.
+    origins = proof["origins_for_full_horizon"]
+    assert origins["status"] == "proved"
+    assert origins["boundary_origin_box"] == ((0, width - 4), (4, width))
+    assert origins["boundary_origin_count"] == (width - 3)**2
+    assert proof["last_step"] == 0
+
+
+def test_fixed_frame_returns_a_concrete_origin_when_a_blocker_breaks_reuse():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    proof = LatticePathSpec.model_validate({
+        "origin": [0, 0], "offsets": [[0, 1], [0, -1]],
+        "bounds": [[0, 10], [-10, 10]], "blockers": [[[5, 5], [5, 5]]],
+        "horizon": 4, "check_fixed_frame_origins": True,
+    }).prove(fuel=500)
+    result = proof["origins_for_full_horizon"]
+    assert result["status"] == "mixed_or_blocked"
+    witness = result["blocked_example"]
+    x, y = witness["origin"]
+    step = witness["step"]
+    assert (x + step, y - step) == (5, 5)
+    assert 0 <= x <= 6 and -6 <= y <= 10
+
+
+def test_blocked_origin_does_not_prevent_checking_other_origins():
+    from core.cognition.lattice_paths import LatticePathSpec
+
+    proof = LatticePathSpec.model_validate({
+        "origin": [0], "offsets": [[0, 1]], "bounds": [[0, 9]], "blockers": [[[0, 0]]],
+        "horizon": 2, "check_fixed_frame_origins": True,
+    }).prove(fuel=100)
+    assert proof["samples"] == 0 and proof["stopped_at"] == 0
+    assert proof["reason"] == "blocker" and proof["last_position"] is None
+    assert proof["origins_for_full_horizon"]["blocked_example"] == {"step": 0, "origin": (0,)}

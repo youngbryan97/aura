@@ -64,6 +64,23 @@ def _inside(
         left, right = max(lower, interval[0]), min(upper, interval[1])
         return [(left, right)] if left <= right else []
 
+    pieces = _monotone_pieces(coefficients, lower, upper, work)
+    hits = []
+    for left, right, sign in pieces:
+        low, high = band if sign == 1 else (-band[1], -band[0])
+        first = _first_at_least(coefficients, low, left, right, sign, work)
+        last = _first_at_least(coefficients, high + 1, first, right, sign, work) - 1
+        if first <= last:
+            hits.append((first, last))
+    return _merge(hits)
+
+
+
+def _monotone_pieces(
+    coefficients: Polynomial, lower: int, upper: int, work: AffineWork,
+) -> list[tuple[int, int, int]]:
+    if len(coefficients) <= 2 or lower == upper:
+        return [(lower, upper, 1 if len(coefficients) == 1 or coefficients[-1] >= 0 else -1)]
     # Split at sign changes of P(k+1)-P(k). The degree drops at each
     # recursion. Monotonicity is on integer samples and includes plateaus.
     delta = tuple(sum(coefficients[j] * comb(j, i) for j in range(i + 1, len(coefficients)))
@@ -82,15 +99,61 @@ def _inside(
     if cursor < upper:
         pieces.append((cursor, upper - 1, -1))
     pieces.append((upper, upper, 1))
-    hits = []
-    for left, right, sign in pieces:
-        low, high = band if sign == 1 else (-band[1], -band[0])
-        first = _first_at_least(coefficients, low, left, right, sign, work)
-        last = _first_at_least(coefficients, high + 1, first, right, sign, work) - 1
-        if first <= last:
-            hits.append((first, last))
-    return _merge(hits)
+    return pieces
 
+
+def _extrema(coefficients: Polynomial, upper: int, work: AffineWork) -> Interval:
+    values = [_evaluate(coefficients, step, work)
+              for low, high, _ in _monotone_pieces(coefficients, 0, upper, work)
+              for step in (low, high)]
+    return min(values), max(values)
+
+
+def _boundary_origin_box(
+    paths: tuple[tuple[Polynomial, ...], ...],
+    origin: list[int],
+    bounds: Box,
+    horizon: int,
+    blockers: tuple[Box, ...],
+    work: AffineWork,
+) -> dict[str, object]:
+    """Invert a whole path against fixed world bounds for all its origins."""
+    period = len(paths)
+    extents = []
+    for axis, old in enumerate(origin):
+        extrema = [_extrema((path[axis][0] - old, *path[axis][1:]), (horizon - phase) // period, work)
+                   for phase, path in enumerate(paths) if phase <= horizon]
+        extents.append((min(lo for lo, _ in extrema), max(hi for _, hi in extrema)))
+    admissible = tuple((low - lo, high - hi) for (low, high), (lo, hi) in zip(bounds, extents, strict=True))
+    if any(low > high for low, high in admissible):
+        return {"boundary_origin_box": None, "boundary_origin_count": 0, "status": "empty"}
+
+    # If any possible origin intersects a blocker at a step, the same step
+    # moves the origin box into contact with that blocker. Pull the contact
+    # back to a concrete origin. Without such a witness the whole box is safe.
+    earliest: tuple[int, tuple[int, ...]] | None = None
+    for phase, path in enumerate(paths):
+        last = (horizon - phase) // period
+        if last < 0:
+            continue
+        displacement = tuple((poly[0] - old, *poly[1:]) for poly, old in zip(path, origin, strict=True))
+        for blocker in blockers:
+            target = tuple((low - hi, high - lo) for (low, high), (lo, hi)
+                           in zip(blocker, admissible, strict=True))
+            if hits := _box_runs(displacement, target, (0, last), work):
+                cycle = hits[0][0]
+                step = cycle * period + phase
+                if earliest is None or step < earliest[0]:
+                    values = [_evaluate(poly, cycle, work) for poly in displacement]
+                    witness = tuple(max(lo, low - value) for (lo, _), (low, _), value
+                                    in zip(admissible, blocker, values, strict=True))
+                    earliest = step, witness
+    count = prod(hi - lo + 1 for lo, hi in admissible)
+    work.check(count)
+    result = {"boundary_origin_box": admissible, "boundary_origin_count": count, "status": "proved" if earliest is None else "mixed_or_blocked"}
+    if earliest is not None:
+        result["blocked_example"] = {"step": earliest[0], "origin": earliest[1]}
+    return result
 
 def _box_runs(
     path: tuple[Polynomial, ...], box: Box, steps: Interval, work: AffineWork,
@@ -147,11 +210,6 @@ def lattice_reach(
     work.charge(dimensions * (1 + len(blockers)))
     work.check(horizon, *origin, *(v for axis in offsets for v in axis),
                *(v for box in (bounds, *blockers) for pair in box for v in pair))
-    if not all(lo <= value <= hi for value, (lo, hi) in zip(origin, bounds, strict=True)):
-        raise ValueError("the starting point lies outside the domain")
-    if any(all(lo <= value <= hi for value, (lo, hi) in zip(origin, box, strict=True)) for box in blockers):
-        raise ValueError("the starting point is blocked")
-
     path = tuple((value, *polynomial[1:]) for value, polynomial in zip(origin, offsets, strict=True))
     last, reason = _reachable_prefix(path, bounds, blockers, horizon, work)
     return LatticeReach(path, last, last + 1 if last < horizon else None, reason, work.spent)
@@ -205,11 +263,29 @@ def _periodic_reach(
 def describe_lattice_reach(result: dict[str, object]) -> str:
     last = result["last_step"]
     reason = result["reason"]
-    if reason == "horizon":
-        return f"All samples through step {last} are reachable under the supplied bounds and blockers."
-    stop = result["stopped_at"]
-    obstruction = "a blocked region" if reason == "blocker" else "the domain boundary"
-    return f"The reachable samples run through step {last}. Step {stop} meets {obstruction}."
+    if last == -1:
+        summary = ("The starting position is blocked." if reason == "blocker"
+                   else "The starting position lies outside the domain.")
+    elif reason == "horizon":
+        summary = f"All samples through step {last} are reachable under the supplied bounds and blockers."
+    else:
+        stop = result["stopped_at"]
+        obstruction = "a blocked region" if reason == "blocker" else "the domain boundary"
+        summary = f"The reachable samples run through step {last}. Step {stop} meets {obstruction}."
+    if (placements := result.get("placement_count")) is not None:
+        summary += f" This step interval applies to all {placements} shifts of the entire frame."
+    origins = result.get("origins_for_full_horizon")
+    if isinstance(origins, dict):
+        count = origins["boundary_origin_count"]
+        if origins["status"] == "empty":
+            summary += " No starting position keeps the full path inside the fixed boundary."
+        elif origins["status"] == "proved":
+            summary += f" All {count} starting positions in the reported box can follow the full path."
+        else:
+            witness = origins["blocked_example"]
+            summary += (f" There are {count} starts that fit the boundary. A blocker rules out "
+                        f"the start {tuple(witness['origin'])} at step {witness['step']}.")
+    return summary
 
 
 class LatticePathSpec(BaseModel):
@@ -223,6 +299,7 @@ class LatticePathSpec(BaseModel):
     horizon: int = Field(ge=0)
     # Later residues use separate displacement polynomials in the cycle index.
     following_phases: list[list[list[int]]] = Field(default_factory=list, max_length=31)
+    check_fixed_frame_origins: bool = False
     co_moving_shifts: list[list[int]] | None = Field(default=None, max_length=32)
 
     def prove(self, *, fuel: int, max_bits: int = 4096) -> dict[str, object]:
@@ -235,8 +312,14 @@ class LatticePathSpec(BaseModel):
                 self.horizon, work,
             )
             cycle, residue = divmod(result.last_step, len(paths))
-            last_position = tuple(_evaluate(axis, cycle, work) for axis in paths[residue])
+            last_position = (tuple(_evaluate(axis, cycle, work) for axis in paths[residue])
+                             if result.last_step >= 0 else None)
             family = {}
+            if self.check_fixed_frame_origins:
+                family["origins_for_full_horizon"] = _boundary_origin_box(
+                    paths, self.origin, tuple(map(tuple, self.bounds)), self.horizon,
+                    tuple(tuple(map(tuple, box)) for box in self.blockers), work,
+                )
             if self.co_moving_shifts is not None:
                 shifts = self.co_moving_shifts
                 if len(shifts) != len(self.origin) or any(len(axis) != 2 or axis[0] > axis[1] for axis in shifts):
@@ -250,8 +333,10 @@ class LatticePathSpec(BaseModel):
                     "co_moving_shifts": shifts,
                     "placement_count": placements,
                     "placement_sample_pairs": total,
-                    "last_position_box": [(point + lo, point + hi)
-                                          for point, (lo, hi) in zip(last_position, shifts, strict=True)],
+                    "last_position_box": (
+                        [(point + lo, point + hi) for point, (lo, hi) in zip(last_position, shifts, strict=True)]
+                        if last_position is not None else None
+                    ),
                     "translation_rule": "Add each shift to the base path, bounds, and all blockers. "
                                         "The same step interval applies to every shifted frame.",
                 }

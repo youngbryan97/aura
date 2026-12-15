@@ -634,6 +634,14 @@ original step counter. This supports sampled spirals with polynomial radius
 and a finite cycle of directions. The proof concerns sampled lattice points.
 Continuous collision between samples needs a swept-volume check.
 
+For a fixed environment, the same path can also be read backward. Its exact
+coordinate extrema give the full box of origins that keep every sample
+within the boundary for the requested horizon. Each blocker is then checked
+against all translations of the path from that box. The proof either admits
+the whole box or gives an origin and step that collide. A collision witness
+leaves the safe subset open. The count of boundary-admissible origins does
+not count those as proven safe.
+
 The Floor's `lattice_tiles` request represents a rectangular grid of
 equal-shaped tiles by its dimensions and sparse disjoint permutation cycles.
 Every local coordinate moves by its tile's translation. The checker visits
