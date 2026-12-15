@@ -59,6 +59,7 @@ DOES: dict[str, tuple[str, ...]] = {
     "imagine": ("core/understanding/carriers/building.py", "core/making/*.py", "core/making/*.js", "core/agency/*.py"),
     "act": ("core/understanding/carriers/turning_to_herself.py", "core/understanding/steps_of_a_promise.py",
             "core/cognition/invoking_herself.py", _JOINED),
+    "practise": ("core/agency/practising_between_games.py", "core/cognition/where_practice_pays.py"),
 }
 
 
@@ -992,6 +993,11 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
         return as_done_now(await objectives_of_hers(hers, doers))
 
     hers.offers("objectives", objectives)
+    # A turn of practice at each board she keeps (core/agency/practising_between_games.py): reading what it has paid
+    # reads her records, so it is read in a thread.
+    from core.agency.practising_between_games import practice_she_could_do
+
+    hers.offers("practice", lambda: asyncio.to_thread(lambda: as_done_now(practice_she_could_do())))
     hers.act_of = lambda goal: act_of_a_goal(goal, hers=hers, asks=asks, looks=looks, make=make)
     hers.looks_into = lambda of, about: reading_into(hers, looks, of, about)
     return hers

@@ -159,20 +159,31 @@ class TestMetabolicConsumers:
         coordinator = module.MetabolicCoordinator(orch=SimpleNamespace(kernel=SimpleNamespace(volition_level=3)))
         assert coordinator.holds_off_heavy_work() is False
 
-    def test_the_pulse_tells_practice_how_to_ask(self, service_container, monkeypatch):
-        """A round begun from the pulse is given the check the pulse itself goes by, for the rounds that follow it."""
+    def test_the_pulse_begins_no_practice_and_practice_asks_allostasis_itself(self, service_container, monkeypatch):
+        """Practice is a turn she chooses on her own time (core/agency/practising_between_games.py): the pulse begins
+        none, and a turn asks allostasis before each round, as the pulse once did for it."""
         import ast
         import inspect
         import textwrap
 
+        import core.agency.practising_between_games as practice
+        from core.container import ServiceContainer
         from core.coordinators.metabolic_coordinator import MetabolicCoordinator
 
         body = ast.parse(textwrap.dedent(inspect.getsource(MetabolicCoordinator.update_liquid_pacing)))
-        begun = [call for call in ast.walk(body) if isinstance(call, ast.Call)
-                 and getattr(call.func, "id", "") == "practise_when_idle"]
-        assert len(begun) == 1
-        given = {kw.arg: ast.unparse(kw.value) for kw in begun[0].keywords}
-        assert given == {"held_off": "self.holds_off_heavy_work"}
+        named = {getattr(call.func, "id", getattr(call.func, "attr", "")) for call in ast.walk(body)
+                 if isinstance(call, ast.Call)}
+        assert not {"practise_when_idle", "a_turn_of_practice"} & named
+
+        class Held:
+            def should_defer_heavy_work(self):
+                return True, "protecting"
+
+        real_get = ServiceContainer.get
+        monkeypatch.setattr(ServiceContainer, "get", lambda name, *a, **k: Held() if name == "allostasis_engine"
+                            else real_get(name, *a, **k))
+        monkeypatch.setattr(practice, "_on_mains", lambda: True)
+        assert "allostasis" in practice._why_not_now()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

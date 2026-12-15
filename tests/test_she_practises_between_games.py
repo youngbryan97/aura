@@ -1,8 +1,8 @@
-"""Between games, when she is idle, she rehearses the last board she played and keeps what the round earns.
+"""Between games she may take a turn of practice at a board she keeps, rehearsing it and keeping what the round earns.
 
 A game gives her rehearsal a round or two, while the other side thinks; how the pieces stand together needs tens of
-thousands of positions her longer look has searched. Practice between games is the same rehearsal, run when no one
-has spoken to her for a while and nothing of hers is at a board.
+thousands of positions her longer look has searched. Practice between games is the same rehearsal, taken as a turn
+she chooses on her own time, when nothing of hers is at a board.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import core.agency.practising_between_games as practice
 import core.agency.what_a_kind_is_worth as worth
 import core.skills.screen_pursuit_board_of_pieces as pursuit
 from core.agency.how_the_pieces_move import HowThePiecesMove
+from core.agency.what_she_does_next import CameOf
 from core.perception.pieces_by_their_look import Looks
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
@@ -51,25 +52,30 @@ def _rounds_run(monkeypatch) -> list[int]:
     monkeypatch.setattr(practice, "_prepare_some", lambda name: (0, 0.0))
     monkeypatch.setattr(practice, "_investigate_some", lambda name, written: 0)
     monkeypatch.setattr(practice, "_HELD", {})
-    monkeypatch.setattr(practice, "_RUNNING", None)
+    monkeypatch.setattr(practice, "_PAYS", {})
     monkeypatch.setattr(practice, "_on_mains", lambda: True)
     return ran
 
 
-def _practise(orch=None) -> bool:
+def _practise() -> bool:
+    """A round of practice at the board kept last, where one may begin now: whether one ran."""
     async def go() -> bool:
-        begun = practice.practise_when_idle(orch)
-        if practice._RUNNING is not None:
-            await practice._RUNNING
-        return begun
+        board = practice._the_board_she_last_played()
+        if board is None or practice._why_not_now():
+            return False
+        await practice._practise(board)
+        return True
 
     return asyncio.run(go())
 
 
-def test_idle_she_plays_a_round_of_the_last_board_and_keeps_it(monkeypatch) -> None:
-    import core.runtime.background_policy as policy
+def _the_board() -> str:
+    board = practice._the_board_she_last_played()
+    assert board is not None
+    return board[0]
 
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
+
+def test_a_round_of_practice_at_a_board_is_kept_with_it(monkeypatch) -> None:
     ran = _rounds_run(monkeypatch)
     _a_board_she_played("A Practice Board")
     assert _practise()
@@ -80,41 +86,9 @@ def test_idle_she_plays_a_round_of_the_last_board_and_keeps_it(monkeypatch) -> N
     assert ran == [1, 2]
 
 
-def test_a_round_that_found_something_to_do_is_followed_by_the_next_at_once(monkeypatch) -> None:
-    """MEASURED 12 December 2026: looking once a minute left 53 seconds between rounds with nothing to hold one up."""
-    import core.runtime.background_policy as policy
-
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
-    monkeypatch.setattr(practice, "_ANOTHER_AT_ONCE", False)
-    # What a round says as it ends, with nothing begun on it.
-    monkeypatch.setattr(practice, "_then_another", lambda *_a: lambda _round: None)
-    _rounds_run(monkeypatch)
-    _a_board_she_played("A Practice Board")
-    assert _practise() and practice.another_round_at_once()
-    # Not begun, for someone has spoken to her: it is looked to again when she next would, not over and over.
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "user active 4s ago")
-    assert not _practise() and not practice.another_round_at_once()
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
-    monkeypatch.setattr(practice, "_one_round", lambda *_board: None)
-    assert _practise() and not practice.another_round_at_once(), "a round that found nothing to do is not run again"
-
-    # While one is under way it is not forgotten that the last one ended.
-    async def under_way() -> None:
-        practice._RUNNING = asyncio.ensure_future(asyncio.sleep(0.01))
-        practice._ANOTHER_AT_ONCE = True
-        assert not practice.practise_when_idle(None) and practice.another_round_at_once()
-        await practice._RUNNING
-
-    asyncio.run(under_way())
-
-
-def test_the_next_round_begins_as_the_last_ends_with_nobody_asking_again(monkeypatch) -> None:
-    """MEASURED 13 December 2026: whether another could follow at once was asked only by a pulse that came once a
-    minute, so the gap between rounds was still 49 seconds in the middle case."""
-    import core.runtime.background_policy as policy
-
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
-    monkeypatch.setattr(practice, "_ANOTHER_AT_ONCE", False)
+def test_a_turn_goes_on_round_after_round_while_they_find_something_to_do(monkeypatch) -> None:
+    """MEASURED 13 December 2026: rounds begun by a pulse once a minute left 49 seconds between them in the middle case.
+    A turn of practice runs them one after another, and ends at a round that finds nothing to do."""
     _rounds_run(monkeypatch)
     _a_board_she_played("A Practice Board")
     came, ran = [{"kept": True}, {"kept": False}, None, {"kept": True}], []
@@ -124,20 +98,83 @@ def test_the_next_round_begins_as_the_last_ends_with_nobody_asking_again(monkeyp
         return came[len(ran) - 1]
 
     monkeypatch.setattr(practice, "_one_round", a_round)
+    done = asyncio.run(practice.a_turn_of_practice(_the_board()))
+    assert ran == [0, 1, 2], "three rounds in the turn, and none after the one that found nothing to do"
+    assert done.got == 0.0 and not done.advanced and "2 rounds" in done.what
 
-    async def asked_once(held_off) -> None:
-        assert practice.practise_when_idle(None, held_off=held_off)
-        while practice._RUNNING is not None and not practice._RUNNING.done():
-            await asyncio.wait([practice._RUNNING])
-            await asyncio.sleep(0)  # what the round does as it ends
 
-    asyncio.run(asyncio.wait_for(asked_once(lambda: False), 10.0))
-    assert ran == [0, 1, 2], "three rounds for one asking, and none after the one that found nothing to do"
-    # Where heavy work is to wait, or nobody said how to ask, the next waits for the pulse.
-    for held_off in (lambda: True, None):
-        ran.clear()
-        asyncio.run(asyncio.wait_for(asked_once(held_off), 10.0))
-        assert ran == [0] and practice.another_round_at_once()
+def test_a_turn_comes_to_how_far_it_changed_what_she_will_do(monkeypatch) -> None:
+    """A turn whose rounds changed what she does in a game is worth as much as they changed it, all of it at one of her
+    turns in a game or more; one whose rounds wait on a test still to come has advanced, and comes to nothing yet."""
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    name = _the_board()
+    paid = iter([0.25, 0.25, None])
+
+    def a_round(*_board):
+        pays = practice._where_it_pays(name)
+        try:
+            pays.came_to("rehearses", next(paid))
+        except StopIteration:
+            return None
+        return {"kept": True}
+
+    monkeypatch.setattr(practice, "_one_round", a_round)
+    done = asyncio.run(practice.a_turn_of_practice(name))
+    assert done.got == 0.5 and done.advanced, "half a turn changed, and a round gathered for a test still to come"
+    assert done.reward(60.0) > CameOf(got=0.0).reward(60.0)
+
+
+def test_where_heavy_work_is_held_off_no_turn_is_offered_and_none_goes_on(monkeypatch) -> None:
+    """LIVE 13 December 2026 rounds that followed one another went on while allostasis was protecting her memory."""
+    from core.container import ServiceContainer
+
+    ran = _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+
+    class Held:
+        def should_defer_heavy_work(self):
+            return True, "protecting"
+
+    real_get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *a, **k: Held() if name == "allostasis_engine"
+                        else real_get(name, *a, **k))
+    assert practice.practice_she_could_do() == []
+    done = asyncio.run(practice.a_turn_of_practice(_the_board()))
+    assert ran == [] and done.got == 0.0
+
+
+def test_a_turn_of_practice_is_offered_at_every_board_she_keeps_not_only_the_last(monkeypatch) -> None:
+    """Until 15 December 2026 she practised only at the board whose record was written last; practice writes it, so the
+    first board she practised at was the only one she ever would."""
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    _a_board_she_played("Another Practice Board")
+    offered = practice.practice_she_could_do()
+    assert len(offered) == 2 and {option.kind for option in offered} == {"practise"}
+    assert {option.id for option in offered} == {f"practise:{name}" for name, _ in practice.the_boards_she_keeps()}
+    assert all(callable(option.does) and set(option.known) == {"paying", "changed"} for option in offered)
+
+
+def test_a_game_where_one_is_due_is_the_turn(monkeypatch) -> None:
+    ran = _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    name = _the_board()
+    monkeypatch.setattr(practice, "_a_practice_game_due", lambda board: (board[0], "A Practice Board", 4))
+
+    async def a_game(*_due):
+        return {"practice game": 4, "points": 0.5}
+
+    monkeypatch.setattr(practice, "_a_practice_game", a_game)
+    done = asyncio.run(practice.a_turn_of_practice(name))
+    assert ran == [] and done.got == 1.0 and "counted" in done.what
+
+    async def not_counted(*_due):
+        return None
+
+    monkeypatch.setattr(practice, "_a_practice_game", not_counted)
+    done = asyncio.run(practice.a_turn_of_practice(name))
+    assert done.got == 0.0 and done.advanced, "kept at the end of her time to go on with in her next turn"
 
 
 def test_a_round_that_could_play_no_pair_gives_its_turn_to_another_kind(monkeypatch) -> None:
@@ -153,9 +190,6 @@ def test_a_round_that_could_play_no_pair_gives_its_turn_to_another_kind(monkeypa
 
 
 def test_a_game_played_since_is_what_practice_carries_on_from(monkeypatch) -> None:
-    import core.runtime.background_policy as policy
-
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
     ran = _rounds_run(monkeypatch)
     _a_board_she_played("A Practice Board")
     assert _practise()
@@ -165,44 +199,19 @@ def test_a_game_played_since_is_what_practice_carries_on_from(monkeypatch) -> No
     assert ran == [1, 1]
 
 
-def test_not_at_a_board_nor_when_she_is_not_idle_nor_on_battery(monkeypatch) -> None:
-    import core.runtime.background_policy as policy
-
+def test_not_at_a_board_nor_on_battery(monkeypatch) -> None:
     ran = _rounds_run(monkeypatch)
     _a_board_she_played("A Practice Board")
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
     with practice.at_a_board():
-        assert not _practise()
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "user active 4s ago")
-    assert not _practise()
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
+        assert not _practise() and practice.practice_she_could_do() == []
     monkeypatch.setattr(practice, "_on_mains", lambda: False)
-    assert not _practise()
+    assert not _practise() and practice.practice_she_could_do() == []
     assert ran == []
 
 
-def test_she_practises_though_no_one_has_spoken_to_her_since_she_woke(monkeypatch) -> None:
-    import core.runtime.background_policy as policy
-
-    asked: list[dict] = []
-
-    def reason(*args, **options):
-        asked.append(options)
-        return "" if options.get("allow_no_user_anchor") else "no_user_anchor"
-
-    monkeypatch.setattr(policy, "background_activity_reason", reason)
-    ran = _rounds_run(monkeypatch)
-    _a_board_she_played("A Practice Board")
-    assert _practise()
-    assert ran == [1] and asked[-1]["allow_no_user_anchor"] is True
-
-
 def test_a_round_that_ends_during_a_game_leaves_the_record_to_the_game(monkeypatch) -> None:
-    import core.runtime.background_policy as policy
-
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
     monkeypatch.setattr(practice, "_HELD", {})
-    monkeypatch.setattr(practice, "_RUNNING", None)
+    monkeypatch.setattr(practice, "_PAYS", {})
     monkeypatch.setattr(practice, "_on_mains", lambda: True)
     _a_board_she_played("A Practice Board")
 
@@ -321,9 +330,6 @@ def test_whether_a_practice_game_is_due_is_not_asked_on_her_loop(monkeypatch) ->
     that held her event loop 5.4 s."""
     import threading
 
-    import core.runtime.background_policy as policy
-
-    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
     _rounds_run(monkeypatch)
     _a_board_she_played("A Practice Board")
     asked_in: list[int] = []

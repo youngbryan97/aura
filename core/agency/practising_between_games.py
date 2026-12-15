@@ -1,14 +1,22 @@
-"""Practice between games: when she has nothing else to do, she rehearses the game she last played.
+"""Practice between games: a turn of practice at a board she keeps a record of, as one of the things she could do.
 
 A player gets better between games as much as in them. Her rehearsal of a board game runs while the other side thinks,
 and a game gives it a round or two; what she learns of how the pieces stand together needs tens of thousands of
 positions her longer look has searched, which at that rate is dozens of games. So when she is idle (no one has spoken
 to her for a while, nothing of hers is at a board, the machine has room and runs off the mains), she plays a round of
-the last board she played in her model of it, against herself, and keeps what the round earns with what she learned
-there. Each round is the same rehearsal a game runs (core/agency/what_a_kind_is_worth.py): a group is kept only where
-it wins its match.
+a board in her model of it, and keeps what the round earns with what she learned there. Each round is the same
+rehearsal a game runs (core/agency/what_a_kind_is_worth.py): a group is kept only where it wins its match.
 
-Nothing here knows a game: the board is whichever one she kept a record of last.
+Whether she practises, and where, is hers to choose among everything else she could do (core/agency/her_own_time.py):
+a turn of practice at each board she keeps is offered as an act, and what came of it is how much it changed what she
+will do. Until 15 December 2026 a pulse began a round once a minute whenever she was idle, at the board whose record
+was written last; practice writes that record, so the first board she practised at was the only one she ever would,
+and some kind of round ran for as long as she was idle, whether or not any still changed anything. A practice game
+against the world's other player is played only once her play has changed by a turn of a game or more since her last
+(core/cognition/where_practice_pays.py): before that it plays the same player as the last, and LIVE 14 to 15 December
+2026 it took the machine for a game after every round of rehearsal.
+
+Nothing here knows a game: a board is any record she keeps of one.
 """
 from __future__ import annotations
 
@@ -17,6 +25,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -24,15 +33,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.PractisingBetweenGames")
 
-__all__ = ["at_a_board", "practise_when_idle"]
+__all__ = ["a_turn_of_practice", "at_a_board", "practice_she_could_do", "the_boards_she_keeps"]
 
 #: The suffix her records of boards of pieces carry (core/skills/screen_pursuit_board_of_pieces.py).
 _A_BOARD = "-board-of-pieces"
 
 #: How many of her games are being played now: none, and she may practise.
 _PLAYING = 0
-#: The round under way, if any, and the rehearsal it carries on, with which record it is of and when that was written.
-_RUNNING: asyncio.Task | None = None
+#: The rehearsal practice carries on, with which record it is of and when that was written.
 _HELD: dict[str, Any] = {}
 #: Why she last did not practise, said once each time it changes.
 _WAITING = ""
@@ -120,14 +128,17 @@ def _on_mains() -> bool:
         return False
 
 
-def _the_board_she_last_played() -> tuple[str, tuple[int, int]] | None:
+def the_boards_she_keeps() -> list[tuple[str, tuple[int, int]]]:
+    """Every board she keeps a record of, with when its record was written, the latest written first."""
     from core.runtime.what_she_learned import when_each_was_written
 
-    boards = [(written, name) for name, written in when_each_was_written().items() if name.endswith(_A_BOARD)]
-    if not boards:
-        return None
-    written, name = max(boards)
-    return name, written
+    return sorted(((name, written) for name, written in when_each_was_written().items() if name.endswith(_A_BOARD)),
+                  key=lambda board: board[1], reverse=True)
+
+
+def _the_board_she_last_played() -> tuple[str, tuple[int, int]] | None:
+    boards = the_boards_she_keeps()
+    return boards[0] if boards else None
 
 
 def _prepare_some(name: str) -> tuple[int, float]:
@@ -775,8 +786,6 @@ AWAY_FOR_S = 900.0
 #: The longest a practice game is given, start to end: within the lease Bryan's standing yes to it gives a call
 #: (core/executive/standing_authority.py, aura.practice-games, 900 s), with time to spare for its end.
 A_PRACTICE_GAME_S = 840.0
-#: The round of rehearsal after which the last practice game was begun: a round of practice comes between two games.
-_GAME_AFTER_ROUND: list[int] = [-1]
 #: Whether she has said that no standing grant lets her play a practice game now, so it is said once until one does.
 _SAID_NO_GRANT: list[bool] = [False]
 PRACTICE_ORIGIN = "her_practice"
@@ -828,8 +837,9 @@ def nobody_at_the_machine() -> bool:
 
 def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, int] | None:
     """The board, its application and the setting of the other player's strength a practice game is to be played at,
-    where one is due: nobody has touched the machine for AWAY_FOR_S, its screen is not locked, and a round of
-    rehearsal has run since the last (core/agency/where_her_results_vary.py)."""
+    where one is due: nobody has touched the machine for AWAY_FOR_S, its screen is not locked, and a game there would
+    show her something her last did not (_a_game_would_show_something), or one is kept to go on with
+    (core/agency/where_her_results_vary.py)."""
     from core.agency.where_her_results_vary import the_setting_to_play
     from core.perception import ambient_presence
     from core.runtime.proof_policy import proof_run_active
@@ -854,14 +864,33 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
         return None
     kept, rehearsal = _HELD["kept"], _HELD["rehearsal"]
     app = str(kept.get("app") or "")
-    if not app or int(getattr(rehearsal, "rounds", 0)) <= _GAME_AFTER_ROUND[0]:
+    if not app:
         return None
     setting = _the_kept_games_setting(app)
     if setting is None:
+        if not _a_game_would_show_something(name, rehearsal):
+            return None
         setting = the_setting_to_play(rehearsal)
     if not _a_grant_would_lease(app, setting):
         return None
     return name, app, setting
+
+
+def _a_game_would_show_something(name: str, rehearsal: Any) -> bool:
+    """Whether a whole game against the other player at the board kept as ``name`` would show her something her last
+    game there did not: where her results there have not yet been seen on both sides of even, a game is what finds
+    where they are; otherwise her play has to have changed since her last game by one of her turns in a game or more
+    (core/cognition/where_practice_pays.py)."""
+    from core.agency.where_her_results_vary import Ladder
+
+    if not Ladder.from_dict(getattr(rehearsal, "results_vary", None) or {}).varies():
+        return True
+    changed = float(_where_it_pays(name).since_a_game)
+    if changed < 1.0:
+        _waits(f"her play has changed by {changed:.2f} of a turn since her last game, and a game shows nothing new "
+               "before it has changed by one")
+        return False
+    return True
 
 
 def _the_kept_games_setting(app: str) -> int | None:
@@ -896,8 +925,6 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
         let_a_practice_game_go,
     )
 
-    rehearsal = _HELD.get("rehearsal")
-    _GAME_AFTER_ROUND[0] = int(getattr(rehearsal, "rounds", 0))
     # A game of hers kept in it at the end of her last practice game is gone on with, rather than begun again: it was
     # kept so as not to be hurried to that end (core/skills/screen_pursuit_board_of_pieces.py).
     kept = await asyncio.to_thread(a_practice_game_kept, app)
@@ -911,6 +938,10 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
         return None
     if kept is None:
         logger.info("a practice game in %s, to be at %s of the other player's strength", app, setting)
+        # What it plays is how she plays now: what changes after it is counted toward the next.
+        pays = _where_it_pays(name)
+        pays.a_game_begun()
+        await asyncio.to_thread(_keep_where_it_pays, name, pays)
     else:
         at = _the_strength_it_was_at(kept)
         logger.info("her practice game kept in %s gone on with, the other player's strength %s", app,
@@ -974,78 +1005,92 @@ async def _practise(board: tuple[str, tuple[int, int]]) -> Any:
         return await _practise_in_turn(board)
 
 
+@dataclass(frozen=True)
+class _Played:
+    """A practice game against the other player, played where one was due: what came of it."""
+
+    came: dict[str, Any] | None
+
+
 async def _practise_in_turn(board: tuple[str, tuple[int, int]]) -> Any:
-    global _ANOTHER_AT_ONCE
     game = await asyncio.to_thread(_a_practice_game_due, board)
     if game is not None:
-        return await _a_practice_game(*game)
-    did = await asyncio.to_thread(_one_round, *board)
-    _ANOTHER_AT_ONCE = did is not None
-    return did
+        return _Played(await _a_practice_game(*game))
+    return await asyncio.to_thread(_one_round, *board)
 
 
-#: Whether a round of practice that found something to do has ended, with nothing begun since.
-_ANOTHER_AT_ONCE = False
-
-
-def another_round_at_once() -> bool:
-    """Whether the next round can be looked to now, a round that found something to do having just ended. Whether one may
-    begin is asked each time all the same; where none may, or the last found nothing to do, it is looked to again when
-    she next would (core/coordinators/metabolic_coordinator.py). MEASURED 12 December 2026 over fourteen hours live: she
-    looked once a minute, and between 63 rounds with nothing else to hold the next one up it waited 53 seconds in the
-    middle case, 5,466 in all beside 15,510 of practice."""
-    return _ANOTHER_AT_ONCE
-
-
-def _then_another(orch: Any, track: Any, held_off: Callable[[], bool] | None) -> Callable[[asyncio.Task], None]:
-    """What a round of practice does as it ends: the next is looked to there and then, where this one found something to
-    do and ``held_off`` says nothing holds heavy work off. Where something does, or nobody said how to ask, it waits for
-    the pulse. MEASURED 13 December 2026: the pulse that asks (``another_round_at_once``) comes once a minute, so the gap it was
-    to close was still 49 seconds in the middle case, and 13 minutes of each hour she was left to practise in."""
-    def ended(round_of_practice: asyncio.Task) -> None:
-        from core.runtime.shutdown_coordinator import is_shutdown_requested
-
-        if round_of_practice.cancelled() or round_of_practice.exception() is not None or is_shutdown_requested():
-            return
-        if another_round_at_once() and held_off is not None and not held_off():
-            practise_when_idle(orch, track, held_off)
-
-    return ended
-
-
-def practise_when_idle(orch: Any, track: Any = None, held_off: Callable[[], bool] | None = None) -> bool:
-    """A round of practice, where she is idle, no game of hers is being played, and none is under way. Whether one
-    was begun. ``held_off`` says whether heavy work is to wait, asked before another round follows this one."""
-    global _ANOTHER_AT_ONCE, _RUNNING
-    if _PLAYING or (_RUNNING is not None and not _RUNNING.done()):
-        return False
-    _ANOTHER_AT_ONCE = False
-    from core.runtime.background_policy import (
-        COMPUTE_ONLY_BACKGROUND_POLICY,
-        background_activity_reason,
-    )
-
-    # Her own work, not something said to anyone: it does not wait for someone to have spoken to her since she woke.
-    # LIVE 22 November 2026 her first hour on 225d54fcd ran no round, and the reason was "no_user_anchor".
-    why = background_activity_reason(orch, profile=COMPUTE_ONLY_BACKGROUND_POLICY, needs_the_model=False,
-                                     allow_no_user_anchor=True)
-    if why:
-        return _waits(str(why))
+def _why_not_now() -> str:
+    """Why a round of practice may not begin now; "" where it may: a game of hers is being played, she is stopping,
+    the machine runs off its battery, or allostasis holds heavy work off (core/autonomic/allostasis.py). LIVE 13
+    December 2026 rounds that followed one another went on while allostasis was protecting her memory."""
+    if _called_away():
+        return "a game of hers is being played, or she is stopping"
     if not _on_mains():
-        return _waits("the machine is on its battery")
-    board = _the_board_she_last_played()
-    if board is None:
-        return _waits("she has played no board yet")
+        return "the machine is on its battery"
+    from core.container import ServiceContainer
+
+    allostasis = ServiceContainer.get("allostasis_engine", default=None)
+    if allostasis is None:
+        return ""
     try:
-        loop = asyncio.get_running_loop()
-    # not a failure: outside a running loop there is nothing to practise beside.
-    except RuntimeError:
-        return False
-    _waits("")
-    work = _practise(board)
-    _RUNNING = track("metabolic.practice_between_games", work) if track is not None else loop.create_task(work)
-    if not isinstance(_RUNNING, asyncio.Task):
-        _RUNNING = None
-    else:
-        _RUNNING.add_done_callback(_then_another(orch, track, held_off))
-    return True
+        deferred, why = allostasis.should_defer_heavy_work()
+    # not a failure: where her allostasis cannot say, it holds nothing off.
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return ""
+    return f"allostasis holds heavy work off ({why})" if deferred else ""
+
+
+def practice_she_could_do() -> list[Any]:
+    """A turn of practice at each board she keeps a record of, as something she could do on her own time
+    (core/agency/her_own_time.py): whether she takes one, and where, is hers to choose by what turns of practice came
+    to before. Each says what is known of it before it is done: what her rounds there have paid a round of late, and
+    how far her play has changed since her last game there toward a game being worth playing. None while a round could
+    not begin."""
+    from core.agency.what_she_could_do import GOING_ON_S
+    from core.agency.what_she_does_next import Option
+
+    if _why_not_now():
+        return []
+    out = []
+    for name, _written in the_boards_she_keeps():
+        pays = _where_it_pays(name)
+        out.append(Option(f"practise:{name}", "practise", f"practise at the board she keeps as {name}",
+                          "her practice there changes what she will do", cost_s=GOING_ON_S,
+                          known={"paying": pays.paying(), "changed": min(1.0, float(pays.since_a_game))},
+                          does=lambda name=name: a_turn_of_practice(name)))
+    return out
+
+
+async def a_turn_of_practice(name: str) -> Any:
+    """A turn of practice at the board kept as ``name``: rounds one after another, each of the kind that may yet pay
+    most for its time, for as long as a turn at going on with something she makes takes, or until a round finds
+    nothing to do; or a practice game where one is due, which is the turn. What came of it is how far it changed what
+    she will do (core/cognition/where_practice_pays.py), all of it where that is one of her turns in a game or more; a
+    turn whose rounds wait on a test still to come has advanced and come to nothing yet, for the turn that decides the
+    test is paid what it comes to. A game came to all it set out to where it was played to its end and counted."""
+    from core.agency.what_she_could_do import GOING_ON_S
+    from core.agency.what_she_does_next import CameOf
+
+    began = time.monotonic()
+    pays = _where_it_pays(name)
+    changed_before, waiting_before = float(pays.since_a_game), sum(pays.waiting.values())
+    rounds = 0
+    while time.monotonic() - began < GOING_ON_S:
+        if why := _why_not_now():
+            _waits(why)
+            break
+        written = dict(the_boards_she_keeps()).get(name)
+        if written is None:
+            break
+        did = await _practise((name, written))
+        if isinstance(did, _Played):
+            played = did.came
+            return CameOf(got=1.0 if played else 0.0, advanced=played is None, seconds=time.monotonic() - began,
+                          what="a game against the other player, counted" if played else "a game not counted")
+        if did is None:
+            break
+        rounds += 1
+    changed = max(0.0, float(pays.since_a_game) - changed_before)
+    gathered = sum(pays.waiting.values()) > waiting_before
+    return CameOf(got=min(1.0, changed), advanced=gathered, seconds=time.monotonic() - began,
+                  what=f"{rounds} rounds of practice, which changed {changed:.2f} of her turns in a game")

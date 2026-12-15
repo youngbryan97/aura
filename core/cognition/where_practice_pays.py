@@ -33,6 +33,12 @@ SIMULATED 12 December 2026 with rounds as long as hers that morning, one kind pa
 600 s rounds, three times in five. By the second, that kind was given 0.71 of the first 40 rounds' time and 0.83 of the
 last 300 of 600; by the round, 0.28 and 0.82. Where it never paid, 0.36 and 0.32 of the last 300.
 
+How much what she does has changed since she last played a whole game is kept beside: the sum of what the rounds since
+paid, a round whose worth waits on a test being counted once the test is decided, for until then nothing it gathered
+for is part of how she plays. It is the number of her turns in the next game expected to go otherwise than in the last,
+and a whole game against the same player is worth playing again only once it is one or more: before that it plays the
+same player as the last, and its result says nothing the last did not.
+
 Nothing here knows what is practised: a kind is a name.
 """
 from __future__ import annotations
@@ -64,6 +70,9 @@ class WherePracticePays:
     waiting: dict[str, float] = field(default_factory=dict)
     #: Seconds its rounds took, fading as its rounds do: a round's length is the record's seconds over its rounds.
     seconds: dict[str, float] = field(default_factory=dict)
+    #: How many of her turns in a game are expected to go otherwise than in the last game she played, by the rounds
+    #: of every kind since.
+    since_a_game: float = 0.0
 
     def _rounds(self, kind: str) -> float:
         return self.tried.get(kind, 0.0) + self.waiting.get(kind, 0.0)
@@ -100,7 +109,17 @@ class WherePracticePays:
         else:
             self.tried[kind] = self.tried.get(kind, 0.0) + 1.0
             self.paid[kind] = self.paid.get(kind, 0.0) + min(1.0, max(0.0, float(paid)))
+            self.since_a_game += min(1.0, max(0.0, float(paid)))
         self.seconds[kind] = self.seconds.get(kind, 0.0) + max(0.0, float(seconds))
+
+    def paying(self) -> float:
+        """What her rounds whose worth is known have paid a round, of every kind together, the later counting more."""
+        tried = sum(self.tried.values())
+        return sum(self.paid.values()) / tried if tried > 1e-9 else 0.0
+
+    def a_game_begun(self) -> None:
+        """A whole game is begun: what has changed is what it plays, and what changes after it is counted afresh."""
+        self.since_a_game = 0.0
 
     def turned_out(self, kind: str, paid: float) -> None:
         """The test the waiting rounds of ``kind`` gathered for is decided, and paid this."""
@@ -108,6 +127,7 @@ class WherePracticePays:
         if waited > 0.0:
             self.tried[kind] = self.tried.get(kind, 0.0) + waited
             self.paid[kind] = self.paid.get(kind, 0.0) + waited * min(1.0, max(0.0, float(paid)))
+            self.since_a_game += waited * min(1.0, max(0.0, float(paid)))
 
     def forget(self, kinds: Sequence[str]) -> None:
         """What ``kinds`` have paid, and how long they took, as if none had been tried."""
@@ -117,7 +137,7 @@ class WherePracticePays:
 
     def as_memory(self) -> dict[str, Any]:
         return {"tried": dict(self.tried), "paid": dict(self.paid), "waiting": dict(self.waiting),
-                "seconds": dict(self.seconds)}
+                "seconds": dict(self.seconds), "since a game": self.since_a_game}
 
     @classmethod
     def from_memory(cls, held: Any) -> WherePracticePays:
@@ -128,4 +148,4 @@ class WherePracticePays:
             return {str(kind): float(number) for kind, number in (held.get(name) or {}).items()}
 
         return cls(tried=numbers("tried"), paid=numbers("paid"), waiting=numbers("waiting"),
-                   seconds=numbers("seconds"))
+                   seconds=numbers("seconds"), since_a_game=float(held.get("since a game") or 0.0))

@@ -853,12 +853,8 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             if "affect_decay" not in self._active_task_names(orch):
                 self.track_metabolic_task("affect_decay", orch.affect_engine.decay_tick())
         idle_time = time.time() - orch._last_thought_time
-        from core.agency.practising_between_games import another_round_at_once, practise_when_idle
-
-        if time.time() - getattr(orch, "_last_practice_check", 0.0) > 60 or another_round_at_once():
-            # Between games she practises the last one she played (core/agency/practising_between_games.py).
-            orch._last_practice_check = time.time()
-            practise_when_idle(orch, self.track_metabolic_task, held_off=self.holds_off_heavy_work)
+        # Practice between games is one of the things she chooses among on her own time
+        # (core/agency/practising_between_games.py); nothing here begins it.
         if idle_time > 60 and not getattr(orch, "_what_she_holds_backfill_begun", False):
             # Once a run, idle: what she has said of herself in the history she keeps, read as when she said it
             # (core/self/what_she_holds_over_time.py); it does nothing once it has been done.

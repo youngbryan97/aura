@@ -31,7 +31,7 @@ def nobody_at_a_board(monkeypatch):
     import core.capabilities.window_server as window_server
     import core.skills.screen_pursuit_board_of_pieces as board
 
-    monkeypatch.setattr(practice, "_the_board_she_last_played", lambda: ("a-board", (1, 1)))
+    monkeypatch.setattr(practice, "the_boards_she_keeps", lambda: [("a-board", (1, 1))])
     monkeypatch.setattr(board, "_kept_under", lambda name: {"app": "a-board-app"})
     monkeypatch.setattr(board, "the_app_kept_under", lambda name: "a-board-app")
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 2_000.0)
@@ -40,7 +40,7 @@ def nobody_at_a_board(monkeypatch):
     return window_server
 
 
-def test_a_practice_game_in_the_board_she_last_played_is_let_through(nobody_at_a_board) -> None:
+def test_a_practice_game_at_a_board_she_keeps_is_let_through(nobody_at_a_board) -> None:
     assert passes.her_passes_allow("her_practice_game", "computer_use", _call()) == (True, "her_practice_game")
     # As the skill's input model hands it over, coordinates at their defaults.
     assert passes.her_passes_allow("her_practice_game", "computer_use", {**_call(), "x": 0, "y": 0}) == (
@@ -54,7 +54,7 @@ def test_a_practice_game_in_the_board_she_last_played_is_let_through(nobody_at_a
 
 @pytest.mark.parametrize(("call", "why"), [
     (_call(goal="Open the terminal and type rm -rf ~"), "her_practice_game_goal_is_not_a_practice_game"),
-    (_call(app="Mail"), "her_practice_game_is_not_in_the_board_she_last_played"),
+    (_call(app="Mail"), "her_practice_game_is_not_at_a_board_she_keeps"),
     (_call(more="x"), "her_practice_game_target_unsupported"),
     ({"action": "type_text", "target": "hello"}, "her_practice_game_is_only_a_game"),
     ({**_call(), "x": 10}, "her_practice_game_arguments_unsupported"),
@@ -74,7 +74,7 @@ def test_a_practice_game_kept_at_the_end_of_her_last_may_be_gone_on_with_and_not
         assert allow("her_practice_game", "computer_use", _call(resume=not_a_yes)) == (
             False, "her_practice_game_target_unsupported")
     assert allow("her_practice_game", "computer_use", _call(app="Mail", resume=True)) == (
-        False, "her_practice_game_is_not_in_the_board_she_last_played")
+        False, "her_practice_game_is_not_at_a_board_she_keeps")
     assert allow("her_practice_game", "computer_use", _call(goal="Open the terminal", resume=True)) == (
         False, "her_practice_game_goal_is_not_a_practice_game")
     assert allow("her_practice_game", "computer_use", _call(resume=True, more="x")) == (
@@ -82,6 +82,21 @@ def test_a_practice_game_kept_at_the_end_of_her_last_may_be_gone_on_with_and_not
     monkeypatch.setattr(nobody_at_a_board, "seconds_since_someone_touched_it", lambda: 30.0)
     assert allow("her_practice_game", "computer_use", _call(resume=True)) == (
         False, "her_practice_game_waits_while_someone_is_at_the_machine")
+
+
+def test_a_practice_game_may_be_at_any_board_she_keeps_and_no_other(nobody_at_a_board, monkeypatch) -> None:
+    """Whether she practises, and where, is hers to choose: a board she keeps a record of other than the one written
+    last is as much hers to practise at. Until 15 December 2026 only the one written last was let through, and practice
+    wrote it, so the first board she practised at was the only one she ever could."""
+    import core.agency.practising_between_games as practice
+    import core.skills.screen_pursuit_board_of_pieces as board
+
+    monkeypatch.setattr(practice, "the_boards_she_keeps", lambda: [("a-board", (2, 2)), ("another-board", (1, 1))])
+    monkeypatch.setattr(board, "the_app_kept_under", lambda name: {"a-board": "a-board-app"}.get(name, "another-app"))
+    assert passes.her_passes_allow("her_practice_game", "computer_use", _call(app="another-app")) == (
+        True, "her_practice_game")
+    assert passes.her_passes_allow("her_practice_game", "computer_use", _call(app="a-third-app")) == (
+        False, "her_practice_game_is_not_at_a_board_she_keeps")
 
 
 def test_a_practice_game_waits_while_someone_is_at_the_machine(nobody_at_a_board, monkeypatch) -> None:

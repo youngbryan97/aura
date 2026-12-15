@@ -142,7 +142,6 @@ def test_a_practice_game_is_due_only_when_nobody_is_at_the_machine_and_never_und
     rehearsal.rounds = 3
     monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
-    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
     monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: True)
@@ -165,7 +164,6 @@ def test_a_practice_game_waits_while_the_screen_is_locked(monkeypatch) -> None:
     rehearsal.rounds = 3
     monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
-    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
     asked_for_a_grant = []
     monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: asked_for_a_grant.append(app) or True)
@@ -189,7 +187,6 @@ def test_a_practice_game_waits_while_the_screen_may_not_be_read(monkeypatch) -> 
     rehearsal.rounds = 3
     monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
-    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
     asked_for_a_grant = []
     monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: asked_for_a_grant.append(app) or True)
@@ -275,7 +272,6 @@ def test_a_practice_game_kept_at_the_end_of_her_last_is_gone_on_with_at_its_own_
     monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App", "looks": None, "rules": None},
                                             "rehearsal": rehearsal})
-    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
     monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)

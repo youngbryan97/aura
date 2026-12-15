@@ -191,3 +191,42 @@ def test_what_was_paid_by_the_game_is_forgotten_and_what_waits_on_a_test_is_not(
     practice._keep_where_it_pays(BOARD, pays)
     practice._PAYS.clear()
     assert practice._where_it_pays(BOARD).as_memory() == pays.as_memory()
+
+
+def test_what_has_changed_since_a_game_counts_only_what_changed_her_play() -> None:
+    """A whole game shows her something her last did not only once her play has changed since it: by rounds known to pay,
+    or by rounds that waited on a test that has since been decided, each at what it came to. A round still waiting has
+    changed nothing yet, and a new game begins the count again."""
+    pays = WherePracticePays()
+    pays.came_to("gathers", None, 60.0)
+    pays.came_to("gathers", None, 60.0)
+    assert pays.since_a_game == 0.0
+    pays.came_to("prepares", 0.25, 60.0)
+    pays.came_to("learns", 7.0, 60.0)
+    assert pays.since_a_game == pytest.approx(1.25)
+    waited = pays.waiting["gathers"]
+    assert 1.9 < waited < 2.0, "two rounds waited, each faded a little by the rounds since"
+    pays.turned_out("gathers", 0.5)
+    assert pays.since_a_game == pytest.approx(1.25 + waited * 0.5), "each found to have paid half"
+    assert pays.paying() == pytest.approx(sum(pays.paid.values()) / sum(pays.tried.values()))
+    again = WherePracticePays.from_memory(pays.as_memory())
+    assert again.since_a_game == pytest.approx(pays.since_a_game)
+    pays.a_game_begun()
+    assert pays.since_a_game == 0.0 and pays.paid == again.paid
+
+
+def test_a_game_is_due_where_her_results_have_been_seen_on_both_sides_only_once_her_play_has_changed(
+        rounds, monkeypatch) -> None:
+    """MEASURED 15 December 2026: a practice game came every fourth round whatever the rounds had found, and her record
+    showed three kinds of round in eight had never changed what she does. Where her results against the other player
+    have not yet been seen on both sides of even, a game is what finds out where they are, and is due as before."""
+    from core.agency.where_her_results_vary import Ladder
+
+    varied = SimpleNamespace(results_vary=Ladder(results={4.0: [1.0, 0.0]}).as_dict())
+    assert Ladder.from_dict(varied.results_vary).varies()
+    assert practice._a_game_would_show_something(BOARD, SimpleNamespace(results_vary={}))
+    assert not practice._a_game_would_show_something(BOARD, varied)
+    practice._where_it_pays(BOARD).came_to("prepares", 0.6, 60.0)
+    assert not practice._a_game_would_show_something(BOARD, varied)
+    practice._where_it_pays(BOARD).came_to("learns", 0.4, 60.0)
+    assert practice._a_game_would_show_something(BOARD, varied)
