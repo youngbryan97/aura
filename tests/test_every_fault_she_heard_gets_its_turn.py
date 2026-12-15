@@ -155,7 +155,8 @@ def test_the_call_that_recorded_a_fault_is_never_looked_for_past_her_source(monk
     assert said == "it was recorded without being raised, from outside her source"
 
 
-def test_a_draft_asked_again_is_carried_onto_her_source_as_it_is_now(monkeypatch, tmp_path):
+@pytest.mark.parametrize("changed_after_offer", [False, True])
+def test_a_draft_asked_again_is_carried_onto_her_source_as_it_is_now(monkeypatch, tmp_path, changed_after_offer):
     """LIVE 26 November 2026: her young collection was asked again on 429b8199c, five days behind her source, and her
     yes said "the source she runs on moved since her draft"."""
     import subprocess
@@ -183,6 +184,15 @@ def test_a_draft_asked_again_is_carried_onto_her_source_as_it_is_now(monkeypatch
     monkeypatch.setattr(goals.GoalRecord, "workspace", property(lambda self: workspace))
     monkeypatch.setattr(goals, "source_head", lambda: head)
     monkeypatch.setattr(goals, "source_root", lambda: source)
+    if changed_after_offer:
+        (workspace / "pauses.py").write_text("FULL = True\n")
+        git(workspace, "commit", "-qam", "unoffered workspace development")
+        later = git(workspace, "rev-parse", "HEAD")
+        with pytest.raises(goals.WorkspaceEvidenceUnavailable, match="changed after the draft was offered"):
+            loop._brought_up(record, head)
+        assert git(workspace, "rev-parse", "HEAD") == later
+        assert record.status == goals.OFFERED and record.base == base
+        return
     replayed = loop._brought_up(record, head)
     assert replayed and replayed != record.offer["commit"] and record.status == goals.OFFERED
     assert git(workspace, "merge-base", "--is-ancestor", head, replayed) == ""

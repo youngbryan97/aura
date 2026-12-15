@@ -277,9 +277,12 @@ def brought_up(record: GoalRecord, head: str) -> str:
     worked, so a draft offered on an older source could never land as it was. LIVE 26 November 2026 her young
     collection at collector_pauses.py:226 was asked again on 429b8199c, five days behind her source, and her yes said
     "the source she runs on moved since her draft"."""
+    offered = str(record.offer.get("commit") or "")
+    if not offered or not (record.workspace / ".git").exists():
+        raise WorkspaceEvidenceUnavailable("the offered draft workspace could not be read")
     status, record.status = record.status, WORKING
     try:
-        ensure_workspace(record)
+        _bring_it_up_to_the_source(record, offered_tip=offered)
     finally:
         record.status = status
     if record.base != head:
@@ -421,7 +424,7 @@ def _resolve_disjoint_rebase_paths(workspace: Path) -> bool:
     return True
 
 
-def _bring_it_up_to_the_source(record: GoalRecord) -> None:
+def _bring_it_up_to_the_source(record: GoalRecord, *, offered_tip: str | None = None) -> None:
     """Her workspace moved to the commit her source is at, carrying her uncommitted edits where git can.
 
     A workspace was made once, from her source as it was then, and her own yes takes a draft only by fast-forward,
@@ -434,6 +437,10 @@ def _bring_it_up_to_the_source(record: GoalRecord) -> None:
     head = source_head()
     if not head:
         raise WorkspaceEvidenceUnavailable("the current source revision could not be read")
+    if offered_tip is not None:
+        tip = _git("rev-parse", "HEAD", cwd=record.workspace)
+        if tip.returncode != 0 or tip.stdout.strip() != offered_tip:
+            raise WorkspaceEvidenceUnavailable("the editable workspace changed after the draft was offered")
     if head == record.base:
         return
     ahead = _revision_count(head, "HEAD", workspace=record.workspace)
@@ -444,6 +451,8 @@ def _bring_it_up_to_the_source(record: GoalRecord) -> None:
         tip = _git("rev-parse", "HEAD", cwd=record.workspace)
         if tip.returncode != 0 or not tip.stdout.strip():
             raise WorkspaceEvidenceUnavailable("the workspace draft revision could not be read")
+        if offered_tip is not None and tip.stdout.strip() != offered_tip:
+            raise WorkspaceEvidenceUnavailable("the editable workspace changed after the draft was offered")
         replay = {"base": record.base, "source": head, "draft": tip.stdout.strip()}
         conflict = record.replay_conflict
         if conflict.get("files") and all(conflict.get(name) == revision for name, revision in replay.items()):
