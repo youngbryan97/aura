@@ -12,7 +12,7 @@ from fractions import Fraction
 
 from core.engineering.units import DIMENSIONLESS, Dimension, DimensionError, rational_unit_scale
 from core.verify.invariants import invariant
-from typing import Any
+from typing import Any, Literal
 
 
 def _sha(value: dict[str, Any]) -> Any:
@@ -351,6 +351,55 @@ class ComputedKnowledge:
                 "claim": "enclosing_consequence_conditional_on_scoped_premises_and_model",
                 "source_interpretation_proven": False, "general_transfer_proven": False}
         return {**body, "receipt_sha256": _sha(body)}
+
+
+QuantityRelation = Literal["<", "<=", "=", "!=", ">=", ">"]
+_SATISFYING_ORDERS: dict[QuantityRelation, frozenset[int]] = {
+    "<": frozenset({-1}), "<=": frozenset({-1, 0}), "=": frozenset({0}),
+    "!=": frozenset({-1, 1}), ">=": frozenset({0, 1}), ">": frozenset({1}),
+}
+
+
+def check_quantity_guarantee(
+    knowledge: ComputedKnowledge, relation: QuantityRelation, threshold: QuantityBounds,
+) -> dict[str, Any]:
+    """Check a universal comparison over the computed model and its supplied premises."""
+    if threshold.dimension != knowledge.result.dimension or threshold.lower != threshold.upper:
+        raise DimensionError("quantity guarantee requires a point in the result's dimension")
+    holds = _SATISFYING_ORDERS[relation]
+    target = threshold.lower
+    low, high = knowledge.result.lower, knowledge.result.upper
+    possible = set()
+    if low < target:
+        possible.add(-1)
+    if low <= target <= high:
+        possible.add(0)
+    if high > target:
+        possible.add(1)
+
+    witness = None
+    if possible <= holds:
+        status, basis = "proved", "enclosure_satisfies"
+    elif possible.isdisjoint(holds):
+        status, basis = "refuted", "enclosure_excludes"
+    else:
+        status, basis = "unresolved", "enclosure_overlaps"
+        if knowledge.exact_on_input_box:
+            for endpoint in (low, high):
+                relative_order = (endpoint > target) - (endpoint < target)
+                if relative_order not in holds:
+                    status, basis = "refuted", "attained_endpoint"
+                    witness = str(endpoint)
+                    break
+    return {
+        "schema": "aura.quantity_guarantee.v1",
+        "status": status,
+        "basis": basis,
+        "relation": relation,
+        "threshold": threshold.to_dict(),
+        "counterexample_output_si": witness,
+        "computation_receipt_sha256": knowledge.to_dict()["receipt_sha256"],
+    }
 
 
 def compute_knowledge(request: ComputationRequest, context: KnowledgeContext) -> ComputedKnowledge:

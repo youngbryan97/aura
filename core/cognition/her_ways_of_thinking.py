@@ -175,10 +175,17 @@ class _BoundedInput(Form):
     unit: str
 
 
+class _QuantityGuarantee(Form):
+    relation: Literal["<", "<=", "=", "!=", ">=", ">"]
+    value: int | str
+    unit: str
+
+
 class _QuantityBounds(Form):
     expression: str
     inputs: dict[str, _BoundedInput] = Field(min_length=1, max_length=64)
     to: str
+    guarantee: _QuantityGuarantee | None = None
 
 
 class _PythonSyntax(Form):

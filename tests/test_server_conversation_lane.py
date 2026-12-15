@@ -18731,6 +18731,12 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
         "inputs": {"rate": {"lower": 9, "upper": 11, "unit": "1/s"},
                    "elapsed": {"lower": 2, "upper": 3, "unit": "s"}},
     }), "yielded [18, 33] count"),
+    (_supporting_native_problem("quantity bounds", {
+        "expression": "rate * elapsed", "to": "count",
+        "inputs": {"rate": {"lower": 4, "upper": 6, "unit": "1/s"},
+                   "elapsed": {"lower": 2, "upper": 3, "unit": "s"}},
+        "guarantee": {"relation": ">=", "value": 15, "unit": "count"},
+    }), "the result is >= 15 count is refuted because 8 count is attainable"),
     (_supporting_native_problem("python syntax", {"source": "answer = 2 + 3"}),
      "0 explicit call expression(s). This check observed source structure. It recorded no execution"),
     (_supporting_native_problem("python syntax", {"source": "answer = sample(); report(answer)"}),

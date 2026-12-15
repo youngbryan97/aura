@@ -19,6 +19,7 @@ from core.reasoning.computational_knowledge import (
     KnowledgeContext,
     QuantityBounds,
     ScopedPremise,
+    check_quantity_guarantee,
     compute_knowledge,
     compute_knowledge_batch,
     verify_computed_knowledge,
@@ -83,11 +84,22 @@ def test_attainable_ranges_require_independent_nonconstant_operands():
     product = compute_knowledge(request, context)
     assert product.result == QuantityBounds.of(-14, 21)
     assert product.to_dict()["exact_on_input_box"] is True
+    proof = check_quantity_guarantee(product, ">=", QuantityBounds.of(-14))
+    assert proof["status"] == "proved"
+    assert proof["computation_receipt_sha256"] == product.to_dict()["receipt_sha256"]
+    refutation = check_quantity_guarantee(product, ">", QuantityBounds.of(-14))
+    assert refutation["status"] == "refuted"
+    assert refutation["counterexample_output_si"] == "-14"
+    assert check_quantity_guarantee(product, "!=", QuantityBounds.of(0))["status"] == "unresolved"
 
     difference = replace(request, model=replace(model, expression="a - b"), bindings=(("a", "a"), ("b", "a")))
     enclosure = compute_knowledge(difference, context)
     assert enclosure.result == QuantityBounds.of(-5, 5)
     assert enclosure.to_dict()["exact_on_input_box"] is False
+    assert check_quantity_guarantee(enclosure, ">=", QuantityBounds.of(0))["status"] == "unresolved"
+    refutation = check_quantity_guarantee(enclosure, ">", QuantityBounds.of(9))
+    assert refutation["status"] == "refuted"
+    assert refutation["counterexample_output_si"] is None
 
 
 def test_formula_declarations_cannot_change_through_mutable_input_metadata():

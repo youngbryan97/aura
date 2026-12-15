@@ -339,12 +339,15 @@ def _quantity(given: Mapping[str, Any]) -> tuple[str, str, str]:
 
 
 def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
+    from fractions import Fraction
+
     from core.reasoning.computational_knowledge import (
         ComputationModel,
         ComputationRequest,
         KnowledgeContext,
         QuantityBounds,
         ScopedPremise,
+        check_quantity_guarantee,
         compute_knowledge,
     )
     from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -368,11 +371,22 @@ def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
     assumptions = ", ".join(f"{name} in [{row['lower']}, {row['upper']}] {row['unit']}" for name, row in inputs.items())
     range_kind = ("the attainable range over independently variable inputs"
                   if computed.exact_on_input_box else "an enclosing range whose endpoints may be unattainable")
+    method = (
+        f"{range_kind}, computed with rational interval arithmetic and conditional on the supplied formula and inputs. "
+        "The inputs specify ranges without a probability distribution"
+    )
+    evidence = {"status": "proved", "computation": computed.to_dict()}
+    if (guarantee := given.get("guarantee")) is not None:
+        relation, value, unit = guarantee["relation"], guarantee["value"], guarantee["unit"]
+        comparison = check_quantity_guarantee(computed, relation, QuantityBounds.of(value, unit=unit))
+        evidence["guarantee"] = comparison
+        method += f". The universal claim that the result is {relation} {value} {unit} is {comparison['status']}"
+        if comparison["counterexample_output_si"] is not None:
+            counterexample = Fraction(comparison["counterexample_output_si"]) / scale
+            method += f" because {counterexample} {output_unit} is attainable in the supplied model"
     return (
         f"bound {expression} with {assumptions}", f"{interval} {output_unit}",
-        f"{range_kind}, computed with rational interval arithmetic and conditional on the supplied formula and inputs. "
-        "The inputs specify ranges without a probability distribution",
-        {"status": "proved", "computation": computed.to_dict()},
+        method, evidence,
     )
 
 
