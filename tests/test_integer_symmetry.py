@@ -389,3 +389,41 @@ def test_coupled_reflections_require_a_full_set_of_nonfixed_pivots(center_availa
     else:
         assert compressed.status == "proved" and compressed.count == exact.count == 2
         assert compressed.counting_terms == 1 and compressed.group_order == 4
+
+
+def test_weighted_cycle_types_count_only_the_measured_slice():
+    from math import factorial
+
+    from core.cognition.integer_affine_frame import AffineExpression
+
+    names = tuple("abcd")
+    worlds = IntegerPossibilities({name: range(8) for name in names})
+    generators = tuple({a: IntegerAffineCoordinate(b, 1, 0), b: IntegerAffineCoordinate(a, 1, 0)}
+                       for a, b in zip(names, names[1:]))
+    bounds = tuple((AffineExpression(tuple((name, sign) for name in names), 0), sign * 9) for sign in (1, -1))
+    exact = count_integer_orbits(worlds, generators[0], additional_generators=generators[1:],
+                                max_work=70_000, max_powers=5, conditions=bounds)
+    retained = [point for point in product(range(8), repeat=4) if sum(point) == 9]
+    assert exact.status == "proved" and exact.population == len(retained)
+    assert exact.count == len({tuple(sorted(point)) for point in retained})
+    assert exact.method == "weighted_cycle_types" and exact.group_order == factorial(4)
+
+
+def test_reflection_representatives_can_be_measured_alongside_a_coupled_sum():
+    from core.cognition.integer_affine_frame import AffineExpression
+
+    # The individual signs of three unmeasured coordinates are equivalent,
+    # but the two measured coordinates still have coupled support.
+    extent = 10**45
+    signed = tuple("abc")
+    worlds = IntegerPossibilities({
+        "x": range(extent + 1), "y": range(extent + 1),
+        **{name: range(-extent, extent + 1) for name in signed},
+    })
+    generators = tuple({name: IntegerAffineCoordinate(name, -1, 0)} for name in signed)
+    bounds = tuple((AffineExpression((("x", sign), ("y", sign)), 0), sign * extent) for sign in (1, -1))
+    exact = count_integer_orbits(worlds, generators[0], additional_generators=generators[1:],
+                                max_work=30_000, max_powers=1, conditions=bounds)
+    assert exact.status == "proved" and exact.population == (extent + 1) * (2 * extent + 1)**3
+    assert exact.count == (extent + 1)**4
+    assert exact.method == "reflection_representatives" and exact.group_order == 8

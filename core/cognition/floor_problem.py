@@ -801,7 +801,7 @@ def _visible_affine_coordinates(
 def _transition_symmetry(
     worlds: IntegerPossibilities, group: FloorSymmetryGroup,
     visible: Mapping[str, AffineExpression] | None,
-    *, fuel: int, space: int,
+    *, fuel: int, space: int, conditions: tuple[tuple[AffineExpression, int], ...] = (),
 ) -> tuple[dict[str, Any], int]:
     """Check the symmetry of the new support after applying current observations."""
     from core.cognition.integer_symmetry import count_integer_orbits, validate_integer_symmetry
@@ -814,12 +814,16 @@ def _transition_symmetry(
         try:
             transforms = tuple(lift_integer_symmetry(worlds, visible, transform, budget) for transform in transforms)
         except AffineSymmetryRefutation as exc:
+            if conditions:
+                return {"status": "unresolved", "reason": "the frame witness was not checked against the measured slice",
+                        "orbits": None}, budget.spent
             return {"status": "refuted", "reason": str(exc), "orbits": None,
                     "counterexample": exc.point}, budget.spent
         except AffineProofLimit as exc:
             return {"status": "unresolved", "reason": str(exc), "orbits": None}, budget.spent
     result = count_integer_orbits(
         worlds, transforms[0], additional_generators=transforms[1:], max_work=budget.remaining, max_powers=space,
+        conditions=conditions, integer_bits=_MAX_BITS,
     )
     return {
         "status": result.status, "reason": result.reason,
@@ -1036,16 +1040,11 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
     if problem.result_symmetry is not None or problem.result_observation is not None:
         visible = _visible_affine_coordinates(frame, linear)
         if problem.result_symmetry is not None:
-            if conditions:
-                result["symmetry"] = {
-                    "status": "unresolved", "reason": "symmetry of the coupled observation region was not established",
-                    "orbits": None,
-                }
-            else:
-                result["symmetry"], spent = _transition_symmetry(
-                    retained, problem.result_symmetry, visible, fuel=request.fuel - work, space=request.space,
-                )
-                work += spent
+            result["symmetry"], spent = _transition_symmetry(
+                retained, problem.result_symmetry, visible, fuel=request.fuel - work, space=request.space,
+                conditions=conditions,
+            )
+            work += spent
         if problem.result_observation is not None:
             observation = _transition_observation(request, problem.result_observation, retained, visible,
                                                   scope=tuple(sorted(known)), work=work, compiler=compiler,

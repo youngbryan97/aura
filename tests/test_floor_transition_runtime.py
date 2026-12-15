@@ -257,6 +257,10 @@ def test_large_coupled_observation_counts_stay_with_following_computations():
             "observations": {"x": extent},
             "refutations": [{"where": {"x": [extent]}, "because": "observed predecessor restriction"}],
             "following": [{"changes": {"x": {"scale": -1, "offset": extent}}}],
+            "result_symmetry": {"generator": {
+                "y": {"source": "z", "scale": 1, "offset": 0},
+                "z": {"source": "y", "scale": 1, "offset": 0},
+            }},
             "result_observation": {
                 "hypothesis": hypothesis,
                 "probes": {
@@ -273,6 +277,8 @@ def test_large_coupled_observation_counts_stay_with_following_computations():
     assert receipt["observation"]["status"] == "proved"
     assert receipt["observation"]["hypothesis_counts"] == {"1": retained}
     assert receipt["observation"]["joint_counts"]["zero_z"]["1"] == {"1": str(extent)}
+    assert receipt["symmetry"]["status"] == "proved", receipt["symmetry"]
+    assert receipt["symmetry"]["orbits"] == str((int(retained) + extent // 2) // 2)
     assert receipt["work"] < raw["fuel"]
 
 
@@ -626,3 +632,31 @@ def test_powered_maps_agree_with_successive_noncommuting_coordinate_updates(repe
             axis: expression.offset + sum(point[name] * weight for name, weight in expression.terms)
             for axis, expression in powered.items()
         } == {"a": a, "b": b}
+
+
+def test_symmetry_uses_measured_support_after_representational_changes():
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "transition",
+        "state_space": {
+            "x": {"start": 0, "stop": 10**20},
+            "y": {"start": 0, "stop": 10**19},
+            "total": [0],
+        },
+        "changes": {"total": {"coefficients": {"x": 1, "y": 1}}},
+        "observations": {"total": 10},
+        "following": [{"changes": {"total": {"scale": 0, "offset": 0}}}],
+        "result_symmetry": {"generator": {
+            "x": {"source": "y", "scale": 1, "offset": 0},
+            "y": {"source": "x", "scale": 1, "offset": 0},
+        }},
+    }}
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved" and result["retained_count"] == "11"
+    # The unequal axis limits do not preserve the ambient product. The
+    # observation keeps only points on a slice where both limits are slack.
+    assert result["symmetry"]["status"] == "proved" and result["symmetry"]["orbits"] == "6"
+
+    raw["problem"]["changes"]["total"]["coefficients"]["y"] = 2
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved" and result["retained_count"] == "6"
+    assert result["symmetry"]["status"] == "refuted" and result["symmetry"]["orbits"] is None

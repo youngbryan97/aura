@@ -3518,4 +3518,15 @@ and bounded integer composition counter. A three-axis example with
 an excluded predecessor and a probe about one coordinate. It counted the
 retained states and the probe outcomes without visiting individual points.
 A later projection that would drop a coupled axis still needs a separate
-distinct-image proof. The symmetry query also stays open on this region.
+distinct-image proof.
+
+Orbit counting now keeps those measurements when testing a signed
+coordinate transformation and counting its fixed points. A swap can
+preserve the measured slice even when the original axis limits differ.
+Changing the measurement from an unweighted sum to a weighted sum
+can refute the same swap. The large signed-product example also checks
+its orbit count after the reflection and offset. Separate checks compare
+compressed cycle types against enumeration on a measured four-axis
+slice and count reflection representatives on axes of width
+`2 × 10^45 + 1`. Motions that cannot be lifted to the supported
+coordinate transformations still leave the orbit count open.

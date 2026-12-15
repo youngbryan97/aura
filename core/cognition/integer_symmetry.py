@@ -7,6 +7,8 @@ from dataclasses import dataclass, replace
 from itertools import product
 from math import comb, factorial, lcm, prod
 
+from core.cognition.integer_affine_count import count_affine_region
+from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork, _substitute_affine
 from core.cognition.integer_possibilities import IntegerAffineCoordinate, IntegerPossibilities, choices_size
 
 
@@ -159,8 +161,62 @@ def _cycle_sizes(size: int) -> Iterator[tuple[int, ...]]:
             parts.append(remainder)
 
 
+@dataclass(frozen=True, slots=True)
+class _OrbitRegion:
+    bounds: tuple[tuple[AffineExpression, int], ...]
+    integer_bits: int
+
+    def pullback(
+        self, lattice: Mapping[str, IntegerAffineCoordinate], budget: AffineWork,
+    ) -> tuple[tuple[AffineExpression, int], ...]:
+        budget.charge(len(lattice))
+        coordinates = {
+            name: AffineExpression(((axis.source, axis.scale),) if axis.source is not None else (), axis.offset)
+            for name, axis in lattice.items()
+        }
+        return tuple((_substitute_affine(expression, coordinates, budget), upper)
+                     for expression, upper in self.bounds)
+
+    def count(self, worlds: IntegerPossibilities, max_work: int) -> tuple[int | None, int]:
+        budget = AffineWork(max_work, self.integer_bits)
+        return count_affine_region(self.bounds, worlds, work=budget), budget.spent
+
+    def check_motion(
+        self, worlds: IntegerPossibilities, generator: Mapping[str, IntegerAffineCoordinate],
+        population: int, max_work: int,
+    ) -> SupportSymmetry:
+        # Pull back both the ambient support and the measurements. Outside
+        # the measured slice, changes in the ambient domain are immaterial.
+        budget = AffineWork(max_work, self.integer_bits)
+        try:
+            pulled = self.pullback(generator, budget)
+        except AffineProofLimit as exc:
+            return SupportSymmetry("unresolved", budget.spent, population, str(exc))
+        preimage = worlds.pullback_affine(generator, max_work=budget.remaining)
+        budget.charge(preimage.work)
+        if preimage.worlds is None:
+            return SupportSymmetry("unresolved", budget.spent, population, preimage.reason)
+        common = worlds
+        if preimage.worlds.retained_worlds_key() != worlds.retained_worlds_key():
+            intersection = worlds.intersect_within(preimage.worlds, max_work=budget.remaining)
+            budget.charge(intersection.work)
+            if intersection.worlds is None:
+                return SupportSymmetry("unresolved", budget.spent, population, intersection.reason)
+            common = intersection.worlds
+        elif frozenset(pulled) == frozenset(self.bounds):
+            return SupportSymmetry("proved", budget.spent, population)
+        matched = count_affine_region((*self.bounds, *pulled), common, work=budget)
+        if matched is None:
+            return SupportSymmetry("unresolved", budget.spent, population,
+                                   "the measured support comparison exceeded the affine counting fragment")
+        if matched != population:
+            return SupportSymmetry("refuted", budget.spent, population, "the generator changes the measured support")
+        return SupportSymmetry("proved", budget.spent, population)
+
+
 def _fixed_points(
     worlds: IntegerPossibilities, frame: Mapping[str, IntegerAffineCoordinate], *, max_work: int,
+    region: _OrbitRegion | None = None,
 ) -> tuple[int | None, int, str]:
     lattice = _fixed_coordinates(frame)
     if lattice is None:
@@ -168,13 +224,25 @@ def _fixed_points(
     restriction = worlds.pullback_affine(lattice, max_work=max_work)
     if restriction.worlds is None:
         return None, restriction.work, restriction.reason
-    count, spent = restriction.worlds.count_within(max_work - restriction.work)
+    remaining = max_work - restriction.work
+    if region is not None:
+        if not restriction.worlds.term_count:
+            return 0, restriction.work, ""
+        budget = AffineWork(remaining, region.integer_bits)
+        try:
+            bounds = region.pullback(lattice, budget)
+        except AffineProofLimit as exc:
+            return None, restriction.work + budget.spent, str(exc)
+        count = count_affine_region(bounds, restriction.worlds, work=budget)
+        return (count, restriction.work + budget.spent,
+                "fixed points exceeded the affine counting fragment" if count is None else "")
+    count, spent = restriction.worlds.count_within(remaining)
     return count, restriction.work + spent, "fixed points exceeded the counting budget" if count is None else ""
 
 
 def _count_exchangeable(
     worlds: IntegerPossibilities, groups: tuple[tuple[str, ...], ...], order: int, population: int,
-    *, max_work: int, max_types: int,
+    *, max_work: int, max_types: int, region: _OrbitRegion | None = None,
 ) -> OrbitCount:
     axes = worlds.unknowns
     work = len(axes) + 1
@@ -221,7 +289,7 @@ def _count_exchangeable(
             return OrbitCount("unresolved", work, population, reason="cycle type fixed points exceeded the proof budget")
         work += cost
         frame = {name: axis for representative, _ in terms for name, axis in representative.items()}
-        count, spent, reason = _fixed_points(worlds, frame, max_work=max_work - work)
+        count, spent, reason = _fixed_points(worlds, frame, max_work=max_work - work, region=region)
         work += spent
         if count is None:
             return OrbitCount("unresolved", work, population, reason=reason)
@@ -281,7 +349,7 @@ def _compose(
 def _count_cyclic(
     worlds: IntegerPossibilities, generator: dict[str, IntegerAffineCoordinate],
     periods: tuple[int, ...], order: int, population: int,
-    *, max_work: int, max_types: int,
+    *, max_work: int, max_types: int, region: _OrbitRegion | None = None,
 ) -> OrbitCount:
     # Factoring each period costs at most its length in divisions. The sum
     # of periods is at most twice the number of coordinates.
@@ -324,7 +392,7 @@ def _count_cyclic(
         power = next(sections)
         for section in sections:
             power = _compose(power, section)
-        count, spent, reason = _fixed_points(worlds, power, max_work=max_work - work)
+        count, spent, reason = _fixed_points(worlds, power, max_work=max_work - work, region=region)
         work += spent
         if count is None:
             return OrbitCount("unresolved", work, population, reason=reason)
@@ -353,7 +421,7 @@ def _binary_pivots(rows: Sequence[int], mask: int) -> tuple[int, ...]:
 
 def _reflection_representatives(
     worlds: IntegerPossibilities, generators: Sequence[Mapping[str, IntegerAffineCoordinate]],
-    population: int, *, max_work: int, max_powers: int,
+    population: int, *, max_work: int, max_powers: int, region: _OrbitRegion | None = None,
 ) -> tuple[OrbitCount | None, int]:
     """Find an exact half-space product containing one point per reflection orbit."""
     names = tuple(worlds.unknowns)
@@ -402,22 +470,36 @@ def _reflection_representatives(
     # Full rank on all moved axes proves each can reflect independently.
     # Otherwise the pivot orientation identifies a unique group element.
     # Either way the inequalities below retain exactly one world per orbit.
+    if region is not None:
+        bounds = tuple((AffineExpression(((names[pivot], 1),), 0), centers[pivot] // 2) for pivot in pivots)
+        count, spent = replace(region, bounds=(*region.bounds, *bounds)).count(worlds, max_work - work)
+        work += spent
+    else:
+        count, spent = _count_reflection_product(worlds, names, pivots, centers, max_work - work)
+        work += spent
+    if count is None:
+        return OrbitCount("unresolved", work, population, reason="reflection representatives exceeded the proof budget"), work
+    return OrbitCount("proved", work, population, count, group_order=order,
+                      method="reflection_representatives", counting_terms=1), work
+
+
+def _count_reflection_product(
+    worlds: IntegerPossibilities, names: Sequence[str], pivots: Sequence[int], centers: Mapping[int, int],
+    max_work: int,
+) -> tuple[int | None, int]:
+    work = 0
     domain = []
     for pivot in pivots:
         name = names[pivot]
         choices = worlds.unknowns[name]
         cost = len(choices) if isinstance(choices, frozenset) else 1
         if work + cost > max_work:
-            return OrbitCount("unresolved", work, population, reason="reflection bounds exceeded the proof budget"), work
+            return None, work
         work += cost
         lower = min(choices) if isinstance(choices, frozenset) else next(iter(choices))
         domain.append((name, range(lower, centers[pivot] // 2 + 1)))
     count, spent = worlds.count_product_within(tuple(domain), max_work=max_work - work)
-    work += spent
-    if count is None:
-        return OrbitCount("unresolved", work, population, reason="reflection representatives exceeded the proof budget"), work
-    return OrbitCount("proved", work, population, count, group_order=order,
-                      method="reflection_representatives", counting_terms=1), work
+    return count, work + spent
 
 
 def count_integer_orbits(
@@ -427,6 +509,8 @@ def count_integer_orbits(
     max_work: int,
     max_powers: int,
     additional_generators: Sequence[Mapping[str, IntegerAffineCoordinate]] = (),
+    conditions: tuple[tuple[AffineExpression, int], ...] = (),
+    integer_bits: int = 4096,
 ) -> OrbitCount:
     """Use Burnside's identity after proving each generator preserves support."""
     if max_powers < 1:
@@ -435,15 +519,28 @@ def count_integer_orbits(
     identity = {name: IntegerAffineCoordinate(name, 1, 0) for name in names}
     generators = []
     work = 0
+    region = _OrbitRegion(conditions, integer_bits) if conditions else None
+    population = None
+    if region is not None:
+        population, work = region.count(worlds, max_work)
+        if population is None:
+            return OrbitCount("unresolved", work, reason="the measured support exceeded the affine counting fragment")
     for transform in (motion, *additional_generators):
-        support = prove_integer_support_symmetry(worlds, transform, max_work=max_work - work)
+        generator = integer_symmetry_generator(worlds, transform)
+        if region is not None:
+            assert population is not None
+            if generator == identity or generator in generators:
+                continue
+            support = region.check_motion(worlds, generator, population, max_work - work)
+        else:
+            support = prove_integer_support_symmetry(worlds, transform, max_work=max_work - work)
+            population = support.population
         work += support.work
         if support.status != "proved":
-            return OrbitCount(support.status, work, support.population, reason=support.reason)
-        generator = {**identity, **transform}
-        if generator != identity and generator not in generators:
-            generators.append(generator)
-    population = support.population
+            return OrbitCount(support.status, work, population, reason=support.reason)
+        if generator == identity or generator in generators:
+            continue
+        generators.append(generator)
     assert population is not None
 
     # Retain the direct path for single-generator proofs. A generated full
@@ -456,7 +553,7 @@ def count_integer_orbits(
             order = prod(factorial(len(group)) for group in groups)
             if len(generators) > 1 or order > max_powers:
                 compressed = _count_exchangeable(worlds, groups, order, population,
-                                                 max_work=max_work - work, max_types=max_powers)
+                                                 max_work=max_work - work, max_types=max_powers, region=region)
                 return replace(compressed, work=work + compressed.work)
 
     if len(generators) == 1 and work + 4 * len(names) <= max_work:
@@ -466,12 +563,12 @@ def count_integer_orbits(
             order = lcm(*periods)
             if order > max_powers:
                 compressed = _count_cyclic(worlds, generators[0], periods, order, population,
-                                           max_work=max_work - work, max_types=max_powers)
+                                           max_work=max_work - work, max_types=max_powers, region=region)
                 return replace(compressed, work=work + compressed.work)
 
     if len(generators) > 1:
         reflected, spent = _reflection_representatives(
-            worlds, generators, population, max_work=max_work - work, max_powers=max_powers,
+            worlds, generators, population, max_work=max_work - work, max_powers=max_powers, region=region,
         )
         if reflected is not None:
             return replace(reflected, work=work + spent)
@@ -499,7 +596,7 @@ def count_integer_orbits(
         if work + 3 * len(names) > max_work:
             return OrbitCount("unresolved", work, population, reason="fixed points exceeded the counting budget")
         work += 3 * len(names)
-        count, spent, reason = _fixed_points(worlds, power, max_work=max_work - work)
+        count, spent, reason = _fixed_points(worlds, power, max_work=max_work - work, region=region)
         work += spent
         if count is None:
             return OrbitCount("unresolved", work, population, reason=reason)

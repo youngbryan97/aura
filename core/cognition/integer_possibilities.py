@@ -413,6 +413,37 @@ class IntegerPossibilities:
                     count += left_weight * right_weight * math.prod(choices_size(values) for _, values in intersection)
         return count, used
 
+    def intersect_within(self, other: IntegerPossibilities, *, max_work: int) -> IntegerProjection:
+        """Retain the pointwise intersection of two signed supports for later queries."""
+        if self.unknowns.keys() != other.unknowns.keys():
+            raise ValueError("possibility intersection requires the same axes")
+        max_terms = min(self._max_terms, other._max_terms)
+        terms: dict[Domain, int] = {}
+        work = 1 + len(self._domain)
+        if work + self.term_count * other.term_count > max_work:
+            return IntegerProjection(None, 0, "support intersection exceeded its work budget")
+        for right, right_weight in other._terms.items():
+            axes = dict(right)
+            for left, left_weight in self._terms.items():
+                cost = 1 + sum(_intersection_work(values, axes[name]) for name, values in left)
+                if work + cost > max_work:
+                    return IntegerProjection(None, work, "support intersection exceeded its work budget")
+                work += cost
+                shared = _intersect(left, axes)
+                if shared is None:
+                    continue
+                weight = terms.get(shared, 0) + left_weight * right_weight
+                if weight:
+                    terms[shared] = weight
+                    if len(terms) > max_terms:
+                        return IntegerProjection(None, work, "support intersection exceeded its term budget")
+                else:
+                    terms.pop(shared, None)
+        retained = IntegerPossibilities.__new__(IntegerPossibilities)
+        retained._initialize(self._domain, max_terms)
+        retained._terms = terms
+        return IntegerProjection(retained, work)
+
     def conditioned(self, bindings: Mapping[str, int]) -> IntegerPossibilities:
         """Read a new exact possibility space conditioned on observed values."""
         if bindings.keys() - self.unknowns.keys():
