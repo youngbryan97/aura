@@ -2550,7 +2550,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             """Compile the admitted goal again and hand the observation to the shared proof worker."""
             from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 
-            from core.cognition.native_problem import work_out_native_problem
+            from core.cognition.native_problem import INLINE_PROBLEM_CHARS, OBSERVED_PROBLEM_CHARS, work_out_native_problem
             from core.runtime.chat_delivery_journal import canonical_request_hash
 
             roots = frozenset()
@@ -2560,7 +2560,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 origin, problem = "task-floor-file", problem.text
             if not isinstance(problem, str):
                 return {"ok": False, "error": "The proof needs a supplied problem or an observed text file"}
-            native = await work_out_native_problem(problem, within_s=60.0, source_roots=tuple(sorted(roots)))
+            native = await work_out_native_problem(
+                problem, within_s=60.0, source_roots=tuple(sorted(roots)),
+                max_chars=OBSERVED_PROBLEM_CHARS if roots else INLINE_PROBLEM_CHARS,
+            )
             if native is not None:
                 if native.receipt["status"] == "deferred":
                     return {"ok": False, "status": "deferred", "reason": native.text}

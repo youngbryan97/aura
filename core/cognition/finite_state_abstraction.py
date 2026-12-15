@@ -9,6 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
+_RECEIPT_SCHEMA = "aura.finite_state_abstraction.v1"
+_RECEIPT_FIELDS = {
+    "schema", "status", "world_sha256", "class_by_state", "classes", "states",
+    "outcomes", "optimal_actions", "start_class",
+}
+
 
 class FiniteStateObservation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
@@ -80,12 +86,61 @@ def _checked_representatives(
     return tuple(by_class[index] for index in range(len(by_class)))
 
 
+Outcome = tuple[int, int]
+
+
+def _checked_policy(
+    quotient: tuple[FiniteStateObservation, ...], partition: Mapping[str, int], outcomes: list[Outcome],
+) -> list[list[str]]:
+    """Check outcome and distance obligations by inspecting each class's outgoing actions."""
+    policy = []
+    for row, (score, distance) in zip(quotient, outcomes, strict=True):
+        if row.terminal is not None:
+            if (score, distance) != (row.terminal, 0):
+                raise ValueError("a terminal class has the wrong outcome or distance")
+            policy.append([])
+            continue
+        own = 1 if row.owner == "hers" else -1
+        reachable = {action: outcomes[partition[target]] for action, target in row.transitions.items()}
+        best_rank = max((own * value for value, _ in reachable.values()), default=0)
+        if own * score != best_rank:
+            raise ValueError("an outcome disagrees with its successor outcomes")
+        if not score:
+            if distance != -1:
+                raise ValueError("a nonterminal draw has no certified terminal distance")
+            policy.append([])
+            continue
+        matching = {action: length for action, (value, length) in reachable.items() if value == score}
+        end = min(matching.values()) if score == own else max(matching.values())
+        # A claimed win or loss must have a strictly decreasing path to a
+        # terminal. The time recurrence excludes circular outcome claims.
+        if end < 0 or distance != end + 1:
+            raise ValueError("a forced outcome has no matching verified distance")
+        policy.append(sorted(action for action, length in matching.items() if length == end))
+    return policy
+
+
+def _receipt(
+    world: FiniteObservationWorld, partition: dict[str, int], outcomes: list[Outcome], policy: list[list[str]],
+    *, parent: str | None = None,
+) -> dict[str, Any]:
+    result = {
+        "schema": _RECEIPT_SCHEMA, "status": "proved",
+        "world_sha256": canonical_request_hash(world.model_dump(mode="json")),
+        "class_by_state": partition, "classes": len(outcomes), "states": len(partition),
+        "outcomes": outcomes, "optimal_actions": policy,
+        "start_class": partition[world.start],
+    }
+    if parent is not None:
+        result["reused_from"] = parent
+    return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+
 def abstract_finite_world(world: FiniteObservationWorld) -> dict[str, Any]:
     """Refine a partition, independently check its transitions, and solve its quotient."""
     from core.cognition.what_a_small_world_comes_to import worked_out_by_number
 
-    observed = world.model_dump(mode="json")
-    snapshot = FiniteObservationWorld.model_validate(observed)
+    snapshot = FiniteObservationWorld.model_validate(world.model_dump(mode="json"))
     states = snapshot.checked()
     partition = _stable_classes(states)
     quotient = _checked_representatives(states, partition)
@@ -95,26 +150,80 @@ def abstract_finite_world(world: FiniteObservationWorld) -> dict[str, Any]:
     )
     if not solved.complete:
         raise ValueError("the quotient did not settle on the declared transition model")
-    outcomes = [solved.what_it_comes_to(index) for index in range(len(quotient))]
-    policy = [
-        sorted(action for action, target in row.transitions.items()
-               if outcomes[partition[target]] == (outcome, turns - 1))
-        if turns > 0 else []
-        for row, (outcome, turns) in zip(quotient, outcomes, strict=True)
-    ]
-    result = {
-        "schema": "aura.finite_state_abstraction.v1", "status": "proved",
-        "world_sha256": canonical_request_hash(observed),
-        "class_by_state": partition, "classes": len(quotient), "states": len(states),
-        "outcomes": outcomes, "optimal_actions": policy,
-        "start_class": partition[snapshot.start],
-    }
-    return {**result, "receipt_sha256": canonical_request_hash(result)}
+    outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
+    return _receipt(snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes))
+
+
+def _read_certificate(
+    world: FiniteObservationWorld, receipt: Mapping[str, Any],
+) -> tuple[dict[str, int], list[Outcome], tuple[FiniteStateObservation, ...]]:
+    supplied = dict(receipt)
+    digest = supplied.pop("receipt_sha256", None)
+    fields = supplied.keys() - {"reused_from"}
+    if (fields != _RECEIPT_FIELDS or supplied["schema"] != _RECEIPT_SCHEMA
+            or supplied["status"] != "proved" or digest != canonical_request_hash(supplied)
+            or supplied["world_sha256"] != canonical_request_hash(world.model_dump(mode="json"))):
+        raise ValueError("the retained proof does not match the supplied world")
+    states = world.checked()
+    partition = supplied["class_by_state"]
+    if not isinstance(partition, dict):
+        raise ValueError("the retained proof has no state partition")
+    quotient = _checked_representatives(states, partition)
+    if any(type(supplied[key]) is not int or supplied[key] != expected for key, expected in (
+        ("classes", len(quotient)), ("states", len(states)), ("start_class", partition[world.start]),
+    )):
+        raise ValueError("the retained proof has inconsistent state counts")
+    raw = supplied["outcomes"]
+    if not isinstance(raw, list) or len(raw) != len(quotient):
+        raise ValueError("each retained class needs an outcome")
+    outcomes = []
+    for row in raw:
+        if (not isinstance(row, (tuple, list)) or len(row) != 2 or any(type(value) is not int for value in row)
+                or row[0] not in (-1, 0, 1) or not -1 <= row[1] < len(quotient)):
+            raise ValueError("the proof contains an invalid outcome or distance")
+        outcomes.append((row[0], row[1]))
+    if supplied["optimal_actions"] != _checked_policy(quotient, partition, outcomes):
+        raise ValueError("the proof's actions do not match its outcome certificate")
+    return partition, outcomes, quotient
 
 
 def recheck_finite_abstraction(world: FiniteObservationWorld, receipt: Mapping[str, Any]) -> bool:
-    """Verify a retained result against a supplied world, including its outcome claims."""
-    verified = abstract_finite_world(world)
-    supplied = dict(receipt)
-    digest = supplied.pop("receipt_sha256", None)
-    return digest == canonical_request_hash(supplied) == verified["receipt_sha256"]
+    """Recheck a retained certificate without refinement or another game search."""
+    try:
+        snapshot = FiniteObservationWorld.model_validate(world.model_dump(mode="json"))
+        _read_certificate(snapshot, receipt)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return True
+
+
+def transfer_finite_abstraction(
+    source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
+    state_correspondence: Mapping[str, str], action_correspondence: Mapping[str, str],
+) -> dict[str, Any]:
+    """Reuse classes under an observed correspondence, including splits into more states."""
+    source_snapshot = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
+    target_snapshot = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
+    prior, prior_outcomes, representatives = _read_certificate(source_snapshot, receipt)
+    states = target_snapshot.checked()
+    if (state_correspondence.keys() != states.keys()
+            or any(state not in prior for state in state_correspondence.values())):
+        raise ValueError("each target state needs a known source state")
+    inherited = {name: prior[state_correspondence[name]] for name in sorted(states)}
+    for name, row in states.items():
+        previous = representatives[inherited[name]]
+        reflected = {
+            action_correspondence.get(action, action): inherited[successor]
+            for action, successor in row.transitions.items()
+        }
+        expected = {action: prior[successor] for action, successor in previous.transitions.items()}
+        if _facts(row) != _facts(previous) or len(reflected) != len(row.transitions) or reflected != expected:
+            raise ValueError(f"the correspondence changes the observed behavior of {name!r}")
+    renumbered: dict[int, int] = {}
+    partition = {name: renumbered.setdefault(group, len(renumbered)) for name, group in inherited.items()}
+    outcomes = [prior_outcomes[group] for group in renumbered]
+    quotient = _checked_representatives(states, partition)
+    return _receipt(
+        target_snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes),
+        parent=receipt["receipt_sha256"],
+    )

@@ -207,6 +207,19 @@ class _ObservationChoice(Form):
     observations_left: int = Field(default=1, ge=1, le=2)
 
 
+class _FiniteAbstractionInput(FiniteObservationWorld):
+    show_certificate: bool = False
+
+
+class _FiniteAbstractionTransfer(Form):
+    source: FiniteObservationWorld
+    receipt: dict[str, Any]
+    target: FiniteObservationWorld
+    states: dict[str, str] = Field(min_length=1, max_length=128)
+    actions: dict[str, str] = Field(default_factory=dict, max_length=128)
+    show_certificate: bool = False
+
+
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     """``text`` as a problem of mathematics, where the whole of it is one and says what is to be done with it: a
     calculation to work out, or an equation in one unknown to solve. None where it is words, or leaves that open."""
@@ -369,10 +382,16 @@ async def procedure_observation(concern: Concern) -> Worked | DeferredWork | Non
     return await _put_to("procedure observation", _ObservationChoice, concern)
 
 
-@_exact_way("finite state abstraction", FiniteObservationWorld, "deriving a finite state abstraction",
+@_exact_way("finite state abstraction", _FiniteAbstractionInput, "deriving a finite state abstraction",
             "finds exactly interchangeable states from a complete observed transition model")
 async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("finite state abstraction", FiniteObservationWorld, concern)
+    return await _put_to("finite state abstraction", _FiniteAbstractionInput, concern)
+
+
+@_exact_way("finite abstraction transfer", _FiniteAbstractionTransfer, "checking a transferred state abstraction",
+            "checks a retained finite policy against observed state and action correspondences")
+async def finite_abstraction_transfer(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite abstraction transfer", _FiniteAbstractionTransfer, concern)
 
 
 @_exact_way("lattice tiles", LatticeTilesSpec, "proving what a tile permutation preserves",

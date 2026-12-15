@@ -4429,6 +4429,15 @@ _OBSERVED_NATIVE_QUANTITY = (
     '{"schema":"aura.native_problem.v1","backend":"quantity","inputs":{"value":3.6,"unit":"km/h","to":"m/s"}}'
 )
 
+_OBSERVED_NATIVE_WORLD = json.dumps({
+    "schema": "aura.native_problem.v1",
+    "backend": "finite state abstraction",
+    "inputs": {"start": "0", "states": {
+        str(index): {"observation": "unsettled checkpoint observation", "transitions": {"finish": "after"}}
+        for index in range(80)
+    } | {"after": {"observation": "satisfied", "terminal": 1}}},
+})
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("message", "expected"), [
@@ -4483,6 +4492,7 @@ async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatc
 @pytest.mark.parametrize(("action", "contents", "expected"), [
     ("solve", "max x in [0, 19]: x*(19-x)\n", "floor_proved"),
     ("solve", _OBSERVED_NATIVE_QUANTITY, "native_problem_checked"),
+    ("solve", _OBSERVED_NATIVE_WORLD, "native_problem_checked"),
     ("solve", _OBSERVED_NATIVE_QUANTITY.replace("3.6", "1e308").replace("km/h", "kg").replace("m/s", "g"),
      "native_problem_unresolved"),
     ("solve", '{"schema":"aura.native_problem.v1","backend":"how sure",'
@@ -4567,7 +4577,11 @@ async def test_owner_chat_computes_only_from_complete_observations(
         assert finding["backend"] == json.loads(contents)["backend"] and finding["medium"] == "file"
         assert finding["complete"] is (expected == "native_problem_checked")
         if finding["complete"]:
-            assert "yielded 1 m/s" in payload["response"]
+            if finding["backend"] == "finite state abstraction":
+                assert len(contents) > 4096
+                assert "2 exact classes covering 81 states" in payload["response"]
+            else:
+                assert "yielded 1 m/s" in payload["response"]
         else:
             assert "did not return a checked result" in payload["response"]
     else:

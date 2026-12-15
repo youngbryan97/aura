@@ -608,8 +608,28 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
 def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_world
 
-    world = FiniteObservationWorld.model_validate({key: value for key, value in given.items() if key != "within_s"})
-    receipt = abstract_finite_world(world)
+    world = FiniteObservationWorld.model_validate({key: given[key] for key in ("states", "start")})
+    return _finite_abstraction_result(
+        abstract_finite_world(world), "derive behavior classes from the observed finite world",
+        show_certificate=given.get("show_certificate") is True,
+    )
+
+
+def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_state_abstraction import FiniteObservationWorld, transfer_finite_abstraction
+
+    asked = "check reuse of the retained behavior classes"
+    try:
+        receipt = transfer_finite_abstraction(
+            FiniteObservationWorld.model_validate(given["source"]), given["receipt"],
+            FiniteObservationWorld.model_validate(given["target"]), given["states"], given["actions"],
+        )
+    except ValueError as exc:
+        return asked, "transfer unresolved", str(exc), {"status": "unresolved"}
+    return _finite_abstraction_result(receipt, asked, show_certificate=given.get("show_certificate") is True)
+
+
+def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_certificate: bool) -> _EngineAnswer:
     value, turns = receipt["outcomes"][receipt["start_class"]]
     moves = receipt["optimal_actions"][receipt["start_class"]]
     terminal = (
@@ -618,11 +638,14 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     )
     if moves:
         terminal += f" The best first actions are {json.dumps(moves)}."
+    method = f"Every class preserves observations, legal actions and successor classes in the supplied model. {terminal}"
+    if show_certificate:
+        method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"
     states, classes = receipt["states"], receipt["classes"]
     return (
-        "derive behavior classes from the observed finite world",
+        asked,
         f"{classes} exact classes covering {states} states",
-        f"Every class preserves observations, legal actions and successor classes in the supplied model. {terminal}",
+        method,
         receipt,
     )
 
@@ -636,6 +659,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
+    "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }

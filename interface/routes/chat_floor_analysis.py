@@ -65,7 +65,7 @@ async def _work_observed_native_problem(
     message: str, *, medium: str, digest: str, budget_s: float,
 ) -> OperationOutput | None:
     from core.cognition.invoking_herself import Concern, record_closed_invocation
-    from core.cognition.native_problem import work_out_native_problem
+    from core.cognition.native_problem import INLINE_PROBLEM_CHARS, OBSERVED_PROBLEM_CHARS, work_out_native_problem
     from core.runtime.errors import record_degradation
     from core.runtime.the_turn_clock import time_for_supporting_read
     from core.runtime.turn_outcome import current_turn
@@ -74,7 +74,10 @@ async def _work_observed_native_problem(
     budget = time_for_supporting_read(budget_s)
     loop = asyncio.get_running_loop()
     began = loop.time()
-    answer = await work_out_native_problem(message, within_s=budget, source_roots=(f"{medium}-reading:{digest}",))
+    answer = await work_out_native_problem(
+        message, within_s=budget, source_roots=(f"{medium}-reading:{digest}",),
+        max_chars=INLINE_PROBLEM_CHARS if medium == "operator" else OBSERVED_PROBLEM_CHARS,
+    )
     if answer is None:
         return None
     if (turn := current_turn()) is not None:

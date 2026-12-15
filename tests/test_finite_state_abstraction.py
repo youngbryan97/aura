@@ -9,6 +9,7 @@ from core.cognition.finite_state_abstraction import (
     FiniteObservationWorld,
     abstract_finite_world,
     recheck_finite_abstraction,
+    transfer_finite_abstraction,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -121,3 +122,73 @@ def test_unobserved_successors_are_open_and_cycles_are_retained():
     raw["states"]["success"]["terminal"] = True
     with pytest.raises(ValueError, match="valid integer"):
         FiniteObservationWorld.model_validate(raw)
+
+
+def _transfer():
+    source = _model()
+    names = {name: f"moved_{name}" for name in source["states"]}
+    states = {}
+    for name, row in source["states"].items():
+        states[names[name]] = {
+            **row, "transitions": {f"new_{action}": names[target] for action, target in row.get("transitions", {}).items()},
+        }
+    states["spare_entry"] = dict(states["moved_north"])
+    target = {"start": "spare_entry", "states": states}
+    correspondence = {moved: original for original, moved in names.items()}
+    correspondence["spare_entry"] = "north"
+    actions = {"new_advance": "advance", "new_land": "land"}
+    return source, target, correspondence, actions
+
+
+def test_transferred_proof_needs_no_search_and_rejects_changed_action(monkeypatch):
+    from core.cognition import what_a_small_world_comes_to as solver
+
+    raw, target, states, actions = _transfer()
+    source = FiniteObservationWorld.model_validate(raw)
+    artifact = json.loads(json.dumps(abstract_finite_world(source)))
+
+    def no_search(*args, **kwargs):
+        pytest.fail("certificate replay must not perform game search")
+
+    monkeypatch.setattr(solver, "worked_out_by_number", no_search)
+    moved = FiniteObservationWorld.model_validate(target)
+    assert recheck_finite_abstraction(source, artifact)
+    proof = transfer_finite_abstraction(source, artifact, moved, states, actions)
+    assert proof["reused_from"] == artifact["receipt_sha256"]
+    assert proof["outcomes"][proof["start_class"]] == (1, 2)
+    assert proof["optimal_actions"][proof["start_class"]] == ["new_advance"]
+    assert proof["class_by_state"]["spare_entry"] == proof["class_by_state"]["moved_south"]
+    assert recheck_finite_abstraction(moved, proof)
+
+    target["states"]["moved_right"]["transitions"]["new_land"] = "moved_failure"
+    changed = FiniteObservationWorld.model_validate(target)
+    with pytest.raises(ValueError, match="changes the observed behavior"):
+        transfer_finite_abstraction(source, artifact, changed, states, actions)
+    assert not recheck_finite_abstraction(changed, proof)
+
+
+@pytest.mark.asyncio
+async def test_registered_transfer_reopens_a_certificate_in_a_fresh_worker():
+    from core.cognition.native_problem import work_out_native_problem
+
+    source, target, states, actions = _transfer()
+    acquired = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite state abstraction",
+        "inputs": {**source, "show_certificate": True},
+    }), within_s=5)
+    assert acquired is not None and acquired.complete
+    artifact = json.loads(acquired.text.split("```json\n")[1].split("\n```")[0])
+
+    async def run():
+        return await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+            "inputs": {"source": source, "receipt": artifact, "target": target, "states": states, "actions": actions},
+        }), within_s=5)
+
+    result = await run()
+    assert result is not None and result.complete
+    assert '["new_advance"]' in result.text
+    target["states"]["moved_right"]["transitions"]["new_land"] = "moved_failure"
+    withheld = await run()
+    assert withheld is not None and not withheld.complete
+    assert "changes the observed behavior" in withheld.text

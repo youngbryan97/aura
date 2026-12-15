@@ -3369,3 +3369,19 @@ checked result without a model generation, then replayed the same turn ID.
 These are controlled finite
 observations. Open environments still need a way to obtain the missing state
 and transition evidence.
+
+A retained finite-state certificate can now be supplied to another worker.
+The verifier checks terminal outcomes, successor outcomes, decreasing
+distances and optimal actions directly. A correspondence transports the
+verified result to renamed states and actions or to additional states with
+the same observed behavior. A changed transition leaves transfer unresolved.
+The source and target retain separate content hashes, and the derived
+certificate records the earlier certificate it used.
+
+In a 128-state chain with 20 repetitions, solving the renamed model took a
+median of 11.62 ms. Checking and transporting its certificate took 1.54 ms.
+Both proved the same 127-move result. A fresh native worker accepted a
+certificate emitted by the original worker. A governed file read also
+carried an 81-state model through ordinary owner chat. Observed documents
+use the file reader's existing size ceiling and keep parsing off the
+event loop when the input exceeds the inline limit.
