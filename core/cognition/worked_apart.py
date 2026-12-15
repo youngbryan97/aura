@@ -383,14 +383,22 @@ def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:
     text = given["source"]
     digest = hashlib.sha256(text.encode()).hexdigest()
     try:
-        ast.parse(text)
+        tree = ast.parse(text)
     except SyntaxError as exc:
         detail = f"the parser rejected the source at line {exc.lineno}, column {exc.offset}"
         return "parse the supplied Python module", detail, "reported by the Python syntax parser", {
             "status": "refuted", "source_sha256": digest, "line": exc.lineno, "column": exc.offset, "reason": exc.msg,
         }
-    return "parse the supplied Python module", "the parser accepted the source", "checked by building its syntax tree", {
-        "status": "proved", "source_sha256": digest,
+    calls = sum(isinstance(node, ast.Call) for node in ast.walk(tree))
+    statements = tuple(type(statement).__name__ for statement in tree.body)
+    method = (
+        f"the syntax tree contains {len(statements)} top-level statement(s) and "
+        f"{calls} explicit call expression(s). This check observed source structure. "
+        "It recorded no execution or physical measurements"
+    )
+    return "parse the supplied Python module", "the parser accepted the source", method, {
+        "status": "proved", "source_sha256": digest, "top_level_statements": statements,
+        "explicit_call_expressions": calls, "execution_observed": False,
     }
 
 
