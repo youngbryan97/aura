@@ -80,7 +80,13 @@ async def test_exact_worker_replies_require_one_complete_result(monkeypatch, fau
     result = subprocess.CompletedProcess([], -signal.SIGALRM if fault == "failed" else 0, output[fault], "")
     gateway = SimpleNamespace(run_async=AsyncMock(return_value=result))
     monkeypatch.setattr("core.runtime.subprocess_gateway.get_subprocess_gateway", lambda: gateway)
+    monkeypatch.setenv("AURA_TEST_WORKER_PARENT_SECRET", "test-only")
     assert await worked_apart._run_worker("mathematics", {}, within_s=5.0) is None
+    child_env = gateway.run_async.await_args.kwargs["env"]
+    assert "AURA_TEST_WORKER_PARENT_SECRET" not in child_env
+    from core.runtime.state_ownership import state_root
+
+    assert child_env["AURA_STATE_ROOT"] == str(state_root())
 
 
 def _regime() -> dict:

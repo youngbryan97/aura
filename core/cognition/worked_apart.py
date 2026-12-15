@@ -601,14 +601,13 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
     import subprocess
 
     from core.governance_context import local_internal_governed_scope
+    from core.runtime.constrained_exec import scrubbed_env
     from core.runtime.state_ownership import state_root
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     logger = logging.getLogger("Aura.Cognition.WorkedApart")
     problem = json.dumps({"engine": engine, "given": {**given, "within_s": within_s}})
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    if engine == "floor":
-        env["AURA_STATE_ROOT"] = str(state_root())
+    env = scrubbed_env(AURA_STATE_ROOT=str(state_root()))
     try:
         with local_internal_governed_scope("cognition.worked_apart", domain="tool_execution", receipt_prefix="worked-apart",
                                            constraints={"artifact": "aura.worked_apart.v1", "operation": engine}):
