@@ -220,7 +220,7 @@ swallowed:
 
 learned-worlds:
 	@echo "Reading every world she has learned again with the code in this checkout..."
-	@$(PYTHON) tools/what_she_learned_still_holds.py
+	@nice -n 19 $(PYTHON) tools/what_she_learned_still_holds.py
 
 writing:
 	@echo " Checking prose against docs/WRITING_RULES.md..."

@@ -38,6 +38,13 @@ if not os.environ.get("AURA_PATHS__HOME_DIR", "").strip():
     os.environ["AURA_PATHS__HOME_DIR"] = str(
         Path(tempfile.gettempdir()) / f"aura-test-home-{os.getpid()}"
     )
+
+# Processor hermeticity: a test run takes only the processors her live instance leaves, and so does every process it
+# starts. LIVE 15 December 2026 a gate's smoke run beside her game against Stockfish at full strength, at the same
+# priority as she plays, left her 17 searchers 0.33 of their cores, the median of six turns running, under a load of 40
+# on 18 cores.
+with contextlib.suppress(OSError):
+    os.nice(19 - os.nice(0))
 os.environ.setdefault("AURA_TEST_LIVE_DATA_GUARD", "fail")
 os.environ.setdefault("AURA_TEST_STATE_GUARD", "fail")
 
