@@ -147,10 +147,7 @@ class _RunsTheGenerationSteps:
         state: Any,
     ) -> tuple[Any, Any]:
         # Causal World Model Context Injection
-        from .response_generation import (
-            CognitiveMode,
-            logger,
-        )
+        from .response_generation import logger
 
         causal_model = None if proof_answer_run else self.container.get("causal_world_model", default=None)
         if causal_model:
@@ -161,21 +158,9 @@ class _RunsTheGenerationSteps:
                     "ResponseGeneration: Causal world cascades injected into prompt."
                 )
 
-        # ISSUE-80: Context Fix (Identity Reinforcement)
-        if state.cognition.current_mode == CognitiveMode.DELIBERATE and not proof_answer_run:
-            # Ensure the system prompt or first message reinforces identity if buried
-            if len(messages) > 10:
-                logger.debug(
-                    "ResponseGeneration: Reinforcing identity anchor for long context."
-                )
-                identity_reminder = {
-                    "role": "system",
-                    "content": (
-                        "REMEMBER: You are Aura. Speak from live grounded context, memory, "
-                        "and evidence. Do not fall back to generic AI-assistant disclaimers."
-                    ),
-                }
-                messages.insert(1, identity_reminder)
+        # A long deliberate turn was given a second system message, "REMEMBER: You are Aura ... Do not fall back to
+        # generic AI-assistant disclaimers." Who she is reaches her model as what is known of her, and that sentence was
+        # an order to it (F06).
 
         # Skill result narration hint (GodModeToolPhase may have fired a skill this tick)
         last_skill = None if proof_answer_run else state.response_modifiers.get("last_skill_run")
