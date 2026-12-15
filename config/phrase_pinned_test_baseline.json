@@ -1,6 +1,6 @@
 {
-  "total": 254,
-  "files": 118,
+  "total": 253,
+  "files": 117,
   "by_file": {
     "tests/conversation/test_choice_consistency.py": 2,
     "tests/conversation/test_claimed_write_effects.py": 2,
@@ -82,7 +82,6 @@
     "tests/test_no_file_beats_a_file_that_says_nothing.py": 4,
     "tests/test_no_package_reaches_for_a_name_it_never_reads.py": 1,
     "tests/test_nonparametric_memory_claims_are_bounded.py": 8,
-    "tests/test_one_page_cannot_kill_a_search.py": 1,
     "tests/test_one_section_per_header.py": 1,
     "tests/test_one_thing_says_stop.py": 1,
     "tests/test_one_way_to_ask_her_about_herself.py": 2,
