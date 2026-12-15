@@ -53,6 +53,40 @@ def _phase_stub() -> ResponseGenerationPhase:
 
 
 @pytest.mark.asyncio
+async def test_a_checked_subproblem_does_not_start_another_conversation_generation(monkeypatch):
+    from core.brain.cognitive_engine_quick_reply import _AnswersTheDesktopDirectly
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    def must_not_amplify(*_args, **_kwargs):
+        pytest.fail("the native subproblem already produced the observation for this turn")
+
+    monkeypatch.setattr("core.brain.reasoning_amplifier_v2.is_amplifiable", must_not_amplify)
+    text = "What does the range [18, 33] tell us about the proposed purchase?"
+    draft = "The range is conditional on the supplied process model."
+    args = {"objective": text, "draft": draft, "request_timeout": 180.0,
+            "is_user_facing": True, "is_background": False, "proof_or_benchmark": False}
+    turn = TurnOutcome(origin="user_chat")
+    router, llm = _StubRouter("unused"), _StubLLM("unused")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="native-support", turn_id=turn.turn_id):
+        assert record_supporting_reply_evidence(
+            text, producer="quantity bounds", source="[18, 33]", observed="The bound is [18, 33].",
+            scope="The range is conditional on the supplied process model.",
+        )
+        assert await _phase_stub()._maybe_amplify_response(
+            **args, router=router, state=AuraState.default(), origin="desktop_ui", tier="primary", runtime_context={},
+        ) == draft
+        assert await UnitaryResponsePhase._maybe_amplify_response(
+            _self_stub(), **args, llm=llm, state=_state_stub(),
+        ) == draft
+        assert await _AnswersTheDesktopDirectly._direct_desktop_quick_reply_amplify(
+            _self_stub(), text, draft, router, {}, {},
+        ) is None
+    assert router.calls == llm.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_structured_live_task_gets_executable_budget_and_draft_incumbent(monkeypatch):
     from core.brain.reasoning_amplifier_v2 import AmplifiedAnswer, ReasoningReceipt
 
@@ -161,10 +195,11 @@ async def test_live_phase_keeps_the_draft_over_an_unchecked_consensus(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_phase_amplifies_verified_math_turn():
+async def test_phase_amplifies_verified_math_turn(monkeypatch):
     # The request states its values: since 4 December 2026 (3e9caeaca) only a check that reaches the answer replaces
     # a draft, and "the product of the two given values" names no values a check could reach.
-    llm = _StubLLM("The product: 12 * 12 = 144")
+    monkeypatch.setattr("core.brain.llm.generation_allowance.resident_generation_seconds", lambda *_args, **_kwargs: 1.0)
+    llm = _StubLLM("12 * 12 = 144")
     state = _state_stub()
     me = _self_stub()
     out = await UnitaryResponsePhase._maybe_amplify_response(
@@ -285,10 +320,11 @@ async def test_phase_respects_env_disable(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_active_response_generation_phase_amplifies_verified_math_turn():
+async def test_active_response_generation_phase_amplifies_verified_math_turn(monkeypatch):
     # The request states its values: since 4 December 2026 (3e9caeaca) only a check that reaches the answer replaces
     # a draft, and "the product of the two given values" names no values a check could reach.
-    router = _StubRouter("The product: 12 * 12 = 144")
+    monkeypatch.setattr("core.brain.llm.generation_allowance.resident_generation_seconds", lambda *_args, **_kwargs: 1.0)
+    router = _StubRouter("12 * 12 = 144")
     state = AuraState.default()
     phase = _phase_stub()
 

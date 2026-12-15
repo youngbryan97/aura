@@ -1064,6 +1064,11 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             }
             return attributed_text(kept.answer, kept.generation_metadata)
 
+        from core.conversation.supporting_evidence import has_supporting_reply_evidence
+
+        if has_supporting_reply_evidence():
+            return _the_amplifier_stood_down(draft, "native_support_owns_the_checked_subproblem")
+
         task_type = await asyncio.to_thread(is_amplifiable, objective)
         if task_type is None:
             return _the_amplifier_stood_down(draft, "question_is_not_a_checkable_one")

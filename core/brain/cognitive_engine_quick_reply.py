@@ -827,6 +827,7 @@ class _AnswersTheDesktopDirectly:
 
         from core.brain.generation_provenance import attributed_text
         from core.brain.reasoning_amplifier_flags import reasoning_amplifier_v2_enabled
+        from core.conversation.supporting_evidence import has_supporting_reply_evidence
 
         from .cognitive_engine import (
             _COGNITIVE_ENGINE_RECOVERABLE_ERRORS,
@@ -834,7 +835,7 @@ class _AnswersTheDesktopDirectly:
             record_degradation,
         )
 
-        if not reasoning_amplifier_v2_enabled():
+        if has_supporting_reply_evidence() or not reasoning_amplifier_v2_enabled():
             return None
         from core.brain.reasoning_amplifier_v2 import amplify_turn, is_amplifiable
 

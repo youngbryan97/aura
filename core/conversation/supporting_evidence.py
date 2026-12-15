@@ -34,15 +34,23 @@ def record_supporting_reply_evidence(
     return record_turn_grounding(f"{observed}\n{scope}")
 
 
-def supporting_reply_evidence(request: str, *, producer: str | None = None) -> str:
-    """Render kept observations for a reply that could only be partly established."""
+def _supporting_observations() -> tuple[dict, ...]:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if turn is None or custody is None or turn.turn_id != custody.turn_id or not custody.admits_current_execution():
-        return ""
+        return ()
+    return tuple(row["payload"] for row in turn.receipts() if row["kind"] == _RECEIPT_KIND)
+
+
+def has_supporting_reply_evidence() -> bool:
+    """Whether this turn already has checked observations for its narrative reply."""
+    return bool(_supporting_observations())
+
+
+def supporting_reply_evidence(request: str, *, producer: str | None = None) -> str:
+    """Render kept observations for a reply that could only be partly established."""
     request_digest = sha256(request.encode()).hexdigest()
     return "\n\n".join(dict.fromkeys(
-        f"{row['payload']['observation']}\n{row['payload']['scope']}"
-        for row in turn.receipts()
-        if row["kind"] == _RECEIPT_KIND and row["payload"]["request_sha256"] == request_digest
-        and (producer is None or row["payload"]["producer"] == producer)
+        f"{observation['observation']}\n{observation['scope']}"
+        for observation in _supporting_observations() if observation["request_sha256"] == request_digest
+        and (producer is None or observation["producer"] == producer)
     ))
