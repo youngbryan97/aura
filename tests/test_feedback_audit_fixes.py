@@ -2580,7 +2580,7 @@ def _install_test_session_pin_cipher(monkeypatch, chat_route):
     from core.memory.session_pin_cipher import SessionPinCipher
 
     cipher = SessionPinCipher(b"k" * 32)
-    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda: cipher)
+    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda **_kwargs: cipher)
     return cipher
 
 
@@ -2607,6 +2607,38 @@ def test_session_memory_pin_round_trip(monkeypatch, tmp_path):
 
     assert remembered is not None
     assert remembered["content"] == "ember-vault-93"
+
+
+def test_an_unreadable_envelope_is_preserved_during_recall_and_append(monkeypatch, tmp_path):
+    from core.memory.session_pin_cipher import SessionPinCipher
+    from core.memory.session_pin_ledger import SESSION_PIN_LEDGER_FILENAME
+
+    path = tmp_path / SESSION_PIN_LEDGER_FILENAME
+    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_ledger_path", lambda: path)
+    active = SessionPinCipher(b"a" * 32)
+    previous = SessionPinCipher(b"b" * 32)
+    creation_requests = []
+
+    def cipher_for_attempt(*, create_if_missing=False):
+        creation_requests.append(create_if_missing)
+        return active
+
+    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", cipher_for_attempt)
+    principal = {"session_id": "kept", "principal_id": "owner:example", "principal_surface": "owner"}
+    records = [
+        cipher.seal(content=content, source="remember", timestamp="2026-12-14", **principal)
+        for cipher, content in ((active, "readable pin"), (previous, "earlier encrypted pin"))
+    ]
+    original = "".join(json.dumps(row) + "\n" for row in records).encode()
+    path.write_bytes(original)
+    recalled = _chat_memory_state._recall_session_memory_pin_from_ledger(**principal)
+    assert recalled is not None and recalled["content"] == "readable pin"
+    assert path.read_bytes() == original
+    assert not _chat_memory_state._append_session_memory_pin_ledger(
+        "new pin", "remember", "2026-12-15", **principal,
+    )
+    assert path.read_bytes() == original
+    assert creation_requests == [False, False]
 
 
 def test_session_memory_pin_isolation_by_session_id(monkeypatch, tmp_path):

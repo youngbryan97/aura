@@ -24,6 +24,7 @@ from core.memory.session_pin_ledger import (
     SESSION_PIN_LEDGER_FILENAME,
     SessionPinLedger,
     SessionPinLedgerError,
+    SessionPinLedgerSnapshot,
 )
 from core.container import ServiceContainer
 from datetime import UTC, datetime
@@ -632,11 +633,11 @@ def _session_memory_pin_ledger_path() -> Path:
     return config.paths.data_dir / "memory" / SESSION_PIN_LEDGER_FILENAME
 
 
-@lru_cache(maxsize=1)
-def _session_memory_pin_cipher() -> SessionPinCipher:
+@lru_cache(maxsize=2)
+def _session_memory_pin_cipher(*, create_if_missing: bool = False) -> SessionPinCipher:
     """Resolve the Keychain-custodied pin cipher once per runtime."""
 
-    return SessionPinCipher.from_system()
+    return SessionPinCipher.from_system(create_if_missing=create_if_missing)
 
 
 def _session_memory_pin_binding(
@@ -671,13 +672,18 @@ def _seal_session_memory_pin_record(
     session_id: str = "",
     principal_id: str = "",
     principal_surface: str = "",
+    cipher: SessionPinCipher | None = None,
 ) -> dict[str, str]:
     safe_principal_id, safe_surface = _session_memory_pin_binding(
         session_id=session_id,
         principal_id=principal_id,
         principal_surface=principal_surface,
     )
-    return _session_memory_pin_cipher().seal(
+    if cipher is None:
+        ledger = SessionPinLedger(_session_memory_pin_ledger_path())
+        with ledger.transaction():
+            cipher = _session_pin_cipher_for_snapshot(ledger.read_snapshot(), writing=True)
+    return cipher.seal(
         content=content,
         source=source,
         timestamp=timestamp,
@@ -688,17 +694,17 @@ def _seal_session_memory_pin_record(
 
 
 def _migrate_session_memory_pin_ledger_locked(
-    ledger: SessionPinLedger,
+    snapshot: SessionPinLedgerSnapshot,
     cipher: SessionPinCipher,
-) -> tuple[list[dict[str, str]], bool, int]:
+) -> tuple[list[dict[str, str]], list[dict[str, str]], bool, int, bool]:
     """Canonicalize a bounded snapshot before append or recall."""
 
-    snapshot = ledger.read_snapshot()
-    raw_lines = list(snapshot.lines)
     migrated: list[dict[str, str]] = []
+    opened_rows: list[tuple[dict[str, str], bool]] = []
     changed = snapshot.truncated or snapshot.permissions_repair_required
     dropped = 1 if snapshot.truncated else 0
-    for line in raw_lines:
+    unreadable_envelope = False
+    for line in snapshot.lines:
         if not line.strip():
             changed = True
             continue
@@ -713,13 +719,13 @@ def _migrate_session_memory_pin_ledger_locked(
             dropped += 1
             continue
         if record.get("schema") == SESSION_PIN_ENVELOPE_SCHEMA:
-            # Opening before preserving the row prevents a forged or corrupt
-            # envelope from surviving migration as apparently valid state.
             try:
-                cipher.open(record)
+                opened = cipher.open(record)
             except SessionPinCipherError:
-                changed = True
-                dropped += 1
+                # This may be an earlier key that can be recovered. The
+                # caller can read authenticated siblings, but cannot replace
+                # the ledger with just the rows it was able to decrypt.
+                unreadable_envelope = True
                 continue
             canonical_envelope = {
                 key: str(record.get(key) or "")
@@ -734,6 +740,7 @@ def _migrate_session_memory_pin_ledger_locked(
             if canonical_envelope != record:
                 changed = True
             migrated.append(canonical_envelope)
+            opened_rows.append((opened, True))
             continue
         if record.get("schema") != "aura.session_memory_pin.v2":
             changed = True
@@ -757,18 +764,36 @@ def _migrate_session_memory_pin_ledger_locked(
             digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
             principal_id = f"legacy-unbound:{digest}"
             surface = "legacy_unbound"
-        migrated.append(
-            cipher.seal(
-                content=content,
-                source=str(record.get("source") or ""),
-                timestamp=str(record.get("timestamp") or ""),
-                session_id=session_id,
-                principal_id=principal_id,
-                principal_surface=surface,
-            )
+        envelope = cipher.seal(
+            content=content,
+            source=str(record.get("source") or ""),
+            timestamp=str(record.get("timestamp") or ""),
+            session_id=session_id,
+            principal_id=principal_id,
+            principal_surface=surface,
         )
+        migrated.append(envelope)
+        opened_rows.append((cipher.open(envelope), False))
         changed = True
-    return migrated, changed, dropped
+    readable = [opened for opened, already_sealed in opened_rows if already_sealed or not unreadable_envelope]
+    return migrated, readable, changed, dropped, unreadable_envelope
+
+
+def _session_pin_cipher_for_snapshot(snapshot: SessionPinLedgerSnapshot, *, writing: bool) -> SessionPinCipher:
+    """Allow key creation only for a new ledger or an observed plaintext migration."""
+    schemas: set[str] = set()
+    for line in snapshot.lines:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("schema"), str):
+            schemas.add(row["schema"])
+    may_create = (
+        not snapshot.truncated and SESSION_PIN_ENVELOPE_SCHEMA not in schemas
+        and (writing or "aura.session_memory_pin.v2" in schemas)
+    )
+    return _session_memory_pin_cipher(create_if_missing=may_create)
 
 
 def _append_session_memory_pin_ledger(
@@ -784,13 +809,13 @@ def _append_session_memory_pin_ledger(
         path = _session_memory_pin_ledger_path()
         if not str(content or "").strip():
             return False
-        cipher = _session_memory_pin_cipher()
         ledger = SessionPinLedger(path)
         with ledger.transaction():
-            records, _changed, dropped = _migrate_session_memory_pin_ledger_locked(
-                ledger,
-                cipher,
-            )
+            snapshot = ledger.read_snapshot()
+            cipher = _session_pin_cipher_for_snapshot(snapshot, writing=True)
+            records, _, _changed, dropped, unreadable = _migrate_session_memory_pin_ledger_locked(snapshot, cipher)
+            if unreadable:
+                raise SessionPinLedgerError("session_pin_ledger_contains_unreadable_ciphertext")
             record = _seal_session_memory_pin_record(
                 content,
                 source,
@@ -798,6 +823,7 @@ def _append_session_memory_pin_ledger(
                 session_id=session_id,
                 principal_id=principal_id,
                 principal_surface=principal_surface,
+                cipher=cipher,
             )
             records.append(record)
             ledger.commit_records(records[-_SESSION_MEMORY_PIN_LEDGER_LIMIT:])
@@ -877,31 +903,24 @@ def _recall_session_memory_pin_from_ledger(
 ) -> dict[str, str] | None:
     try:
         path = _session_memory_pin_ledger_path()
-        cipher = _session_memory_pin_cipher()
         ledger = SessionPinLedger(path)
+        if not ledger.read_snapshot().lines:
+            return None
         with ledger.transaction():
-            records, changed, dropped = _migrate_session_memory_pin_ledger_locked(
-                ledger,
-                cipher,
-            )
-            if changed:
+            snapshot = ledger.read_snapshot()
+            cipher = _session_pin_cipher_for_snapshot(snapshot, writing=False)
+            records, opened_rows, changed, dropped, unreadable = _migrate_session_memory_pin_ledger_locked(snapshot, cipher)
+            if changed and not unreadable:
                 ledger.commit_records(records)
-        if dropped:
+        if unreadable:
+            logger.warning("Preserved the session-memory ledger because some encrypted rows could not be read.")
+        if dropped and not unreadable:
             logger.warning(
                 "Dropped malformed or truncated session-memory ledger row(s) "
                 "during encrypted migration"
             )
-        if not records:
-            return None
-        for raw in reversed(records[-_SESSION_MEMORY_PIN_LEDGER_LIMIT:]):
+        for opened in reversed(opened_rows[-_SESSION_MEMORY_PIN_LEDGER_LIMIT:]):
             expected_session_id = str(session_id or "")[:64]
-            if raw.get("schema") != SESSION_PIN_ENVELOPE_SCHEMA:
-                continue
-            try:
-                opened = cipher.open(raw)
-            except SessionPinCipherError as exc:
-                record_degradation("chat.session_memory_pin", exc)
-                continue
             recalled = _session_memory_pin_from_record(
                 {**opened, "session_memory_pin": True},
                 session_id=expected_session_id,

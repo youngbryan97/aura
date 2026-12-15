@@ -359,7 +359,7 @@ def _encrypted_session_pin_cipher(monkeypatch):
     from core.memory.session_pin_cipher import SessionPinCipher
 
     cipher = SessionPinCipher(b"k" * 32)
-    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda: cipher)
+    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda **_kwargs: cipher)
 
 
 @pytest.fixture(autouse=True)

@@ -68,7 +68,9 @@ def _opened_pins(principal: str | None) -> list[dict[str, str]]:
 
     try:
         snapshot = SessionPinLedger(where_her_pins_are()).read_snapshot()
-        cipher = SessionPinCipher.from_system()
+        if not snapshot.lines:
+            return []
+        cipher = SessionPinCipher.from_system(create_if_missing=False)
     except (SessionPinLedgerError, SessionPinCipherError, OSError, RuntimeError, ValueError) as exc:
         logger.debug("her pins could not be read (%s: %s)", type(exc).__name__, exc)
         return []

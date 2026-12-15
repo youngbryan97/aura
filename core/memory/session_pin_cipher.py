@@ -90,8 +90,8 @@ class SessionPinCipher:
         return cls(_decode_key(encoded))
 
     @classmethod
-    def from_system(cls) -> SessionPinCipher:
-        return cls.from_backend(require_keychain_backend())
+    def from_system(cls, *, create_if_missing: bool = True) -> SessionPinCipher:
+        return cls.from_backend(require_keychain_backend(), create_if_missing=create_if_missing)
 
     @property
     def key_id(self) -> str:

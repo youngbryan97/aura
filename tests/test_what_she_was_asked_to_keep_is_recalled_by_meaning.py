@@ -27,7 +27,7 @@ CABINET = "the cabinet code for the Varpashfen depot is 7963"
 def ledger(tmp_path, monkeypatch):
     """Her pin ledger in a test folder, sealed with a test key, holding the owner's pins and someone else's."""
     cipher = SessionPinCipher(b"k" * 32)
-    monkeypatch.setattr(SessionPinCipher, "from_system", classmethod(lambda cls: cipher))
+    monkeypatch.setattr(SessionPinCipher, "from_system", classmethod(lambda cls, **_kwargs: cipher))
     monkeypatch.setattr(kept, "where_her_pins_are", lambda: tmp_path / "memory" / SESSION_PIN_LEDGER_FILENAME)
     (tmp_path / "memory").mkdir()
     rows = [cipher.seal(content=content, source=f"Please remember this for later: {content}.", timestamp="t",
@@ -56,6 +56,12 @@ def test_the_owner_reads_her_own_pins_across_conversations_and_no_one_elses(ledg
     finally:
         kept.THE_PERSON.reset(tokens[0])
         kept.THEIR_SURFACE.reset(tokens[1])
+
+
+def test_empty_pin_snapshot_needs_no_keychain_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(kept, "where_her_pins_are", lambda: tmp_path / SESSION_PIN_LEDGER_FILENAME)
+    monkeypatch.setattr(SessionPinCipher, "from_system", lambda **_kwargs: pytest.fail("looked up a key for no pins"))
+    assert kept.pins_the_owner_kept() == []
 
 
 @pytest.mark.parametrize(("who", "surface"), [("guest:someone", "guest"), ("", "owner"), ("owner:bryan", "")])
