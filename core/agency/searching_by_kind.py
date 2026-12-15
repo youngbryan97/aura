@@ -215,8 +215,19 @@ def _used_so_far() -> dict[str, float]:
     many searchers she had, which was all that could be asked of them, told nothing."""
     import resource
 
+    from core.runtime import resource_psutil
+
     used = resource.getrusage(resource.RUSAGE_SELF)
-    return {"own_s": used.ru_utime, "system_s": used.ru_stime, "pages_waited_for": used.ru_minflt + used.ru_majflt}
+    # And what the whole machine's processors did in the same time, so what else kept them busy is read over the look
+    # itself. LIVE 15 December 2026 a figure read off a sampler's last reading and her own of the minute before said
+    # 0.0 of 18 cores were kept busy by other work, through turns where another run took a third of the machine.
+    try:
+        machine = resource_psutil.cpu_times()
+        busy = float(machine.user) + float(machine.system) if machine.observation_available else math.nan
+    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        busy = math.nan
+    return {"own_s": used.ru_utime, "system_s": used.ru_stime, "pages_waited_for": used.ru_minflt + used.ru_majflt,
+            "machine_busy_s": busy}
 
 
 def _position_data(position: Position) -> dict[str, Any]:

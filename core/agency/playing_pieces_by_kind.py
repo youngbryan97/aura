@@ -1992,14 +1992,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     # 0.55 of their cores in the class of work somebody waits on and 0.53 in the default class.
                     import os
 
-                    from core.runtime.cpu_sampler import measured_competing_cores
-
-                    others = measured_competing_cores()
+                    others = _cores_kept_busy_by_others(took)
                     logger.info("her look at turn %d had %d searchers for %.1f s and %d MB for what they found: %.1f s of "
                                 "processor time of its own and %.1f s of the system's, %d pages of memory waited for, "
                                 "%s of %d cores kept busy by other work", game.made, took["threads"], took["ms"] / 1000.0,
                                 took["room_mb"], took["own_s"], took["system_s"], took["pages_waited_for"],
-                                "unknown" if others is None else f"{max(0.0, others - _her_own_cores()):.1f}",
+                                "unknown" if others is None else f"{others:.1f}",
                                 os.cpu_count() or 1)
         if not made:
             game.untaken.append((game.believed, move, family))
@@ -2395,6 +2393,17 @@ def _was_expected(game: _Game, move: Move) -> bool:
 
 #: Her own use of the machine, averaged over the same span as its load: the processor time she had used when last
 #: asked, when that was, and how many cores she has kept busy.
+def _cores_kept_busy_by_others(took: dict) -> float | None:
+    """How many cores the machine kept busy with work other than hers through a look, on average: its processors' busy
+    time over the look less her own, over how long the look took. None where the machine's could not be read."""
+    import math
+
+    spent_s, busy_s = float(took.get("ms") or 0) / 1000.0, float(took.get("machine_busy_s", math.nan))
+    if spent_s <= 0 or not math.isfinite(busy_s):
+        return None
+    return max(0.0, busy_s - float(took.get("own_s") or 0.0) - float(took.get("system_s") or 0.0)) / spent_s
+
+
 _HER_OWN: dict[str, float | None] = {"used": None, "at": None, "cores": 0.0}
 
 
