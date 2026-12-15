@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("Aura.BlackHoleVault")
@@ -40,18 +41,7 @@ class _LetsMemoriesGo:
 
     def delete(self, ids: List[str]) -> Any:
         """Standard interface: Delete memories by ID."""
-        if not self._ensure_ready():
-            raise RuntimeError("black hole vault has no admitted key")
-        id_set = {str(memory_id) for memory_id in ids}
-        with self._mutation_guard():
-            self.memories = [
-                m
-                for m in self.memories
-                if self._memory_id(m) not in id_set and str(m.get("created")) not in id_set
-            ]
-            self._dirty = True
-        self._save_vault()
-        logger.info("BlackHoleVault: Deleted %d memories.", len(ids))
+        self.delete_memories(ids)
 
     def delete_memories(
         self,
@@ -63,8 +53,10 @@ class _LetsMemoriesGo:
         """VectorMemory-compatible deletion shim used by episodic pruning."""
         if not self._ensure_ready():
             raise RuntimeError("black hole vault has no admitted key")
+        if kwargs:
+            raise ValueError("unsupported memory deletion constraints")
         with self._mutation_guard():
-            deleted = self._delete_memories_locked(ids=ids, filter_metadata=filter_metadata, **kwargs)
+            deleted = self._delete_memories_locked(ids=ids, filter_metadata=filter_metadata)
         if deleted:
             self._save_vault()
             logger.info("BlackHoleVault: Deleted %d memories via compatibility filter.", deleted)
@@ -75,34 +67,44 @@ class _LetsMemoriesGo:
         ids: Optional[List[str]]=None,
         *,
         filter_metadata: Optional[Dict[str, Any]]=None,
-        **kwargs: Any,
     ) -> int:
         id_set = {str(memory_id) for memory_id in (ids or []) if str(memory_id)}
         metadata_filters = dict(filter_metadata or {})
         if not id_set and not metadata_filters:
             return 0
 
-        normalized_filters: Dict[str, set[str]] = {}
-        for key, raw_value in metadata_filters.items():
-            if isinstance(raw_value, (list, tuple, set)):
-                values = {str(value) for value in raw_value}
-            else:
-                values = {str(raw_value)}
-            normalized_filters[str(key)] = values
+        normalized_filters = {
+            str(key): tuple(value) if isinstance(value, (list, tuple, set)) else (value,)
+            for key, value in metadata_filters.items()
+        }
 
-        def _matches(memory: Dict[str, Any]) -> bool:
-            if self._memory_id(memory) in id_set or str(memory.get("created")) in id_set:
-                return True
+        def metadata_matches(memory: Dict[str, Any]) -> bool:
             metadata = memory.get("metadata", {}) or {}
-            if not isinstance(metadata, dict):
-                return False
-            return any(
-                str(metadata.get(key)) in accepted
-                for key, accepted in normalized_filters.items()
+            return not normalized_filters or isinstance(metadata, dict) and all(
+                key in metadata and any(type(metadata[key]) is type(value) and metadata[key] == value for value in choices)
+                for key, choices in normalized_filters.items()
             )
 
+        eligible = {index for index, memory in enumerate(self.memories) if metadata_matches(memory)}
+        canonical: dict[str, list[int]] = defaultdict(list)
+        legacy: dict[str, list[int]] = defaultdict(list)
+        if id_set:
+            for index, memory in enumerate(self.memories):
+                if memory.get("id") and (identity := str(memory["id"])) in id_set:
+                    canonical[identity].append(index)
+                if memory.get("created") is not None and (identity := str(memory["created"])) in id_set:
+                    legacy[identity].append(index)
+        addressed = set()
+        for identity in id_set:
+            candidates = canonical.get(identity) or legacy.get(identity, [])
+            matches = eligible.intersection(candidates)
+            if len(matches) > 1:
+                raise ValueError("memory deletion address identifies more than one record")
+            addressed.update(matches)
+
+        deleted_indices = addressed if id_set else eligible
         before = len(self.memories)
-        self.memories = [memory for memory in self.memories if not _matches(memory)]
+        self.memories = [memory for index, memory in enumerate(self.memories) if index not in deleted_indices]
         deleted = before - len(self.memories)
         if deleted:
             self._dirty = True

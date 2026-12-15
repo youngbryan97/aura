@@ -96,6 +96,30 @@ def test_vault_does_not_return_a_ranked_record_deleted_during_recall(monkeypatch
     assert vault.count() == 0
 
 
+def test_vault_deletion_requires_every_constraint_and_a_unique_address(monkeypatch):
+    vault = _vault(monkeypatch)
+    saves = []
+    monkeypatch.setattr(vault, "_save_vault", lambda: saves.append(True))
+    vault.memories = [
+        {"id": "request", "created": 15, "metadata": {"owner": "a", "episode_id": "1"}},
+        {"id": "shared_time", "created": 15, "metadata": {"owner": "b", "episode_id": "1"}},
+        {"id": "shared_owner", "created": 16, "metadata": {"owner": "a", "episode_id": 1}},
+        {"id": "other_episode", "created": 17, "metadata": {"owner": "a"}},
+    ]
+
+    with pytest.raises(ValueError, match="more than one record"):
+        vault.delete(["15"])
+    assert vault.count() == 4 and saves == []
+    assert vault.delete_memories(["shared_time"], filter_metadata={"owner": "a"}) == 0
+    assert saves == []
+    with pytest.raises(ValueError, match="unsupported"):
+        vault.delete_memories(["request"], principal="b")
+    assert vault.delete_memories(["15"], filter_metadata={"owner": "a", "episode_id": "1"}) == 1
+    assert [row["id"] for row in vault.memories] == ["shared_time", "shared_owner", "other_episode"]
+    vault.delete(["15"])
+    assert [row["id"] for row in vault.memories] == ["shared_owner", "other_episode"]
+
+
 def test_vault_mutation_does_not_wait_with_its_lock_held(monkeypatch):
     vault = _vault(monkeypatch)
     first_started = threading.Event()
