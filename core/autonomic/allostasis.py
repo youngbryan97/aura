@@ -1859,6 +1859,15 @@ class AllostasisEngine:
                 felt.update(anticipatory_pressure=0.0, nearest_crisis_eta_s=None)
             return felt
 
+    def reading_of(self, key: str) -> tuple[float, float] | None:
+        """A vital's last reading and its amber line, where it has been read and is fresh: what one about to add to it
+        asks before it does. None where it has not."""
+        with self._lock:
+            spec, series = self._specs.get(key), self._series.get(key)
+            if spec is None or not series or not self._vital_is_fresh(key, self._now()):
+                return None
+            return float(series[-1][1]), float(spec.amber)
+
     def should_defer_heavy_work(self) -> tuple[bool, str]:
         """True when new deferrable load should wait. Consulted by the
         metabolic coordinator; safe to call from anywhere."""

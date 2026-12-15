@@ -94,3 +94,70 @@ def test_the_background_lane_is_not_admitted_where_it_would_put_her_past_her_lin
 def test_the_background_lane_is_admitted_where_the_machine_and_her_line_both_have_room(her, monkeypatch):
     her.mb = SOFT_MB - 1024.0 * PROJECTED_GB - 500.0
     assert _admission(monkeypatch) is None
+
+
+class _Allostasis:
+    """Her allostasis as the admission asks it: whether it holds heavy work back, and her tree's last reading."""
+
+    def __init__(self, *, holds: bool = False, tree_mb: float | None = 30_000.0, amber_mb: float = 36_880.0) -> None:
+        self.holds, self.tree_mb, self.amber_mb = holds, tree_mb, amber_mb
+
+    def should_defer_heavy_work(self) -> tuple[bool, str]:
+        return (True, "allostasis conserving: red-line crossing forecast in 15min") if self.holds else (False, "allostasis nominal")
+
+    def reading_of(self, key: str) -> tuple[float, float] | None:
+        assert key == "process_tree_footprint_mb"
+        return None if self.tree_mb is None else (self.tree_mb, self.amber_mb)
+
+
+@pytest.fixture
+def allostasis(monkeypatch):
+    from core.container import ServiceContainer
+
+    held = _Allostasis()
+    real = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get",
+                        classmethod(lambda cls, name, default=None: held if name == "allostasis_engine"
+                                    else real(name, default=default)))
+    return held
+
+
+def test_nothing_is_loaded_for_background_work_while_her_allostasis_holds_her_heavy_work_back(her, allostasis):
+    her.mb, allostasis.tree_mb = 20_000.0, 20_000.0
+    allostasis.holds = True
+    assert models_let_go_when_idle.what_loading_it_would_hold_back(MODEL) == "allostasis_conserving"
+
+
+def test_a_model_that_would_take_her_tree_past_where_her_allostasis_begins_to_foretell_is_not_loaded(her, allostasis):
+    # LIVE 15 December 2026: 33 GB of her tree and 11 of the model, against a line at 36.9 GB.
+    her.mb = allostasis.tree_mb = 33_000.0
+    reason = models_let_go_when_idle.what_loading_it_would_hold_back(MODEL)
+    assert reason.startswith("allostasis_process_tree_footprint_mb_") and "past_36.0GB" in reason
+
+
+def test_a_model_with_room_under_both_lines_may_be_loaded(her, allostasis):
+    her.mb = allostasis.tree_mb = 36_880.0 - 1024.0 * PROJECTED_GB - 500.0
+    assert models_let_go_when_idle.what_loading_it_would_hold_back(MODEL) == ""
+    allostasis.tree_mb = None
+    assert models_let_go_when_idle.what_loading_it_would_hold_back(MODEL) == ""
+
+
+def test_the_background_lane_is_not_admitted_while_her_allostasis_holds_her_back(her, allostasis, monkeypatch):
+    her.mb = allostasis.tree_mb = 20_000.0
+    allostasis.holds = True
+    reason = _admission(monkeypatch)
+    assert reason == f"desktop_background_her_own_line:{BRAINSTEM_ENDPOINT}:allostasis_conserving"
+
+
+def test_her_allostasis_says_its_last_fresh_reading_and_amber_line(tmp_path):
+    from core.autonomic.allostasis import AllostasisEngine
+
+    clock = {"t": 1_000.0}
+    engine = AllostasisEngine(data_dir=tmp_path, now_fn=lambda: clock["t"])
+    assert engine.reading_of("process_tree_footprint_mb") is None
+    engine.ingest({"process_tree_footprint_mb": 33_000.0}, at=clock["t"])
+    now, amber = engine.reading_of("process_tree_footprint_mb")
+    assert now == 33_000.0 and amber == engine.status()["vitals"]["process_tree_footprint_mb"]["amber"]
+    assert engine.reading_of("no such vital") is None
+    clock["t"] += 24 * 3600.0
+    assert engine.reading_of("process_tree_footprint_mb") is None

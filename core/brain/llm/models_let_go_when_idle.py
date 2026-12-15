@@ -17,6 +17,12 @@ A model let go for that is not loaded again for background work while loading it
 LIVE 14 December 2026, from 23:17 to 23:42, her background lane was let go five times and loaded again 132, 17, 35,
 34 and 48 s later, and her practice waited on her own ceiling the whole time: the lane is let go only once nothing has
 used it for over a minute and a half, and her practice asks once a minute.
+
+Nor is it loaded while her allostasis holds her heavy work back, or where it would take her tree past the line at which
+her allostasis begins to foretell her red one. LIVE 15 December 2026 the lane was loaded 62 times by 03:15, was loaded
+for 36 of 680 minutes, and her metabolism held her heavy work back in 42% of those minutes and 29% of the rest. At 03:15
+it was loaded while her allostasis held her work back, and put her tree at 44 GB of a red line at 46.7: a round of her
+practice then took her past it, and her practice game waited.
 """
 from __future__ import annotations
 
@@ -30,7 +36,7 @@ from core.runtime.lockdep import checked_lock
 logger = logging.getLogger("Aura.ModelsLetGoWhenIdle")
 
 __all__ = ["held_when_let_go", "hers_puts_off_what_she_does", "holders", "holds_a_model", "memory_is_wanted",
-           "not_idle_yet", "what_loading_it_would_hold_back"]
+           "not_idle_yet", "what_her_allostasis_would_say", "what_loading_it_would_hold_back"]
 
 _HOLDERS: weakref.WeakSet[Any] = weakref.WeakSet()
 #: What each model's process held, in MB, the last time it was let go: its own measure of what loading it again takes.
@@ -60,19 +66,46 @@ def held_when_let_go(model_path: str, held_bytes: int) -> None:
 
 def what_loading_it_would_hold_back(model_path: str) -> str:
     """Why the model at ``model_path`` is not to be loaded for background work: the reason all her optional work would
-    be held back with it loaded, read for what its checkpoint is projected to take or what it held the last time it was
-    let go, whichever is more. "" where it would hold nothing back, or where that cannot be told."""
+    be held back with it loaded, or her heavy work by her allostasis, read for what its checkpoint is projected to take
+    or what it held the last time it was let go, whichever is more. "" where it would hold nothing back, or where that
+    cannot be told."""
     try:
         from core.brain.llm.how_big_is_the_checkpoint import _projected_model_footprint_gb
         from core.organism.welfare import what_holding_more_would_hold_back
 
         with _LOCK:
             held = _HELD_MB.get(os.path.basename(str(model_path)), 0.0)
-        return what_holding_more_would_hold_back(max(1024.0 * float(_projected_model_footprint_gb(model_path)), held))
+        adding = max(1024.0 * float(_projected_model_footprint_gb(model_path)), held)
+        return what_holding_more_would_hold_back(adding) or what_her_allostasis_would_say(adding)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as why:
         logger.debug("whether loading %s would hold her work back could not be told: %s", model_path,
                      type(why).__name__)
         return ""
+
+
+#: What her allostasis reads her process tree by.
+_HER_TREE = "process_tree_footprint_mb"
+
+
+def what_her_allostasis_would_say(adding_mb: float) -> str:
+    """Why her allostasis would hold her heavy work back with ``adding_mb`` more held in her tree: it holds it back
+    already, or her tree would pass the line at which it begins to foretell her red one. "" where neither, or where
+    there is no allostasis to ask."""
+    from core.container import ServiceContainer
+
+    allostasis = ServiceContainer.get("allostasis_engine", default=None)
+    if allostasis is None:
+        return ""
+    holds, why = allostasis.should_defer_heavy_work()
+    if holds:
+        return str(why).split(":", 1)[0].strip().replace(" ", "_")
+    tree = allostasis.reading_of(_HER_TREE)
+    if tree is None:
+        return ""
+    now, amber = tree
+    if now + max(0.0, float(adding_mb)) >= amber:
+        return f"allostasis_{_HER_TREE}_{(now + adding_mb) / 1024.0:.1f}GB_past_{amber / 1024.0:.1f}GB"
+    return ""
 
 
 def memory_is_wanted() -> bool:
