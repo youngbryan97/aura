@@ -71,9 +71,17 @@ MADE_SMALLER = 2
 #: Passes at most: more than any fit measured here asked for before what was held back said to stop, 5 to 22 passes on
 #: 20,000 to 2.9 million positions, and as many as a few thousand things take, whose passes are a few steps each.
 PASSES_AT_MOST = 200
-#: The fit's learning rate and its pull toward nothing (Adam, with its usual moments).
+#: The fit's learning rate (Adam, with its usual moments).
 RATE = 1e-3
-PULL = 1e-5
+#: The fit's pull toward nothing, by how many things it is fitted on: the pull that held back best at the counts
+#: measured, read between them on a log scale, and the nearest one's outside them. MEASURED 14 December 2026 on her
+#: own positions, held-back error, the mean of three starts of the fit where marked (3):
+#:     200,000, 32 wide: 1e-5 0.02120, 1e-6 0.02130, 2.3e-5 0.02197 (3)
+#:     1,000,000, 64 wide: 1e-5 0.01203, 4.65e-6 0.01219, 1e-6 0.01261 (3)
+#:     4,650,000, 128 wide: 1e-5 0.00910, 1e-6 0.00882 (3); 1e-7 0.00911, none 0.00922
+#:     18,500,000, 128 wide: 1e-5 0.00928, 1e-6 0.00802, 2.5e-7 0.00805
+#: A pull of one over the count, as a prior's weight would be, did worse at the two smaller counts.
+PULLS_MEASURED = ((1_000_000, 1e-5), (4_650_000, 1e-6))
 #: Things fitted together in one step.
 BATCH = 1024
 #: The unit the layer's output is learned in, in the judgement's own units: the layer is fitted on numbers near one.
@@ -148,6 +156,17 @@ def _dense(parts: np.ndarray, width: int) -> np.ndarray:
     return present
 
 
+def pull_for(count: int) -> float:
+    """The pull toward nothing for a fit of ``count`` things (``PULLS_MEASURED``)."""
+    (few, most), (many, least) = PULLS_MEASURED
+    if count <= few:
+        return most
+    if count >= many:
+        return least
+    along = (np.log(count) - np.log(few)) / (np.log(many) - np.log(few))
+    return float(np.exp(np.log(most) + along * (np.log(least) - np.log(most))))
+
+
 def _compiled_fit() -> Any | None:
     """The same fit compiled, where the compiled search is built with it."""
     try:
@@ -161,14 +180,15 @@ def _compiled_fit() -> Any | None:
 def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float,
                   fitted_on: np.ndarray, held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator,
                   across: np.ndarray | None, threads: int, image: np.ndarray | None = None,
-                  glance_of_image: np.ndarray | None = None) -> tuple[float, list[np.ndarray]]:
+                  glance_of_image: np.ndarray | None = None, pull: float | None = None) -> tuple[float, list[np.ndarray]]:
     seen_too = {} if across is None else {"across": across.astype(np.int32)}
     if image is not None and glance_of_image is not None:
         fitted_on = np.concatenate([fitted_on, fitted_on + np.int32(len(parts))])
         seen_too |= {"image": image.astype(np.int32), "glance_of_image": glance_of_image.astype(np.float32, copy=False)}
     _before, best, flat, _came = compiled(
         parts, parts.shape[1], glance.astype(np.float32, copy=False), target.astype(np.float32, copy=False), fitted_on,
-        held, inputs=inputs, hidden=hidden, scale=scale, unit=UNIT, batch=BATCH, rate=RATE, pull=PULL,
+        held, inputs=inputs, hidden=hidden, scale=scale, unit=UNIT, batch=BATCH, rate=RATE,
+        pull=pull_for(len(parts)) if pull is None else pull,
         passes=PASSES_AT_MOST, patience=PATIENCE, seed=int(rng.integers(1 << 62)), threads=threads, smaller=SMALLER,
         times=MADE_SMALLER, **seen_too)
     w = np.frombuffer(flat, dtype=np.float32)
@@ -178,7 +198,8 @@ def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: 
 
 def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float, fitted_on: np.ndarray,
          held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator,
-         across: np.ndarray | None = None) -> tuple[float, list[np.ndarray]]:
+         across: np.ndarray | None = None, pull: float | None = None) -> tuple[float, list[np.ndarray]]:
+    pull = pull_for(len(parts)) if pull is None else pull
     # Column c of what the other side sees is the part that has the number c from there.
     from_there = None if across is None else np.argsort(across)
     sides = 1 if across is None else 2
@@ -216,7 +237,7 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
                      sum(into.sum(axis=0) for into in by_side), hidden_out.T @ g, np.array([g.sum()])]
             step += 1
             for k, (w, grad) in enumerate(zip(weights, grads, strict=True)):
-                grad = grad + PULL * w
+                grad = grad + pull * w
                 first_moment[k] = 0.9 * first_moment[k] + 0.1 * grad
                 second_moment[k] = 0.999 * second_moment[k] + 0.001 * grad * grad
                 w -= (rate * (first_moment[k] / (1 - 0.9 ** step))
@@ -400,6 +421,8 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
     before = float(np.mean((chance_of(glance[held], scale) - target[held]) ** 2))
     compiled = _compiled_fit()
     best: tuple[float, list[np.ndarray]] | None = None
+    # Read from the things themselves, before the numpy fit writes their images out beside them.
+    pull = pull_for(len(parts))
     if image is not None and glance_of_image is not None and compiled is None:
         # In numpy the images are written out beside the things: the number -1 of no part is none in the image either.
         fitted_on = np.concatenate([fitted_on, fitted_on + len(parts)])
@@ -408,9 +431,9 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
     for hidden in widths:
         if compiled is not None:
             tried = _fit_compiled(compiled, parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across,
-                                  threads, image, glance_of_image)
+                                  threads, image, glance_of_image, pull)
         else:
-            tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across)
+            tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across, pull)
         if best is not None and tried[0] >= best[0]:
             # A wider layer that foretells no better is not kept. It may be chance, so the compiled fit, seconds a width,
             # goes on to them all: on 325,480 of her positions (12 December 2026) layers 8 to 128 wide missed 0.0230,
