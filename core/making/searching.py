@@ -31,7 +31,7 @@ from core.making.many_ways import (
     with_all,
 )
 from core.making.trying import ANOTHER_WAY, Result, page_of, rule_of
-from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
 from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Making.Searching")
@@ -179,14 +179,14 @@ async def search(design: Design, code: str, tests: str, failing: Sequence[Result
         by_id, out = {way.id: way for way in some}, []
 
         async def batches(page: Any) -> None:
-            await asyncio.wait_for(get_page_gateway().read(page, _AS_IT_IS, [*(name for name, _hit in holding), *failed], source="making.searching"), timeout=BATCH_S)
+            await await_browser_call(get_page_gateway().read(page, _AS_IT_IS, [*(name for name, _hit in holding), *failed], source="making.searching"), timeout=BATCH_S)
             at = 0
             while at < len(some):
                 left = until - (monotonic_time() - began)
                 if left <= 0.5:
                     break
                 batch = some[at:at + A_BATCH]
-                got = await asyncio.wait_for(get_page_gateway().read(page, _TRY_WAYS, [[[w.id, w.place, w.block] for w in batch], fails, holding, min(left, A_BATCH_S) * 1000],
+                got = await await_browser_call(get_page_gateway().read(page, _TRY_WAYS, [[[w.id, w.place, w.block] for w in batch], fails, holding, min(left, A_BATCH_S) * 1000],
                                                                      source="making.searching"), timeout=BATCH_S)
                 at += max(1, int(got["done"]))
                 given.tried += int(got["done"])
@@ -237,7 +237,7 @@ async def _in_page(design: Design, program: str, tests: str, blocks: int, browse
 
         await open_trial(browser, page, where, source="making.searching", timeout_ms=30000)
         for script, given in asks:
-            out.append(await asyncio.wait_for(get_page_gateway().read(page, script, given, source="making.searching"), timeout=BATCH_S))
+            out.append(await await_browser_call(get_page_gateway().read(page, script, given, source="making.searching"), timeout=BATCH_S))
         if act is not None:
             await act(page)
     except TimeoutError:
@@ -285,7 +285,7 @@ async def _killed(design: Design, read: Read, chosen: Sequence[Way], tests: str,
             if left <= 0.5:
                 break
             batch = chosen[at:at + A_BATCH]
-            got = await asyncio.wait_for(get_page_gateway().read(page, _KILLED, [[[w.id, w.place, w.block] for w in batch], [[n, sorted(hit)] for n, hit in names.items()],
+            got = await await_browser_call(get_page_gateway().read(page, _KILLED, [[[w.id, w.place, w.block] for w in batch], [[n, sorted(hit)] for n, hit in names.items()],
                                                                                min(left, A_BATCH_S) * 1000], source="making.searching"), timeout=BATCH_S)
             at += max(1, int(got["done"]))
             out.update({int(row["id"]): list(row["killed"]) for row in got["out"]})

@@ -10141,6 +10141,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     observed results were committed to memory. All three replies were present when the same signed app's history
     was read. An ordinary autonomous mend reaching its verified destination and broader desktop and cross-faculty
     transfer remain open.
+  - The [14 December signed desktop recheck](evidence/F25_SIGNED_BROWSER_AND_TRANSFER_RECHECK_2026-12-14.json)
+    records three compound requests on `1c3fe0451`. They returned text without an integrity blocker, but none
+    proved full-mind delivery. The document question repeated a transport receipt and missed the body already
+    read. The later HTTP transcript repair joins the passage to the same address and document digest in the
+    isolated ingress tests. Live proof for that repair remains open.
   - [Sealed unified binding assessment](F25_SYMBOLIC_REASONING_PLAN.md#sealed-unified-binding-assessment-7-december-2026)
     failed the held-out gate on 7 December 2026. The plan records the sealed revision, both digests, and all 50 outcomes.
   - The [December 8 assessment](F25_SYMBOLIC_REASONING_PLAN.md#passing-post-repair-unified-binding-assessment-8-december-2026)

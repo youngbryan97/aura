@@ -58,7 +58,7 @@ from .sovereign_browser_what_it_did import (
     where_she_is_going,
     with_what_was_seen_here,
 )
-from core.runtime.page_gateway import get_page_gateway
+from core.runtime.page_gateway import await_browser_call, get_page_gateway
 
 #: Returned by an extracted block that did NOT return early. A unique
 #: object, so no value a block legitimately returns can be mistaken for it.
@@ -452,7 +452,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
             principal="sovereign_browser",
         )
         started = time.monotonic()
-        ready = await asyncio.wait_for(browser.ensure_ready(), timeout=browser.startup_bound_s())
+        ready = await await_browser_call(browser.ensure_ready(), timeout=browser.startup_bound_s())
         took = time.monotonic() - started
         if took > browser.LAUNCH_TIMEOUT_S:
             logger.info("The browser took %.1fs to start.", took)
@@ -603,21 +603,21 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         if browser is None:
             return
         try:
-            await asyncio.wait_for(browser.close(), timeout=10.0)
+            await await_browser_call(browser.close(), timeout=10.0)
         except (RuntimeError, TimeoutError, AttributeError) as close_exc:
             record_degradation('sovereign_browser', close_exc)
             logger.debug("Browser close error (suppressed): %s", close_exc)
-            # Force-kill if close() hangs
+            # Try to close the underlying browser and driver independently.
             try:
                 if browser.browser:
-                    await browser.browser.close()
-            except (RuntimeError, AttributeError, TypeError, ValueError):
+                    await await_browser_call(browser.browser.close(), timeout=10.0)
+            except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError):
                 # not a failure: shutting a browser that is already shut.
                 pass
             try:
                 if browser.playwright:
-                    await browser.playwright.stop()
-            except (RuntimeError, AttributeError, TypeError, ValueError):
+                    await await_browser_call(browser.playwright.stop(), timeout=10.0)
+            except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError):
                 # not a failure: stopping a driver that has already stopped.
                 pass
             browser.is_active = False
@@ -629,7 +629,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
     async def _safe_read_content(self, browser: PhantomBrowser) -> str:
         """Read page content with a timeout to prevent hung-page stalls."""
         try:
-            return await asyncio.wait_for(browser.read_content(), timeout=self.READ_TIMEOUT)
+            return await await_browser_call(browser.read_content(), timeout=self.READ_TIMEOUT)
         except TimeoutError:
             logger.warning("read_content() timed out after %.0fs", self.READ_TIMEOUT)
             return ""
@@ -651,7 +651,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         """Navigate with a timeout, keeping the reason when it does not happen."""
         self._why_it_would_not_load = ""
         try:
-            got = await asyncio.wait_for(browser.browse(url), timeout=self.BROWSE_TIMEOUT)
+            got = await await_browser_call(browser.browse(url), timeout=self.BROWSE_TIMEOUT)
         except TimeoutError:
             logger.warning("browse(%s) timed out after %.0fs", url[:80], self.BROWSE_TIMEOUT)
             self._why_it_would_not_load = (
@@ -1029,17 +1029,17 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 )
 
                 if params.mode == "search":
-                    return await asyncio.wait_for(
+                    return await await_browser_call(
                         self._handle_search(browser, params.query, params.deep),
                         timeout=self.SEARCH_TIMEOUT,
                     )
                 elif params.mode == "browse":
-                    return await asyncio.wait_for(
+                    return await await_browser_call(
                         self._handle_browse(browser, params.url),
                         timeout=self.BROWSE_TIMEOUT + self.READ_TIMEOUT,
                     )
                 elif params.mode == "interact":
-                    return await asyncio.wait_for(
+                    return await await_browser_call(
                         self._handle_interact(
                             browser,
                             params.url,
@@ -1175,7 +1175,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 if self._check_blocked(preview):
                     logger.warning("Search engine blocked. Rotating UA and trying next engine...")
                     try:
-                        await asyncio.wait_for(browser.rotate_user_agent(), timeout=10.0)
+                        await await_browser_call(browser.rotate_user_agent(), timeout=10.0)
                     except (RuntimeError, asyncio.CancelledError, TimeoutError, AttributeError) as rot_exc:
                         record_degradation('sovereign_browser', rot_exc)
                         logger.debug("UA rotation failed: %s", rot_exc)
@@ -1185,7 +1185,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 if deep:
                     get_emitter().emit("Deep Search", "Analyzing search results for organic targets...", category="Browser")
                     try:
-                        links = await asyncio.wait_for(browser.get_links(), timeout=10.0)
+                        links = await await_browser_call(browser.get_links(), timeout=10.0)
                     except (RuntimeError, asyncio.CancelledError, TimeoutError, AttributeError):
                         links = []
                     target = self._select_search_result(links, query=query)
@@ -1199,7 +1199,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                                 if self._check_blocked(target_content):
                                     get_emitter().emit("Security Block", "Target site is blocking access. Attempting rotation...", level="warning", category="Browser")
                                     try:
-                                        await asyncio.wait_for(browser.rotate_user_agent(), timeout=10.0)
+                                        await await_browser_call(browser.rotate_user_agent(), timeout=10.0)
                                     except (RuntimeError, asyncio.CancelledError, TimeoutError, AttributeError):
                                         continue
                                     if not await self._safe_browse(browser, target):
@@ -1360,17 +1360,17 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 logger.info("Action: %s | Sel: %s", action.type, action.selector)
                 try:
                     if action.type == "click":
-                        success = await asyncio.wait_for(
+                        success = await await_browser_call(
                             get_page_gateway().click(browser, source="sovereign_browser.handle_interact", selector=action.selector or "", lease_id=browser_lease.lease_id if browser_lease else ""),
                             timeout=10.0,
                         )
                     elif action.type == "type":
-                        success = await asyncio.wait_for(
+                        success = await await_browser_call(
                             get_page_gateway().type_text(browser, action.selector or "", action.value or "", source="sovereign_browser.handle_interact", lease_id=browser_lease.lease_id if browser_lease else ""),
                             timeout=10.0,
                         )
                     elif action.type == "scroll":
-                        success = await asyncio.wait_for(
+                        success = await await_browser_call(
                             browser.scroll(direction=action.value or "down"),
                             timeout=5.0,
                         )
@@ -1383,13 +1383,13 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                         success = await self._safe_browse(browser, where_to_go(action.value or ""))
                     elif action.type == "get_html":
                         if browser.page:
-                            html = str((await asyncio.wait_for(browser.observe(as_html=True), timeout=10.0)).get("html") or "")
+                            html = str((await await_browser_call(browser.observe(as_html=True), timeout=10.0)).get("html") or "")
                             results.append({"type": "html", "content": html[:60000]})
                             success = bool(html)
                         else:
                             success = False
                     elif action.type == "screenshot":
-                        ss = await asyncio.wait_for(browser.screenshot(), timeout=10.0)
+                        ss = await await_browser_call(browser.screenshot(), timeout=10.0)
                         if ss:
                             results.append({"type": "screenshot", "data": ss})
                         success = bool(ss)

@@ -41,7 +41,15 @@ async def await_browser_call(operation: Any, *, timeout: float | None = None) ->
     finishes cancelled. A timeout caught inside that same task leaves the
     future orphaned until the browser closes. Always join the child here.
     """
-    return await asyncio.wait_for(asyncio.ensure_future(operation), timeout=timeout)
+    issuing = asyncio.ensure_future(operation)
+    try:
+        return await asyncio.wait_for(issuing, timeout=timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        if issuing.cancelled():
+            # Done callbacks are queued even after wait_for has joined the
+            # task. Give the driver the cancellation before caller cleanup.
+            await asyncio.sleep(0)
+        raise
 
 
 class PageRefused(PermissionError):

@@ -14,7 +14,6 @@ new plan's own tests hold on them (Voyager's skill library; LILO's documented li
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import time
@@ -23,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
-from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
 
 __all__ = ["FunctionPlan", "KeptLibrary", "LibraryPlan", "LibraryTest", "RunOfATest", "found_for", "keep", "kept",
            "run_tests", "giving_nothing", "the_tests_that_test"]
@@ -126,12 +125,12 @@ async def _in_a_page(browser: Any, code: str, tests: list[LibraryTest]) -> list[
         page = await context.new_page()
         await page.set_content("<!doctype html><html><body></body></html>")
         try:
-            await asyncio.wait_for(page.add_script_tag(content=code), timeout=TEST_S)
+            await await_browser_call(page.add_script_tag(content=code), timeout=TEST_S)
         except Exception as why:  # noqa: BLE001 - code that will not load fails every test, with why
             return [RunOfATest(t, False, f"the library did not load: {str(why)[:200]}") for t in tests]
         for test in tests:
             try:
-                result = await asyncio.wait_for(get_page_gateway().read(page, _ONE_TEST, [test.call, test.expect]), timeout=TEST_S)
+                result = await await_browser_call(get_page_gateway().read(page, _ONE_TEST, [test.call, test.expect]), timeout=TEST_S)
                 runs.append(RunOfATest(test, bool(result.get("held")), str(result.get("got") or "")))
             except TimeoutError:
                 runs.append(RunOfATest(test, False, f"ran past {TEST_S:.0f}s"))

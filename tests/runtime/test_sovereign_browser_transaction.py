@@ -483,3 +483,24 @@ async def test_phantom_type_aborts_when_focus_click_fails() -> None:
 
     assert result is False
     browser.page.keyboard.type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_read_timeout_releases_the_protocol_future_while_turn_continues(monkeypatch):
+    import asyncio
+
+    from core.skills.sovereign_browser import SovereignBrowserSkill
+
+    class Browser:
+        async def read_content(self):
+            protocol = asyncio.get_running_loop().create_future()
+            self.protocol = protocol
+            task = asyncio.current_task()
+            task.add_done_callback(lambda done: protocol.cancel() if done.cancelled() else None)
+            await asyncio.shield(protocol)
+
+    skill = SovereignBrowserSkill()
+    monkeypatch.setattr(skill, "READ_TIMEOUT", 0.01)
+    browser = Browser()
+    assert await skill._safe_read_content(browser) == ""
+    assert browser.protocol.cancelled()
