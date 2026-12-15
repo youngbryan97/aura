@@ -209,7 +209,9 @@ async def recover_runtime_answer(
     if custody is None or (session_id and session_id != custody.session_id):
         return None
     request = message if evidence_message is None else evidence_message
-    answer = custody.complete_answer(request)
+    answer = custody.complete_answer(message)
+    if answer is None and request != message:
+        answer = custody.complete_answer(request)
     if answer is not None:
         text, status, confidence = answer.text, answer.status, answer.confidence
     else:
@@ -226,7 +228,7 @@ async def recover_runtime_answer(
     # bytes without calling a draft repairer or letting a late worker mutate
     # the delivery receipt.
     try:
-        proof = await run_interactive_cpu(_fallback_delivery_contract, {}, request, text)
+        proof = await run_interactive_cpu(_fallback_delivery_contract, {}, message, text)
     except TimeoutError as exc:
         record_degradation("chat.fallback_output_contract", exc, enforce_failure_policy=False,
                            action="delivered any checked findings with formatting unmeasured")
