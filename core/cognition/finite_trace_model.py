@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,12 +37,32 @@ class FiniteTraceSpec(BaseModel):
     start: str = Field(min_length=1, max_length=128)
     states: dict[str, StateObservation] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
     observations: list[TransitionObservation] = Field(max_length=4096)
+    coverage: Literal["inventory", "reachable"] = "inventory"
     show_certificate: bool = False
 
 
+def _reachable_states(
+    start: str, states: Mapping[str, StateObservation], successors: Mapping[tuple[str, str], set[str]],
+) -> set[str]:
+    """Find the states reached by observations, including every conflicting successor."""
+    reached = {start}
+    pending = deque([start])
+    while pending:
+        state = pending.popleft()
+        for action in states[state].legal_actions:
+            for following in successors.get((state, action), ()):
+                if following not in reached:
+                    reached.add(following)
+                    pending.append(following)
+    return reached
+
+
 def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
-    """Check deterministic coverage and compile a world only when each choice is observed."""
-    body = spec.model_dump(mode="json", exclude={"show_certificate"})
+    """Compile a model when every choice in the requested scope has one observed successor."""
+    hidden_fields = {"show_certificate"}
+    if spec.coverage == "inventory":
+        hidden_fields.add("coverage")
+    body = spec.model_dump(mode="json", exclude=hidden_fields)
     spec = FiniteTraceSpec.model_validate(body)
     if spec.start not in spec.states:
         raise ValueError("the starting state is absent from the observation inventory")
@@ -59,6 +81,12 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         if key not in declared or reading.after not in spec.states:
             raise ValueError("each trial needs declared states and an observed legal action")
         seen.setdefault(key, set()).add(reading.after)
+    scoped_states = spec.states
+    if spec.coverage == "reachable":
+        reached = _reachable_states(spec.start, spec.states, seen)
+        scoped_states = {name: row for name, row in spec.states.items() if name in reached}
+        declared = {key for key in declared if key[0] in reached}
+        seen = {key: value for key, value in seen.items() if key[0] in reached}
     missing = sorted(declared - seen.keys())
     conflicts = [
         {"state": state, "action": action, "successors": sorted(successors)}
@@ -73,9 +101,11 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         "missing": missing,
         "conflicts": conflicts,
     }
+    if spec.coverage == "reachable":
+        result.update(coverage=spec.coverage, states_in_scope=len(scoped_states), states_in_inventory=len(spec.states))
     if not missing and not conflicts:
         graph = {name: {**row.model_dump(exclude={"legal_actions"}), "transitions": {}}
-                 for name, row in spec.states.items()}
+                 for name, row in scoped_states.items()}
         for (state, action), successors in seen.items():
             graph[state]["transitions"][action] = next(iter(successors))
         world = FiniteObservationWorld.model_validate({"start": spec.start, "states": graph})

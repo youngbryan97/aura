@@ -3426,3 +3426,10 @@ over five repetitions moved from 15.46 ms to 0.27 ms for 128 states, and
 from 2.16 s to 3.67 ms for 1,024 states. These timings cover partitioning.
 The native forms now accept up to 1,024 finite states within the existing
 observed input and worker budgets.
+
+A finite trace can request a model limited to states reachable from its
+starting observation. The worker follows every observed successor and still
+requires a consistent trial for every legal choice it reaches. It reports the
+scope in the receipt. A missing trial in a disconnected part of the inventory
+leaves the full-inventory request open. Moving an observed transition into that
+part also leaves the reachable request open until the new choices are measured.

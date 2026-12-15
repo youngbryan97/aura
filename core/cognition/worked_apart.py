@@ -635,6 +635,11 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         if receipt["conflicts"]:
             conflict = receipt["conflicts"][0]
             method += f" Trials of {conflict['action']!r} at {conflict['state']!r} disagree on the successor."
+    if spec.coverage == "reachable":
+        method += (
+            f" This check covers {receipt['states_in_scope']} states reached through observed trials."
+            f" The inventory lists {receipt['states_in_inventory']} states."
+        )
     if spec.show_certificate:
         method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"
     return asked, answer, method, receipt

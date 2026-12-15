@@ -318,3 +318,37 @@ async def test_trace_worker_acquires_checks_and_reuses_a_transition_model():
     assert conflict.receipt["worker_evidence"]["conflicts"] == [
         {"state": "return", "action": "discard", "successors": ["lost", "sorted"]},
     ]
+
+
+@pytest.mark.asyncio
+async def test_reachable_trace_covers_every_discovered_choice_without_requiring_unreachable_trials():
+    from core.cognition.native_problem import work_out_native_problem
+
+    states = {
+        "loading": {"observation": "ready", "legal_actions": ["advance"]},
+        "finished": {"observation": "done", "terminal": 1, "legal_actions": []},
+        "alternate": {"observation": "elsewhere", "legal_actions": ["return"]},
+    }
+
+    async def prove(after, coverage):
+        problem = json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite trace model",
+            "inputs": {"start": "loading", "states": states, "coverage": coverage,
+                       "observations": [{"before": "loading", "action": "advance", "after": after}]},
+        })
+        result = await work_out_native_problem(problem, within_s=5)
+        assert result is not None
+        return result
+
+    inventory = await prove("finished", "inventory")
+    assert not inventory.complete
+    reachable = await prove("finished", "reachable")
+    assert reachable.complete
+    assert "2 states reached" in reachable.text and "inventory lists 3 states" in reachable.text
+    assert set(reachable.receipt["worker_evidence"]["world"]["states"]) == {"loading", "finished"}
+    assert reachable.receipt["worker_evidence"]["declared_state_actions"] == 1
+
+    changed = await prove("alternate", "reachable")
+    assert not changed.complete
+    assert changed.receipt["worker_evidence"]["missing"] == [["alternate", "return"]]
+    assert "world" not in changed.receipt["worker_evidence"]
