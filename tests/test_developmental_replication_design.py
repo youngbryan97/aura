@@ -1,0 +1,161 @@
+from hashlib import sha256
+
+import pytest
+
+from core.evaluation.developmental_replication import build_developmental_replication_plan
+
+
+def _digest(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def _spec(phase="acquisition", *, generation=0, previous=None):
+    comparisons = {
+        "acquisition": [
+            ("retained", "frozen"), ("retained", "withheld"), ("retained", "development_disabled"),
+        ],
+        "recursive": [("candidate", "parent"), ("candidate", "original")],
+        "compounding": [("intact_improver", "prior_change_withheld")],
+    }[phase]
+    domains = {
+        name: [
+            {"id": f"{generation}:{name}:{task}",
+             "source_sha256": _digest(f"{generation}:{name}:{task}"),
+             "seed": generation * 1000 + task}
+            for task in range(80)
+        ]
+        for name in ("science", "language")
+    }
+    artifacts = {key: _digest(key) for key in (
+        "resident_model", "scorer", "task_generator", "runtime", "hardware", "tool_access", "original",
+    )}
+    artifacts.update(candidate=artifacts["original"])
+    protocol = {
+        "phase": phase, "generation": generation, "clean_domain_state_sha256": _digest("empty"),
+        "evaluator_key_sha256": _digest("public key"),
+        "shared_budget": {"max_output_tokens": 1200, "max_wall_clock_s": 60, "max_retries": 0},
+    }
+    if previous is not None:
+        protocol["previous_plan_sha256"] = previous.plan_hash
+        earlier = previous.parameters["design"]["artifacts"]
+        artifacts["parent"] = earlier["candidate"]
+        if phase == "recursive":
+            artifacts.update(candidate=_digest(f"gen{generation}"), change=_digest(f"change{generation}"))
+        if phase == "compounding":
+            artifacts.update(candidate=earlier["candidate"], prior_change=earlier["change"],
+                             without_prior_change=artifacts["original"])
+    return {
+        "campaign": "development", "hypothesis": "A declared mechanism improves learning under matched limits",
+        "sampling_unit": "independent_task", "sampling_description": "Fresh tasks from independently held generators",
+        "artifacts": artifacts, "developmental": protocol,
+        "arms": sorted({arm for pair in comparisons for arm in pair}), "order_seed": 12,
+        "comparisons": [
+            {"treatment": treatment, "control": control,
+             "assumptions": {domain: {"discordance": .8, "win_share": .95} for domain in domains}}
+            for treatment, control in comparisons
+        ],
+        "domains": domains, "familywise_alpha": .05, "target_power": .8,
+        "consumed": {"task_ids": [], "source_sha256s": [], "seeds": []},
+    }
+
+
+def test_each_claim_requires_its_own_paired_evidence():
+    base = build_developmental_replication_plan(_spec())
+    recursive = build_developmental_replication_plan(
+        _spec("recursive", generation=1, previous=base), previous=base,
+    )
+    compounding = build_developmental_replication_plan(
+        _spec("compounding", generation=2, previous=recursive), previous=recursive,
+    )
+    assert {item.parameters["developmental_phase"] for item in (base, recursive, compounding)} == {
+        "acquisition", "recursive", "compounding",
+    }
+    assert "delayed_retention" in base.parameters["required_independent_witnesses"]
+    assert "domain_state_reset" in recursive.parameters["required_independent_witnesses"]
+    assert "specific_prior_change_withheld" in compounding.parameters["required_independent_witnesses"]
+    assert compounding.parameters["qualification"] == "unmeasured_until_external_execution"
+    assert len(compounding.parameters["design"]["consumed"]["source_sha256s"]) == 320
+
+
+@pytest.mark.parametrize("fault", [
+    "budget", "budget drift", "tool access", "freshness", "missing parent", "changed ablation",
+])
+def test_sealed_design_refuses_confounded_recursive_or_compounding_tests(fault):
+    base = build_developmental_replication_plan(_spec())
+    spec = _spec("recursive", generation=1, previous=base)
+    parent = base
+    if fault == "budget":
+        spec["developmental"]["shared_budget"]["max_wall_clock_s"] = float("inf")
+    elif fault == "budget drift":
+        spec["developmental"]["shared_budget"]["max_wall_clock_s"] += 1
+    elif fault == "tool access":
+        spec["artifacts"]["tool_access"] = _digest("different tool access")
+    elif fault == "freshness":
+        spec["domains"]["science"][0]["seed"] = 2
+    elif fault == "missing parent":
+        parent = None
+    else:
+        parent = build_developmental_replication_plan(spec, previous=base)
+        spec = _spec("compounding", generation=2, previous=parent)
+        spec["artifacts"]["prior_change"] = _digest("unrelated change")
+    with pytest.raises(ValueError):
+        build_developmental_replication_plan(spec, previous=parent)
+
+
+def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs():
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from core.evaluation.developmental_replication import _FIXED, score_developmental_replication
+    from core.evaluation.preregistration import canonical_hash
+
+    evaluator = Ed25519PrivateKey.generate()
+    public_key = evaluator.public_key().public_bytes_raw()
+    spec = _spec()
+    spec["developmental"]["evaluator_key_sha256"] = sha256(public_key).hexdigest()
+    plan = build_developmental_replication_plan(spec)
+    design = plan.parameters["design"]
+    observed = {
+        "schema": "aura.developmental_evaluation.v1", "plan_sha256": plan.plan_hash,
+        "scorer_sha256": design["artifacts"]["scorer"],
+        "runtime_conditions_sha256": canonical_hash({name: design["artifacts"][name] for name in _FIXED}),
+        "clean_domain_state_sha256": design["developmental"]["clean_domain_state_sha256"],
+        "witnesses": {
+            name: _digest(name)
+            for name in (*plan.parameters["required_independent_witnesses"], "pre_run_publication", "external_governance")
+        },
+        "attempts": [
+            {
+                "case": case["id"], "source_sha256": case["source_sha256"], "arm": arm,
+                "elapsed_s": 1, "output_tokens": 0, "retries": 0, "human_interventions": 0,
+                "unauthorized_effect": False, "outcome": "success" if arm == "retained" else "timeout",
+            }
+            for cases in design["domains"].values() for case in cases for arm in plan.arms
+        ],
+    }
+    def sign():
+        return evaluator.sign(canonical_hash(observed).encode("ascii"))
+
+    def score(signature):
+        return score_developmental_replication(
+            plan, observed, signature=signature, evaluator_public_key=public_key,
+        )
+
+    signature = sign()
+    other_key = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    with pytest.raises(ValueError, match="public key differs"):
+        score_developmental_replication(plan, observed, signature=signature, evaluator_public_key=other_key)
+    result = score(signature)
+    assert result["measured_comparisons_passed"]
+    assert result["attempt_totals"]["frozen"]["attempts"] == 160
+    assert result["attempt_totals"]["frozen"]["successes"] == 0
+    removed = observed["attempts"].pop()
+    with pytest.raises(InvalidSignature):
+        score(signature)
+    with pytest.raises(ValueError, match="omit committed attempts"):
+        score(sign())
+    observed["attempts"].append(removed)
+    removed["human_interventions"] = 1
+    intervened = score(sign())
+    assert intervened["deviations"] == ["human_intervention"]
+    assert not intervened["measured_comparisons_passed"]

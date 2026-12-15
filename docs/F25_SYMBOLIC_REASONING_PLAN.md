@@ -3216,3 +3216,58 @@ starts with an incorrect retained equality, rejects a repeated assertion
 and confirms the correction after restart. Logical inconsistency supplies
 the exact statements for independent inquiry. The statements keep their
 prior standing while the evidence is unresolved.
+
+### Autonomous acquisition and recursive development
+
+A successful task, an acquired capability and an improvement to the learning
+process require separate evidence. Every domain uses the same sequence. Identify
+the missing capability from an observed failure, construct and independently
+verify an artifact, retry the original task, and test unfamiliar cases after
+restart. A matched run with that artifact withheld tests whether the artifact
+caused the gain.
+
+| Challenge families | Independent evidence |
+| --- | --- |
+| Mathematics and engineering | Check proofs and constraints. Withhold the learned representation while preserving the same problem and compute limits. |
+| Programming and desktop work | Validate outputs against hidden tests in unfamiliar languages and applications. Change the task and interface after restart. |
+| Robotics and perception | Check in simulation against changed bodies, objects, viewpoints and obstructions. Record collisions and interventions. |
+| Science | Check hidden predictions and controlled interventions. Compare experiments needed at the same predictive standard. |
+| Language and social cognition | Use held-out expressions, new referents and observed corrections. Test whether the learned distinctions still apply. |
+| Strategy and operations | Test unseen rules, hidden information and long-horizon decisions. Count failures as well as eventual successes. |
+| Metacognition and memory | Test novel failures and previously unseen corpora. Remove only the inferred corrective method or organization change. |
+
+The [paired protocol](../core/evaluation/developmental_replication.py) seals
+three comparisons. An acquisition study compares the retained competency against
+the frozen, development-disabled and artifact-withheld controls. A recursive
+study runs the candidate acquisition mechanism against its parent and the
+original under the same declared budget, starting from clean domain state.
+A compounding study replays improvement tasks with the previous mechanism
+change present and with that exact change withheld. It compares later
+independently verified changes. Successive studies carry the consumed case,
+source and seed inventory forward.
+
+The existing [preregistration tool](../tools/preregister_paired_replication.py)
+accepts the developmental design and its predecessor plan. An external evaluator
+returns one outcome per task and arm, with cost and authorization records. The
+[scorer](../tools/score_developmental_replication.py) requires a detached
+Ed25519 signature over the ASCII canonical observation SHA-256 and a public key
+pinned independently of the evidence packet. It rejects missing trials, duplicate
+trials and changes to the sealed conditions. Context parity in the developmental
+campaign is checked per matched task and seed. Development cost and the cost of
+each individual acquisition stay visible.
+
+The proposed acquisition qualification uses at least five distinct domains,
+100 independent challenges and a 30-day retention check. The proposed recursive
+qualification uses five generations, at least six distinct domains and at least
+60 hidden challenges per generation. Evaluate prospective sample size before
+publication. Separate the original model with equivalent tools, the original
+Aura, ordinary persistence, externally developed improvements, autonomous
+candidates and targeted ablations where the causal question calls for each.
+Independent researchers retain challenge and scorer custody and publish the seal
+before execution. A signature binds their observations to the plan. Their
+chronology and artifact checks still have to be independently inspectable.
+
+Synthetic tests establish that the machinery accepts matched evidence and
+rejects contaminated or mismatched comparisons. Acquisition on real unfamiliar
+tasks, delayed retention, repeated recursive gains and causal compounding each
+remain to be independently demonstrated.
