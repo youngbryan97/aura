@@ -270,7 +270,7 @@
       // What she found out about what fails: the question, what was tried to answer it, and what that showed.
       investigated(h) { into().appendChild(card('investigated', esc(h.asked), 'Found out', `<p class="wb-why">Tried: ${esc(h.tried)}</p><p>${esc(h.found)}</p>`, true)); },
       made(h) { const c = el('div', 'wb-made', `<div class="wb-made-pic">${icon('made')}</div><div><strong>${esc(h.title)}</strong><div class="wb-why">${esc(h.where)}</div></div><button data-do="open">${icon('open')}Open it</button>`); log.appendChild(c); const img = new Image(); img.alt = ''; img.onload = () => c.querySelector('.wb-made-pic').replaceChildren(img); img.src = `/api/work/${chosen}/picture/icon`; },
-      layer(h) { into().appendChild(card('layer', `Part ${h.n} of ${h.of}`, `${(h.rules || []).length} rules`, `<ul class="wb-plain">${(h.rules || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`)); },
+      layer(h) { into().appendChild(card('layer', `Part ${h.part ?? h.n} of ${h.of}`, `${(h.rules || []).length} rules`, `<ul class="wb-plain">${(h.rules || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`)); },
       design(h) { design = h.design || {}; if (last) named(last); into().appendChild(card('design', `${esc(design.name)}`, `${(design.rules || []).length} rules`, `<p>${esc(design.about)}</p><ul class="wb-plain">${(design.rules || []).map((r) => `<li>${esc(r.says)}${r.of ? `<span class="wb-why"> “${esc(r.of)}”</span>` : ''}</li>`).join('')}</ul>`)); drawTabs(); },
       code(h) {
         const was = files.get(h.name); files.set(h.name, { ...h, was: was ? was.code : '' });

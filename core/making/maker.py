@@ -1083,7 +1083,7 @@ class _Maker:
             if not rules:
                 continue
             if len(layers) > 1:
-                self.work.happened("layer", n=n + 1, of=len(layers), rules=rules)
+                self.work.happened("layer", part=n + 1, of=len(layers), rules=rules)
             await self.tested(rules)
             if not (self.parts.functions or self.parts.text.strip()):
                 await self.coded(rules)

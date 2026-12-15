@@ -70,6 +70,7 @@ class Work:
     now: dict[str, Any] = field(default_factory=dict)
     _n: int = 0
     _happened: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=KEPT))
+    _event_lock: Any = field(default_factory=lambda: checked_lock("understanding.workbench.events"), repr=False, compare=False)
     _said: list[str] = field(default_factory=list)
     #: Told of what is asked, to take it to them.
     when_asked: Any = None
@@ -86,9 +87,12 @@ class Work:
     # ── what happens ─────────────────────────────────────────────────
 
     def happened(self, what: str, **facts: Any) -> dict[str, Any]:
-        self._n += 1
-        row = {"n": self._n, "at": time.time(), "what": what, **facts}
-        self._happened.append(row)
+        # Stream readers advance by sequence number. Allocate the number and
+        # append in one operation across browser, model and work threads.
+        with self._event_lock:
+            self._n += 1
+            row = {**facts, "n": self._n, "at": time.time(), "what": what}
+            self._happened.append(row)
         return row
 
     def step(self, title: str) -> None:
@@ -265,6 +269,28 @@ class Work:
                 "happened": [row for row in events if row["n"] > after]}
 
 
+def _retained_works(works: list[Work], limit: int) -> list[Work]:
+    """Keep ongoing work and spend the remaining slots on recent endings."""
+    open_ids = {work.id for work in works if work.state in {"going", "held"}}
+    closed = [work for work in works if work.id not in open_ids]
+    remaining = max(0, limit - len(open_ids))
+    kept_ids = open_ids | {work.id for work in sorted(closed, key=lambda item: item.ended, reverse=True)[:remaining]}
+    return [work for work in works if work.id in kept_ids]
+
+
+def _restore_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Earlier maker layers wrote their part number over the stream cursor.
+    # Infer the suffix's first sequence number from its first intact event.
+    legacy = {index for index, event in enumerate(events) if event["what"] == "layer" and "part" not in event}
+    if not legacy:
+        return events
+    first = next((event["n"] - index for index, event in enumerate(events) if index not in legacy), 1)
+    return [
+        {**event, **({"part": event["n"]} if index in legacy else {}), "n": max(1, first) + index}
+        for index, event in enumerate(events)
+    ]
+
+
 class Workbench:
     """The works, the newest last; and kept, so that they are there after she has been closed."""
 
@@ -284,7 +310,7 @@ class Workbench:
             raise TimeoutError("The Workbench writer did not release its lane.")
         try:
             rows = []
-            for work in self.all()[-KEPT_WORKS:]:
+            for work in _retained_works(self.all(), KEPT_WORKS):
                 events = work._happened.copy()
                 rows.append({
                     "id": work.id, "title": work.title, "kind": work.kind,
@@ -310,8 +336,8 @@ class Workbench:
             for row in rows:
                 work = Work(str(row["id"]), str(row["title"]), str(row.get("kind") or ""), state=str(row["state"]),
                             began=float(row["began"]), ended=float(row.get("ended") or 0.0))
-                work._happened.extend(row.get("happened") or [])
-                work._n = int(row.get("n") or len(work._happened))
+                work._happened.extend(_restore_events(row.get("happened") or []))
+                work._n = max(int(row.get("n") or 0), work._happened[-1]["n"] if work._happened else 0)
                 if work.state == "going":
                     work.state, work.ended = "stopped", self._path.stat().st_mtime
                     work.happened("left off", why="she was closed")
@@ -331,8 +357,8 @@ class Workbench:
                 work._go.set()
                 work.happened("taken up again")
                 self._works.move_to_end(work_id)
-            while len(self._works) > WORKS:
-                self._works.popitem(last=False)
+            if len(self._works) > WORKS:
+                self._works = OrderedDict((item.id, item) for item in _retained_works(list(self._works.values()), WORKS))
             return work
 
     def get(self, work_id: str) -> Work | None:

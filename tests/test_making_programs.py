@@ -1893,6 +1893,62 @@ def test_the_works_are_there_after_she_has_been_closed(tmp_path, monkeypatch):
     assert again.get("one").seen()["happened"][0]["title"] == "Writing it"
 
 
+def test_active_works_remain_addressable_and_restart_with_a_full_history_cache(tmp_path, monkeypatch):
+    from core.rebuilding import her_build_writes
+    from core.understanding import workbench
+
+    def write(operation, path, *args, **_kwargs):
+        if operation == "ensure_directory":
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            path.write_text(args[0], encoding="utf-8")
+
+    monkeypatch.setattr(her_build_writes, "governed", write)
+    monkeypatch.setattr(workbench, "WORKS", 2)
+    monkeypatch.setattr(workbench, "KEPT_WORKS", 2)
+    path = tmp_path / "workbench.json"
+    bench = workbench.Workbench(path)
+    reading = bench.begin("reading", "read a large archive")
+    held = bench.begin("held", "paused by the user")
+    held.hold()
+    bench.begin("complete", "already done").finished("done")
+    editing = bench.begin("editing", "finish the manuscript")
+    assert bench.get("reading") is reading
+    assert bench.get("held") is held
+    assert bench.get("editing") is editing
+    assert bench.get("complete") is None
+    assert bench.keep()
+
+    after_restart = workbench.Workbench(path)
+    after_restart.load()
+    assert [(work.id, work.state) for work in after_restart.all()] == [
+        ("reading", "stopped"), ("held", "held"), ("editing", "stopped"),
+    ]
+
+
+def test_layer_progress_has_its_own_number_and_old_streams_are_recovered(tmp_path):
+    from core.understanding.workbench import Workbench
+
+    path = tmp_path / "workbench.json"
+    path.write_text(json.dumps({"works": [{
+        "id": "layers", "title": "Layered build", "state": "done", "began": 1.0, "ended": 3.0, "n": 2,
+        "happened": [
+            {"what": "layer", "n": 1, "of": 3},
+            {"what": "step", "title": "verify", "n": 101},
+            {"what": "layer", "n": 2, "of": 3},
+        ],
+    }]}), encoding="utf-8")
+    bench = Workbench(path)
+    bench.load()
+    work = bench.get("layers")
+    assert [row["n"] for row in work.seen()["happened"]] == [100, 101, 102]
+    assert work.seen(after=101)["happened"] == [{"what": "layer", "n": 102, "part": 2, "of": 3}]
+
+    work = bench.begin("layers", "Layered build")
+    assert work.happened("layer", part=3, of=3)["n"] == 104
+    assert [row["part"] for row in work.seen()["happened"] if row["what"] == "layer"] == [1, 2, 3]
+
+
 def test_only_what_is_new_of_what_she_writes_is_sent():
     from core.brain.llm.what_is_being_written import forget, more_of, pass_on, watch_for, watched
 
