@@ -54,8 +54,7 @@ def _marked_inputs(request: str) -> tuple[tuple[_FormalSubproblem, ...], tuple[t
     return typed, (*quotations, *((fence.start, fence.end) for fence in fences))
 
 
-def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
-    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+def _marked_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
     from core.reasoning.mechanisms import arithmetic_equality_terms, arithmetic_equality_values
 
     observations = []
@@ -75,6 +74,14 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
             observations.append((match[0], f"{expression} = {value}."))
         elif notation.strip():
             formal.append(_FormalSubproblem(match[0], notation, marked=True))
+    return _WrittenSubproblems(tuple(observations), tuple(formal))
+
+
+def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+
+    observations = []
+    formal: list[_FormalSubproblem] = []
     # Preserve source offsets while keeping literals and formal inputs out of
     # the parser's decision about which independent questions were asked.
     prose = list(request)
@@ -197,23 +204,31 @@ async def record_computational_support(request: str) -> None:
                         "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
                         action="continued with the independent problems in the same request",
                     )
-            if len(request) > 4096:
-                return
-            subproblems = await run_interactive_cpu(
-                _written_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
-            )
-            for source, observed in subproblems.arithmetic:
-                record_supporting_reply_evidence(
-                    request, producer="rational_arithmetic", source=source, observed=observed,
-                    scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
+            if _MARKED_MATH.search(request):
+                marked = await run_interactive_cpu(
+                    _marked_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
                 )
-            for problem in subproblems.formal:
-                try:
-                    await _prove_written_subproblem(request, problem)
-                except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
-                    record_degradation(
-                        "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
-                        action="continued with the independent problems in the same request",
-                    )
+                await _keep_written_subproblems(request, marked)
+            if len(request) <= 4096:
+                written = await run_interactive_cpu(
+                    _written_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
+                )
+                await _keep_written_subproblems(request, written)
     except TimeoutError as exc:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
+
+
+async def _keep_written_subproblems(request: str, subproblems: _WrittenSubproblems) -> None:
+    for source, observed in subproblems.arithmetic:
+        record_supporting_reply_evidence(
+            request, producer="rational_arithmetic", source=source, observed=observed,
+            scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
+        )
+    for problem in subproblems.formal:
+        try:
+            await _prove_written_subproblem(request, problem)
+        except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+            record_degradation(
+                "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
+                action="continued with the independent problems in the same request",
+            )

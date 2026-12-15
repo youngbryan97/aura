@@ -19022,6 +19022,27 @@ async def test_registered_specialist_runs_independently_of_prose_parsing(monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("background", ["", "A supplied operating record. " * 160])
+async def test_marked_mathematics_survives_unavailable_or_overbudget_prose_parser(monkeypatch, background):
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_supporting_evidence as support
+
+    def unavailable(*_args, **_kwargs):
+        raise TimeoutError("grammar lane busy")
+
+    message = background + r' The old log quotes "\(2+2=5\)". Check \(2400*37\) and explain how this relates to the report.'
+    monkeypatch.setattr(support, "_written_subproblems", unavailable)
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="marked-computation", turn_id=turn.turn_id):
+        await support.record_computational_support(message)
+        observed = supporting_reply_evidence(message)
+        assert "2400*37 = 88800" in observed
+        assert "2+2=5" not in observed
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", [
     _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),
     _supporting_native_problem("observed_procedure", {"text": "", "path": "/tmp/example", "apply": True}),
