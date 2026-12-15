@@ -33,6 +33,13 @@ _PLANTED = textwrap.dedent('''
 
     def divides(a, b):
         return a / b
+
+
+    def answered(status, error):
+        from core.runtime.network_gateway import failure_of
+
+        raise failure_of({"status_code": status, "headers": {}, "content": b"", "ok": False, "error": error},
+                         otherwise=str(status))
 ''')
 
 
@@ -67,6 +74,8 @@ def _heard_from(call):
     ("urllib.error.URLError", True), ("builtins.TimeoutError", True), ("builtins.ConnectionResetError", True),
     ("socket.gaierror", True), ("builtins.KeyError", False), ("builtins.OSError", False),
     ("builtins.FileNotFoundError", False), ("no.such.module.Error", False),
+    ("core.runtime.network_gateway.NetworkRequestError", True),
+    ("core.runtime.network_gateway.RequestRefusedError", False),
 ])
 def test_the_worlds_exceptions_are_known_by_their_class(error_type, worlds):
     assert faults._raised_by_the_world(error_type) is worlds
@@ -97,3 +106,27 @@ def test_a_fault_the_world_raised_kept_from_her_last_run_is_not_recalled(planted
     faults.forget_for_test()
     assert faults.recall() == 1
     assert [fault.call.qualname for fault in faults.faults_heard()] == ["divides"]
+
+
+def test_what_a_host_or_the_network_answered_through_her_gateway_is_the_worlds(planted):
+    """LIVE 14 December 2026 goals to mend her own code stood stalled on "HTTP Error 403: Forbidden" and "<urlopen error
+    timed out>", each answered by her network gateway as a failed response and raised by its caller as a RuntimeError
+    or a bare OSError of the error's words, which her hearing took for her own."""
+    faults.hear(_heard_from(lambda: planted.answered(403, "HTTP Error 403: Forbidden")))
+    faults.hear(_heard_from(lambda: planted.answered(0, "<urlopen error timed out>")))
+    faults.hear(_heard_from(lambda: planted.divides(1, 0)))
+    assert [fault.call.qualname for fault in faults.faults_heard()] == ["divides"]
+
+
+def test_a_request_a_rule_of_hers_refused_is_not_taken_for_the_worlds(monkeypatch):
+    from core.runtime import network_gateway
+
+    monkeypatch.setattr(network_gateway, "_filter_outbound_body",
+                        lambda **_: {"allowed": False, "reason": "it held a name she keeps private"})
+    response = network_gateway.NetworkGateway().request("POST", "https://example.org/x", data=b"hello",
+                                                        read_only=True, source="test")
+    assert response["ok"] is False and response["refused_by"] == "egress_privacy"
+    refused = network_gateway.failure_of(response)
+    assert isinstance(refused, network_gateway.RequestRefusedError)
+    assert str(refused) == "it held a name she keeps private"
+    assert not faults._raised_by_the_world(f"{type(refused).__module__}.{type(refused).__qualname__}")

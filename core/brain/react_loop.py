@@ -69,7 +69,9 @@ def _html_text_fallback(raw_html: str) -> str:
 
 def _network_response_text(response: dict[str, Any], *, context: str) -> str:
     if not response.get("ok"):
-        raise OSError(response.get("error") or f"{context} network request failed")
+        from core.runtime.network_gateway import failure_of
+
+        raise failure_of(response, otherwise=f"{context} network request failed")
     content = response.get("content")
     if not isinstance(content, bytes):
         raise TypeError(f"{context} network response content was not bytes")

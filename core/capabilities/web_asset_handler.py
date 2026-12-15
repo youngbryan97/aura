@@ -268,7 +268,9 @@ class WebAssetHandler:
                 source="web_asset_handler.ddg_image_search",
             )
             if not response.get("ok"):
-                raise RuntimeError(str(response.get("error") or response.get("status_code")))
+                from core.runtime.network_gateway import failure_of
+
+                raise failure_of(response, otherwise=str(response.get("status_code")))
             html = bytes(response.get("content", b"")).decode("utf-8", errors="replace")
 
             # Extract vqd token for API call
@@ -295,7 +297,9 @@ class WebAssetHandler:
                 source="web_asset_handler.ddg_image_api",
             )
             if not response.get("ok"):
-                raise RuntimeError(str(response.get("error") or response.get("status_code")))
+                from core.runtime.network_gateway import failure_of
+
+                raise failure_of(response, otherwise=str(response.get("status_code")))
             data = bytes(response.get("content", b"")).decode("utf-8", errors="replace")
 
             parsed = json.loads(data)
@@ -352,7 +356,9 @@ class WebAssetHandler:
                 max_response_bytes=self.MAX_FILE_SIZE,
             )
             if not response.get("ok"):
-                raise RuntimeError(str(response.get("error") or response.get("status_code")))
+                from core.runtime.network_gateway import failure_of
+
+                raise failure_of(response, otherwise=str(response.get("status_code")))
 
             # Content-Type must claim an image. The previous behaviour
             # logged a warning and continued ("Try anyway — some servers

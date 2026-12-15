@@ -975,7 +975,9 @@ class BrowserController:
                 response.get("final_url") or response.get("url") or url
             )
             if not response.get("ok"):
-                raise RuntimeError(str(response.get("error") or response.get("status_code")))
+                from core.runtime.network_gateway import failure_of
+
+                raise failure_of(response, otherwise=str(response.get("status_code")))
             html = bytes(response.get("content", b"")).decode("utf-8", errors="replace")
 
             # Extract title

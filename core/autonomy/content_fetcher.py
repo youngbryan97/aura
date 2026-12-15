@@ -593,7 +593,9 @@ class ContentFetcher:
                 read_only=True,
             )
             if not response.get("ok"):
-                raise OSError(str(response.get("error") or "web_html fetch failed"))
+                from core.runtime.network_gateway import failure_of
+
+                raise failure_of(response, otherwise="web_html fetch failed")
             data = bytes(response.get("content") or b"")
             status = int(response.get("status_code") or 0)
             truncated = len(data) > self._per_attempt_bytes

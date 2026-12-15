@@ -541,7 +541,9 @@ class SensoryGateActor:
                     read_only=True,
                 )
                 if not response.get("ok"):
-                    raise OSError(str(response.get("error") or "Wikipedia search failed"))
+                    from core.runtime.network_gateway import failure_of
+
+                    raise failure_of(response, otherwise="Wikipedia search failed")
                 return json.loads(bytes(response.get("content") or b"").decode("utf-8", errors="replace"))
 
             data = await asyncio.wait_for(asyncio.to_thread(fetch), timeout=deadline_s)

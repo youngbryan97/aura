@@ -282,7 +282,9 @@ class QuantumEntropyBridge:
                 read_only=True,
             )
             if not response.get("ok"):
-                raise OSError(str(response.get("error") or "ANU QRNG request failed"))
+                from core.runtime.network_gateway import failure_of
+
+                raise failure_of(response, otherwise="ANU QRNG request failed")
             data = json.loads(bytes(response.get("content") or b"").decode())
 
             if data.get("success") and "data" in data:

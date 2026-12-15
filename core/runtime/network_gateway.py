@@ -14,6 +14,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -159,6 +160,37 @@ def _filter_outbound_body(
         }
 
 
+class NetworkRequestError(ConnectionError):
+    """The network, or the host a request went to, did not answer it as asked: a status that is not success, or no
+    answer at all. Raised from a failed response by ``failure_of``, so whose failure it was is in its type: her hearing
+    of faults leaves a ConnectionError to the world (core/runtime/exception_evidence.py), since no test in her workspace
+    makes a host refuse or time out again. Until 15 December 2026 each caller raised a RuntimeError or a bare OSError
+    of the error's words, and goals to mend her own code were set for a timeout and a 403 (F15)."""
+
+    def __init__(self, message: str, *, status_code: int = 0) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class RequestRefusedError(PermissionError):
+    """A request a rule of hers refused before it left the machine: her defensive runtime, the preflight it could not
+    read, or her egress privacy filter. The response says which, under ``refused_by``."""
+
+
+def failure_of(response: Mapping[str, Any], *, otherwise: str = "the request failed") -> OSError:
+    """What a failed response of this gateway stands for, to be raised: ``RequestRefusedError`` where a rule of hers
+    refused it, and ``NetworkRequestError`` for everything else. Its words are the response's error, or ``otherwise``
+    where it has none."""
+    words = str(response.get("error") or otherwise)
+    if response.get("refused_by"):
+        return RequestRefusedError(words)
+    try:
+        status = int(response.get("status_code") or 0)
+    except (TypeError, ValueError):
+        status = 0
+    return NetworkRequestError(words, status_code=status)
+
+
 class NetworkGateway:
     """Single canonical owner for HTTP/Network requests."""
 
@@ -238,6 +270,7 @@ class NetworkGateway:
                     "headers": {},
                     "content": b"",
                     "ok": False,
+                    "refused_by": "defensive_runtime",
                     "error": str(
                         defensive_receipt.get("reason")
                         or verdict.reason
@@ -258,6 +291,7 @@ class NetworkGateway:
                 "headers": {},
                 "content": b"",
                 "ok": False,
+                "refused_by": "defensive_runtime",
                 "error": "defensive_network_preflight_unavailable",
             }
 
@@ -284,6 +318,7 @@ class NetworkGateway:
                 "headers": {},
                 "content": b"",
                 "ok": False,
+                "refused_by": "egress_privacy",
                 "error": str(privacy.get("reason") or "blocked_by_egress_privacy"),
                 "egress_privacy": privacy,
             }
@@ -1162,8 +1197,11 @@ def get_network_gateway() -> NetworkGateway:
 
 __all__ = [
     "NetworkGateway",
+    "NetworkRequestError",
+    "RequestRefusedError",
     "StreamAdmission",
     "WebSocketAdmission",
     "build_stream_endpoint",
+    "failure_of",
     "get_network_gateway",
 ]

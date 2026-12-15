@@ -852,7 +852,9 @@ class ResearchSearchPipeline:
                     read_only=True,
                 )
                 if not response.get("ok"):
-                    raise OSError(str(response.get("error") or "legacy search request failed"))
+                    from core.runtime.network_gateway import failure_of
+
+                    raise failure_of(response, otherwise="legacy search request failed")
                 raw_html = bytes(response.get("content") or b"").decode("utf-8", errors="replace")
             except (ConnectionError, OSError, TimeoutError) as exc:
                 record_degradation('research_pipeline', exc)

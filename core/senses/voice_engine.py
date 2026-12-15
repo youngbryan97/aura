@@ -1304,7 +1304,9 @@ class SovereignVoiceEngine:
                 source="core.senses.voice_engine.download_piper_asset.fallback",
             )
         if not response.get("ok"):
-            raise OSError(response.get("error") or f"failed to download Piper asset {fname}")
+            from core.runtime.network_gateway import failure_of
+
+            raise failure_of(response, otherwise=f"failed to download Piper asset {fname}")
         content = response.get("content")
         if not isinstance(content, bytes) or not content:
             raise ValueError(f"downloaded Piper asset {fname} was empty or invalid")

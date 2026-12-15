@@ -272,7 +272,9 @@ async def get_location_from_ip() -> LocationInfo:
             source="core.environment.environment_awareness.get_location_from_ip",
         )
         if not response.get("ok"):
-            raise OSError(response.get("error") or "IP geolocation request failed")
+            from core.runtime.network_gateway import failure_of
+
+            raise failure_of(response, otherwise="IP geolocation request failed")
         content = response.get("content")
         if not isinstance(content, bytes):
             raise TypeError("network gateway returned non-bytes geolocation payload")
