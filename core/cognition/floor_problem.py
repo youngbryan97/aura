@@ -20,7 +20,7 @@ from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
-from core.cognition.floor_polynomial_congruence import prove_polynomial_divisibility
+from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor, prove_polynomial_divisibility
 from core.cognition.floor_transport import affine_arguments, prove_floor_transport
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
@@ -204,11 +204,18 @@ class FloorTransportProblem(_FloorState):
     correction: FloorTerm | None = None
 
 
-class FloorDivisibilityProblem(_Request):
-    kind: Literal["divisibility"]
+class _FloorIntegerPolynomial(_Request):
     variables: list[_Name] = Field(max_length=48)
     polynomial: FloorTerm
+
+
+class FloorDivisibilityProblem(_FloorIntegerPolynomial):
+    kind: Literal["divisibility"]
     divisor: int = Field(gt=0, lt=1 << _MAX_BITS)
+
+
+class FloorFixedDivisorProblem(_FloorIntegerPolynomial):
+    kind: Literal["fixed_divisor"]
 
 
 class FloorLatticePathProblem(LatticePathSpec):
@@ -223,7 +230,8 @@ class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
-        | FloorTransportProblem | FloorDivisibilityProblem | FloorLatticePathProblem | FloorLatticeTilesProblem,
+        | FloorTransportProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
+        | FloorLatticePathProblem | FloorLatticeTilesProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -1430,6 +1438,18 @@ def _divisibility(
     return answer
 
 
+def _fixed_divisor(
+    request: FloorProblemRequest, problem: FloorFixedDivisorProblem, compiler: _Compiler,
+) -> dict[str, Any]:
+    program = compiler.program(problem.polynomial, tuple(problem.variables))
+    meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
+    proof = fixed_polynomial_divisor(program, meter=meter, space=request.space)
+    if proof is None:
+        return {"status": "unresolved", "reason": "No complete fixed-divisor proof within the supplied form and budget.",
+                "work": meter.used}
+    return {"status": "proved", "fixed_divisor": str(proof.divisor), "checked": proof.checked, "work": meter.used}
+
+
 def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:
     """Execute the typed problem and bind its result to the supplied input."""
     compiler = _Compiler()
@@ -1449,6 +1469,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer["work"] = answer["proof_steps"]
     elif isinstance(problem, FloorDivisibilityProblem):
         answer = _divisibility(request, problem, compiler)
+    elif isinstance(problem, FloorFixedDivisorProblem):
+        answer = _fixed_divisor(request, problem, compiler)
     else:
         answer = _regime(request, problem, compiler, memory)
     return seal_floor_result(request, answer)

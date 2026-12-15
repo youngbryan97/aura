@@ -3439,3 +3439,10 @@ transitions with a single successor. The receipt includes the path to that
 choice as a proposed observation. In a compound conversation, the same gap
 stays attached to its originating input and reaches the reply without granting
 completion to the underlying problem.
+
+The Floor can return the greatest common divisor of an integer polynomial's
+values as one result. Its positive factors describe every valid modulus at
+once. The all-zero polynomial admits every positive modulus. The same sparse
+Newton grid used in discovery supplies the proof, subject to the request's
+fuel and retained-point budgets. The owner worker proved a two-variable
+example from five grid points and returned the claim through explicit chat.

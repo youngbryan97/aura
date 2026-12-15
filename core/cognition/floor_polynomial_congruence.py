@@ -36,7 +36,9 @@ class FixedPolynomialDivisor:
         return next(point for point, value in self.values if value % modulus)
 
 
-def fixed_polynomial_divisor(program: OpenFloorProgram, *, meter: _Meter) -> FixedPolynomialDivisor | None:
+def fixed_polynomial_divisor(
+    program: OpenFloorProgram, *, meter: _Meter, space: int | None = None,
+) -> FixedPolynomialDivisor | None:
     """Compute the exact GCD of a polynomial's values over the integer lattice.
 
     Its monomials determine a lower set of Newton indices. Every Newton
@@ -60,6 +62,8 @@ def fixed_polynomial_divisor(program: OpenFloorProgram, *, meter: _Meter) -> Fix
                 meter.step(len(point) + 1)
                 if point in values:
                     continue
+                if space is not None and len(values) >= space:
+                    return None
                 observed = run(program.code, point, meter=meter)
                 if type(observed) is not int:
                     return None

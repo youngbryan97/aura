@@ -468,6 +468,34 @@ def test_typed_divisibility_binds_every_axis_and_respects_its_exact_check_budget
     assert constant["status"] == "refuted" and constant["counterexample"] == {} and constant["remainder"] == 3
 
 
+@pytest.mark.asyncio
+async def test_fixed_divisor_proves_all_compatible_moduli_in_one_worker_turn():
+    from math import gcd
+
+    x, y = V("x"), V("y")
+    polynomial = PLUS(TIMES(N(6), TIMES(x, MINUS(x, N(1)))),
+                      TIMES(N(30), TIMES(y, MINUS(y, N(1)))))
+    data = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "fixed_divisor", "variables": ["x", "y"],
+        "polynomial": written_down(build(polynomial, ("x", "y"))),
+    }}
+    request = FloorProblemRequest.model_validate(data)
+    proved = solve_floor_problem(request)
+    assert floor_receipt_matches(proved, request)
+    reference = gcd(*(6 * x * (x - 1) + 30 * y * (y - 1)
+                      for x in range(-8, 9) for y in range(-8, 9)))
+    assert proved["status"] == "proved" and proved["fixed_divisor"] == str(reference) == "12"
+    assert proved["checked"] == 5
+    assert solve_floor_problem(request.model_copy(update={"space": 1}))["status"] == "unresolved"
+    reply, status = await read_explicit_floor_problem(json.dumps(data))
+    assert status == "floor_proved"
+    assert "greatest common divisor of all values on the integer lattice is 12" in reply
+
+    data["problem"]["polynomial"] = written_down(build(MINUS(x, x), ("x", "y")))
+    zero = solve_floor_problem(FloorProblemRequest.model_validate(data))
+    assert zero["status"] == "proved" and zero["fixed_divisor"] == "0"
+
+
 def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
     variables = tuple(f"x{axis}" for axis in range(32))
     terms = [MINUS(TIMES(TIMES(axis, axis), axis), axis) for axis in map(V, variables)]

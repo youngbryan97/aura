@@ -5,6 +5,7 @@ from typing import Any
 
 from core.cognition.floor_problem import (
     FloorDivisibilityProblem,
+    FloorFixedDivisorProblem,
     FloorGameProblem,
     FloorProblemRequest,
     FloorProofOutcome,
@@ -75,6 +76,16 @@ def floor_result_text(
         summary = _summarize_game_result(request.problem, receipt)
     elif isinstance(request.problem, FloorDivisibilityProblem) and status in {"proved", "refuted"}:
         summary = _summarize_divisibility(request.problem, receipt)
+    elif isinstance(request.problem, FloorFixedDivisorProblem) and status == "proved":
+        divisor = receipt["fixed_divisor"]
+        if divisor == "0":
+            summary = "The polynomial is identically zero, so every positive integer divides all its values."
+        else:
+            value = divisor if len(divisor) <= 80 else "the exact integer in the receipt"
+            summary = (
+                f"The greatest common divisor of all values on the integer lattice is {value}. "
+                "Its positive factors are exactly the integers that divide the polynomial at every integer assignment."
+            )
     elif receipt["kind"] == "transition" and status == "proved":
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."
