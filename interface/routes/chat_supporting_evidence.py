@@ -31,7 +31,6 @@ class _FormalSubproblem:
     source: str
     notation: str
     marked: bool = False
-    typed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,23 +39,27 @@ class _WrittenSubproblems:
     formal: tuple[_FormalSubproblem, ...] = ()
 
 
-def _written_subproblems(request: str) -> _WrittenSubproblems:
+def _marked_inputs(request: str) -> tuple[tuple[_FormalSubproblem, ...], tuple[tuple[int, int], ...]]:
+    """Read explicit specialist inputs before the optional language parser."""
     from core.conversation.request_coverage import markdown_fences
     from core.language.typography import quotation_spans
-    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
-    from core.reasoning.mechanisms import arithmetic_equality_terms, arithmetic_equality_values
 
     quotations = quotation_spans(request, include_unclosed=True)
     fences = markdown_fences(request)
-    quoted = (*quotations, *((fence.start, fence.end) for fence in fences))
-    formal = [
-        _FormalSubproblem(request[fence.start:fence.end], fence.body.strip(), typed=True)
+    typed = tuple(
+        _FormalSubproblem(request[fence.start:fence.end], fence.body.strip())
         for fence in fences if fence.closed and fence.info == "aura-problem"
         and not any(left <= fence.start < right for left, right in quotations)
-    ]
+    )
+    return typed, (*quotations, *((fence.start, fence.end) for fence in fences))
+
+
+def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.reasoning.mechanisms import arithmetic_equality_terms, arithmetic_equality_values
+
     observations = []
-    if not any(mark in request for mark in "+-*/%×÷−^="):
-        return _WrittenSubproblems(formal=tuple(formal))
+    formal: list[_FormalSubproblem] = []
     for match in _MARKED_MATH.finditer(request):
         if any(match.start() < right and left < match.end() for left, right in quoted):
             continue
@@ -72,7 +75,15 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
             observations.append((match[0], f"{expression} = {value}."))
         elif notation.strip():
             formal.append(_FormalSubproblem(match[0], notation, marked=True))
-    parts = the_questions_put_to_her(request, separate_clauses=True) or []
+    # Preserve source offsets while keeping literals and formal inputs out of
+    # the parser's decision about which independent questions were asked.
+    prose = list(request)
+    for start, end in quoted:
+        prose[start:end] = " " * (end - start)
+    plain = "".join(prose)
+    if not any(mark in plain for mark in "+-*/%×÷−^="):
+        return _WrittenSubproblems(tuple(observations), tuple(formal))
+    parts = the_questions_put_to_her(plain, separate_clauses=True) or []
     for clause in dict.fromkeys(parts):
         source = clause.rstrip(" ?")
         start = request.find(source)
@@ -145,9 +156,6 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
     from core.cognition.invoking_herself import Concern
     from core.cognition.worked_apart import Worked
 
-    if problem.typed:
-        await _work_typed_subproblem(request, problem)
-        return
     if (admitted := await read_floor_input(problem.notation)) is not None:
         answer = await work_out_floor_problem(problem.notation, admitted, task="conversation", origin="operator-floor-support")
         if answer is not None and answer.complete and answer.receipt is not None:
@@ -172,22 +180,33 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
 
 async def record_computational_support(request: str) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
-    if len(request) > 4096 or not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")):
+    if not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")):
         return
     try:
-        subproblems = await run_interactive_cpu(
-            _written_subproblems, request, timeout_s=time_for_supporting_read(2.0),
-        )
-    except TimeoutError as exc:
-        record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
-        return
-    for source, observed in subproblems.arithmetic:
-        record_supporting_reply_evidence(
-            request, producer="rational_arithmetic", source=source, observed=observed,
-            scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
-        )
-    try:
-        async with asyncio.timeout(time_for_supporting_read(5.0)):
+        async with asyncio.timeout(time_for_supporting_read(7.0)):
+            typed, quoted = await run_interactive_cpu(
+                _marked_inputs, request, timeout_s=time_for_supporting_read(2.0),
+            )
+            # A valid typed input only depends on the registered specialist.
+            # Cold or contended parsing of prose cannot delay that worker.
+            for problem in typed:
+                try:
+                    await _work_typed_subproblem(request, problem)
+                except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                    record_degradation(
+                        "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
+                        action="continued with the independent problems in the same request",
+                    )
+            if len(request) > 4096:
+                return
+            subproblems = await run_interactive_cpu(
+                _written_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
+            )
+            for source, observed in subproblems.arithmetic:
+                record_supporting_reply_evidence(
+                    request, producer="rational_arithmetic", source=source, observed=observed,
+                    scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
+                )
             for problem in subproblems.formal:
                 try:
                     await _prove_written_subproblem(request, problem)

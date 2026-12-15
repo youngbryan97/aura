@@ -18912,6 +18912,30 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("extra_context", ["", "Background material. " * 240])
+async def test_registered_specialist_runs_independently_of_prose_parsing(monkeypatch, extra_context):
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_supporting_evidence as support
+
+    request = extra_context + _supporting_native_problem("quantity bounds", {
+        "expression": "3*length - 2*length", "to": "m",
+        "inputs": {"length": {"lower": 5, "upper": 7, "unit": "m"}},
+        "guarantee": {"relation": ">=", "value": 6, "unit": "m"},
+    })
+
+    def parser_busy(*_args, **_kwargs):
+        raise TimeoutError("language parser is busy")
+
+    monkeypatch.setattr(support, "_written_subproblems", parser_busy)
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="formal-with-context", turn_id=turn.turn_id):
+        await support.record_computational_support(request)
+        assert "is refuted because 5 m is attainable" in supporting_reply_evidence(request)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", [
     _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),
     _supporting_native_problem("observed_procedure", {"text": "", "path": "/tmp/example", "apply": True}),

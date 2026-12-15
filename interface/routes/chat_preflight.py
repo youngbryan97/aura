@@ -2541,6 +2541,7 @@ async def _run_chat_preflight(
                 from interface.routes.chat_supporting_evidence import record_computational_support
 
                 await record_computational_support(_original_user_message)
+                _finish_timing("specialist_support")
 
         if not is_benchmark and not _state_native_owner:
             from interface.routes.chat_what_is_asked import begin_what_talk_needs
