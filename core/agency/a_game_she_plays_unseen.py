@@ -1,0 +1,198 @@
+"""A game against a program her world runs, played whole in her head: each of her turns the steps of her turn at a
+board, and each of theirs a copy of the program run as the world ran it at its strongest.
+
+Bryan, 15 December 2026: "imagine if she could run a bunch of games with Stockfish at full depth and her at full
+strategic cognitive capacity ... each mentally and pick up what there was to learn. THAT would be useful". A game on
+screen waits on the screen, needs the machine to herself, and is one of the two dozen a day a standing grant allows.
+Here her turn takes the steps of a turn at a board in their order (her_turn_with_nothing_to_see, below),
+with what she has worked out ahead and the endings she has solved, on the cores practice may use; and the program
+answers as the world ran it giving it the longest to think (core/skills/a_judge_her_world_keeps.py). A game takes as
+long as both sides think, which is no shorter than the same game on a board, less what the screen costs.
+
+What it leaves is what a game in the world leaves for practice: the places where her judgement fell out of line with
+the rest of the game, to be looked at again for longer (core/agency/where_she_was_shown_wrong.py), from which a
+rehearsal learns only what its own match keeps. Its points are kept apart from games in the world and change nothing
+she plays by. Her record of how her judgements turn out prices a draw in her play, and a game against a copy, by her
+model of the rules, is not the test a game in the world is.
+
+Nothing here knows a game: a board is any record she keeps of one, and the other side any program her world runs.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Aura.AGameShePlaysUnseen")
+
+__all__ = ["Unseen", "UnseenGames", "a_game_unseen", "her_turn_with_nothing_to_see", "the_strongest_way"]
+
+
+def the_strongest_way(ways: list[tuple[Any, int]]) -> Any:
+    """Of the ways the world has run a program (each with how many answers the world had of it run so), the one it gave
+    the longest to answer: the most the world has asked of it. The latest of those given as long."""
+    return max(ways, key=lambda one: (one[0].took_at_most_s, one[0].seen_at))[0]
+
+
+@dataclass(frozen=True)
+class Unseen:
+    """What one game in her head came to: whom it was against, her points (None where it was broken off), how many
+    moves were made, the places it showed her wrong, and how long it took."""
+
+    against: str
+    points: float | None
+    plies: int
+    shown_wrong: tuple[str, ...]
+    seconds: float
+
+
+@dataclass
+class UnseenGames:
+    """Her games in her head at one board, by whom they were against: how many were played to an end, and her points
+    in them. Kept apart from games in the world."""
+
+    played: dict[str, int] = field(default_factory=dict)
+    points: dict[str, float] = field(default_factory=dict)
+
+    def came(self, game: Unseen) -> None:
+        if game.points is None:
+            return
+        self.played[game.against] = self.played.get(game.against, 0) + 1
+        self.points[game.against] = self.points.get(game.against, 0.0) + float(game.points)
+
+    def as_memory(self) -> dict[str, Any]:
+        return {"played": dict(self.played), "points": dict(self.points)}
+
+    @classmethod
+    def from_memory(cls, held: Any) -> UnseenGames:
+        held = held if isinstance(held, dict) else {}
+        try:
+            return cls(played={str(k): int(v) for k, v in dict(held.get("played") or {}).items()},
+                       points={str(k): float(v) for k, v in dict(held.get("points") or {}).items()})
+        except (TypeError, ValueError):
+            return cls()
+
+
+def her_turn_with_nothing_to_see(game: Any, family: Any, rehearsing: Any, *, thinks: float, threads: int,
+                                 prepared: Any = None, endings: Any = None) -> Any:
+    """Her move at ``game.believed`` with no board to look at nor clock to keep: the steps of her turn at a board
+    (playing_pieces_by_kind._play), in their order, each as it is there. Nothing is picked up to learn from and nothing
+    refused, for her rules are the game; and she does not stop to look longer, for that pause is spent from the time of
+    what somebody asked of her. Blocks; run it in a thread."""
+    from core.agency.pieces_by_their_kind import FIRST, moves
+    from core.agency.playing_pieces_by_kind import (
+        _a_place,
+        _checked,
+        _decided_with_no_look,
+        _expected_with_the_areas,
+        _held_to_the_areas,
+        _held_to_what_can_change,
+        _named,
+        _the_areas,
+        _the_most_a_look_may_take,
+        _worked_out_ahead,
+    )
+    from core.agency.searching_by_kind import Found, search
+
+    rehearsing.plays_on(game)
+    weights = rehearsing.weights_to_play(family)
+    legal = moves(family, game.believed)
+    if not legal:
+        return Found(None, 0, 0, 0, [])
+    set_aside: list[Any] = []
+    failed_here = game.went_wrong.already_failed_at(_a_place(game.believed, game.learned.start, family))
+    if failed_here:
+        again = [one for one in legal if _named(one) in failed_here]
+        if again and len(again) < len(legal):
+            set_aside = list(again)
+    ready = _worked_out_ahead(prepared, game, family, weights, legal) if prepared is not None and not set_aside else None
+    decided, ready = _decided_with_no_look(game, family, legal, set_aside, ready, endings)
+    if decided is not None:
+        return decided
+    areas = _the_areas(game, family, weights)
+    game.weights_seen = dict(weights.worth) if weights else {}
+    expected = _expected_with_the_areas(game, areas)
+    most = _the_most_a_look_may_take(thinks, False, None)
+    found = search(family, game.believed, seconds=most, weights=weights, earlier=game.earlier, set_aside=set_aside,
+                   threads=threads, wary=FIRST, soft=thinks if most > thinks else None, expected=expected,
+                   endings=endings)
+
+    def search_only(aside: list[Any], deepest: int = 0) -> Any:
+        return search(family, game.believed, seconds=max(0.2, thinks / 2), weights=weights, earlier=game.earlier,
+                      set_aside=list(dict.fromkeys([*set_aside, *aside])), threads=threads, wary=FIRST,
+                      expected=expected, endings=endings, deepest=deepest)
+
+    if ready is not None:
+        found = _checked(ready, found, legal, search_only)
+    found = _held_to_what_can_change(game, family, legal, set_aside, found, search_only)
+    return _held_to_the_areas(game, areas, found, [m for m in legal if m not in set_aside], search_only)
+
+
+def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: int, answering: Callable[..., Any],
+                  against: str, threads: int, called_away: Callable[[], bool]) -> Unseen | None:
+    """One game from the start of the board kept as ``kept``, she the first side of her model and ``first`` the side
+    that moves first, against ``answering`` (from a position, the positions before it and the moves her rules allow,
+    the move it answers), named ``against``. Her turns are paced by theirs, as at a board with no clock: as long as
+    they take, and never less than a turn of hers is given. None where it was broken off for ``called_away`` or a side
+    played no move her rules allow. Blocks; run it in a thread."""
+    from core.agency.games_against_another_player import a_game
+    from core.agency.pieces_by_their_kind import FIRST, Position
+    from core.agency.playing_pieces_by_kind import (
+        THINKS_S,
+        _a_place,
+        _Game,
+        _judged,
+        _Rehearsing,
+        _their_pace,
+    )
+    from core.agency.where_she_was_shown_wrong import places_shown_wrong
+
+    rules = kept["rules"]
+    start = Position(cells=dict(rules.start), turn=first, unmoved=frozenset(rules.start))
+    game = _Game(learned=rules, believed=start)
+    game.first_is_hers = first == FIRST
+    rehearsing = _Rehearsing(rehearsal)
+    # As she faces a program at a board where she is not practising: she plays to win, and a draw is what her record
+    # of games in the world prices it at.
+    rehearsing.faces(game, kept.get("held"), None, False)
+    prepared, endings = kept.get("prepared"), kept.get("endings")
+    met: list[Position] = []
+    began = time.monotonic()
+    broken_off = False
+
+    def hers(position: Position, earlier: list[Position]) -> Any:
+        nonlocal broken_off
+        if called_away():
+            broken_off = True
+            return None
+        game.believed, game.earlier = position, list(earlier)
+        found = her_turn_with_nothing_to_see(game, family, rehearsing, thinks=_their_pace(game, THINKS_S),
+                                             threads=threads, prepared=prepared, endings=endings)
+        if found is None or found.move is None:
+            return None
+        # Kept as a judgement where it was one, as at a board: not the only move, nor one worked out to the end.
+        if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
+            _judged(game, _a_place(position, rules.start, family), found.move, found)
+        game.made += 1
+        return found.move
+
+    def theirs(position: Position, legal: list[Any]) -> Any:
+        nonlocal broken_off
+        if called_away():
+            broken_off = True
+            return None
+        asked = time.monotonic()
+        move = answering(position, met[:-1], legal)
+        game.answers_s.append(time.monotonic() - asked)
+        if move is not None:
+            game.they_went[(move.start, move.end)] = game.they_went.get((move.start, move.end), 0) + 1
+            game.theirs += 1
+        return move
+
+    points = a_game(family, start, [], hers=FIRST, her_way=hers, their_way=theirs, met=met)
+    if broken_off:
+        return None
+    return Unseen(against=against, points=points, plies=len(met), seconds=time.monotonic() - began,
+                  shown_wrong=tuple(places_shown_wrong(game.judged)) if points is not None else ())

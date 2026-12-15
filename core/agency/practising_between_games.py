@@ -65,9 +65,12 @@ PREPARES_TURNS = 20
 #: paying most for its time (core/cognition/where_practice_pays.py); a kind with nothing to do gives its turn to the
 #: next.
 _ROUNDS = ("rehearses", "prepares", "investigates", "looks back", "looks again", "works out an ending",
-           "learns from a better one", "tries how she looks")
-#: The kinds whose rounds gather positions for what a rehearsal learns of how the pieces stand together.
-_GATHER_FOR_A_REHEARSAL = ("looks back", "looks again")
+           "learns from a better one", "tries how she looks", "plays a game unseen")
+#: The kinds whose rounds gather positions for what a rehearsal learns of how the pieces stand together. A game in her
+#: head gathers the places it showed her wrong, for looking back to keep positions from.
+_GATHER_FOR_A_REHEARSAL = ("looks back", "looks again", "plays a game unseen")
+#: What her games in her head have come to at a board, kept beside its record (core/agency/a_game_she_plays_unseen.py).
+_UNSEEN = "games-unseen"
 #: What a round's pay is a share of, kept with what practice has paid: pay reckoned another way cannot be added to it.
 _PAID_BY = "her turns in a game"
 #: The kinds whose rounds change what she does at one place of a game, and not how she judges every one.
@@ -332,13 +335,14 @@ def _the_way_least_prepared_for(ways: list[tuple[Any, int]], prepared: Any) -> A
     return max(ways, key=lambda one: (short_of(one), one[0].seen_at))[0]
 
 
-def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family: Any,
-                                        first: int) -> tuple[Any, str, Any]:
+def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family: Any, first: int, *,
+                                        way: Callable[[list[Any]], Any] | None = None) -> tuple[Any, str, Any]:
     """The other side at the board kept as ``name``, where it is a program the world keeps and was seen running: a way
     to foretell its answer in a position, from a copy run as the world runs it
     (core/skills/a_judge_her_world_keeps.py), with its name and what closes it. None, "" and a closing that does
     nothing where there is none. Her own side is the first of her model always; ``first`` is the side that moves
-    first at this board, hers or theirs, and the program's board is lined up with it."""
+    first at this board, hers or theirs, and the program's board is lined up with it. Of the ways the world has run
+    it, way picks the one to run; by default the one her preparation has met least."""
     from core.agency.games_against_another_player import answering_as
     from core.agency.what_a_kind_is_worth import royal_kinds
     from core.skills.a_judge_her_world_keeps import others_as_the_world_runs_them
@@ -348,7 +352,7 @@ def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family
     others, close = others_as_the_world_runs_them(kept.get("app") or name, dict(rules.start),
                                                   first=first, royal=royal_kinds(family),
                                                   conversation=_conversations_kept(),
-                                                  way=lambda ways: _the_way_least_prepared_for(ways, prepared))
+                                                  way=way or (lambda ways: _the_way_least_prepared_for(ways, prepared)))
     if not others:
         close()
         return None, "", lambda: None
@@ -462,10 +466,61 @@ def _rehearses(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], flo
     return (last, float(bool(last.get("kept")))) if last is not None else None
 
 
+def _plays_a_game_unseen(name: str, written: tuple[int, int]) -> tuple[dict[str, Any], float | None] | None:
+    """A round of a game in her head against the program the world runs at the board kept as ``name``, at the
+    strongest the world has run it (core/agency/a_game_she_plays_unseen.py). The places it showed her wrong wait to be
+    looked at again for longer, and a rehearsal learns from what that keeps: it pays what the rehearsal's test does, and
+    nothing where it showed her nothing. None where the world runs no program here, places already wait for as much
+    looking back as is kept (where_she_was_shown_wrong.WAITING_AT_MOST), or the game was broken off. Blocks; run it in
+    a thread."""
+    from core.agency.a_game_she_plays_unseen import UnseenGames, a_game_unseen, the_strongest_way
+    from core.agency.pieces_by_their_kind import FIRST, SECOND
+    from core.agency.where_she_was_shown_wrong import WAITING_AT_MOST, ShownWrong
+    from core.runtime.what_she_learned import recall_beside, remember_beside
+    from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
+
+    if _held(name, written) is None:
+        return None
+    kept, rehearsal = _HELD["kept"], _HELD["rehearsal"]
+    rules = kept.get("rules")
+    shown = getattr(rehearsal, "shown_wrong", None)
+    if rules is None or (shown is not None and len(shown.waiting) >= WAITING_AT_MOST):
+        return None
+    family = rules.family(unseen_go_every_way=True)
+    first = SECOND if rules.first_was_hers is False else FIRST
+    answering, against, close = _the_other_side_as_the_world_runs_it(kept, name, family, first, way=the_strongest_way)
+    if answering is None:
+        return None
+    try:
+        came = a_game_unseen(kept, rehearsal, family=family, first=first, answering=answering, against=against,
+                             threads=_cores_to_practise_with(), called_away=lambda: bool(_why_not_now()))
+    finally:
+        close()
+    if came is None:
+        return None
+    games = UnseenGames.from_memory(json.loads(recall_beside(name, _UNSEEN) or b"{}"))
+    games.came(came)
+    remember_beside(name, _UNSEEN, json.dumps(games.as_memory()).encode())
+    logger.info("a game in her head at %s against %s: %s after %d moves in %.0f s, %d places it showed her wrong",
+                name, against, "no result" if came.points is None else came.points, came.plies, came.seconds,
+                len(came.shown_wrong))
+    if came.shown_wrong and not _PLAYING:
+        if rehearsal.shown_wrong is None:
+            rehearsal.shown_wrong = ShownWrong()
+        rehearsal.shown_wrong.shown(list(came.shown_wrong))
+        _keep_what_she_learned(kept.get("app") or name, kept["looks"], rules, rehearsal, kept.get("went_wrong"))
+        held = _the_board_she_last_played()
+        if held is not None and held[0] == name:
+            _HELD["written"] = held[1]
+    return ({"played unseen": {"against": against, "points": came.points, "plies": came.plies,
+                               "shown wrong": len(came.shown_wrong)}}, None if came.shown_wrong else 0.0)
+
+
 _A_ROUND_OF: dict[str, Callable[[str, tuple[int, int]], tuple[dict[str, Any], float | None] | None]] = {
     "rehearses": _rehearses, "prepares": _prepares, "investigates": _investigates, "looks back": _looks_back,
     "looks again": _looks_again, "works out an ending": _works_out_an_ending,
     "learns from a better one": _learns_from_a_better_one, "tries how she looks": _tries_how_she_looks,
+    "plays a game unseen": _plays_a_game_unseen,
 }
 
 
