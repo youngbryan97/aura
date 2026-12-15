@@ -111,23 +111,32 @@ async def _retain_worker_finding(
 async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> None:
     from hashlib import sha256
 
-    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.invoking_herself import Concern, publish_closed_invocation, record_closed_invocation
     from core.cognition.native_problem import work_out_native_problem
+    from core.conversation.turn_evidence_custody import record_turn_grounding
 
     budget = time_for_supporting_read(3.0)
     began = time.monotonic()
     result = await work_out_native_problem(
         problem.notation, within_s=budget, source_roots=(sha256(problem.source.encode()).hexdigest(),),
     )
-    if result is None or not result.complete:
+    if result is None:
+        return
+    way = result.receipt["way"]
+    concern = Concern(problem.source, way, task="conversation", private=True, has_s=budget, no_more_than="pure_compute")
+    if not result.complete:
+        status = result.receipt["status"]
+        record_turn_grounding(
+            f"The {result.backend} computation in this request is {status}. "
+            "The runtime has no checked result from it."
+        )
+        publish_closed_invocation(concern, way, result.receipt, verified=False)
         return
     record_supporting_reply_evidence(
         request, producer=result.backend, source=problem.source, observed=result.text,
         scope="This finding uses the supplied inputs. Its application depends on what those inputs represent.",
         evidence_roots=(result.receipt["receipt_sha256"],),
     )
-    way = result.receipt["way"]
-    concern = Concern(problem.source, way, task="conversation", private=True, has_s=budget, no_more_than="pure_compute")
     await record_closed_invocation(concern, way, result.receipt, time.monotonic() - began, verified=True)
 
 

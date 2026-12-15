@@ -18811,6 +18811,36 @@ async def test_an_independent_problem_is_still_checked_after_the_previous_worker
 
 
 @pytest.mark.asyncio
+async def test_a_deferred_specialist_is_visible_without_becoming_a_finding(monkeypatch):
+    from core.cognition.worked_apart import DeferredWork
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_grounding_evidence
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    async def defer(*_args, **_kwargs):
+        return DeferredWork({"reason": "worker budget exhausted"})
+
+    dispositions = []
+
+    def publish(concern, way, receipt, *, verified):
+        dispositions.append((concern.private, way, receipt["status"], verified))
+
+    monkeypatch.setattr("core.cognition.native_problem.worked_apart", defer)
+    monkeypatch.setattr("core.cognition.invoking_herself.publish_closed_invocation", publish)
+    message = _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="deferred-problem", turn_id=turn.turn_id) as custody:
+        await record_computational_support(message)
+        assert turn_grounding_evidence() == (
+            "The quantity computation in this request is deferred. The runtime has no checked result from it.",
+        )
+        assert not supporting_reply_evidence(message)
+        assert custody.complete_answer(message) is None
+    assert dispositions == [(True, "converting a quantity", "deferred", False)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", [
     _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),
     _supporting_native_problem("observed_procedure", {"text": "", "path": "/tmp/example", "apply": True}),
