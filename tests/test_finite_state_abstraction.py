@@ -230,3 +230,58 @@ def test_draw_strategy_avoids_a_forced_loss_and_transfers_from_legacy_proofs():
     transferred = transfer_finite_abstraction(world, old, world, None, {})
     assert transferred["optimal_actions"][transferred["start_class"]] == ["stop", "wait"]
     assert recheck_finite_abstraction(world, transferred)
+
+
+@pytest.mark.asyncio
+async def test_trace_worker_acquires_checks_and_reuses_a_transition_model():
+    from core.cognition.native_problem import work_out_native_problem
+
+    observations = [
+        {"before": state, "action": action, "after": successor}
+        for state in ("loading", "return")
+        for action, successor in (("sort", "sorted"), ("discard", "lost"))
+    ]
+    trace = {
+        "start": "loading",
+        "states": {
+            "loading": {"observation": "ready", "legal_actions": ["sort", "discard"]},
+            "return": {"observation": "ready", "legal_actions": ["sort", "discard"]},
+            "sorted": {"observation": "done", "terminal": 1, "legal_actions": []},
+            "lost": {"observation": "failure", "terminal": -1, "legal_actions": []},
+        },
+        "observations": observations,
+    }
+
+    async def solve(backend, inputs):
+        answer = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs,
+        }), within_s=5)
+        assert answer is not None
+        return answer
+
+    partial = await solve("finite trace model", {**trace, "observations": observations[:3] + observations[:1]})
+    gap = partial.receipt["worker_evidence"]
+    assert not partial.complete
+    assert gap["observed_state_actions"] == 3
+    assert gap["missing"] == [["return", "discard"]]
+    assert "world" not in gap
+
+    answer = await solve("finite trace model", {**trace, "show_certificate": True})
+    assert answer.complete
+    artifact = answer.receipt["worker_evidence"]
+    assert artifact["trace_sha256"] != gap["trace_sha256"]
+    assert artifact["abstraction"]["classes"] == 3
+    reused = await solve("finite abstraction transfer", {
+        "source": artifact["world"], "receipt": artifact["abstraction"],
+        "target": {**artifact["world"], "start": "return"},
+    })
+    assert reused.complete and '["sort"]' in reused.text
+
+    conflict = await solve("finite trace model", {
+        **trace, "observations": [*observations, {**observations[-1], "after": "sorted"}],
+    })
+    assert not conflict.complete
+    assert "disagree" in conflict.text
+    assert conflict.receipt["worker_evidence"]["conflicts"] == [
+        {"state": "return", "action": "discard", "successors": ["lost", "sorted"]},
+    ]

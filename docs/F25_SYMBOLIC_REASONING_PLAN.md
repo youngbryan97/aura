@@ -3388,3 +3388,11 @@ certificate emitted by the original worker. A governed file read also
 carried an 81-state model through ordinary owner chat. Observed documents
 use the file reader's existing size ceiling and keep parsing off the
 event loop when the input exceeds the inline limit.
+
+The native finite-trace worker accepts separately declared legal choices and
+individual observed trials. It compiles a deterministic model only when
+every declared choice has a consistent observed successor. Repeated trials
+cannot fill a missing choice. If observations disagree, the worker records
+the conflicting successors and leaves the model open. A complete trace yields
+a checked abstraction and policy. A fresh worker can reuse the policy from a
+different starting state after verifying the compiled model.

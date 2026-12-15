@@ -4463,6 +4463,14 @@ _OBSERVED_NATIVE_WORLD = json.dumps({
             "after": {"observation": "satisfied", "terminal": 1},
         }},
     }), "2 exact classes covering 3 states"),
+    (json.dumps({
+        "schema": "aura.native_problem.v1",
+        "backend": "finite trace model",
+        "inputs": {"start": "before", "states": {
+            "before": {"observation": "unsettled", "legal_actions": ["finish"]},
+            "after": {"observation": "satisfied", "terminal": 1, "legal_actions": []},
+        }, "observations": [{"before": "before", "action": "finish", "after": "after"}]},
+    }), "2 exact classes covering 2 states"),
 ])
 async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatch, message, expected):
     from uuid import uuid4

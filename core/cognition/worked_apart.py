@@ -615,6 +615,31 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     )
 
 
+def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace
+
+    asked = "learn a finite transition model from observed trials"
+    spec = FiniteTraceSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    try:
+        receipt = learn_finite_trace(spec)
+    except ValueError as exc:
+        return asked, "model unresolved", str(exc), {"status": "unresolved"}
+    if receipt["status"] == "proved":
+        _, answer, method, _ = _finite_abstraction_result(receipt["abstraction"], asked, show_certificate=False)
+    else:
+        answer = "model unresolved"
+        method = f"{receipt['observed_state_actions']} of {receipt['declared_state_actions']} legal choices were observed."
+        if receipt["missing"]:
+            state, action = receipt["missing"][0]
+            method += f" One unobserved choice is {action!r} at {state!r}."
+        if receipt["conflicts"]:
+            conflict = receipt["conflicts"][0]
+            method += f" Trials of {conflict['action']!r} at {conflict['state']!r} disagree on the successor."
+    if spec.show_certificate:
+        method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"
+    return asked, answer, method, receipt
+
+
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import FiniteObservationWorld, transfer_finite_abstraction
 
@@ -660,6 +685,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
+    "finite trace model": _finite_trace_model,
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,

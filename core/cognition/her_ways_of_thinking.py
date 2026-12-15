@@ -36,6 +36,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.finite_state_abstraction import FiniteObservationWorld
+from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
@@ -386,6 +387,12 @@ async def procedure_observation(concern: Concern) -> Worked | DeferredWork | Non
             "finds exactly interchangeable states from a complete observed transition model")
 async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite state abstraction", _FiniteAbstractionInput, concern)
+
+
+@_exact_way("finite trace model", FiniteTraceSpec, "learning a finite transition model",
+            "checks observed trials against known legal choices and derives behavior classes and a policy")
+async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite trace model", FiniteTraceSpec, concern)
 
 
 @_exact_way("finite abstraction transfer", _FiniteAbstractionTransfer, "checking a transferred state abstraction",
