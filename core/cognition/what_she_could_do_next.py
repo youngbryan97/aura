@@ -110,6 +110,18 @@ class ADevelopmentalAction:
     #: an action asked to work with nothing to work on is ineligible rather
     #: than broken.
     needs_a_case: bool = True
+    #: Exact family identity from the deficit that prompted this proposal.
+    target_family: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DevelopmentalProposal:
+    """A trialable candidate for an observed gap."""
+
+    action: ADevelopmentalAction
+
+    def __str__(self) -> str:
+        return f"Staged a candidate for {self.action.target_family} in {self.action.over}."
 
 
 #: The places a term can be installed. Not a taxonomy of development — a list
@@ -149,6 +161,8 @@ HOW_CHANGES_WERE_JUDGED: dict[str, int] = {
     "changes nothing": 0,
     "did not pay": 0,
     "declined": 0,
+    "staged": 0,
+    "awaiting evidence": 0,
 }
 
 
@@ -209,7 +223,7 @@ def _held_out_says_it_paid(name: str, before: Any, probe: Any) -> bool | None:
 
 
 def _and_takes_itself_back(
-    name: str, do_it: Callable[..., Any], *, judges_itself: bool = False
+    name: str, do_it: Callable[..., Any], *, judges_itself: bool = False, target_family: str | None = None,
 ) -> Callable[..., Any]:
     """Wrap an action so a change is kept only on evidence, and undone otherwise.
 
@@ -247,13 +261,27 @@ def _and_takes_itself_back(
         acted.last_outcome = "declined"
         from core.cognition.what_she_can_take_back import only_if_it_pays
 
-        before, probe = _how_things_stand()
+        before, probe = _how_things_stand(exclude_family=target_family) if target_family else _how_things_stand()
         with only_if_it_pays(name) as trial:
             said = do_it(*args, **kwargs)
             if said is None:
                 HOW_CHANGES_WERE_JUDGED["declined"] += 1
                 acted.last_outcome = "declined"
                 return None
+            if isinstance(said, DevelopmentalProposal):
+                action = said.action
+                registry = f"{__name__}.WHAT_SHE_COULD_DO"
+                original = trial.before.held.get(registry)
+                if (not isinstance(original, dict) or action.name in original or action.status != "shadow"
+                        or not action.hers or not action.target_family
+                        or WHAT_SHE_COULD_DO != {**original, action.name: action}
+                        or trial.before.what_changed().keys() != {registry}):
+                    HOW_CHANGES_WERE_JUDGED["declined"] += 1
+                    return None
+                HOW_CHANGES_WERE_JUDGED["staged"] += 1
+                acted.last_outcome = "staged"
+                trial.keep(str(said))
+                return said
             if judges_itself:
                 # The opt-out has to show its working. It was a boolean in a
                 # table that nothing read except this line deciding to stop
@@ -280,6 +308,10 @@ def _and_takes_itself_back(
                 trial.keep(str(said))
                 return said
             paid = _held_out_says_it_paid(name, before, probe)
+            if paid is None and target_family is not None:
+                HOW_CHANGES_WERE_JUDGED["awaiting evidence"] += 1
+                acted.last_outcome = "awaiting evidence"
+                return None
             if paid is False:
                 HOW_CHANGES_WERE_JUDGED["did not pay"] += 1
                 acted.last_outcome = "did not pay"
@@ -298,7 +330,7 @@ def _and_takes_itself_back(
     return acted
 
 
-def _how_things_stand() -> tuple[Any, Any]:
+def _how_things_stand(*, exclude_family: str | None = None) -> tuple[Any, Any]:
     """The held-out probe, and how it stands before a change is made.
 
     Read before the action runs, because reading it afterwards reads a world
@@ -312,6 +344,8 @@ def _how_things_stand() -> tuple[Any, Any]:
         )
 
         probe = _probe()
+        if exclude_family is not None:
+            probe = tuple(row for row in probe if row[0] != exclude_family)
         return _how_it_stands(probe), probe
     except (ImportError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("no held-out probe available: %s", exc)
@@ -334,6 +368,7 @@ def what_she_could_do(
     undo: Callable[[], None] | None = None,
     status: str = "active",
     judges_itself: bool = False,
+    target_family: str | None = None,
 ) -> ADevelopmentalAction:
     """Put an action in the registry. The one call, for hers and for ours."""
     if over not in WHERE_A_TERM_CAN_GO:
@@ -343,7 +378,7 @@ def what_she_could_do(
         over=over,
         kind=str(kind),
         do_it=_and_takes_itself_back(
-            str(name), do_it, judges_itself=bool(judges_itself)
+            str(name), do_it, judges_itself=bool(judges_itself), target_family=target_family,
         ),
         price=max(0, int(price)),
         written=written,
@@ -355,6 +390,7 @@ def what_she_could_do(
         succeeded=succeeded,
         undo=undo,
         status=str(status),
+        target_family=target_family,
     )
     WHAT_SHE_COULD_DO[made.name] = made
     return made
@@ -380,6 +416,7 @@ def the_action_she_wrote(
     over: str,
     look_for: Any,
     kind: str = "",
+    target_family: str | None = None,
 ) -> ADevelopmentalAction:
     """An action she invented: a shape of term, and a place to put it.
 
@@ -421,6 +458,8 @@ def the_action_she_wrote(
         do_it=do_it,
         written=look_for,
         hers=True,
+        status="shadow" if target_family is not None else "active",
+        target_family=target_family,
     )
 
 

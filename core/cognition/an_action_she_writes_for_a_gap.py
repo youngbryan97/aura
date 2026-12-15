@@ -49,7 +49,7 @@ _SHORTEST_WORTH_WRITING = 2
 
 
 def a_gap_she_could_fill() -> tuple[str, str] | None:
-    """The family that beat everything, and a place she has no action for.
+    """The next measured gap with an uncovered developmental destination.
 
     None where there is no gap, or where every destination already has an
     action written for this family — the second is not failure, it is the
@@ -62,16 +62,12 @@ def a_gap_she_could_fill() -> tuple[str, str] | None:
     )
     from core.cognition.what_she_notices_about_herself import nothing_she_has
 
-    gaps = sorted(nothing_she_has(), key=lambda one: -one.strength)
-    if not gaps:
-        return None
-    family = gaps[0].about
-    already = {
-        one.over for one in the_actions_she_has() if family in one.name
-    }
-    for where in WHERE_A_TERM_CAN_GO:
-        if where not in already:
-            return family, where
+    covered = {(one.target_family, one.over) for one in the_actions_she_has()
+               if one.target_family is not None}
+    for gap in sorted(nothing_she_has(), key=lambda one: -one.strength):
+        for where in WHERE_A_TERM_CAN_GO:
+            if (gap.about, where) not in covered:
+                return gap.about, where
     return None
 
 
@@ -79,10 +75,11 @@ def offer_writing_an_action_for_a_gap() -> None:
     """Put it in the registry. The action that enlarges the set of actions."""
     from core.cognition.what_she_could_do_next import (
         WHAT_SHE_COULD_DO,
+        DevelopmentalProposal,
         what_she_could_do,
     )
 
-    def write_one(situation: Any = None) -> str | None:
+    def write_one(situation: Any = None) -> DevelopmentalProposal | None:
         from core.cognition.the_floor_she_stands_on import (
             QUOTE,
             every_code,
@@ -117,7 +114,7 @@ def offer_writing_an_action_for_a_gap() -> None:
                 continue
             try:
                 made = the_action_she_wrote(
-                    name, over=where, look_for=QUOTE(body), kind="one she wrote"
+                    name, over=where, look_for=QUOTE(body), kind="one she wrote", target_family=family,
                 )
             except (ValueError, TypeError) as exc:
                 logger.info("she could not write an action at %s: %s", where, exc)
@@ -125,10 +122,7 @@ def offer_writing_an_action_for_a_gap() -> None:
             logger.info(
                 "she wrote %s, because %s beat everything she had", made.name, family
             )
-            # The sentence, not the action. What she did was enlarge what she
-            # could do; whether the new action is any good is the ranking's
-            # question and is answered the next time it is taken.
-            return f"wrote an action for {family} at {where}"
+            return DevelopmentalProposal(made)
         return None
 
     if "write an action for what nothing she has can do" not in WHAT_SHE_COULD_DO:

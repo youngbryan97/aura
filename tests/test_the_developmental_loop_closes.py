@@ -88,7 +88,7 @@ def test_the_gap_names_a_family_and_a_place(a_family_that_beat_everything):
 
 
 def test_a_new_action_is_written_and_the_next_search_can_take_it(
-    a_family_that_beat_everything,
+    a_family_that_beat_everything, monkeypatch,
 ):
     """The arrow that closes the loop over itself."""
     before = {one.name for one in the_actions_she_has()}
@@ -97,7 +97,22 @@ def test_a_new_action_is_written_and_the_next_search_can_take_it(
     after = {one.name for one in the_actions_she_has()}
     written = after - before
     assert written, "the new action is not in the set the next search reads"
-    assert WHAT_SHE_COULD_DO[next(iter(written))].do_it(None) is not None
+    candidate = WHAT_SHE_COULD_DO[next(iter(written))]
+    assert candidate.status == "shadow"
+    assert candidate.do_it(None) is None
+    assert candidate.do_it.last_outcome == "awaiting evidence"
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *args: True)
+    assert candidate.do_it(None) is not None
+
+
+def test_a_staged_candidate_does_not_need_to_improve_the_current_solver(monkeypatch, a_family_that_beat_everything):
+    from core.cognition.what_she_could_do_next import DevelopmentalProposal
+
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *args: False)
+    proposal = WHAT_SHE_COULD_DO[_THE_WRITER].do_it(None)
+    assert isinstance(proposal, DevelopmentalProposal)
+    assert proposal.action.do_it(None) is None
+    assert proposal.action.do_it.last_outcome == "did not pay"
 
 
 def test_a_written_action_is_taken_back_with_the_trial_that_wrote_it(
@@ -118,6 +133,21 @@ def test_writing_stops_when_every_place_already_has_one(
         if WHAT_SHE_COULD_DO[_THE_WRITER].do_it(None) is None:
             break
     assert a_gap_she_could_fill() is None
+
+
+def test_saturated_family_never_takes_another_familys_evidence(monkeypatch, a_family_that_beat_everything):
+    from core.cognition.what_she_could_do_next import WHERE_A_TERM_CAN_GO
+    from core.cognition.what_she_notices_about_herself import AnOpportunity
+
+    first, second = "calibration reference", "calibration"
+    monkeypatch.setattr(
+        "core.cognition.what_she_notices_about_herself.nothing_she_has",
+        lambda: (AnOpportunity("gap", first, 0.9), AnOpportunity("gap", second, 0.8)),
+    )
+    for _ in WHERE_A_TERM_CAN_GO:
+        assert WHAT_SHE_COULD_DO[_THE_WRITER].do_it(None) is not None
+    assert a_gap_she_could_fill() == (second, WHERE_A_TERM_CAN_GO[0])
+    assert {action.target_family for action in the_actions_she_has() if action.target_family} == {first}
 
 
 def test_with_no_gap_she_writes_nothing():

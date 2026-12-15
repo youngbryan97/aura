@@ -408,6 +408,7 @@ def _carry_it_out(
     caller. One episode, one place.
     """
     from core.cognition.what_she_can_take_back import as_it_stands
+    from core.cognition.what_she_could_do_next import DevelopmentalProposal
 
     expected = what_she_expects(decided.action.name, costs_now=costs_now)
     _note("prediction", started_by, expected.describes())
@@ -434,6 +435,9 @@ def _carry_it_out(
         # not a failure: a success test that raises has failed the action it was judging.
         except Exception:  # noqa: BLE001 - a success test that raises fails it
             came_of_it = None
+    if isinstance(came_of_it, DevelopmentalProposal):
+        _note("proposal", started_by, str(came_of_it))
+        return came_of_it
     if came_of_it:
         _note("installation", started_by, decided.action.kind)
         promote(

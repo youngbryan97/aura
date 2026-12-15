@@ -179,7 +179,7 @@ def _she_may_improve_a_working_answer(
         note_an_episode,
         other_families,
     )
-    from core.cognition.what_she_could_do_next import the_actions_she_has
+    from core.cognition.what_she_could_do_next import DevelopmentalProposal, the_actions_she_has
     from core.cognition.what_she_does_about_herself import _how_it_stands
 
     _register_what_she_could_do()
@@ -203,6 +203,8 @@ def _she_may_improve_a_working_answer(
         logger.info("%s raised improving a working answer", decided.action.name,
                     exc_info=True)
         said = None
+    if isinstance(said, DevelopmentalProposal):
+        return None
     after = _how_it_stands(held_out) if said else baseline
     now = sum(cost for cost, _ in after.values())
     lost = any(could and not after[name][1] for name, (_, could) in baseline.items())
@@ -842,7 +844,7 @@ def _a_word_the_language_was_missing(
     )
     from core.cognition.she_decides_to_develop import what_to_do_next
     from core.cognition.the_record_of_her_own_work import note_an_episode
-    from core.cognition.what_she_could_do_next import the_actions_she_has
+    from core.cognition.what_she_could_do_next import DevelopmentalProposal, the_actions_she_has
 
     _register_what_she_could_do()
     def sayable() -> bool:
@@ -882,6 +884,11 @@ def _a_word_the_language_was_missing(
             said = None
         finally:
             _ALREADY_DECIDING[0] = False
+        if isinstance(said, DevelopmentalProposal):
+            left = [one for one in left if one.name != decided.action.name]
+            if said.action.target_family == family:
+                left.append(said.action)
+            continue
         # An action reports what it did; whether the language can now say this
         # is a separate question and the only one that matters here. The loop
         # used to return on the first action that said anything, so an action

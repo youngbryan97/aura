@@ -481,6 +481,7 @@ class RecursiveSelfImprovementLoop:
             return {"ok": False, "reason": "the plan carried no developmental choice"}
         try:
             from core.cognition.she_decides_to_develop import she_develops_herself
+            from core.cognition.what_she_could_do_next import DevelopmentalProposal
         except (ImportError, RuntimeError) as exc:
             return {"ok": False, "reason": f"no developmental policy: {exc}"}
 
@@ -503,6 +504,15 @@ class RecursiveSelfImprovementLoop:
                 action="took a developmental action inside an improvement cycle",
             )
             return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+        if isinstance(came_of_it, DevelopmentalProposal):
+            return {
+                "ok": False,
+                "status": "candidate_staged",
+                "action": came_of_it.action.name,
+                "over": came_of_it.action.over,
+                "target_family": came_of_it.action.target_family,
+                "declined": False,
+            }
         return {
             "ok": bool(came_of_it),
             "action": getattr(decided.action, "name", ""),

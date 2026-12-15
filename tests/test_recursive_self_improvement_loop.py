@@ -40,6 +40,27 @@ class FakeLearner:
 
 
 @pytest.mark.asyncio
+async def test_recursive_loop_records_a_proposal_without_promoting_it(monkeypatch, tmp_path):
+    from core.cognition.what_she_could_do_next import ADevelopmentalAction, DevelopmentalProposal
+
+    action = ADevelopmentalAction(
+        "measured gap candidate", "the words", "test", lambda: None,
+        hers=True, status="shadow", target_family="held case family",
+    )
+    decision = SimpleNamespace(action=action)
+    monkeypatch.setattr(
+        "core.cognition.she_decides_to_develop.she_develops_herself",
+        lambda chosen: (chosen, DevelopmentalProposal(action)),
+    )
+    loop = RecursiveSelfImprovementLoop(ledger_path=tmp_path / "rsi.jsonl")
+    plan = ImprovementPlan("improve generalization", ["developmental"], [], 0, developmental_decision=decision)
+    record = await loop._run_developmental(plan)
+    assert record["status"] == "candidate_staged"
+    assert record["target_family"] == action.target_family
+    assert record["ok"] is False and record["declined"] is False
+
+
+@pytest.mark.asyncio
 async def test_recursive_loop_reenters_after_verified_gain(tmp_path: Path):
     learner = FakeLearner([True, True])
     scores = iter([0.2, 0.35, 0.35, 0.5])
