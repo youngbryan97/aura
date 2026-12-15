@@ -304,12 +304,18 @@ class TurnEvidenceCustody:
             if not self._closed and self._identity_matches():
                 self._complete_answers.setdefault(answer.request, set()).add(answer)
 
-    def complete_answer(self, request: str) -> CompleteRuntimeAnswer | None:
+    def complete_answer(self, request: str, *, semantic_request: str | None = None) -> CompleteRuntimeAnswer | None:
+        """Read matching answer identities as one set of claims under this turn."""
         with self._lock:
-            answers = self._complete_answers.get(request)
-            if self._closed or not self._identity_matches() or answers is None or len(answers) != 1:
+            if self._closed or not self._identity_matches():
                 return None
-            return next(iter(answers))
+            for_request = self._complete_answers.get(request, ())
+            for_semantics = self._complete_answers.get(semantic_request, ()) if semantic_request is not None else ()
+            answers = {
+                (answer.text, answer.status, answer.confidence): answer
+                for answer in (*for_request, *for_semantics)
+            }
+            return next(iter(answers.values())) if len(answers) == 1 else None
 
     def append_generation(self, generation: dict[str, Any]) -> bool:
         """Record that a model generated text for this turn."""

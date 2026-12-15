@@ -169,9 +169,14 @@ async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
         )
         assert prior is not None and prior.turn_id == "test-turn"
         assert prior.model_native_inference is False
+        alternate = "Find the product."
         assert custody.complete_answer("71 * 34") is None
+        assert custody.complete_answer(message, semantic_request=alternate).text == "2343"
+        custody.record_complete_answer(CompleteRuntimeAnswer(alternate, native.text, native.status, "computed"))
+        assert custody.complete_answer(message, semantic_request=alternate).text == "2343"
         custody.record_complete_answer(CompleteRuntimeAnswer(message, "a different answer", "other_result", "observed"))
         assert custody.complete_answer(message) is None
+        assert custody.complete_answer(message, semantic_request=alternate) is None
     assert custody.complete_answer(message) is None
 
 

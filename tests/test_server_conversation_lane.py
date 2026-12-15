@@ -19064,7 +19064,8 @@ async def test_marked_mathematics_survives_unavailable_or_overbudget_prose_parse
 
 
 @pytest.mark.asyncio
-async def test_mixed_specialist_request_carries_the_actual_observation_gap(monkeypatch):
+@pytest.mark.parametrize("budget_gap", [False, True])
+async def test_mixed_specialist_request_carries_the_actual_observation_gap(monkeypatch, budget_gap):
     from unittest.mock import AsyncMock
 
     from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
@@ -19085,15 +19086,23 @@ async def test_mixed_specialist_request_carries_the_actual_observation_gap(monke
         "observations": [{"before": "waiting", "action": "advance", "after": "staged"}],
         "show_certificate": True,
     })
+    if budget_gap:
+        request = _supporting_native_problem("procedure observation", {
+            "support": [], "probes": [[1], [2], [3]], "depth": 1,
+            "probe_costs": [2, 3, 4], "observation_budget": 1,
+        })
     turn = TurnOutcome(origin="user_chat")
     with bind_turn(turn), bind_turn_evidence_custody(session_id="scoped-transition", turn_id=turn.turn_id):
         await record_computational_support(request)
         assert supporting_reply_evidence(request) == ""
         disposition = supporting_reply_dispositions(request)
         assert "no checked result" in disposition
-        assert "Observe 'check' at 'staged'." in disposition
-        assert "trial of 'advance' at 'waiting' reached 'staged'." in disposition
-        assert "approved" not in disposition
+        if budget_gap:
+            assert "Every remaining probe exceeds the budget of 1" in disposition
+        else:
+            assert "Observe 'check' at 'staged'." in disposition
+            assert "trial of 'advance' at 'waiting' reached 'staged'." in disposition
+            assert "approved" not in disposition
         assert "receipt_sha256" not in disposition
         assert supporting_reply_dispositions("another request") == ""
         response = await recover_runtime_answer(

@@ -195,7 +195,7 @@ async def recover_runtime_answer(
     """Deliver native findings or computation gaps when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
     from core.conversation.supporting_evidence import (
-        has_supporting_observation_gap,
+        has_actionable_supporting_gap,
         supporting_reply_dispositions,
         supporting_reply_evidence,
     )
@@ -209,15 +209,13 @@ async def recover_runtime_answer(
     if custody is None or (session_id and session_id != custody.session_id):
         return None
     request = message if evidence_message is None else evidence_message
-    answer = custody.complete_answer(message)
-    if answer is None and request != message:
-        answer = custody.complete_answer(request)
+    answer = custody.complete_answer(message, semantic_request=evidence_message)
     if answer is not None:
         text, status, confidence = answer.text, answer.status, answer.confidence
     else:
         support = supporting_reply_evidence(request)
         dispositions = supporting_reply_dispositions(request)
-        if not support and (not dispositions or require_findings and not has_supporting_observation_gap(request)):
+        if not support and (not dispositions or require_findings and not has_actionable_supporting_gap(request)):
             return None
         text = "\n\n".join(part for part in (
             support, dispositions, "The rest of the request is still open." if support else "",

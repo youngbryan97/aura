@@ -147,11 +147,16 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
         if len(detail) > 720:
             detail = detail[:719] + "…"
         worker_evidence = result.receipt.get("worker_evidence")
-        observation_needed = isinstance(worker_evidence, dict) and bool(worker_evidence.get("next_observation"))
+        gap = None
+        if isinstance(worker_evidence, dict):
+            if worker_evidence.get("next_observation"):
+                gap = "observation_needed"
+            elif worker_evidence.get("budget_exhausted") is True:
+                gap = "observation_budget_exhausted"
         record_supporting_computation_disposition(
             request, producer=result.backend, source=problem.source,
             status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True,
-            detail=detail, observation_needed=observation_needed,
+            detail=detail, gap=gap,
         )
         publish_closed_invocation(concern, way, result.receipt, verified=False)
         return
