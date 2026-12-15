@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
+from fractions import Fraction
 from hashlib import sha256
 from math import isfinite
 
@@ -38,6 +39,14 @@ _REQUIRED_WITNESSES = {
 }
 
 _FIXED = ("resident_model", "scorer", "runtime", "hardware", "tool_access")
+_ACQUISITION_TARGETS = {
+    "gap_identified": Fraction(4, 5),
+    "competency_verified": Fraction(7, 10),
+    "original_task_solved": Fraction(7, 10),
+    "novel_transfer": Fraction(7, 10),
+    "delayed_retention": Fraction(9, 10),
+}
+_RETENTION_DELAY_S = 30 * 24 * 60 * 60
 
 
 def _extend_consumed(design: dict, previous: Mapping) -> None:
@@ -58,6 +67,9 @@ def build_developmental_replication_plan(
     if not isinstance(protocol, dict) or protocol.get("phase") not in _REQUIRED_COMPARISONS:
         raise ValueError("declare an acquisition, recursive or compounding developmental phase")
     phase = protocol["phase"]
+    qualification = protocol.get("qualification")
+    if qualification is not None and (phase != "acquisition" or qualification != "ADQ"):
+        raise ValueError("ADQ qualification applies to an acquisition design")
     if not _sha(protocol.get("evaluator_key_sha256")):
         raise ValueError("pin the independent evaluator's public key before running")
     generation = protocol.get("generation")
@@ -131,6 +143,10 @@ def build_developmental_replication_plan(
         raise ValueError("a compounding comparison must test the intact parent against its specific ablation")
 
     plan = build_paired_replication_plan(design)
+    if qualification == "ADQ":
+        domains = design["domains"]
+        if len(domains) < 5 or sum(map(len, domains.values())) < 100:
+            raise ValueError("ADQ requires at least 100 independent challenges across at least five domains")
     return replace(plan, parameters={
         **plan.to_dict()["parameters"],
         "developmental_phase": phase,
@@ -231,11 +247,107 @@ def score_developmental_replication(
                 "domain": domain, "treatment": treatment, "control": control, "tasks": len(pairs),
                 "treatment_only": wins, "control_only": losses, "p": p, "passed": p <= alpha,
             })
+    measured = not deviations and all(row["passed"] for row in rows)
+    qualification = None
+    if design["developmental"].get("qualification") == "ADQ":
+        qualification = _score_acquisition_milestones(observation, sources, scores, measured=measured)
     return {
         "schema": "aura.developmental_replication_score.v1",
         "phase": phase, "plan_sha256": plan.plan_hash, "evaluation_sha256": canonical_hash(observation),
-        "measured_comparisons_passed": not deviations and all(row["passed"] for row in rows),
+        "measured_comparisons_passed": measured,
+        "qualification": qualification,
         "deviations": sorted(deviations), "comparisons": rows, "attempt_totals": totals,
         "development_cost_by_arm": development_cost,
         "independent_witnesses": dict(witnesses),
+    }
+
+
+def _score_acquisition_milestones(
+    observation: Mapping, sources: Mapping, scores: Mapping, *, measured: bool,
+) -> dict:
+    """Keep acquisition failures in the denominator and count only delayed retests."""
+    counts = dict.fromkeys(_ACQUISITION_TARGETS, 0)
+    seen = set()
+    for row in observation.get("acquisition_milestones", ()):
+        if not isinstance(row, Mapping):
+            raise ValueError("each admitted case needs its own milestone record")
+        case = row.get("case")
+        if (not isinstance(case, str) or case not in sources or case in seen
+                or row.get("source_sha256") != sources[case]):
+            raise ValueError("milestones must cover each sealed case once")
+        seen.add(case)
+        for name in _ACQUISITION_TARGETS:
+            if type(row.get(name)) is not bool:
+                raise ValueError(f"milestone {name} needs a measured verdict")
+        verified = row["competency_verified"]
+        if (verified and not row["gap_identified"]
+                or (row["novel_transfer"] or row["delayed_retention"]) and not verified
+                or row["original_task_solved"] and (not verified or not scores[case, "retained"])):
+            raise ValueError("the scored milestones contradict their prerequisite outcomes")
+        if row["delayed_retention"]:
+            verified_at = row.get("verified_at_s")
+            restart_at = row.get("restart_at_s")
+            evaluated_at = row.get("retention_checked_at_s")
+            if (any(type(value) is not int or value < 0 for value in (verified_at, restart_at, evaluated_at))
+                    or not verified_at < restart_at <= evaluated_at
+                    or evaluated_at - verified_at < _RETENTION_DELAY_S):
+                raise ValueError("delayed retention requires a restart and at least 30 days of elapsed time")
+        for name in counts:
+            counts[name] += row[name]
+    if len(seen) != len(sources):
+        raise ValueError("signed milestones omit admitted challenges")
+    qualified = measured
+    metrics = {}
+    for name, target in _ACQUISITION_TARGETS.items():
+        total = counts["competency_verified"] if name == "delayed_retention" else len(sources)
+        success = counts[name]
+        passed = bool(total and Fraction(success, total) >= target)
+        qualified &= passed
+        metrics[name] = {"successes": success, "attempts": total, "required": float(target), "passed": passed}
+    return {"protocol": "ADQ", "passed": qualified, "metrics": metrics}
+
+
+def score_recursive_development_qualification(
+    studies: Sequence[tuple[Preregistration, Mapping, bytes, bytes]],
+) -> dict:
+    """Require five measured generations and a targeted ablation for each later gain."""
+    chain: dict[int, tuple[Preregistration, dict]] = {}
+    ablations: dict[int, tuple[Preregistration, dict]] = {}
+    identities: set[str] = set()
+    sources: set[str] = set()
+    for plan, observations, signature, key in studies:
+        receipt = score_developmental_replication(plan, observations, signature=signature, evaluator_public_key=key)
+        design = plan.parameters["design"]
+        protocol = design["developmental"]
+        domains = design["domains"]
+        cases = [case for domain in domains.values() for case in domain]
+        if len(domains) < 6 or len(cases) < 60:
+            raise ValueError("RDQ requires at least 60 new challenges across six domains in each study")
+        ids = {case["id"] for case in cases}
+        digests = {case["source_sha256"] for case in cases}
+        if identities & ids or sources & digests:
+            raise ValueError("RDQ studies cannot count the same challenge twice")
+        identities.update(ids)
+        sources.update(digests)
+        generation = protocol["generation"]
+        target = ablations if receipt["phase"] == "compounding" else chain
+        if generation in target:
+            raise ValueError("RDQ requires one frozen study for each phase and generation")
+        target[generation] = plan, receipt
+    if len(chain) < 5 or set(chain) != set(range(len(chain))) or set(ablations) != set(range(2, len(chain))):
+        raise ValueError("RDQ requires generation zero, at least four successors and all subsequent targeted ablations")
+    for generation in range(1, len(chain)):
+        previous = chain[generation - 1][0]
+        plans = [chain[generation][0]]
+        if generation in ablations:
+            plans.append(ablations[generation][0])
+        for plan in plans:
+            rebuilt = build_developmental_replication_plan(plan.to_dict()["parameters"]["design"], previous=previous)
+            if rebuilt.plan_hash != plan.plan_hash:
+                raise ValueError("RDQ studies must extend the same verified predecessor")
+    return {
+        "protocol": "RDQ",
+        "passed": all(receipt["measured_comparisons_passed"] for _, receipt in (*chain.values(), *ablations.values())),
+        "generations": {generation: chain[generation][1] for generation in sorted(chain)},
+        "causal_ablations": {generation: ablations[generation][1] for generation in sorted(ablations)},
     }

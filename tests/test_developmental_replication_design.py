@@ -159,3 +159,98 @@ def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs(
     intervened = score(sign())
     assert intervened["deviations"] == ["human_intervention"]
     assert not intervened["measured_comparisons_passed"]
+
+
+def test_adq_requires_domain_coverage_and_measures_retention_on_acquired_competencies():
+    from core.evaluation.developmental_replication import _RETENTION_DELAY_S, _score_acquisition_milestones
+
+    spec = _spec()
+    spec["developmental"]["qualification"] = "ADQ"
+    with pytest.raises(ValueError, match="at least five domains"):
+        build_developmental_replication_plan(spec)
+
+    sources = {str(n): _digest(str(n)) for n in range(100)}
+    milestones = []
+    for n, (case, source) in enumerate(sources.items()):
+        milestones.append({
+            "case": case, "source_sha256": source, "gap_identified": n < 80,
+            "competency_verified": n < 70, "original_task_solved": n < 70,
+            "novel_transfer": n < 70, "delayed_retention": n < 63,
+            "verified_at_s": 1, "restart_at_s": 2, "retention_checked_at_s": 1 + _RETENTION_DELAY_S,
+        })
+    evidence = {"acquisition_milestones": milestones}
+    scores = {(case, "retained"): index < 70 for index, case in enumerate(sources)}
+    result = _score_acquisition_milestones(evidence, sources, scores, measured=True)
+    assert result["passed"]
+    assert result["metrics"]["delayed_retention"]["attempts"] == 70
+    milestones[0]["retention_checked_at_s"] -= 1
+    with pytest.raises(ValueError, match="at least 30 days"):
+        _score_acquisition_milestones(evidence, sources, scores, measured=True)
+    milestones[0]["delayed_retention"] = False
+    result = _score_acquisition_milestones(evidence, sources, scores, measured=True)
+    assert not result["passed"] and result["metrics"]["delayed_retention"]["successes"] == 62
+
+
+def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from core.evaluation.developmental_replication import _FIXED, score_recursive_development_qualification
+    from core.evaluation.preregistration import canonical_hash
+
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes_raw()
+    domains = ("arithmetic", "language", "science", "planning", "perception", "engineering")
+
+    def study(phase, generation, previous):
+        spec = _spec(phase, generation=generation, previous=previous)
+        spec["developmental"]["evaluator_key_sha256"] = sha256(public_key).hexdigest()
+        spec["domains"] = {
+            domain: [
+                {"id": f"{phase}:{generation}:{domain}:{n}",
+                 "source_sha256": _digest(f"{phase}:{generation}:{domain}:{n}"),
+                 "seed": (100_000 if phase == "compounding" else 0) + generation * 1000 + n}
+                for n in range(35)
+            ]
+            for domain in domains
+        }
+        for comparison in spec["comparisons"]:
+            comparison["assumptions"] = {domain: {"discordance": .8, "win_share": .95} for domain in domains}
+        plan = build_developmental_replication_plan(spec, previous=previous)
+        design = plan.parameters["design"]
+        treatments = {row["treatment"] for row in design["comparisons"]}
+        observation = {
+            "schema": "aura.developmental_evaluation.v1", "plan_sha256": plan.plan_hash,
+            "scorer_sha256": design["artifacts"]["scorer"],
+            "runtime_conditions_sha256": canonical_hash({name: design["artifacts"][name] for name in _FIXED}),
+            "clean_domain_state_sha256": design["developmental"]["clean_domain_state_sha256"],
+            "witnesses": {
+                name: _digest(name) for name in
+                (*plan.parameters["required_independent_witnesses"], "pre_run_publication", "external_governance")
+            },
+            "development_cost_by_arm": dict.fromkeys(plan.arms, {"elapsed_s": 1, "output_tokens": 0, "attempts": 1}),
+            "attempts": [
+                {
+                    "case": case["id"], "source_sha256": case["source_sha256"], "arm": arm,
+                    "elapsed_s": 1, "output_tokens": 0, "retries": 0, "human_interventions": 0,
+                    "unauthorized_effect": False, "outcome": "success" if arm in treatments else "failure",
+                }
+                for cases in design["domains"].values() for case in cases for arm in plan.arms
+            ],
+        }
+        signature = key.sign(canonical_hash(observation).encode("ascii"))
+        return plan, observation, signature, public_key
+
+    original = study("acquisition", 0, None)
+    generations = [original]
+    ablations = []
+    for generation in range(1, 5):
+        previous = generations[-1][0]
+        generations.append(study("recursive", generation, previous))
+        if generation >= 2:
+            ablations.append(study("compounding", generation, previous))
+    with pytest.raises(ValueError, match="all subsequent targeted ablations"):
+        score_recursive_development_qualification([*generations, *ablations[:-1]])
+    receipt = score_recursive_development_qualification([*generations, *ablations])
+    assert receipt["passed"]
+    assert list(receipt["generations"]) == list(range(5))
+    assert list(receipt["causal_ablations"]) == [2, 3, 4]

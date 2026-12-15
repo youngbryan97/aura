@@ -3257,9 +3257,16 @@ campaign is checked per matched task and seed. Development cost and the cost of
 each individual acquisition stay visible.
 
 The proposed acquisition qualification uses at least five distinct domains,
-100 independent challenges and a 30-day retention check. The proposed recursive
-qualification uses five generations, at least six distinct domains and at least
-60 hidden challenges per generation. Evaluate prospective sample size before
+100 independent challenges and a 30-day retention check. Setting
+`developmental.qualification` to `ADQ` enforces those requirements in the plan
+and signed scoring, with thresholds of 80% for gap identification, 70% each for
+acquisition, original-task success and novel transfer, and 90% retention among
+verified acquisitions. The scorer accepts repeated `--rdq-study` inputs for a
+recursive qualification. It requires five generations, at least six distinct
+domains and at least 60 hidden challenges per study. Each successor faces
+its predecessor and the original under matched limits. Each generation from
+the second successor onward also needs a disjoint study that withholds the
+previous improvement. Evaluate prospective sample size before
 publication. Separate the original model with equivalent tools, the original
 Aura, ordinary persistence, externally developed improvements, autonomous
 candidates and targeted ablations where the causal question calls for each.
