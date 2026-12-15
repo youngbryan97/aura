@@ -137,7 +137,7 @@ class _HowSure(Form):
 
 
 class _Quantity(Form):
-    value: float
+    value: int | float
     unit: str = Field(description="The unit it is in: km/h")
     to: str = Field(description="The unit it is wanted in: m/s")
 

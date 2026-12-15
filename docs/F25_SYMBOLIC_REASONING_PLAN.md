@@ -3337,3 +3337,15 @@ the longer planning horizon as an explicit input and retains one-step
 selection as the default. A narrower finite prediction class is evidence
 about the chosen pool. A distinct check must still validate the fitted
 procedure before it is retained.
+
+### Exact point-unit conversions
+
+The native point-quantity worker now consumes the complete unit expression
+before computing. It keeps exact rational scales and origins through the
+conversion, reduces matching powers of π, and labels a result approximate
+when the conversion still needs an irrational factor. Owner-ingress tests
+cover a large integer beyond binary64 precision, freezing-point conversion,
+and angle scale cancellation. A malformed supplied unit remains unresolved.
+The historical v15 binder suite also completed its post-change regression
+through owner ingress with 32 specified results, 10 typed gaps and zero
+wrong dispatches.

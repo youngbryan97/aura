@@ -325,17 +325,41 @@ def _how_sure(given: Mapping[str, Any]) -> tuple[str, str, str]:
             "standard uncertainties carried through to first order, taking the inputs not to depend on each other")
 
 
-def _quantity(given: Mapping[str, Any]) -> tuple[str, str, str]:
-    from core.engineering.units import convert
+def _quantity(given: Mapping[str, Any]) -> _EngineAnswer:
+    from fractions import Fraction
 
-    value, unit, to = float(given["value"]), str(given["unit"]), str(given["to"])
-    (base, what), (zero, other), (one, _) = convert(value, unit), convert(0.0, to), convert(1.0, to)
+    from core.engineering.units import point_unit_frame
+
+    value, unit, to = given["value"], given["unit"], given["to"]
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("quantity conversion requires a finite numeric input")
+    scale, pi_power, what, origin = point_unit_frame(unit)
+    target_scale, target_power, other, target_origin = point_unit_frame(to)
+    asked = f"{value} {unit} in {to}"
     if what != other:
-        return f"{value:g} {unit} in {to}", "it cannot be: they measure different things", "their dimensions were compared"
-    result = (base - zero) / (one - zero)
-    if not math.isfinite(result):
+        return asked, "it cannot be: they measure different things", "their dimensions were compared"
+    terms: dict[int, Fraction] = {pi_power - target_power: Fraction(str(value)) * scale / target_scale}
+    terms[-target_power] = terms.get(-target_power, Fraction(0)) + (origin - target_origin) / target_scale
+    result = sum(
+        (coefficient * math.pi ** power if power else coefficient
+         for power, coefficient in terms.items() if coefficient),
+        start=Fraction(0),
+    )
+    # Keep the worker's established magnitude boundary. Exact arithmetic
+    # also preserves integers and small differences that binary64 would erase.
+    visible_number = float(result)
+    if not math.isfinite(visible_number):
         raise ValueError("the converted magnitude cannot be represented")
-    return f"{value:g} {unit} in {to}", f"{result:.10g} {to}", "converted, and their dimensions agree"
+    approximate = not isinstance(result, Fraction)
+    if approximate:
+        formatted = f"approximately {result:.10g}"
+    else:
+        decimal = str(visible_number)
+        formatted = decimal if result.denominator > 1 and Fraction(decimal) == result else str(result)
+    return asked, f"{formatted} {to}", "converted between compatible dimensions", {
+        "status": "proved", "arithmetic": "approximate" if approximate else "rational",
+        "magnitude": str(result), "unit": to,
+    }
 
 
 def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:

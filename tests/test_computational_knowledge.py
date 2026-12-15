@@ -145,6 +145,21 @@ def test_formula_declarations_cannot_change_through_mutable_input_metadata():
         ComputationModel("mutable", "math", [("a", "count")], "count", "a", (), "test")
 
 
+def test_absolute_unit_frames_preserve_offset_and_consume_the_whole_expression():
+    from fractions import Fraction
+
+    from core.engineering.units import TEMPERATURE, DimensionError, point_unit_frame
+
+    scale, power, dimension, origin = point_unit_frame("degF")
+    assert power == 0
+    assert dimension == TEMPERATURE
+    assert scale * 32 + origin == Fraction("273.15")
+    assert scale * 212 + origin == Fraction("373.15")
+    for invalid in ("kgm?", "km/h?", "m^2*/s", "degF/m", "(m) trailing."):
+        with pytest.raises(DimensionError):
+            point_unit_frame(invalid)
+
+
 def prepare(name, quantities, *, scope="request", kind="given"):
     model = MODEL_CELLS[name + ".v1"]
     values = tuple(ScopedPremise(key, scope, QuantityBounds.of(value, unit=unit), "fixture", key, kind)

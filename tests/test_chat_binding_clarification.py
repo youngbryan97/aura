@@ -4433,6 +4433,12 @@ _OBSERVED_NATIVE_QUANTITY = (
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("message", "expected"), [
     (_OBSERVED_NATIVE_QUANTITY, "yielded 1 m/s"),
+    (_OBSERVED_NATIVE_QUANTITY.replace("3.6", "9007199254740993").replace("km/h", "m").replace("m/s", "m"),
+     "yielded 9007199254740993 m"),
+    (_OBSERVED_NATIVE_QUANTITY.replace("3.6", "0").replace("km/h", "degC").replace("m/s", "degF"),
+     "yielded 32 degF"),
+    (_OBSERVED_NATIVE_QUANTITY.replace("3.6", "180").replace("km/h", "deg").replace("m/s", "turn"),
+     "yielded 0.5 turn"),
     (json.dumps({
         "schema": "aura.native_problem.v1",
         "backend": "procedure observation",
@@ -4578,6 +4584,7 @@ async def test_owner_chat_computes_only_from_complete_observations(
     (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved", 121),
     (200, b"max x in [0, 22]: x*(18-x)\n", False, "floor_proved", 81),
     (200, _OBSERVED_NATIVE_QUANTITY.encode(), False, "native_problem_checked", None),
+    (200, _OBSERVED_NATIVE_QUANTITY.replace("km/h", "km/h?").encode(), False, "native_problem_unresolved", None),
     (200, _OBSERVED_NATIVE_QUANTITY.replace('"quantity"', '"observed_procedure"').encode(),
      False, "http_proof_problem_open", None),
     (206, b"max x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open", None),

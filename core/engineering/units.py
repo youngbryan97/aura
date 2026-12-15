@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
@@ -488,24 +489,18 @@ _RATIONAL_ALIASES = {
     "lpm": Fraction("0.001") / 60,
     "gpm": Fraction("0.003785411784") / 60,
 }
-_IRRATIONAL_SCALE_UNITS = frozenset({"deg", "turn", "rpm"})
+_PI_SCALE_COEFFICIENTS = {"deg": Fraction(1, 180), "turn": Fraction(2), "rpm": Fraction(1, 30)}
 _RATIONAL_UNIT_TERM = re.compile(
     r"(?P<symbol>[A-Za-zµμ%][A-Za-z_0-9µμ%]*|1)(?:\s*(?:\^|\*\*)\s*(?P<power>-?\d+))?"
 )
 _UNIT_PRODUCT_SEPARATOR = re.compile(r"(?:\s*[*·]\s*|\s+)")
 
 
-def rational_unit_scale(unit: str) -> tuple[Fraction, Dimension]:
-    """An SI scale using the registry's declared rational definitions.
-
-    Integral powers, products, and one quotient are admitted. An offset,
-    irrational scale, or unconsumed unit syntax leaves the conversion open.
-    """
-    body = unit.strip() or "1"
+def _unit_components(body: str) -> Iterator[tuple[str, float, int]]:
+    """Read a complete unit product and quotient into resolved registry components."""
     if len(body) > 256:
-        raise DimensionError("unit expression exceeds the rational conversion budget")
+        raise DimensionError("unit expression exceeds the conversion budget")
     numerator, slash, denominator = body.partition("/")
-    factor, dimension = Fraction(1), DIMENSIONLESS
     sides = ((numerator, 1), (denominator, -1)) if slash else ((numerator, 1),)
     for part, sign in sides:
         product = part.strip()
@@ -519,24 +514,55 @@ def rational_unit_scale(unit: str) -> tuple[Fraction, Dimension]:
             symbol = term["symbol"]
             power = sign * int(term["power"] or "1")
             if abs(power) > 64:
-                raise DimensionError("unit exponent exceeds the rational conversion budget")
+                raise DimensionError("unit exponent exceeds the conversion budget")
             try:
                 base, prefix = _symbol_and_prefix("" if symbol == "1" else symbol)
             except KeyError as exc:
                 raise DimensionError(f"unknown unit symbol {symbol!r}") from exc
-            scale, unit_dimension, offset = UNITS[base]
-            if offset or base in _IRRATIONAL_SCALE_UNITS:
-                raise DimensionError(f"{symbol!r} has no rational SI scale with a shared origin")
-            exact = _RATIONAL_ALIASES.get(base, Fraction(str(scale))) * Fraction(str(prefix))
-            factor *= exact ** power
-            dimension *= unit_dimension ** power
+            yield base, prefix, power
             if term.end() == len(product):
                 break
             separator = _UNIT_PRODUCT_SEPARATOR.match(product, term.end())
             if separator is None:
                 raise DimensionError("invalid unit product separator")
             cursor = separator.end()
+
+
+def rational_unit_scale(unit: str) -> tuple[Fraction, Dimension]:
+    """An SI scale using the registry's declared rational definitions."""
+    factor, dimension = Fraction(1), DIMENSIONLESS
+    for base, prefix, power in _unit_components(unit.strip() or "1"):
+        scale, unit_dimension, offset = UNITS[base]
+        if offset or base in _PI_SCALE_COEFFICIENTS:
+            raise DimensionError(f"{base!r} has no rational SI scale with a shared origin")
+        exact = _RATIONAL_ALIASES.get(base, Fraction(str(scale))) * Fraction(str(prefix))
+        factor *= exact ** power
+        dimension *= unit_dimension ** power
     return factor, dimension
+
+
+def point_unit_frame(unit: str) -> tuple[Fraction, int, Dimension, Fraction]:
+    """Return the rational scale, π power, dimension and origin of a point quantity."""
+    body = unit.strip() or "1"
+    if body == "degF":
+        scale = Fraction(5, 9)
+        return scale, 0, TEMPERATURE, Fraction("273.15") - 32 * scale
+    if body in UNITS and UNITS[body][2]:
+        scale, dimension, offset = UNITS[body]
+        return Fraction(str(scale)), 0, dimension, Fraction(str(offset))
+
+    factor, dimension = Fraction(1), DIMENSIONLESS
+    pi_power = 0
+    for base, prefix, power in _unit_components(body):
+        scale, unit_dimension, offset = UNITS[base]
+        if offset:
+            raise DimensionError(f"{base!r} is an offset scale and must appear alone")
+        if base in _PI_SCALE_COEFFICIENTS:
+            pi_power += power
+        declared = _PI_SCALE_COEFFICIENTS.get(base, _RATIONAL_ALIASES.get(base, Fraction(str(scale))))
+        factor *= (declared * Fraction(str(prefix))) ** power
+        dimension *= unit_dimension ** power
+    return factor, pi_power, dimension, Fraction(0)
 
 
 def si_symbol(dimension: Dimension) -> str:
