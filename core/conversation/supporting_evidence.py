@@ -30,7 +30,7 @@ def record_supporting_reply_evidence(
 
 def record_supporting_computation_disposition(
     request: str, *, producer: str, source: str, status: Literal["deferred", "unresolved"],
-    evidence_roots: tuple[str, ...], consumes_input: bool = False, detail: str = "",
+    evidence_roots: tuple[str, ...], consumes_input: bool = False, detail: str = "", observation_needed: bool = False,
 ) -> bool:
     """Report a specialist's admission or completion gap with no claimed result."""
     observation = f"The {producer} computation in this request is {status}. The runtime has no checked result from it."
@@ -38,12 +38,13 @@ def record_supporting_computation_disposition(
         observation += f" {detail}"
     return _record_scoped_support(
         _DISPOSITION_KIND, request, producer, source, observation, "", evidence_roots, consumes_input,
+        observation_needed=bool(detail and status == "unresolved" and observation_needed),
     )
 
 
 def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
-    consumes_input: bool,
+    consumes_input: bool, *, observation_needed: bool = False,
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -59,6 +60,8 @@ def _record_scoped_support(
     }
     if consumes_input and evidence_roots:
         payload["input_consumed_by_specialist"] = True
+    if observation_needed and evidence_roots:
+        payload["observation_needed"] = True
     turn.record_receipt(kind, {
         **payload, "observation_sha256": canonical_request_hash(payload),
     }, once=True)
@@ -85,6 +88,12 @@ def supporting_reply_evidence(request: str, *, producer: str | None = None) -> s
 def supporting_reply_dispositions(request: str) -> str:
     """Render pending specialist results without granting finding or completion authority."""
     return _render_support(_DISPOSITION_KIND, request)
+
+
+def has_supporting_observation_gap(request: str) -> bool:
+    digest = sha256(request.encode()).hexdigest()
+    return any(item["request_sha256"] == digest and item.get("observation_needed") is True
+               for item in _supporting_observations(_DISPOSITION_KIND))
 
 
 

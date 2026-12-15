@@ -3449,6 +3449,9 @@ that gap. The desktop and recovery prompt builders set aside consumed formal
 inputs only once the corresponding observation is present in the prompt.
 An isolated composition test checks those exact messages. The repaired
 mixed reply still needs a signed-app repeat.
+If the language draft comes back unfinished, delivery can recover the
+specialist's specific observation gap. A generic compute deferral has no
+such authority over the draft.
 
 A later trace can supply an earlier policy certificate. The checker rebuilds
 the in-scope transitions from the current trials and verifies the certificate

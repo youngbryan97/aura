@@ -19139,12 +19139,17 @@ async def test_marked_mathematics_survives_unavailable_or_overbudget_prose_parse
 
 
 @pytest.mark.asyncio
-async def test_mixed_specialist_request_carries_the_actual_observation_gap():
+async def test_mixed_specialist_request_carries_the_actual_observation_gap(monkeypatch):
+    from unittest.mock import AsyncMock
+
     from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_no_reply import recover_runtime_answer
     from interface.routes.chat_supporting_evidence import record_computational_support
 
+    monkeypatch.setattr("interface.routes.chat_no_reply._chat_preflight._log_exchange", AsyncMock())
+    monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", AsyncMock())
     request = _supporting_native_problem("finite trace model", {
         "start": "waiting", "coverage": "reachable",
         "states": {
@@ -19166,6 +19171,14 @@ async def test_mixed_specialist_request_carries_the_actual_observation_gap():
         assert "approved" not in disposition
         assert "receipt_sha256" not in disposition
         assert supporting_reply_dispositions("another request") == ""
+        response = await recover_runtime_answer(
+            request, lane={}, failed_status="semantic_completion_incomplete", exchange_id=None, require_findings=True,
+        )
+        assert response is not None
+        payload = json.loads(response.body)
+        assert payload["status"] == "supporting_computation_unresolved"
+        assert payload["response"] == disposition
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
 
 
 @pytest.mark.asyncio

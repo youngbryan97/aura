@@ -194,7 +194,11 @@ async def recover_runtime_answer(
 ) -> JSONResponse | None:
     """Deliver native findings or computation gaps when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
-    from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
+    from core.conversation.supporting_evidence import (
+        has_supporting_observation_gap,
+        supporting_reply_dispositions,
+        supporting_reply_evidence,
+    )
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.verify.turn_receipt import current_receipt, record_response_path
 
@@ -211,7 +215,7 @@ async def recover_runtime_answer(
     else:
         support = supporting_reply_evidence(request)
         dispositions = supporting_reply_dispositions(request)
-        if not support and (require_findings or not dispositions):
+        if not support and (not dispositions or require_findings and not has_supporting_observation_gap(request)):
             return None
         text = "\n\n".join(part for part in (
             support, dispositions, "The rest of the request is still open." if support else "",

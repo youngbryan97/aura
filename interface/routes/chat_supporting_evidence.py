@@ -146,10 +146,12 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
         detail = method.partition("\n\n```json\n")[0]
         if len(detail) > 720:
             detail = detail[:719] + "…"
+        worker_evidence = result.receipt.get("worker_evidence")
+        observation_needed = isinstance(worker_evidence, dict) and bool(worker_evidence.get("next_observation"))
         record_supporting_computation_disposition(
             request, producer=result.backend, source=problem.source,
             status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True,
-            detail=detail,
+            detail=detail, observation_needed=observation_needed,
         )
         publish_closed_invocation(concern, way, result.receipt, verified=False)
         return
