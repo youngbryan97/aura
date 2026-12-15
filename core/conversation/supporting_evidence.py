@@ -18,25 +18,30 @@ _DISPOSITION_KIND = "supporting_computation_disposition"
 
 def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
-    evidence_roots: tuple[str, ...] = (),
+    evidence_roots: tuple[str, ...] = (), consumes_input: bool = False,
 ) -> bool:
     """Bind a native observation and its scope to the request's exact turn."""
     if not scope:
         return False
-    return _record_scoped_support(_RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots)
+    return _record_scoped_support(
+        _RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots, consumes_input,
+    )
 
 
 def record_supporting_computation_disposition(
     request: str, *, producer: str, source: str, status: Literal["deferred", "unresolved"],
-    evidence_roots: tuple[str, ...],
+    evidence_roots: tuple[str, ...], consumes_input: bool = False,
 ) -> bool:
     """Report a specialist's admission or completion gap with no claimed result."""
     observation = f"The {producer} computation in this request is {status}. The runtime has no checked result from it."
-    return _record_scoped_support(_DISPOSITION_KIND, request, producer, source, observation, "", evidence_roots)
+    return _record_scoped_support(
+        _DISPOSITION_KIND, request, producer, source, observation, "", evidence_roots, consumes_input,
+    )
 
 
 def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
+    consumes_input: bool,
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -50,6 +55,8 @@ def _record_scoped_support(
         "scope": scope,
         "evidence_roots": evidence_roots,
     }
+    if consumes_input and evidence_roots:
+        payload["input_consumed_by_specialist"] = True
     turn.record_receipt(kind, {
         **payload, "observation_sha256": canonical_request_hash(payload),
     }, once=True)
@@ -87,6 +94,27 @@ def fenced_specialist_findings(request: str) -> str:
         supporting_reply_evidence(request), supporting_reply_dispositions(request),
     )))
     return fence(material, label="specialist findings and limits for this request") if material else ""
+
+
+def the_question_after_specialist_inputs(request: str, message: str, delivered_evidence: str) -> str:
+    """Set aside a consumed formal input only when its result or gap travels with the draft."""
+    from core.conversation.request_coverage import markdown_fences
+
+    request_digest = sha256(request.encode()).hexdigest()
+    consumed = {
+        item["source_sha256"]
+        for kind in (_RECEIPT_KIND, _DISPOSITION_KIND)
+        for item in _supporting_observations(kind)
+        if item["request_sha256"] == request_digest and item.get("input_consumed_by_specialist") is True
+        and item["observation"] in delivered_evidence
+    }
+    if not consumed:
+        return message
+    for block in markdown_fences(request):
+        source = request[block.start:block.end]
+        if block.closed and sha256(source.encode()).hexdigest() in consumed and message.count(source) == 1:
+            message = message.replace(source, "[Formal input handled by the specialist above.]\n", 1).strip()
+    return message
 
 
 def _render_support(kind: str, request: str, producer: str | None = None) -> str:

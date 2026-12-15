@@ -120,10 +120,10 @@ class _ServesTheTurn:
             from core.conversation.supporting_evidence import fenced_specialist_findings
             from core.conversation.turn_evidence_custody import current_turn_evidence_custody, turn_world_evidence
 
-            given = turn_world_evidence()
-            task_grounding_blocks.extend(given)
             if findings := fenced_specialist_findings(asked):
                 task_grounding_blocks.append(findings)
+            given = turn_world_evidence()
+            task_grounding_blocks.extend(given)
             custody = None if given else current_turn_evidence_custody()
             withheld = custody.why_its_sources_are_withheld() if custody is not None else ""
             if withheld:

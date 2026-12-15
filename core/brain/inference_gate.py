@@ -9471,6 +9471,18 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             answer_tokens=int(max_tokens or 0),
             origin=origin,
         )
+        if visible_user_prompt and not context.get("her_own_turn") and not isolated_generation_contract:
+            from core.conversation.supporting_evidence import the_question_after_specialist_inputs
+
+            final_user = next((index for index in reversed(range(len(messages)))
+                               if messages[index].get("role") == "user"), None)
+            if final_user is not None:
+                evidence = "\n".join(str(message.get("content") or "") for message in messages
+                                     if is_stamped_grounding(message))
+                content = str(messages[final_user].get("content") or "")
+                projected = the_question_after_specialist_inputs(visible_user_prompt, content, evidence)
+                if projected != content:
+                    messages[final_user] = {**messages[final_user], "content": projected}
         prompt_chars = sum(
             len(str(msg.get("content", ""))) for msg in (messages or ())
         )

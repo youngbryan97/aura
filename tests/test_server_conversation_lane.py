@@ -18882,6 +18882,35 @@ async def test_a_deferred_specialist_is_visible_without_becoming_a_finding(monke
     assert dispositions == [(True, "converting a quantity", "deferred", False)]
 
 
+def test_a_consumed_formal_input_is_projected_only_with_its_observation():
+    from core.conversation.supporting_evidence import (
+        fenced_specialist_findings,
+        record_supporting_reply_evidence,
+        the_question_after_specialist_inputs,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    request = _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
+    source = request[request.index("```"):]
+    observation = "The supplied conversion yields 1 m/s."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="consumed-problem", turn_id=turn.turn_id):
+        assert record_supporting_reply_evidence(
+            request, producer="quantity", source=source, observed=observation,
+            scope="This conversion uses the units in the supplied input.",
+            evidence_roots=("2" * 64,), consumes_input=True,
+        )
+        evidence = fenced_specialist_findings(request)
+        assert observation in evidence
+        assert the_question_after_specialist_inputs(request, request, evidence).startswith(request.split("\n")[0])
+        assert source not in the_question_after_specialist_inputs(request, request, evidence)
+        assert the_question_after_specialist_inputs(request, request, "") == request
+        assert the_question_after_specialist_inputs(f"Another question. {request}", request, evidence) == request
+        assert the_question_after_specialist_inputs(request, f"{source}\n{request}", evidence) == f"{source}\n{request}"
+    assert the_question_after_specialist_inputs(request, request, evidence) == request
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", [
     _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),

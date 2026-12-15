@@ -3106,6 +3106,17 @@ Subsequent isolated tests cover parallel reads of explicitly supplied
 addresses. A completed document survives an interrupted sibling, and
 the finished set follows the order in the request.
 
+The [paired signed quantity probe](evidence/F25_SIGNED_MIXED_QUANTITY_2026-12-14.json)
+returned a checked refutation of the six-metre guarantee in 0.655 seconds
+with zero model generations. The same problem inside a contextual
+question received an authored reply in 115.61 seconds which affirmed the
+guarantee. The full-mind check passed on that reply. This distinguishes
+verification of authorship from verification of a mathematical claim.
+In isolated tests, the dispatch can now set aside the formal input
+after its exact specialist has handled it and its observed result or
+explicit gap is present in the delivered evidence. The mixed signed
+case still needs a passing retest.
+
 The local procedure path fits a program to observed examples, checks it on
 separate examples and saves the checked artifact. An isolated chat test
 reopened the artifact in a fresh task and checked it again before applying

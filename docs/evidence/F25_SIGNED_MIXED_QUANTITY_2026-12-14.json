@@ -1,0 +1,41 @@
+{
+  "scope": "Signed runtime via desktop HTTP chat, independent synthetic sessions",
+  "source_verified_commit": "c402860c855437c2092e89942aac070ef41fa549",
+  "native_problem": {
+    "schema": "aura.native_problem.v1",
+    "backend": "quantity bounds",
+    "inputs": {
+      "expression": "3*length - 2*length",
+      "to": "m",
+      "inputs": {
+        "length": {
+          "lower": 5,
+          "upper": 7,
+          "unit": "m"
+        }
+      },
+      "guarantee": {
+        "relation": ">=",
+        "value": 6,
+        "unit": "m"
+      }
+    }
+  },
+  "native": {
+    "status": "native_problem_checked",
+    "elapsed_s": 0.655,
+    "reply": "Bound 3*length - 2*length with length in [5, 7] m yielded [5, 7] m. This is the attainable range over independently variable inputs where each repeated input keeps the same value throughout the calculation, and the claim that the result is >= 6 m is refuted because 5 m is attainable in the supplied model",
+    "model_invoked": false
+  },
+  "mixed": {
+    "prompt": "First shift at a textile mill. A colleague says subtracting the same uncertain spool length twice in this model makes the result unpredictable. Can we promise at least 6 metres? Give the range and explain the catch in two sentences.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"quantity bounds\", \"inputs\": {\"expression\": \"3*length - 2*length\", \"to\": \"m\", \"inputs\": {\"length\": {\"lower\": 5, \"upper\": 7, \"unit\": \"m\"}}, \"guarantee\": {\"relation\": \">=\", \"value\": 6, \"unit\": \"m\"}}}\n```",
+    "elapsed_s": 115.61,
+    "delivered": "completed",
+    "status": "cognitive_engine",
+    "proof_readiness_after": true,
+    "integrity_blockers": [],
+    "full_mind_path": true,
+    "reply_sha256": "4fb41cb13acc636341518665f2dbace93819a6fd67afd134ac74822e120f2601",
+    "review": "The answer gave the correct range and incorrectly said the result could be guaranteed to reach 6 m. It also included unwitnessed Python code. The full-mind contract does not establish that an answer agrees with the native theorem."
+  }
+}

@@ -127,14 +127,14 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
     if not result.complete:
         record_supporting_computation_disposition(
             request, producer=result.backend, source=problem.source,
-            status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],),
+            status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True,
         )
         publish_closed_invocation(concern, way, result.receipt, verified=False)
         return
     record_supporting_reply_evidence(
         request, producer=result.backend, source=problem.source, observed=result.text,
         scope="This finding uses the supplied inputs. Its application depends on what those inputs represent.",
-        evidence_roots=(result.receipt["receipt_sha256"],),
+        evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True,
     )
     await record_closed_invocation(concern, way, result.receipt, time.monotonic() - began, verified=True)
 
