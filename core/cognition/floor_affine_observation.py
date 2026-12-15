@@ -208,7 +208,7 @@ def prove_constant_affine_comparison(
 
 def count_affine_observations(
     hypothesis: OpenFloorProgram, probes: Mapping[str, OpenFloorProgram], worlds: IntegerPossibilities,
-    readings: Sequence[tuple[str, int]], *, fuel: int, integer_bits: int,
+    readings: Sequence[tuple[str, int]], *, fuel: int, integer_bits: int, retained_region: _Region = (),
 ) -> tuple[CountedObservations | None, int]:
     """Condition and count without splitting diagonal regions into smaller boxes."""
     if any(program.code.head != "of" and program.code.head not in _COMPARISONS
@@ -224,10 +224,10 @@ def count_affine_observations(
         if comparison is None:
             return None, meter.used
         observed[name] = comparison
-    if all(len(comparison.expression.terms) < 2 for comparison in (known, *observed.values())):
+    if not retained_region and all(len(comparison.expression.terms) < 2 for comparison in (known, *observed.values())):
         return None, meter.used
     work = AffineWork(fuel - meter.used, integer_bits)
-    regions: list[_Region] = [()]
+    regions: list[_Region] = [retained_region]
     counts = _RegionCounts(worlds, work)
     prior: dict[str, int] = {}
     retained = []
@@ -253,7 +253,7 @@ def count_affine_observations(
             prior[name] = value
             retained.append((name, value, population))
 
-        population = retained[-1][2] if retained else counts.measure(())
+        population = retained[-1][2] if retained else counts.measure(retained_region)
         holds = known.holds()
         true = sum(counts.measure((*region, *holds)) for region in regions)
         if not 0 <= true <= population:

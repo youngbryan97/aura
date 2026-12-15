@@ -214,7 +214,7 @@ async def test_coupled_coordinates_and_later_observations_use_the_same_exact_sup
         assert result["status"] == "refuted" and result["conflict_step"] == 2
 
 
-def test_coupled_affine_proof_keeps_uncounted_images_and_residual_constraints_open():
+def test_coupled_affine_proof_keeps_uncounted_images_open_and_counts_an_observed_sum():
     raw = {"schema": "aura.floor_problem.v1", "fuel": 300, "problem": {
         "kind": "transition",
         "state_space": {"x": {"start": 0, "stop": 10**20}, "y": {"start": 0, "stop": 10**20}},
@@ -226,8 +226,54 @@ def test_coupled_affine_proof_keeps_uncounted_images_and_residual_constraints_op
     raw["problem"]["state_space"]["z"] = {"start": 0, "stop": 10**20}
     raw["problem"]["changes"]["x"]["coefficients"]["z"] = 1
     raw["problem"]["observations"] = {"x": 2}
+    raw["fuel"] = 8_000
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
-    assert result["status"] == "unresolved" and "coupled free inputs" in result["reason"]
+    assert result["status"] == "proved" and result["retained_count"] == "6"
+    assert result["support"]["schema"] == "aura.floor_affine_support.v3"
+
+    problem = raw["problem"]
+    problem["following"] = [{"changes": {"x": {"scale": 1, "offset": 5}}, "observations": {"x": 7}}]
+    raw["fuel"] = 30_000
+    assert solve_floor_problem(FloorProblemRequest.model_validate(raw))["retained_count"] == "6"
+    problem["following"][0]["observations"]["x"] = 8
+    rejected = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert rejected["status"] == "refuted" and rejected["conflict_step"] == 2
+
+
+def test_large_coupled_observation_counts_stay_with_following_computations():
+    from math import comb
+
+    extent = 10**32
+    zero = {"head": "a number", "value": 0}
+    coordinate = {"head": "the one it was given", "value": 2}
+    z_coordinate = {"head": "the one it was given", "value": 0}
+    hypothesis = {"head": "same as", "parts": [coordinate, zero]}
+    raw = {
+        "schema": "aura.floor_problem.v1", "fuel": 30_000,
+        "problem": {
+            "kind": "transition",
+            "state_space": {name: {"start": 0, "stop": extent + 1} for name in "xyz"},
+            "changes": {"x": {"coefficients": dict.fromkeys("xyz", 1)}},
+            "observations": {"x": extent},
+            "refutations": [{"where": {"x": [extent]}, "because": "observed predecessor restriction"}],
+            "following": [{"changes": {"x": {"scale": -1, "offset": extent}}}],
+            "result_observation": {
+                "hypothesis": hypothesis,
+                "probes": {
+                    "same": {"measure": hypothesis, "cost_in_bits": 1},
+                    "zero_z": {"measure": {"head": "same as", "parts": [z_coordinate, zero]}, "cost_in_bits": 1},
+                },
+            },
+        },
+    }
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    retained = str(comb(extent + 2, 2) - 1)
+    assert receipt["status"] == "proved" and receipt["retained_count"] == retained
+    assert receipt["completed_steps"][-1]["transition_count"] == retained
+    assert receipt["observation"]["status"] == "proved"
+    assert receipt["observation"]["hypothesis_counts"] == {"1": retained}
+    assert receipt["observation"]["joint_counts"]["zero_z"]["1"] == {"1": str(extent)}
+    assert receipt["work"] < raw["fuel"]
 
 
 def test_partial_observations_retain_an_exact_lattice_and_later_exclude_its_holes():

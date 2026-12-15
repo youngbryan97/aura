@@ -599,6 +599,7 @@ def _measure_support(
     request: FloorProblemRequest, plan: FloorObservationPlan, hypothesis: OpenFloorProgram,
     probes: dict[str, OpenFloorProgram], worlds: IntegerPossibilities, *, work: int,
     generators: tuple[dict[str, IntegerAffineCoordinate], ...] = (),
+    conditions: tuple[tuple[AffineExpression, int], ...] = (),
 ) -> dict[str, Any]:
     """Rank measurements over the exact support currently retained."""
     from core.cognition.floor_affine_observation import (
@@ -622,9 +623,11 @@ def _measure_support(
     supplied = tuple((reading.probe, reading.value) for reading in plan.readings)
     counted, spent = count_affine_observations(
         hypothesis, probes, worlds, supplied,
-        fuel=(request.fuel - work) // 3, integer_bits=_MAX_BITS,
+        fuel=(request.fuel - work) // 3, integer_bits=_MAX_BITS, retained_region=conditions,
     )
     work += spent
+    if counted is None and conditions:
+        return unresolved("the probes could not be counted on the retained coupled observation region")
     method = "affine_lattice"
     if counted is None and not generators:
         counted, spent = count_modular_observations(
@@ -858,6 +861,7 @@ def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, com
 def _transition_observation(
     request: FloorProblemRequest, plan: FloorObservationPlan, worlds: IntegerPossibilities,
     visible: Mapping[str, AffineExpression] | None, *, scope: tuple[str, ...], work: int, compiler: _Compiler,
+    conditions: tuple[tuple[AffineExpression, int], ...] = (),
 ) -> dict[str, Any]:
     from core.cognition.floor_regime import _call
 
@@ -877,7 +881,7 @@ def _transition_observation(
 
     hypothesis = OpenFloorProgram(_call(hypothesis, given), retained_scope)
     probes = {name: OpenFloorProgram(_call(program, given), retained_scope) for name, program in probes.items()}
-    return _measure_support(request, plan, hypothesis, probes, worlds, work=work + meter.spent)
+    return _measure_support(request, plan, hypothesis, probes, worlds, work=work + meter.spent, conditions=conditions)
 
 
 def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, compiler: _Compiler) -> dict[str, Any]:
@@ -970,13 +974,15 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
         work += 4 * cost
         if any(value.bit_length() > _MAX_BITS for value in values):
             return unresolved("the transition state exceeded the Floor integer budget")
-        after = advanced.count()
+        after = linear.count() if linear is not None else advanced.count()
         if linear is None:
             if bindings is None or any(value not in advanced.unknowns[name] for name, value in bindings.items()):
                 conditioned = None
             elif bindings:
                 conditioned = advanced.conditioned(bindings)
-        kept = conditioned.count() if conditioned is not None else 0
+        kept = measured.count() if linear is not None and measured is not None else (
+            conditioned.count() if conditioned is not None else 0
+        )
         if observed and not kept:
             return {
                 "status": "refuted", "reason": "the supplied observation has no predecessor in the specified state",
@@ -1001,8 +1007,14 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
         for product, weight in products
     ]
     support: dict[str, Any] = {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
+    conditions = linear.conditions if linear is not None else ()
     if linear is not None:
-        support["schema"] = "aura.floor_affine_support.v2"
+        support["schema"] = "aura.floor_affine_support.v3" if conditions else "aura.floor_affine_support.v2"
+        if conditions:
+            support["affine_constraints"] = [
+                {"coefficients": dict(expression.terms), "offset": expression.offset, "upper": upper}
+                for expression, upper in conditions
+            ]
         support["coordinates"] = {
             name: {"coefficients": dict(expression.terms), "offset": expression.offset}
             for name, expression in linear.coordinates.items()
@@ -1024,15 +1036,22 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
     if problem.result_symmetry is not None or problem.result_observation is not None:
         visible = _visible_affine_coordinates(frame, linear)
         if problem.result_symmetry is not None:
-            result["symmetry"], spent = _transition_symmetry(
-                retained, problem.result_symmetry, visible, fuel=request.fuel - work, space=request.space,
-            )
-            work += spent
+            if conditions:
+                result["symmetry"] = {
+                    "status": "unresolved", "reason": "symmetry of the coupled observation region was not established",
+                    "orbits": None,
+                }
+            else:
+                result["symmetry"], spent = _transition_symmetry(
+                    retained, problem.result_symmetry, visible, fuel=request.fuel - work, space=request.space,
+                )
+                work += spent
         if problem.result_observation is not None:
-            measured = _transition_observation(request, problem.result_observation, retained, visible,
-                                               scope=tuple(sorted(known)), work=work, compiler=compiler)
-            total_work = measured.pop("work")
-            result["observation"] = {**measured, "work": total_work - work}
+            observation = _transition_observation(request, problem.result_observation, retained, visible,
+                                                  scope=tuple(sorted(known)), work=work, compiler=compiler,
+                                                  conditions=conditions)
+            total_work = observation.pop("work")
+            result["observation"] = {**observation, "work": total_work - work}
             work = total_work
     return {**result, "work": work}
 

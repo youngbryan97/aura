@@ -3509,3 +3509,13 @@ when both arms solve the same tasks at different costs. It fails when the
 faster arm times out on enough tasks, even though it remains faster on the
 tasks both arms solve. These are checks on the evaluator. Independent
 campaign observations are still required to measure Aura's performance.
+
+The affine transition worker can retain a coupled observation as exact
+inequalities over its predecessor axes. It intersects each later reading
+with that region and counts the intersection using the signed products
+and bounded integer composition counter. A three-axis example with
+`10^32 + 1` values per axis checked the sum, a later reflection and offset,
+an excluded predecessor and a probe about one coordinate. It counted the
+retained states and the probe outcomes without visiting individual points.
+A later projection that would drop a coupled axis still needs a separate
+distinct-image proof. The symmetry query also stays open on this region.

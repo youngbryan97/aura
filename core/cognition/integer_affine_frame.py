@@ -246,6 +246,11 @@ class LinearIntegerFrame:
 
     worlds: IntegerPossibilities
     coordinates: Mapping[str, AffineExpression]
+    conditions: tuple[tuple[AffineExpression, int], ...] = ()
+    conditioned_count: int | None = None
+
+    def count(self) -> int:
+        return self.worlds.count() if self.conditioned_count is None else self.conditioned_count
 
     @classmethod
     def from_worlds(cls, worlds: IntegerPossibilities) -> LinearIntegerFrame:
@@ -273,18 +278,42 @@ class LinearIntegerFrame:
         if len(pivots) != len(axes):
             raise AffineProofLimit("the coupled image has a kernel and its distinct states have not been counted")
         worlds = self.worlds
-        if used != worlds.unknowns.keys():
+        if self.conditions and worlds.unknowns.keys() - fixed.keys() - used:
+            raise AffineProofLimit("projection of a coupled observation region has not been counted")
+        if not self.conditions and used != worlds.unknowns.keys():
             projection = worlds.project(used, max_work=work.remaining)
             work.charge(projection.work)
             if projection.worlds is None:
                 raise AffineProofLimit(projection.reason)
             worlds = projection.worlds
-        return LinearIntegerFrame(worlds, MappingProxyType(composed))
+        return LinearIntegerFrame(worlds, MappingProxyType(composed), self.conditions, self.conditioned_count)
+
+    def _condition_by_counting(self, observed: Mapping[str, int], work: AffineWork) -> LinearIntegerFrame | None:
+        from core.cognition.integer_affine_count import count_affine_region
+
+        conditions = self.conditions
+        for name, value in observed.items():
+            expression = self.coordinates[name]
+            work.charge(1 + len(expression.terms))
+            bound = value - expression.offset
+            work.check(bound)
+            terms = expression.terms
+            inverse = AffineExpression(tuple((axis, -weight) for axis, weight in terms), 0)
+            conditions += ((AffineExpression(terms, 0), bound), (inverse, -bound))
+        conditions = tuple(dict.fromkeys(conditions))
+        population = count_affine_region(conditions, self.worlds, work=work)
+        if population is None:
+            raise AffineProofLimit("the observation retains coupled free inputs whose support has not been counted")
+        if not population:
+            return None
+        return LinearIntegerFrame(self.worlds, self.coordinates, conditions, population)
 
     def conditioned(self, observed: Mapping[str, int], work: AffineWork) -> LinearIntegerFrame | None:
         """Intersect with measured coordinates without enumerating the compatible states."""
         if not observed:
             return self
+        if self.conditions:
+            return self._condition_by_counting(observed, work)
         axes = sorted(self.worlds.unknowns)
         equations = []
         for name, value in observed.items():
@@ -320,7 +349,7 @@ class LinearIntegerFrame:
                 return None
             bindings[name] = value.numerator
         if unsupported:
-            raise AffineProofLimit("the observation retains coupled free inputs whose support has not been counted")
+            return self._condition_by_counting(observed, work)
         if not dependent:
             worlds, spent = self.worlds.conditioned_within(bindings, max_work=work.remaining)
             work.charge(spent)

@@ -14,6 +14,7 @@ from core.cognition.integer_possibilities import (
     IntegerPossibilities,
     IntegerProgressions,
     _axis_work,
+    _intersect_axis,
     choices_size,
 )
 
@@ -120,7 +121,9 @@ def count_affine_region(
             if name not in worlds.unknowns:
                 raise ValueError("affine interval reads a different possibility space")
             weights[name] = weights.get(name, 0) + weight
+        weights = {name: weight for name, weight in weights.items() if weight}
         rows.append((expression, limit, weights))
+    rows.sort(key=lambda row: len(row[2]) > 1)
     _, terms = worlds.retained_worlds_key()
     total = 0
     try:
@@ -132,8 +135,21 @@ def count_affine_region(
                 first, last = expression.bounds(axes, work)
                 if first > limit:
                     break
-                if last > limit:
-                    boundary.append((weights, limit - expression.offset))
+                if last <= limit:
+                    continue
+                available = limit - expression.offset
+                if len(weights) == 1:
+                    (name, coefficient), = weights.items()
+                    axis = axes[name]
+                    work.charge(2 + _axis_work(axis))
+                    low, high = (
+                        (first - expression.offset) // coefficient, available // coefficient
+                    ) if coefficient > 0 else (-(-available // coefficient), (first - expression.offset) // coefficient)
+                    axes[name] = _intersect_axis(axis, range(low, high + 1))
+                    if not axes[name]:
+                        break
+                else:
+                    boundary.append((weights, available))
             else:
                 total += weight * _count_product_region(axes, boundary, work)
     except AffineProofLimit:
