@@ -496,6 +496,35 @@ async def test_fixed_divisor_proves_all_compatible_moduli_in_one_worker_turn():
     assert zero["status"] == "proved" and zero["fixed_divisor"] == "0"
 
 
+@pytest.mark.asyncio
+async def test_fixed_divisor_follows_an_affine_lattice_with_shared_parameters():
+    x, y = V("x"), V("y")
+    data = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "fixed_divisor", "variables": ["x", "y"],
+        "polynomial": written_down(build(TIMES(x, y), ("x", "y"))),
+    }}
+    ordinary = FloorProblemRequest.model_validate(data)
+    assert solve_floor_problem(ordinary)["fixed_divisor"] == "1"
+    data["problem"]["lattice"] = {"parameters": ["u", "v"], "coordinates": {
+        "x": {"coefficients": {"u": 2, "v": 2}, "offset": 1},
+        "y": {"coefficients": {"u": 4, "v": -4}, "offset": 4},
+    }}
+    lattice = FloorProblemRequest.model_validate(data)
+    proof = solve_floor_problem(lattice)
+    assert proof["fixed_divisor"] == "4"
+    assert floor_receipt_matches(proof, lattice)
+    assert not floor_receipt_matches(proof, ordinary)
+    assert solve_floor_problem(lattice.model_copy(update={"fuel": 1}))["status"] == "unresolved"
+    reply, status = await read_explicit_floor_problem(json.dumps(data))
+    assert status == "floor_proved"
+    assert "all values on the supplied affine lattice is 4" in reply
+
+    data["problem"]["lattice"]["coordinates"].pop("y")
+    invalid = FloorProblemRequest.model_validate(data)
+    with pytest.raises(ValueError, match="map for each polynomial input"):
+        solve_floor_problem(invalid)
+
+
 def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
     variables = tuple(f"x{axis}" for axis in range(32))
     terms = [MINUS(TIMES(TIMES(axis, axis), axis), axis) for axis in map(V, variables)]

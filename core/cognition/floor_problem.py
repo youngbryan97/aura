@@ -214,8 +214,14 @@ class FloorDivisibilityProblem(_FloorIntegerPolynomial):
     divisor: int = Field(gt=0, lt=1 << _MAX_BITS)
 
 
+class FloorDivisorLattice(_Request):
+    parameters: list[_Name] = Field(max_length=48)
+    coordinates: dict[_Name, FloorAffineCombination] = Field(max_length=48)
+
+
 class FloorFixedDivisorProblem(_FloorIntegerPolynomial):
     kind: Literal["fixed_divisor"]
+    lattice: FloorDivisorLattice | None = None
 
 
 class FloorLatticePathProblem(LatticePathSpec):
@@ -1356,6 +1362,8 @@ def _request_digest(request: FloorProblemRequest) -> str:
             body["problem"]["payoff_scope"] = tuple(request.problem.state_space)
     if isinstance(request.problem, FloorTransportProblem) and not request.problem.admit_within_target:
         body["problem"].pop("admit_within_target")
+    if isinstance(request.problem, FloorFixedDivisorProblem) and request.problem.lattice is None:
+        body["problem"].pop("lattice")
     if isinstance(request.problem, FloorTransitionProblem):
         if request.problem.result_symmetry is None:
             body["problem"].pop("result_symmetry", None)
@@ -1442,12 +1450,34 @@ def _fixed_divisor(
     request: FloorProblemRequest, problem: FloorFixedDivisorProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
     program = compiler.program(problem.polynomial, tuple(problem.variables))
-    meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
+    affine = AffineWork(request.fuel, _MAX_BITS)
+    if (lattice := problem.lattice) is not None:
+        from core.cognition.floor_regime import _call
+
+        free = tuple(lattice.parameters)
+        parameters = set(free)
+        if len(parameters) != len(free) or set(lattice.coordinates) != set(program.scope):
+            raise ValueError("the lattice requires distinct parameters and a map for each polynomial input")
+        if any(change.coefficients.keys() - parameters for change in lattice.coordinates.values()):
+            raise ValueError("the lattice map reads an undeclared parameter")
+        try:
+            coordinates = {
+                name: AffineExpression(tuple((axis, weight) for axis, weight in change.coefficients.items() if weight),
+                                       change.offset)
+                for name, change in lattice.coordinates.items()
+            }
+            given = affine_arguments(coordinates, program.scope, free, affine)
+            affine.charge(2 * len(given))
+            program = OpenFloorProgram(_call(program, given), free)
+        except AffineProofLimit as exc:
+            return {"status": "unresolved", "reason": str(exc), "work": affine.spent}
+    meter = _Meter(request.fuel - affine.spent, integer_bits=_MAX_BITS)
     proof = fixed_polynomial_divisor(program, meter=meter, space=request.space)
+    spent = affine.spent + meter.used
     if proof is None:
         return {"status": "unresolved", "reason": "No complete fixed-divisor proof within the supplied form and budget.",
-                "work": meter.used}
-    return {"status": "proved", "fixed_divisor": str(proof.divisor), "checked": proof.checked, "work": meter.used}
+                "work": spent}
+    return {"status": "proved", "fixed_divisor": str(proof.divisor), "checked": proof.checked, "work": spent}
 
 
 def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:

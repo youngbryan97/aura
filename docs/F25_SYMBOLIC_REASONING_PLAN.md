@@ -3446,3 +3446,8 @@ once. The all-zero polynomial admits every positive modulus. The same sparse
 Newton grid used in discovery supplies the proof, subject to the request's
 fuel and retained-point budgets. The owner worker proved a two-variable
 example from five grid points and returned the claim through explicit chat.
+An optional affine map binds each polynomial coordinate to shared integer
+parameters. It can shift, reflect, scale, or couple input axes. Composing the
+map before finding the divisor proves the claim only on its image. The worker
+checked a product with fixed divisor 1 on the full lattice and 4 on a shifted,
+coupled lattice. The receipt hashes distinguish the two domains.
