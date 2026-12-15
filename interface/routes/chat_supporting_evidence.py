@@ -41,6 +41,7 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
     from core.conversation.request_coverage import markdown_fences
     from core.language.typography import quotation_spans
     from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.reasoning.mechanisms import arithmetic_equality_terms, arithmetic_equality_values
 
     quotations = quotation_spans(request, include_unclosed=True)
     fences = markdown_fences(request)
@@ -60,7 +61,13 @@ def _written_subproblems(request: str) -> _WrittenSubproblems:
         if any(match.start() < right and left < match.end() for left, right in quoted):
             continue
         notation = match.group("inline") or match.group("display") or ""
-        if (term := complete_arithmetic_term(notation.strip() + " = ?")) is not None:
+        equality = arithmetic_equality_terms(notation)
+        values = arithmetic_equality_values(equality) if equality is not None else None
+        if values is not None:
+            left, right = values
+            verdict = "holds" if left == right else "is false"
+            observations.append((match[0], f"The equality {notation.strip()} {verdict}. Its sides evaluate to {left} and {right}."))
+        elif (term := complete_arithmetic_term(notation.strip() + " = ?")) is not None:
             expression, value = term
             observations.append((match[0], f"{expression} = {value}."))
         elif notation.strip():

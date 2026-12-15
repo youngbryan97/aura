@@ -18701,6 +18701,10 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("request_text", "expected"), [
     ("What is 2400 * 37? How should we plan for spare capacity?", "2400 * 37 = 88800"),
+    (r"A supplier cites \(18*11 = 204\). Does that check out, and what should we ask for before relying on the estimate?",
+     "equality 18*11 = 204 is false. Its sides evaluate to 198 and 204"),
+    (r"The lab used \(0.1 + 0.2 = 0.3\). What can we infer about how closely the instrument holds its calibration?",
+     "equality 0.1 + 0.2 = 0.3 holds. Its sides evaluate to 3/10 and 3/10"),
     (r"If the upper bound is \(2.4e3 * 37\), how should we plan for spare capacity?", "2.4e3 * 37 = 88800"),
     (r"If the constraint is \(3*x + 5 = 17\), how should we plan for spare capacity?", "yielded [4]"),
     (r"Our sizing problem is \(max x in [0, 22]: x*(22-x)\). How should we plan for spare capacity?", "exact maximum is 121"),
