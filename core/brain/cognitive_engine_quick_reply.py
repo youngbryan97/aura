@@ -1350,7 +1350,11 @@ class _AnswersTheDesktopDirectly:
                 messages.append({"role": "user", "content": obligation_segment})
                 validation_prompt = obligation_segment
             elif not context.get("her_own_turn") or context.get("visible_user_message"):  # a remark of hers ends on what she senses
-                messages.append({"role": "user", "content": user_prompt})
+                from core.conversation.supporting_evidence import the_question_after_specialist_inputs
+
+                delivered = "\n\n".join(grounding_blocks)
+                question = the_question_after_specialist_inputs(user_prompt, user_prompt, delivered)
+                messages.append({"role": "user", "content": question})
             if continuation_contract:
                 messages.append(
                     {"role": "assistant", "content": continuation_prefix}

@@ -19147,8 +19147,13 @@ async def test_mixed_specialist_request_carries_the_actual_observation_gap():
 
     request = _supporting_native_problem("finite trace model", {
         "start": "waiting", "coverage": "reachable",
-        "states": {"waiting": {"observation": "ready", "legal_actions": ["advance"]}},
-        "observations": [], "show_certificate": True,
+        "states": {
+            "waiting": {"observation": "ready", "legal_actions": ["advance"]},
+            "staged": {"observation": "queued", "legal_actions": ["check"]},
+            "approved": {"observation": "complete", "terminal": 1, "legal_actions": []},
+        },
+        "observations": [{"before": "waiting", "action": "advance", "after": "staged"}],
+        "show_certificate": True,
     })
     turn = TurnOutcome(origin="user_chat")
     with bind_turn(turn), bind_turn_evidence_custody(session_id="scoped-transition", turn_id=turn.turn_id):
@@ -19156,9 +19161,54 @@ async def test_mixed_specialist_request_carries_the_actual_observation_gap():
         assert supporting_reply_evidence(request) == ""
         disposition = supporting_reply_dispositions(request)
         assert "no checked result" in disposition
-        assert "Observe 'advance' at 'waiting'." in disposition
+        assert "Observe 'check' at 'staged'." in disposition
+        assert "trial of 'advance' at 'waiting' reached 'staged'." in disposition
+        assert "approved" not in disposition
         assert "receipt_sha256" not in disposition
         assert supporting_reply_dispositions("another request") == ""
+
+
+@pytest.mark.asyncio
+async def test_desktop_quick_composition_projects_a_consumed_problem_with_its_current_evidence(monkeypatch):
+    from core.brain import cognitive_engine as ce_module
+    from core.brain.cognitive_engine import CognitiveEngine
+    from core.brain.types import ThinkingMode
+    from core.conversation.supporting_evidence import record_supporting_computation_disposition
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    calls = []
+
+    class Router:
+        async def think(self, **kwargs):
+            calls.append(kwargs)
+            return "The supplied trial reached staging. A trial of checking that state is still needed."
+
+        def get_last_generation_metadata(self):
+            return {}
+
+    router = Router()
+    monkeypatch.setattr(ce_module, "get_container", lambda: SimpleNamespace(
+        get=lambda name, default=None: router if name == "llm_router" else default,
+    ))
+    request = _supporting_native_problem("finite trace model", {"sample": "new"})
+    source = request[request.index("```"):]
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="current-trial", turn_id=turn.turn_id):
+        assert record_supporting_computation_disposition(
+            request, producer="finite trace model", source=source, status="unresolved",
+            evidence_roots=("2" * 64,), consumes_input=True,
+            detail="The supplied trial reached staging. Its check has not been observed.",
+        )
+        await CognitiveEngine()._direct_desktop_quick_reply(
+            request, ThinkingMode.FAST, "user",
+            {"visible_user_message": request, "desktop_quick_reply_contract": True}, timeout_s=10.0,
+        )
+
+    messages = calls[0]["messages"]
+    assert "The supplied trial reached staging." in messages[-2]["content"]
+    assert messages[-1]["content"].startswith(request.split("\n")[0])
+    assert source not in messages[-1]["content"]
 
 
 @pytest.mark.asyncio

@@ -426,12 +426,14 @@ async def _answer_from_fallback_ladder(
         async with asyncio.timeout(time_left()):
             dialogue = await _fallback_conversation_messages(text)
             asked = await asyncio.to_thread(with_this_turns_files, text)
-        from core.conversation.supporting_evidence import fenced_specialist_findings
+        from core.conversation.supporting_evidence import fenced_specialist_findings, the_question_after_specialist_inputs
         from core.conversation.turn_evidence_custody import turn_world_evidence
 
         # Attach observations outside the statement of the request. The scope
         # lookup uses the original bytes, independently of attachment rendering.
-        findings = fenced_specialist_findings(str(user_message or ""))
+        original = str(user_message or "")
+        findings = fenced_specialist_findings(original)
+        asked = the_question_after_specialist_inputs(original, asked, findings)
         evidence = "\n\n".join(filter(None, (*turn_world_evidence(), findings)))
         if evidence:
             asked = f"{evidence}\n\n{asked}"

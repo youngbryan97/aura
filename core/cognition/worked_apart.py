@@ -638,13 +638,17 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         if observation := receipt.get("next_observation"):
             action, state = observation["action"], observation["state"]
             verb = "Reconcile the trials of" if observation["kind"] == "reconcile" else "Observe"
-            distance = len(observation["path"])
+            path = observation["path"]
+            distance = len(path)
             if distance == 0:
                 location = "at the starting state"
             else:
                 steps = "action" if distance == 1 else "actions"
                 location = f"{distance} {steps} from the start"
             method += f" The nearest gap is {location}. {verb} {action!r} at {state!r}."
+            if path:
+                edge = path[-1]
+                method += f" The supplied trial of {edge['action']!r} at {edge['before']!r} reached {edge['after']!r}."
     if spec.coverage == "reachable":
         method += (
             f" This check covers {receipt['states_in_scope']} states reached through observed trials."

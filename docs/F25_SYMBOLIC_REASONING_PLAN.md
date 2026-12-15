@@ -3440,6 +3440,16 @@ choice as a proposed observation. In a compound conversation, the same gap
 stays attached to its originating input and reaches the reply without granting
 completion to the underlying problem.
 
+On the signed build at `cb0b1e3b9`, desktop chat delivered a checked two-state
+model from a three-state inventory in 0.42 seconds with zero model generations.
+Changing the trial then exposed a failure in the mixed reply. The specialist
+found the unobserved action at the new destination, while the prose described
+the earlier destination. The trace now carries the observed transition into
+that gap. The desktop and recovery prompt builders set aside consumed formal
+inputs only once the corresponding observation is present in the prompt.
+An isolated composition test checks those exact messages. The repaired
+mixed reply still needs a signed-app repeat.
+
 The Floor can return the greatest common divisor of an integer polynomial's
 values as one result. Its positive factors describe every valid modulus at
 once. The all-zero polynomial admits every positive modulus. The same sparse
