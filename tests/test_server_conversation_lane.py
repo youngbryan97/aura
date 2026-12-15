@@ -18788,6 +18788,10 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
     patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_cognitive_reply)
     patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", no_cognitive_reply)
     patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_recovery)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex",
+        "desired_endpoint": "Cortex", "foreground_endpoint": "Cortex",
+    })
     _force_full_mind_runtime(monkeypatch, chat_routes)
     response = await server_module.api_chat(
         server_module.ChatRequest(message=request_text, session_id="calculation-and-planning"),
@@ -18805,6 +18809,53 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
     assert "The rest of the request is still open." in payload["response"]
     assert payload["status"] == "supporting_evidence_delivered"
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+
+
+@pytest.mark.asyncio
+async def test_unfinished_draft_cannot_displace_a_checked_specialist_finding(monkeypatch):
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    message = _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
+    unfinished = "There is no conversion result here. This speed is 10 m/s."
+
+    async def draft(*_args, turn_trace=None, **_kwargs):
+        controls = _bound_live_mind_controls_trace()
+        controls["live_mind_surface_control_receipt"].update(
+            semantic_completion_satisfied=False, semantic_completion_incomplete=True,
+        )
+        turn_trace.update({
+            **controls,
+            "engine_think_invoked": True,
+            "cognitive_engine_reply_accepted": True,
+            "live_mind_context_present": True,
+            "live_mind_snapshot_present": True,
+            "live_mind_snapshot_ready": True,
+            "live_mind_required_subsystems_ok": True,
+            "response_path": "cognitive_engine",
+            "semantic_completion_incomplete": True,
+        })
+        return unfinished
+
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", draft)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex",
+        "desired_endpoint": "Cortex", "foreground_endpoint": "Cortex",
+    })
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=message, session_id="unfinished-with-checked-evidence"),
+        SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+                        client=SimpleNamespace(host="test")),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "supporting_evidence_delivered"
+    assert payload["live_turn_contract"]["recovered_from"] == "semantic_completion_incomplete"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert "yielded 1 m/s" in payload["response"] and unfinished not in payload["response"]
 
 
 @pytest.mark.asyncio
@@ -18839,6 +18890,10 @@ async def test_attachment_conversation_keeps_explicit_computation_separate_from_
     patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", observe)
     patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", observe)
     patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_recovery)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex",
+        "desired_endpoint": "Cortex", "foreground_endpoint": "Cortex",
+    })
     _force_full_mind_runtime(monkeypatch, chat_routes)
     response = await server_module.api_chat(
         server_module.ChatRequest(message=message, session_id="conversion-and-file", attachments=[attachment["id"]]),
@@ -18995,6 +19050,47 @@ async def test_a_partial_native_result_survives_an_unmet_shape_contract(monkeypa
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
     assert payload["live_turn_contract"]["final_requested_output_contract_proven"] is False
     assert exchanges == [(original, payload["response"])]
+
+
+@pytest.mark.asyncio
+async def test_partial_native_result_survives_when_terminal_format_check_cannot_run(monkeypatch):
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_no_reply
+
+    async def busy(*_args, **_kwargs):
+        raise TimeoutError("format check unavailable")
+
+    exchanges = []
+
+    async def log(message, reply, **_kwargs):
+        exchanges.append((message, reply))
+
+    async def record_output(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(chat_no_reply, "run_interactive_cpu", busy)
+    monkeypatch.setattr(chat_no_reply._chat_preflight, "_log_exchange", log)
+    monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", record_output)
+    partial = "Calculate the theoretical range and explain whether it applies to the actual load."
+    full = "Give the exact result as a number."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="unmeasured-format", turn_id=turn.turn_id) as custody:
+        assert record_supporting_reply_evidence(
+            partial, producer="quantity bounds", source="supplied input", observed="The range is 5 to 7 metres.",
+            scope="The range follows from the stated model.",
+        )
+        custody.record_complete_answer(CompleteRuntimeAnswer(full, "5", "native_problem_checked", "observed"))
+        response = await chat_no_reply.recover_runtime_answer(partial, lane={}, failed_status="timeout", exchange_id=None)
+        assert await chat_no_reply.recover_runtime_answer(full, lane={}, failed_status="timeout", exchange_id=None) is None
+    payload = json.loads(response.body)
+    contract = payload["live_turn_contract"]
+    assert contract["response_authority_proven"] is True
+    assert contract["final_requested_output_contract_proven"] is False
+    assert contract["final_requested_output_contract_required"] is None
+    assert contract["final_requested_output_contract_reasons"] == ["evaluation_timed_out"]
+    assert exchanges == [(partial, payload["response"])]
 
 
 @pytest.mark.asyncio

@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 from core.container import ServiceContainer
 from core.conversation.runtime_notice import NO_REPLY_FORMED, no_reply_fields
 from core.runtime.errors import record_degradation
-from core.runtime.executors import off_the_loop
+from core.runtime.executors import off_the_loop, run_interactive_cpu
 from interface.routes import chat_memory_state as _chat_memory_state
 from interface.routes import chat_preflight as _chat_preflight
 from interface.routes.chat_common import (
@@ -190,6 +190,7 @@ def no_reply_payload(
 async def recover_runtime_answer(
     message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
     required_output_kind: str | None = None, evidence_message: str | None = None,
+    require_findings: bool = False,
 ) -> JSONResponse | None:
     """Deliver native findings or computation gaps when the conversation lane could not answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
@@ -199,7 +200,6 @@ async def recover_runtime_answer(
 
     from .chat import _emit_chat_output_receipt
     from .chat_http_shapes import record_observed_response
-    from .chat_reply_shaping import _enforce_final_requested_output_contract
 
     custody = current_turn_evidence_custody()
     if custody is None or (session_id and session_id != custody.session_id):
@@ -211,20 +211,23 @@ async def recover_runtime_answer(
     else:
         support = supporting_reply_evidence(request)
         dispositions = supporting_reply_dispositions(request)
-        if not (support or dispositions):
+        if not support and (require_findings or not dispositions):
             return None
         text = "\n\n".join(part for part in (
             support, dispositions, "The rest of the request is still open." if support else "",
         ) if part)
         status = "supporting_evidence_delivered" if support else "supporting_computation_unresolved"
         confidence = "observed" if support else "unresolved"
-    proof: dict[str, Any] = {}
-    verified = await asyncio.to_thread(
-        _enforce_final_requested_output_contract,
-        proof, user_message=request, reply_text=text,
-        desktop_execution_contract=False if required_output_kind else None,
-    )
-    output_proven = verified == text and proof.get("final_requested_output_contract_satisfied") is True
+    # The evidence text is already sealed. Check the shape of those exact
+    # bytes without calling a draft repairer or letting a late worker mutate
+    # the delivery receipt.
+    try:
+        proof = await run_interactive_cpu(_fallback_delivery_contract, {}, request, text)
+    except TimeoutError as exc:
+        record_degradation("chat.fallback_output_contract", exc, enforce_failure_policy=False,
+                           action="delivered any checked findings with formatting unmeasured")
+        proof = {"final_requested_output_contract_reasons": ["evaluation_timed_out"]}
+    output_proven = proof.get("final_requested_output_contract_proven") is True
     if required_output_kind:
         output_proven = bool(output_proven and proof.get("final_requested_output_contract_required") is True
                              and proof.get("final_requested_output_contract_kind") == required_output_kind)
@@ -266,7 +269,9 @@ async def recover_runtime_answer(
             "semantic_completion_satisfied": answer is not None,
             "model_generation_used": used_generation,
             "final_requested_output_contract_evaluated": proof.get("final_requested_output_contract_evaluated") is True,
-            "final_requested_output_contract_required": bool(required_output_kind or proof.get("final_requested_output_contract_required")),
+            "final_requested_output_contract_required": (
+                True if required_output_kind else proof.get("final_requested_output_contract_required")
+            ),
             "final_requested_output_contract_kind": required_output_kind or proof.get("final_requested_output_contract_kind"),
             "final_requested_output_contract_satisfied": output_proven,
             "final_requested_output_contract_reasons": (

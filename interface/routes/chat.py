@@ -9923,6 +9923,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                             status=status, reply_source=status,
                         ),
                     })
+                checked_recovery = await _chat_no_reply.recover_runtime_answer(
+                    _original_user_message, lane=lane, failed_status=admission_reason,
+                    exchange_id=pending_exchange_id, session_id=_chat_session_id,
+                    evidence_message=_semantic_user_message,
+                )
+                if checked_recovery is not None:
+                    return checked_recovery
                 # The cortex cannot serve this turn. That is a reason to answer
                 # with the smaller model, not a reason to talk about lane
                 # readiness.
@@ -10816,6 +10823,19 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             reply_text = _chat_desktop_repair._build_grounded_capability_inventory_reply(
                 _semantic_user_message
             )
+
+        if (not is_benchmark and not conversation_only_surface
+                and _live_turn_trace.get("semantic_completion_incomplete") is True):
+            # An unfinished draft can omit or contradict a checked specialist
+            # result. Deliver the native observation and the remaining gap
+            # before considering unverified language for this same exchange.
+            _recovered_findings = await _chat_no_reply.recover_runtime_answer(
+                _original_user_message, lane=lane, failed_status="semantic_completion_incomplete",
+                exchange_id=pending_exchange_id, session_id=_chat_session_id,
+                evidence_message=_semantic_user_message, require_findings=True,
+            )
+            if _recovered_findings is not None:
+                return _recovered_findings
 
         # ── Response confidence assessment ────────────────────────
         _delivery_stage_started_at = time.monotonic()

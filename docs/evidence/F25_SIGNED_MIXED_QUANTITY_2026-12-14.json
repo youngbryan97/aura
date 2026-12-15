@@ -48,5 +48,20 @@
     "final_requested_output_contract_proven": true,
     "reply_sha256": "cf41c0535febaf2c5dc18758148673a081caa6c9fac6797952799f29936d8547",
     "review": "The fallback reply correctly gave 5 to 7 metres, explained the repeated variable, and refuted the guarantee. The normal generation had stated an incorrect interval and did not pass the final response checks."
+  },
+  "mixed_signed_retest_2026_12_15": {
+    "source_verified_commit": "1d0e186d3c5baedae81c6e6e39d4878885c56710",
+    "turn_id": "982a649521e8462bb8431a1c39d09039",
+    "elapsed_s": 96.678,
+    "delivered": "completed",
+    "status": "cognitive_engine_served_unfinished",
+    "proof_readiness_after": true,
+    "integrity_blockers_after": [],
+    "model_invoked": true,
+    "full_mind_path": false,
+    "semantic_completion_satisfied": false,
+    "final_requested_output_contract_proven": true,
+    "reply_sha256": "699b4711c87657726c4df0014013b2be1fcb560cc23ff47ef4aaba99b8b7a0f8",
+    "review": "The draft treated repeated uses of the same variable as independent errors and omitted the supplied range. The signed runtime delivered it as an unfinished reply."
   }
 }
