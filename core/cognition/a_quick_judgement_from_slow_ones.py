@@ -156,6 +156,13 @@ def _dense(parts: np.ndarray, width: int) -> np.ndarray:
     return present
 
 
+def how_it_fits() -> str:
+    """Every setting that decides what a fit comes to, in one line: two fits with the same line were made the same way,
+    and a fit made with another was made another way."""
+    return (f"rate {RATE} batch {BATCH} patience {PATIENCE} smaller {SMALLER} x{MADE_SMALLER} passes {PASSES_AT_MOST} "
+            f"unit {UNIT} pulls {PULLS_MEASURED}")
+
+
 def pull_for(count: int) -> float:
     """The pull toward nothing for a fit of ``count`` things (``PULLS_MEASURED``)."""
     (few, most), (many, least) = PULLS_MEASURED

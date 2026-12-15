@@ -67,6 +67,34 @@ def test_she_fits_again_as_what_she_was_told_doubles():
     assert learning.a_fit_is_due(1000)
 
 
+def test_a_fit_made_another_way_than_she_fits_now_is_made_again_once_its_test_is_over():
+    learning = LearningFromABetterOne(record=_record())
+    learning.choose("quick", {"outside"})
+    learning.told(1100)
+    learning.to_be_tested({"outside": {"a": "judgement"}}, "the old way")
+    learning.told(100)
+    # Fitted the way she fits, nothing is due before what she was told doubles.
+    assert not learning.a_fit_is_due(1000, "the old way")
+    # Fitted another way, the test of what it made goes on to its end.
+    assert not learning.a_fit_is_due(1000, "a new way")
+    for better in (0.7, 0.8, 0.75, 0.72):
+        learning.judged({"outside": (better, 0.5)}, looks=(4,))
+    assert learning.testing is None and learning.tried[-1]["said"] == "kept"
+    # Kept and not yet handed over, the fit waits for that too.
+    assert not learning.a_fit_is_due(1000, "a new way")
+    assert learning.kept() is not None
+    assert learning.a_fit_is_due(1000, "a new way")
+    learning.to_be_tested({"outside": {"a": "judgement"}}, "a new way")
+    assert learning.fitted_at == 1200 and not learning.a_fit_is_due(1000, "a new way")
+    # How it was fitted is read back as it was written, and a record that never kept it reads as unknown.
+    assert LearningFromABetterOne.from_dict(learning.as_dict()).fitted_how == "a new way"
+    held = learning.as_dict()
+    del held["fitted_how"]
+    assert LearningFromABetterOne.from_dict(held).fitted_how == ""
+    # Asked with no way given, only the doubling counts, as before ways were kept.
+    assert not LearningFromABetterOne.from_dict(held).a_fit_is_due(1000)
+
+
 def test_a_test_of_what_was_fitted_on_half_of_what_she_was_told_gives_way_to_a_fit_on_all_of_it():
     learning = LearningFromABetterOne(record=_record())
     learning.choose("quick", {"outside"})

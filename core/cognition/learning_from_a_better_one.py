@@ -131,6 +131,8 @@ class LearningFromABetterOne:
     asked: int = 0
     #: Situations told about when she last fitted: none before the first fit.
     fitted_at: int = 0
+    #: How the last fit was made (``a_quick_judgement_from_slow_ones.how_it_fits``): empty where that was not kept.
+    fitted_how: str = ""
     #: What came of each fit: its teacher, how many situations it was fitted on, and the test of her choices with it.
     tried: list[dict[str, Any]] = field(default_factory=list)
     #: The judgements fitted last, one for each teacher, while the test of her choices with them goes on, and that test.
@@ -169,12 +171,19 @@ class LearningFromABetterOne:
     def told(self, situations: int) -> None:
         self.asked += int(situations)
 
-    def a_fit_is_due(self, at_least: int) -> bool:
+    def a_fit_is_due(self, at_least: int, how: str = "") -> bool:
         """Whether what she has been told has doubled since the last fit, and is at least ``at_least``: as few
-        situations as her own fitting needs to hold some back."""
+        situations as her own fitting needs to hold some back.
+
+        Or the last fit was made another way than ``how`` she fits now, and nothing fitted is on test: the test of what
+        that fit made goes on to its end, and then she fits again on all she has been told. MEASURED 14 December 2026, a
+        pull measured for her size took 13.6% off the error of a fit on 18.5 million positions, and what she was told
+        doubled every few days."""
         if not self.teachers or self.asked < at_least:
             return False
-        return self.fitted_at == 0 or self.asked >= 2 * self.fitted_at
+        if self.fitted_at == 0 or self.asked >= 2 * self.fitted_at:
+            return True
+        return bool(how) and how != self.fitted_how and self.testing is None and self.chosen is None
 
     def a_test_given_way(self, at_least: int, looks: Sequence[int] = CHOICES_LOOKED_AT) -> bool:
         """Whether the test of the judgements on test gives way to a fit on all she has been told: they were fitted
@@ -206,9 +215,11 @@ class LearningFromABetterOne:
         self.candidates, self.testing = {}, None
         return True
 
-    def to_be_tested(self, candidates: Mapping[str, Any]) -> None:
-        """Judgements fitted on what each teacher told her so far, to be tested on situations they were not fitted on."""
+    def to_be_tested(self, candidates: Mapping[str, Any], how: str = "") -> None:
+        """Judgements fitted on what each teacher told her so far, ``how`` she fits, to be tested on situations they
+        were not fitted on."""
         self.fitted_at = self.asked
+        self.fitted_how = how
         self.candidates = dict(candidates)
         self.testing = {judge: ChoicesJudged() for judge in self.candidates} if self.candidates else None
 
@@ -256,7 +267,7 @@ class LearningFromABetterOne:
 
     def as_dict(self) -> dict[str, Any]:
         return {"record": self.record.as_dict(), "teachers": list(self.teachers), "units": dict(self.units),
-                "asked": self.asked, "fitted_at": self.fitted_at, "tried": list(self.tried),
+                "asked": self.asked, "fitted_at": self.fitted_at, "fitted_how": self.fitted_how, "tried": list(self.tried),
                 "candidates": dict(self.candidates),
                 "testing": None if self.testing is None else {j: c.as_dict() for j, c in self.testing.items()},
                 "chosen": None if self.chosen is None else list(self.chosen), "best_taught": self.best_taught}
@@ -267,7 +278,7 @@ class LearningFromABetterOne:
             return cls()
         record = WhoJudgesBetter.from_dict(held.get("record"))
         common = {"record": record, "asked": int(held.get("asked") or 0), "fitted_at": int(held.get("fitted_at") or 0),
-                  "tried": list(held.get("tried") or [])}
+                  "fitted_how": str(held.get("fitted_how") or ""), "tried": list(held.get("tried") or [])}
         if "teachers" not in held:
             # Kept when one teacher taught at a time: its fit and test are that teacher's.
             teacher, testing = held.get("teacher"), held.get("testing")

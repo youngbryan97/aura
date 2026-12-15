@@ -67,7 +67,7 @@ from core.agency.what_a_kind_is_worth import (
 )
 from core.agency.what_pieces_say_alone import PiecesAlone, the_same_in_a_mirror
 from core.agency.where_her_results_vary import LOWEST, Ladder
-from core.cognition.a_quick_judgement_from_slow_ones import chance_of, held_back
+from core.cognition.a_quick_judgement_from_slow_ones import chance_of, held_back, how_it_fits
 from core.cognition.learning_from_a_better_one import (
     CHOICES_LOOKED_AT,
     ChoicesJudged,
@@ -819,8 +819,9 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         learning.told(told)
     did["told"] = told
     # With no examiner what each teacher said is kept and her record goes on, and the fit waits for one.
-    if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST):
-        learning.to_be_tested(_fitted(better, family, rehearsal.weights, seed=seed, threads=threads, did=did))
+    if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST, how_it_fits()):
+        learning.to_be_tested(_fitted(better, family, rehearsal.weights, seed=seed, threads=threads, did=did),
+                              how_it_fits())
         part_done("the fit")
     better.rounds += 1
     return did
