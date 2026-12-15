@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -170,33 +171,92 @@ class KnowledgeContext:
                 "premises": [item.to_dict() for item in self.premises]}
 
 
-def _expression(text: Any, values: dict[str, Any]) -> Any:
+@dataclass(frozen=True, slots=True)
+class _QuantityEvaluation:
+    bounds: QuantityBounds
+    axes: frozenset[str] = frozenset()
+    attained: bool = True
+
+
+def _evaluate_expression(
+    text: str, values: Mapping[str, QuantityBounds], bindings: Mapping[str, str] | None = None,
+) -> _QuantityEvaluation:
+    """Evaluate one box, reusing premises when multiple expressions name the same input."""
+    from core.reasoning.linear_arithmetic import linear_form
+
     tree = ast.parse(text, mode="eval")
     if len(tuple(ast.walk(tree))) > 128:
         raise ValueError("computed expression exceeds its node bound")
+    axes = {name: bindings[name] if bindings is not None else name for name in values}
+    quantities = {axes[name]: value for name, value in values.items()}
 
-    def walk(node: Any) -> Any:
+    def affine(node: ast.AST, dimension: Dimension) -> _QuantityEvaluation | None:
+        source = ast.get_source_segment(text, node)
+        if source is None:
+            return None
+        try:
+            coefficients, constant = linear_form(source)
+        except (SyntaxError, ValueError):
+            return None
+        weights: dict[str, Fraction] = {}
+        for name, weight in coefficients.items():
+            identity = axes[name]
+            weights[identity] = weights.get(identity, Fraction(0)) + weight
+        low = high = constant
+        varying = set()
+        for identity, weight in weights.items():
+            bounds = quantities[identity]
+            ends = weight * bounds.lower, weight * bounds.upper
+            low += min(ends)
+            high += max(ends)
+            if weight and bounds.lower != bounds.upper:
+                varying.add(identity)
+        return _QuantityEvaluation(QuantityBounds(low, high, dimension), frozenset(varying))
+
+    def walk(node: ast.AST) -> _QuantityEvaluation:
         if isinstance(node, ast.Name):
-            return values[node.id]
+            bounds = values[node.id]
+            varying = frozenset({axes[node.id]}) if bounds.lower != bounds.upper else frozenset()
+            return _QuantityEvaluation(bounds, varying)
         if isinstance(node, ast.Constant) and type(node.value) in {int, float}:
             value = ast.get_source_segment(text, node) if isinstance(node.value, float) else node.value
-            return QuantityBounds.of(value)
+            return _QuantityEvaluation(QuantityBounds.of(value))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-            return -walk(node.operand)
+            part = walk(node.operand)
+            return _QuantityEvaluation(-part.bounds, part.axes, part.attained)
         if isinstance(node, ast.BinOp):
             if isinstance(node.op, ast.Pow) and isinstance(node.right, ast.Constant):
-                return walk(node.left) ** node.right.value
+                part = walk(node.left)
+                bounds = part.bounds ** node.right.value
+                return (_QuantityEvaluation(bounds) if bounds.lower == bounds.upper
+                        else _QuantityEvaluation(bounds, part.axes, part.attained))
             left, right = walk(node.left), walk(node.right)
             if isinstance(node.op, ast.Add):
-                return left + right
-            if isinstance(node.op, ast.Sub):
-                return left - right
-            if isinstance(node.op, ast.Mult):
-                return left * right
-            if isinstance(node.op, ast.Div):
-                return left / right
+                bounds = left.bounds + right.bounds
+            elif isinstance(node.op, ast.Sub):
+                bounds = left.bounds - right.bounds
+            elif isinstance(node.op, ast.Mult):
+                bounds = left.bounds * right.bounds
+            elif isinstance(node.op, ast.Div):
+                bounds = left.bounds / right.bounds
+            else:
+                raise ValueError("computed expression contains an unsupported operation")
+            if bounds.lower == bounds.upper:
+                return _QuantityEvaluation(bounds)
+            shared = left.axes & right.axes
+            if shared and (optimized := affine(node, bounds.dimension)) is not None:
+                if not bounds.lower <= optimized.bounds.lower <= optimized.bounds.upper <= bounds.upper:
+                    raise ValueError("affine result contradicts interval evaluation")
+                return optimized
+            return _QuantityEvaluation(bounds, left.axes | right.axes,
+                                       left.attained and right.attained and not shared)
         raise ValueError("computed expression contains an unsupported operation")
     return walk(tree.body)
+
+
+def _expression(text: str, values: Mapping[str, QuantityBounds]) -> QuantityBounds:
+    """Read the ordinary interval result for arithmetic replay callers."""
+    return _evaluate_expression(text, values).bounds
 
 
 def _expression_dimension(text: Any, units: dict[str, Any]) -> Any:
@@ -308,31 +368,6 @@ class ComputationRequest:
             raise ValueError("computation request lacks a model or named premise bindings")
 
 
-def _shared_affine_range(request: ComputationRequest, context: KnowledgeContext,
-                         enclosure: QuantityBounds) -> QuantityBounds | None:
-    """Combine coefficients by premise before optimizing over the input box."""
-    from core.reasoning.linear_arithmetic import linear_form
-
-    try:
-        coefficients, constant = linear_form(request.model.expression)
-    except ValueError:
-        return None  # Nonlinear dependencies retain the original enclosure.
-    weights: dict[str, Fraction] = {}
-    for name, identity in request.bindings:
-        weights[identity] = weights.get(identity, Fraction(0)) + coefficients.get(name, Fraction(0))
-    low = high = constant
-    for identity, weight in weights.items():
-        bounds = context.premise(identity).value
-        if not isinstance(bounds, QuantityBounds):
-            raise ValueError("an affine input requires a quantity")
-        ends = weight * bounds.lower, weight * bounds.upper
-        low += min(ends)
-        high += max(ends)
-    if not enclosure.lower <= low <= high <= enclosure.upper:
-        raise ValueError("affine result contradicts interval evaluation")
-    return QuantityBounds(low, high, enclosure.dimension)
-
-
 @dataclass(frozen=True, slots=True)
 class ComputedKnowledge:
     request: ComputationRequest
@@ -340,30 +375,7 @@ class ComputedKnowledge:
     result: QuantityBounds
     premise_ids: tuple[str, ...]
     hard_constraint: bool
-
-    @property
-    def exact_on_input_box(self) -> bool:
-        """Whether the endpoints are attainable in the product of the supplied intervals.
-
-        The admitted operators preserve exact ranges over independent operands
-        on their defined domains. A nonconstant premise that occurs twice can
-        couple those operands, including when bound to two different names.
-        """
-        if self.result.lower == self.result.upper:
-            return True
-        bindings = dict(self.request.bindings)
-        used = set()
-        tree = ast.parse(self.request.model.expression, mode="eval")
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Name):
-                continue
-            identity = bindings[node.id]
-            value = self.context.premise(identity).value
-            if isinstance(value, QuantityBounds) and value.lower != value.upper:
-                if identity in used:
-                    return _shared_affine_range(self.request, self.context, self.result) == self.result
-                used.add(identity)
-        return True
+    exact_on_input_box: bool
 
     def to_dict(self) -> dict[str, Any]:
         body = {"schema": "aura.computed_knowledge.v1", "identity": self.request.identity,
@@ -459,15 +471,12 @@ def compute_knowledge(request: ComputationRequest, context: KnowledgeContext) ->
                 or name in model.positive and value.lower <= 0):
             raise ValueError("computed inputs extend outside the model's declared domain")
         values[name] = value
-    result = _expression(model.expression, values)
-    identities = [bindings[node.id] for node in ast.walk(ast.parse(model.expression, mode="eval"))
-                  if isinstance(node, ast.Name) and values[node.id].lower != values[node.id].upper]
-    if len(set(identities)) != len(identities):
-        result = _shared_affine_range(request, context, result) or result
-    if result.dimension != rational_unit_scale(model.output_unit)[1]:
+    evaluation = _evaluate_expression(model.expression, values, bindings)
+    if evaluation.bounds.dimension != rational_unit_scale(model.output_unit)[1]:
         raise DimensionError("computed consequence lost the model's dimensions")
-    return ComputedKnowledge(request, context, result, used,
-                             all(item.kind in {"given", "measurement"} for item in premises.values()))
+    return ComputedKnowledge(request, context, evaluation.bounds, used,
+                             all(item.kind in {"given", "measurement"} for item in premises.values()),
+                             evaluation.attained)
 
 
 def verify_computed_knowledge(knowledge: ComputedKnowledge, *, scope: str, now: float) -> Any:
@@ -477,7 +486,8 @@ def verify_computed_knowledge(knowledge: ComputedKnowledge, *, scope: str, now: 
     refreshed = KnowledgeContext(scope, now, knowledge.context.premises)
     replay = compute_knowledge(knowledge.request, refreshed)
     if (replay.result != knowledge.result or replay.premise_ids != knowledge.premise_ids
-            or replay.hard_constraint != knowledge.hard_constraint):
+            or replay.hard_constraint != knowledge.hard_constraint
+            or replay.exact_on_input_box != knowledge.exact_on_input_box):
         raise ValueError("computed consequence differs from arithmetic replay")
     return replay
 

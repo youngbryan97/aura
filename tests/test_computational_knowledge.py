@@ -111,6 +111,19 @@ def test_attainable_ranges_require_independent_nonconstant_operands():
     assert refutation["status"] == "refuted"
     assert refutation["counterexample_output_si"] is None
 
+    nested = replace(difference, model=replace(model, expression="(3*a - 2*b)**2"))
+    square = compute_knowledge(nested, context)
+    assert square.result == QuantityBounds.of(0, 9)
+    assert square.exact_on_input_box
+    assert check_quantity_guarantee(square, ">", QuantityBounds.of(0))["counterexample_output_si"] == "0"
+
+    divisor = replace(difference, model=replace(model, expression="a/(a - b + 1)"))
+    assert compute_knowledge(divisor, context).result == QuantityBounds.of(-2, 3)
+    with pytest.raises(ValueError, match="includes zero"):
+        compute_knowledge(replace(divisor, model=replace(model, expression="a/(a - b)")), context)
+    with pytest.raises(ValueError, match="arithmetic replay"):
+        check_quantity_guarantee(replace(enclosure, exact_on_input_box=True), ">=", QuantityBounds.of(0))
+
 
 def test_formula_declarations_cannot_change_through_mutable_input_metadata():
     with pytest.raises(ValueError, match="immutable"):
