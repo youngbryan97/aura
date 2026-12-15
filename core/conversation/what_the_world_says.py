@@ -563,7 +563,7 @@ def _answers_only_in_part(local: Sequence[WorldSource], fact: bool | None) -> bo
 
 
 def inferred_public_query(request: str) -> str:
-    """Keep implicit web evidence within one independently asked question.
+    """Keep implicit web evidence within the intact, independently asked question.
 
     Source-directed requests are handled by the registered inquiry binder.
     This path accepts an intact, unowned question as its only search payload.
@@ -572,6 +572,7 @@ def inferred_public_query(request: str) -> str:
     """
     from core.language.english_grammar import parse
     from core.language.typography import quotation_spans
+    from core.language.what_she_is_asked_to_do import independent_question_roots
 
     if not request or len(request) > 4096 or quotation_spans(request) or links_in(request):
         return ""
@@ -591,7 +592,12 @@ def inferred_public_query(request: str) -> str:
         subject = next((word for word in root.children if word.dep_ == "nsubj"), None)
         if subject is None or not any(word.i < subject.i and word.dep_ == "aux" for word in root.children):
             return ""
-    if any(word.dep_ in {"parataxis", "conj"} and word.pos_ in {"VERB", "AUX"} for word in root.children):
+    questions = independent_question_roots(sentence)
+    admitted = {part.i for part in questions}
+    if any(
+        word.dep_ in {"parataxis", "conj"} and word.pos_ in {"VERB", "AUX"} and word.i not in admitted
+        for part in questions for word in part.children
+    ):
         return ""
     return " ".join(request.strip().rstrip("?").split())
 

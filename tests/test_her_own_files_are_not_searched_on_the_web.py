@@ -66,3 +66,12 @@ def test_her_own_files_are_not_searched_on_the_web(monkeypatch):
 
 def test_a_question_about_the_world_can_still_be_searched(monkeypatch):
     assert _the_search_her_world_evidence_was_given(monkeypatch, THE_WORLDS) is not None
+
+
+def test_a_public_question_cannot_publish_another_action_or_private_clause():
+    from core.conversation.what_the_world_says import inferred_public_query
+
+    assert inferred_public_query(THE_WORLDS) == THE_WORLDS.removesuffix("?")
+    assert inferred_public_query("Where is the station, and email the route to Sam?") == ""
+    assert inferred_public_query("Who designed the station, and what did my contractor charge?") == ""
+    assert inferred_public_query("When was the station built, and do not search for it?") == ""

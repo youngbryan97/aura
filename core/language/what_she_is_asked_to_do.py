@@ -607,8 +607,8 @@ def _interrogative(clause: Any, root: Any) -> bool:
     )
 
 
-def _independent_questions(sentence: Any) -> list[str]:
-    """Keep coordinated questions distinct when each carries its own interrogative grammar."""
+def independent_question_roots(sentence: Any) -> tuple[Any, ...]:
+    """Find coordinated predicates with their own subject and interrogative grammar."""
     roots = [sentence.root]
     for root in roots:
         for child in root.children:
@@ -617,6 +617,12 @@ def _independent_questions(sentence: Any) -> list[str]:
             clause = child.doc[child.left_edge.i:child.right_edge.i + 1]
             if _interrogative(clause, child):
                 roots.append(child)
+    return tuple(roots)
+
+
+def _independent_questions(sentence: Any) -> list[str]:
+    """Keep coordinated questions distinct when each carries its own interrogative grammar."""
+    roots = independent_question_roots(sentence)
     if len(roots) == 1:
         return [sentence.text.strip()]
 
