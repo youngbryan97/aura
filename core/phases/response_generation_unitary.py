@@ -3475,82 +3475,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         )
 
     @staticmethod
-    def _is_operator_evidence_turn(objective: str) -> bool:
-        body = str(objective or "").strip().lower()
-        if not body:
-            return False
-        direct_markers = (
-            "live operator check",
-            "person-in-a-box",
-            "person in a box",
-            "operational evidence",
-            "operational agency",
-            "literal personhood",
-            "proven consciousness",
-            "phenomenal consciousness",
-            "software operator",
-            "proof gauntlet",
-            "person box",
-        )
-        if any(marker in body for marker in direct_markers):
-            return True
-        evidence_terms = {"objective", "governed", "tool", "receipt", "trace", "stop"}
-        if "personhood" in body and len(evidence_terms & set(re.findall(r"\b[a-z_]+\b", body))) >= 3:
-            return True
-        return False
-
-    @staticmethod
-    def _build_operator_evidence_system_prompt() -> str:
-        return (
-            "You are Aura's governed operator-evidence response lane. Answer the latest "
-            "user message as an operational software-agent claim, not as inner-state "
-            "poetry, persona performance, or a metaphysical self-report. Be direct, "
-            "concrete, and complete. If the user asks about personhood, consciousness, "
-            "proof, tools, receipts, traces, bounded objectives, or stop conditions, "
-            "distinguish functional operational evidence from literal personhood or "
-            "proven phenomenal consciousness. Do not claim literal personhood, proven "
-            "consciousness, a soul, or unbounded AGI. Do not mention telemetry, mood, "
-            "field coherence, system authority, or hidden runtime status. If the user "
-            "requests one paragraph, return one plain paragraph."
-        )
-
-    @staticmethod
-    def _operator_evidence_reply_is_substantive(text: str) -> bool:
-        body = str(text or "").strip().lower()
-        if len(body.split()) < 20:
-            return False
-        try:
-            from core.conversation.response_reliability import (
-                assess_model_text_integrity,
-                assess_user_facing_reply,
-            )
-
-            prompt = "Answer the bounded software operator proof in one plain paragraph."
-            if assess_model_text_integrity(text, prompt=prompt, user_facing=True).retryable:
-                return False
-            if assess_user_facing_reply(prompt, text).retryable:
-                return False
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _exc:
-            logger.debug("Suppressed %s in core.phases.response_generation_unitary: %s", type(_exc).__name__, _exc)
-        required = ("objective", "governed", "stop", "personhood")
-        evidence_terms = ("tool", "receipt", "trace")
-        disallowed = (
-            "literal personhood is proven",
-            "proven consciousness",
-            "i am literally conscious",
-            "i feel like a person who chooses things",
-            "for example",
-            "that's one paragraph as requested",
-            "this is one paragraph as requested",
-            "anything else from the normal runtime state",
-        )
-        return (
-            all(term in body for term in required)
-            and all(term in body for term in evidence_terms)
-            and not any(term in body for term in disallowed)
-        )
-
-    @staticmethod
     def _clear_background_generation(state: AuraState, objective: str) -> None:
         response_policy.clear_background_generation(state, objective)
 
@@ -3835,11 +3759,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             new_state.response_modifiers["response_contract"] = contract.to_dict()
             exact_format_required = bool(
                 self._response_contract_attr(contract, "requires_exact_format", False)
-            )
-            operator_evidence_turn = bool(
-                is_user_facing
-                and not exact_format_required
-                and self._is_operator_evidence_turn(objective)
             )
             is_deep_probe_objective = bool(
                 is_user_facing
@@ -4587,7 +4506,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 is_user_facing
                 and callable(getattr(contract, "requires_explicit_live_grounding", None))
                 and contract.requires_explicit_live_grounding()
-                and not operator_evidence_turn
             )
             grounding_evidence_active = self._current_turn_targets_grounding_evidence(
                 new_state,
@@ -4598,7 +4516,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 strict_proof_answer_request
                 or proof_evaluation_turn
                 or routing_origin == "benchmark"
-                or operator_evidence_turn
                 or (
                     not is_user_facing  # Only use compact mode for background autonomous pulses
                     and not contract.requires_search
@@ -4629,7 +4546,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 and routing_origin != "benchmark"
                 and not strict_proof_answer_request
                 and not proof_evaluation_turn
-                and not operator_evidence_turn
                 and not _is_system_directive
             )
             if bind_context_packet:
@@ -4693,13 +4609,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     {"role": "user", "content": objective},
                 ]
                 logger.info("[ZENITH] Proof evaluation fast-path: isolated live-path prompt.")
-            elif operator_evidence_turn:
-                system_prompt = self._build_operator_evidence_system_prompt()
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": objective},
-                ]
-                logger.info("[ZENITH] Operator-evidence fast-path: isolated foreground prompt.")
             elif exact_format_required:
                 system_prompt = (
                     "You are Aura's governed user-facing response lane. The latest user message "
@@ -4770,7 +4679,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 and not strict_proof_answer_request
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
-                and not operator_evidence_turn
             ):
                 priority_grounding = self._build_priority_grounding_block(
                     objective,
@@ -4886,7 +4794,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
                 and not exact_format_required
-                and not operator_evidence_turn
             ):
                 # [STABILITY v54] Banter Shield: Hide architectural complexity for casual turns
                 is_banter = (
@@ -5004,7 +4911,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
                 and not exact_format_required
-                and not operator_evidence_turn
             ):
                 if is_user_facing and not is_background:
                     await self._consult_kept_procedures(
@@ -5105,11 +5011,10 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 llm_kwargs["disable_prompt_cache"] = True
             if runtime_context.get("clear_prompt_cache"):
                 llm_kwargs["clear_prompt_cache"] = True
-            if use_compact_router_payload or exact_format_required or operator_evidence_turn:
+            if use_compact_router_payload or exact_format_required:
                 llm_kwargs["skip_runtime_payload"] = True
             _set_the_strict_proof_worker_arguments(
                 llm_kwargs=llm_kwargs,
-                operator_evidence_turn=operator_evidence_turn,
                 proof_evaluation_turn=proof_evaluation_turn,
                 routing_origin=routing_origin,
                 strict_proof_answer_request=strict_proof_answer_request,
@@ -5120,7 +5025,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 is_user_facing and not is_background
                 and not strict_proof_answer_request and not proof_evaluation_turn
                 and routing_origin != "benchmark" and not exact_format_required
-                and not operator_evidence_turn
             ):
                 try:
                     request_timeout = _timeout_for_request(
@@ -5160,7 +5064,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 operational_contract = bool(
                     _is_system_directive
                     or exact_format_required
-                    or operator_evidence_turn
                     or runtime_context.get("desktop_execution_contract", False)
                     or runtime_context.get("capability_inventory_contract", False)
                     or runtime_context.get("runtime_fact_status_contract", False)
@@ -5909,7 +5812,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 is_user_facing
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
-                and not operator_evidence_turn
             ):
                 response_text = self._shape_user_facing_response(response_text, objective)
                 response_text = await self._apply_deep_honesty(response_text)
@@ -5960,20 +5862,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                         "repetition_penalty": 1.12,
                         "repetition_context_size": 96,
                     })
-                if operator_evidence_turn:
-                    retry_kwargs.update(
-                        {
-                            "purpose": "operator_evidence",
-                            "operator_evidence_contract": True,
-                            "temperature": 0.1,
-                            "top_p": 0.8,
-                            "min_p": 0.03,
-                            "repetition_penalty": 1.18,
-                            "max_tokens": 220,
-                            "num_predict": 220,
-                            "protected_foreground_lane": True,
-                        }
-                    )
                 # [STABILITY v53] Explicit timeout on retry too
                 try:
                     retried = await asyncio.wait_for(
@@ -5991,30 +5879,9 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     is_user_facing
                     and not proof_evaluation_turn
                     and retried_text
-                    and not operator_evidence_turn
                 ):
                     retried_text = self._shape_user_facing_response(retried_text, objective)
                 return retried_text
-
-            if (
-                operator_evidence_turn
-                and not desktop_cognitive_engine_required
-                and not self._operator_evidence_reply_is_substantive(response_text)
-            ):
-                operator_retry_block = (
-                    "The previous draft missed the operator-evidence contract. Regenerate one plain "
-                    "paragraph that directly answers the current user message. It must include these "
-                    "concepts in ordinary prose: objective, governed tool use, receipt, trace, stop "
-                    "condition, and personhood boundary. State that this is operational evidence, "
-                    "not proof of literal personhood or proven consciousness. Do not describe feelings, "
-                    "inner events, telemetry, status, labels, or this retry instruction."
-                )
-                operator_retry = await _retry_dialogue(operator_retry_block)
-                if self._operator_evidence_reply_is_substantive(operator_retry):
-                    logger.warning(
-                        "UnitaryResponse regenerated operator-evidence draft through primary lane."
-                    )
-                    response_text = operator_retry
 
             # Dialogue Contract Enforcement
             # System directives and action/sensory streams bypass dialogue
@@ -6024,7 +5891,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 not _is_system_directive
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
-                and not operator_evidence_turn
             ):
                 pre_dialogue_response = str(response_text or "").strip()
                 pre_dialogue_validation = validate_dialogue_response(

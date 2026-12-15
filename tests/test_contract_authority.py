@@ -70,7 +70,7 @@ class TestPrivilegeDetection:
         assert selected_privileged_fields(_job(schema={"type": "object"})) == ["schema"]
 
     def test_selection_order_is_stable(self):
-        job = _job(operator_evidence_contract=True, strict_answer_contract=True)
+        job = _job(proof_evaluation_contract=True, strict_answer_contract=True)
         assert selected_privileged_fields(job) == selected_privileged_fields(dict(job))
 
 

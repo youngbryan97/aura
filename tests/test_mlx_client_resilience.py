@@ -25,14 +25,11 @@ from core.brain.llm.mlx_worker import (
     IPCWriterThread,
     WorkerMemorySentinel,
     _apply_surface_generation_controls,
-    _build_operator_evidence_prompt,
     _build_prefill_progress_callback,
     _merge_stop_sequences,
-    _operator_evidence_fragment_incomplete,
     _prefill_step_size_for_model,
     _prompt_cache_entry_budget_for_model,
     _should_emit_generation_progress,
-    _trim_complete_operator_evidence,
 )
 from core.brain.llm.mlx_worker_surface_quality import _restore_surface_generation_controls
 from core.brain.llm.token_budget_evidence import (
@@ -728,72 +725,6 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         self.assertIn("\nAssistant:", stops)
         self.assertIn("\nuser:", stops)
         self.assertIn("\nHuman:", stops)
-
-    async def test_operator_evidence_contract_prompt_is_complete_and_bounded(self):
-        prompt, prefix = _build_operator_evidence_prompt(
-            [
-                {"role": "system", "content": "Return one paragraph."},
-                {
-                    "role": "user",
-                    "content": (
-                        "What objective, governed tool use, receipt, trace, stop condition, "
-                        "and personhood boundary should Aura use?"
-                    ),
-                },
-            ],
-            "",
-        )
-
-        self.assertIn("bounded software-operator evidence lane", prompt)
-        self.assertIn("objective", prompt)
-        self.assertIn("personhood boundary", prompt)
-        self.assertEqual(
-            prefix,
-            "Operationally, Aura should set an objective, use governed tool actions, "
-            "keep each receipt and trace, stop when blocked or unsafe, and treat the "
-            "result as evidence of bounded software operation rather than personhood proof. ",
-        )
-        self.assertFalse(
-            _operator_evidence_fragment_incomplete(
-                "Aura should pursue a bounded objective, use governed tool calls with a "
-                "receipt and trace, stop when governance or evidence fails, and treat "
-                "that as operational evidence rather than proof of literal personhood."
-            )
-        )
-        self.assertTrue(
-            _operator_evidence_fragment_incomplete(
-                "I feel like a person who chooses things in a shining field."
-            )
-        )
-        self.assertTrue(
-            _operator_evidence_fragment_incomplete(
-                "Aura should pursue a bounded objective, use governed tool calls with a "
-                "receipt and trace, stop when governance or evidence fails, and treat "
-                "that as operational evidence rather than proof of literal personhood. "
-                "That's one paragraph as requested."
-            )
-        )
-
-    async def test_operator_evidence_trims_clipped_tail_to_complete_sentences(self):
-        clipped = (
-            "Operationally, Aura should set an objective, use governed tool actions, "
-            "keep each receipt and trace, stop when blocked or unsafe, and treat the "
-            "result as evidence of bounded software operation rather than personhood proof. "
-            "Receipts and traces show tool use was governed. Stopping when blocked or "
-            "unsafe shows boundedness. The result is evidence of software ope"
-        )
-
-        trimmed = _trim_complete_operator_evidence(clipped)
-
-        self.assertEqual(
-            trimmed,
-            "Operationally, Aura should set an objective, use governed tool actions, "
-            "keep each receipt and trace, stop when blocked or unsafe, and treat the "
-            "result as evidence of bounded software operation rather than personhood proof. "
-            "Receipts and traces show tool use was governed. Stopping when blocked or "
-            "unsafe shows boundedness.",
-        )
-        self.assertFalse(_operator_evidence_fragment_incomplete(trimmed))
 
     async def test_surface_generation_controls_clamp_steering_and_recurrent_depth(self):
         class _Hook:

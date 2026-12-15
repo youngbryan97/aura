@@ -40,8 +40,6 @@ logger = logging.getLogger("MLXWorker")
 
 from .mlx_worker import (
     _SEMANTIC_COUNT_CONTRACT_RETRY_INSTRUCTION,
-    _operator_evidence_fragment_incomplete,
-    _operator_evidence_model_contribution_insufficient,
     _proof_evaluation_fragment_incomplete,
 )
 
@@ -241,7 +239,6 @@ def _verify_contract_authority(job: dict[str, Any], contract_key: bytes | None) 
                 "strict_answer_contract",
                 "strict_value_contract",
                 "proof_evaluation_contract",
-                "operator_evidence_contract",
             )
             if bool(job.get(name))
         ]
@@ -255,14 +252,13 @@ def _terminal_contract_refusal(
     response_text: Any,
     *,
     proof_evaluation_contract: bool = False,
-    operator_evidence_contract: bool = False,
     model_continuation: Any = None,
 ) -> str:
     """The terminal contract this text FAILS, or "" if it passes them all.
 
     CP126 269ff364. Cancellation used to break out with the partial response
-    as-is, ahead of proof completeness, operator-evidence merit and the
-    capability-inventory grounding check. Those are refusals, not retries:
+    as-is, ahead of proof completeness and the capability-inventory
+    grounding check. Those are refusals, not retries:
     skipping them let a preempted turn deliver exactly the content the
     normal terminal path exists to reject.
 
@@ -274,17 +270,6 @@ def _terminal_contract_refusal(
         return ""
     if proof_evaluation_contract and _proof_evaluation_fragment_incomplete(text):
         return "proof_fragment_incomplete"
-    if operator_evidence_contract:
-        if _operator_evidence_fragment_incomplete(text):
-            return "operator_evidence_fragment_incomplete"
-        # The delivered answer is scaffolding + continuation, and the fixed
-        # scaffolding already contains every required evidence term and is
-        # long enough to clear the word floor on its own. Handing this check
-        # the COMBINED text made it inert on exactly this path: it measured
-        # the prefix and passed. It has to see the model's own share.
-        continuation = text if model_continuation is None else str(model_continuation or "")
-        if _operator_evidence_model_contribution_insufficient(continuation):
-            return "operator_evidence_model_contribution_insufficient"
     if bool(job.get("capability_inventory_contract", False)):
         grounded, _evidence = _capability_inventory_minimum_grounding(text)
         if not grounded:

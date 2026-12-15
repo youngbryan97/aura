@@ -1,7 +1,7 @@
 """CP126 mlx_worker: cancellation, salvage honesty, and proof shape.
 
 * ``269ff364`` — soft cancellation broke out with the partial response as-is,
-  ahead of proof completeness, operator-evidence merit and capability
+  ahead of proof completeness and capability
   grounding, so cancelling was a way around the terminal contracts.
 * ``fa3d2a13`` — the self-claim salvage suffix asserted that the description
   "comes from my own state and self-model", a provenance claim nothing in
@@ -37,11 +37,6 @@ class TestCancellationHonoursTerminalContracts:
     def test_a_complete_proof_passes(self):
         ok = "```python\ndef f(x):\n    return x * 2\n```"
         assert _terminal_contract_refusal({}, ok, proof_evaluation_contract=True) == ""
-
-    def test_thin_operator_evidence_is_refused(self):
-        assert _terminal_contract_refusal(
-            {}, "Sure.", operator_evidence_contract=True,
-        ).startswith("operator_evidence")
 
     def test_an_ungrounded_capability_inventory_is_refused(self):
         assert _terminal_contract_refusal(

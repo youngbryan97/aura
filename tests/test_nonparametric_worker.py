@@ -57,7 +57,6 @@ def test_control_and_measurement_jobs_never_install_associative_recall():
         "health_probe",
         "warmup_precompile",
         "proof_evaluation_contract",
-        "operator_evidence_contract",
         "strict_answer_contract",
         "strict_value_contract",
     ):

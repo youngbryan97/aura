@@ -591,7 +591,6 @@ async def test_router_preserves_clean_surface_contract_for_context_generate_clie
         clean_user_surface_contract=True,
         clean_user_surface_recurrent_loops=1,
         clean_user_surface_steering_alpha=0.25,
-        operator_evidence_contract=True,
         skip_runtime_payload=True,
     )
 
@@ -602,7 +601,6 @@ async def test_router_preserves_clean_surface_contract_for_context_generate_clie
     assert context["origin"] == "user"
     assert context["prefer_tier"] == "primary"
     assert context["foreground_request"] is True
-    assert context["operator_evidence_contract"] is True
     assert context["clean_user_surface_contract"] is True
     assert context["clean_user_surface_recurrent_loops"] == 1
     assert context["clean_user_surface_steering_alpha"] == 0.25

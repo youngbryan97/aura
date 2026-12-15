@@ -1426,7 +1426,6 @@ class _CallsTheEndpoint:
                                 "strict_answer_contract",
                                 "strict_value_contract",
                                 "proof_evaluation_contract",
-                                "operator_evidence_contract",
                                 "runtime_fact_status_contract",
                                 "grounded_runtime_status_contract",
                                 "clean_user_surface_contract",

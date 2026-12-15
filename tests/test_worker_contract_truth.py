@@ -1,18 +1,16 @@
 """CP126 batch-3 truth contracts for the MLX worker.
 
 Pins the fabrication/salvage fixes: sanitizer mode asymmetry, backslash
-literal preservation, syntactic proof-fragment validation, the capability
-inventory evidence boundary, and the operator-evidence model-merit gate.
+literal preservation, syntactic proof-fragment validation and the capability
+inventory evidence boundary.
 """
 from __future__ import annotations
 
 from core.brain.llm.mlx_worker import (
-    _OPERATOR_EVIDENCE_PREFIX,
     _capability_inventory_minimum_grounding,
     _collapse_escape_noise,
     _normalize_strict_answer_response,
     _normalize_strict_value_response,
-    _operator_evidence_model_contribution_insufficient,
     _proof_evaluation_fragment_incomplete,
     _sanitize_telemetry_leakage,
 )
@@ -135,35 +133,10 @@ class TestCapabilityInventoryGrounding:
         assert evidence["effect_evidence"] is False
 
 
-class TestOperatorEvidenceModelMerit:
-    def test_prefix_alone_cannot_carry_the_contract(self):
-        # The fixed prefix contains every required evidence term; a fragment
-        # of model fluff must still fail on its own merit.
-        assert _operator_evidence_model_contribution_insufficient("Sure.") is True
-
-    def test_substantive_continuation_passes(self):
-        continuation = (
-            "For this task I would define the check, run the governed probe, "
-            "capture its receipt and trace, and stop if the result is unsafe "
-            "or ambiguous."
-        )
-        assert (
-            _operator_evidence_model_contribution_insufficient(continuation)
-            is False
-        )
-
-    def test_prefix_contains_all_required_terms(self):
-        # Documents WHY the merit gate exists: scaffolding satisfies the
-        # combined-text term check by construction.
-        body = _OPERATOR_EVIDENCE_PREFIX.lower()
-        for term in ("objective", "governed", "tool", "receipt", "trace", "stop", "personhood"):
-            assert term in body
-
-
 class TestExclusiveOutputContracts:
     """A job may not assert several mutually exclusive output contracts.
 
-    strict_answer / strict_value / proof_evaluation / operator_evidence each
+    strict_answer / strict_value / proof_evaluation each
     select a different prompt builder, sampling regime, validator and output
     normalizer. Nothing rejected a job that set more than one, so the if/elif
     ladder resolved the contradiction by SOURCE ORDER and the caller received
@@ -202,7 +175,7 @@ class TestExclusiveOutputContracts:
             None,
         ) == ""
 
-    def test_all_four_exclusive_contracts_are_checked(self):
+    def test_all_three_exclusive_contracts_are_checked(self):
         from core.brain.llm.contract_authority import EXCLUSIVE_CONTRACT_FIELDS
         from core.brain.llm.mlx_worker import _verify_contract_authority
 
@@ -210,7 +183,6 @@ class TestExclusiveOutputContracts:
             "strict_answer_contract",
             "strict_value_contract",
             "proof_evaluation_contract",
-            "operator_evidence_contract",
         ):
             assert name in EXCLUSIVE_CONTRACT_FIELDS, name
             # Each one conflicts with every other, not just the first.

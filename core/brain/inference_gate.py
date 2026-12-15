@@ -8363,7 +8363,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         )
         if proof_evaluation_contract:
             context["proof_evaluation_contract"] = True
-        operator_evidence_contract = bool(context.get("operator_evidence_contract", False))
         requested_tier = self._normalize_tier(context.get("prefer_tier"))
         explicit_background = "is_background" in context
         explicit_foreground = bool(context.get("foreground_request", False))
@@ -8564,7 +8563,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         if document_output_contract:
             context["document_output_contract"] = True
         web_interlocutor_contract = bool(context.get("web_interlocutor_contract", False))
-        isolated_generation_contract, strict_max_token_cap = self._generate_with_metadata_sink_source_code_prose(context, operator_evidence_contract, proof_evaluation_contract, strict_answer_contract, strict_proof_answer_request, strict_value_contract, web_interlocutor_contract)
+        isolated_generation_contract, strict_max_token_cap = self._generate_with_metadata_sink_source_code_prose(context, proof_evaluation_contract, strict_answer_contract, strict_proof_answer_request, strict_value_contract, web_interlocutor_contract)
 
         if not is_background and requested_tier == "secondary":
             local_deep_block = self._local_deep_solver_block_reason()
@@ -8592,7 +8591,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         lower_local_lane_forbidden = bool(
             proof_evaluation_contract
             or strict_primary_proof_lane
-            or operator_evidence_contract
             or desktop_cognitive_engine_contract
             or health_probe
         )
@@ -9158,7 +9156,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             else:
                 max_tokens = bounded
 
-        max_tokens = self._generate_with_metadata_sink_part_15(context, deep_probe_request, explicit_max_tokens_cap, is_background, max_tokens, operator_evidence_contract, protected_compact_capability_contract, strict_answer_contract, strict_max_token_cap)
+        max_tokens = self._generate_with_metadata_sink_part_15(context, deep_probe_request, explicit_max_tokens_cap, is_background, max_tokens, protected_compact_capability_contract, strict_answer_contract, strict_max_token_cap)
 
         max_tokens = self._generate_with_metadata_sink_part_16(benchmark_request, context, health_probe, initial_visible_user_prompt, max_tokens, morpho_kwargs)
 
@@ -10080,7 +10078,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                             logger.warning("%s bounded retry failed.", local_label)
                         if (
                             proof_evaluation_contract or strict_primary_proof_lane
-                            or operator_evidence_contract
                             or desktop_cognitive_engine_contract
                             or bool(context.get("own_lane_required"))
                             # A turn of hers is said by her model or not at all: a remark another model wrote is
@@ -10229,12 +10226,11 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             and not protected_foreground_lane
             and not proof_evaluation_contract
             and not desktop_cognitive_engine_contract
-            # Strict/operator/proof contracts refuse lower-lane fallback
+            # Strict and proof contracts refuse lower-lane fallback
             # everywhere else — the emergency reflex must not become the one
             # route where an unproven 1.5B model answers a strict contract.
             and not strict_answer_contract
             and not strict_value_contract
-            and not operator_evidence_contract
             and not strict_primary_proof_lane
         ):
             try:

@@ -413,7 +413,6 @@ class _SetsTheTurnUp:
     @staticmethod
     def _generate_with_metadata_sink_source_code_prose(
         context: dict[str, Any] | None,
-        operator_evidence_contract: bool,
         proof_evaluation_contract: bool,
         strict_answer_contract: bool,
         strict_proof_answer_request: bool,
@@ -437,7 +436,6 @@ class _SetsTheTurnUp:
             strict_answer_contract
             or strict_value_contract
             or proof_evaluation_contract
-            or operator_evidence_contract
             or web_interlocutor_contract
             or code_generation_contract
         )
@@ -598,7 +596,6 @@ class _SetsTheTurnUp:
             "strict_answer_contract",
             "strict_value_contract",
             "proof_evaluation_contract",
-            "operator_evidence_contract",
             "web_interlocutor_contract",
             "runtime_fact_status_contract",
             "grounded_runtime_status_contract",
@@ -955,7 +952,6 @@ class _SetsTheTurnUp:
         explicit_max_tokens_cap: Any,
         is_background: bool,
         max_tokens: Any,
-        operator_evidence_contract: bool,
         protected_compact_capability_contract: bool,
         strict_answer_contract: bool,
         strict_max_token_cap: Any,
@@ -1014,16 +1010,6 @@ class _SetsTheTurnUp:
             max_tokens = max(1, min(max_tokens, strict_max_token_cap))
             context["max_tokens"] = max_tokens
 
-        if operator_evidence_contract:
-            try:
-                requested_operator_cap = int(context.get("max_tokens") or 220)
-            except (TypeError, ValueError):
-                requested_operator_cap = 220
-            max_tokens = max(1, min(max_tokens, requested_operator_cap, 220))
-            context["max_tokens"] = max_tokens
-            context["allow_tools"] = False
-            context["disable_prompt_cache"] = True
-            context["clear_prompt_cache"] = True
         return max_tokens
 
     @staticmethod

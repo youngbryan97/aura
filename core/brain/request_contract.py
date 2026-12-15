@@ -244,7 +244,6 @@ REQUEST_FIELDS: dict[str, Field_] = {
     "strict_answer_contract": Field_(Kind.BOOL, policy=True),
     "strict_value_contract": Field_(Kind.BOOL, policy=True),
     "proof_evaluation_contract": Field_(Kind.BOOL, policy=True),
-    "operator_evidence_contract": Field_(Kind.BOOL, policy=True),
     "web_interlocutor_contract": Field_(Kind.BOOL, policy=True),
     "desktop_execution_contract": Field_(Kind.BOOL, policy=True),
     "desktop_quick_reply_contract": Field_(Kind.BOOL, policy=True),

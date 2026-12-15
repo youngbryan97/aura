@@ -7805,6 +7805,8 @@ needs her 27B free (her app down, or her app's own influence trials).
   The unitary reply phase holds 31 (6,815 characters) and runs live for her background turns: from 6 December it sent
   499 generations to her tertiary tier. Its operator-evidence lane, found by eleven phrases and a count of words, tells
   her model what to say and checks the reply for four required words; it reaches 32 files and did not run in that time.
+  It was taken out that evening, with its sampling, its retry, its word lists and the first sentence it wrote into her
+  reply before her model went on; the census then read 117,775 characters in 372 strings.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

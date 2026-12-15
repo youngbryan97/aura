@@ -138,7 +138,6 @@ def _sampling_for_a_strict_answer(
     *,
     artifact_generation_contract: Any,
     min_p: Any,
-    operator_evidence_contract: Any,
     proof_evaluation_contract: Any,
     repetition_penalty: Any,
     strict_answer_contract: Any,
@@ -178,11 +177,6 @@ def _sampling_for_a_strict_answer(
             top_p = min(_safe_float(top_p, 0.9), 0.9)
             min_p = min(_safe_float(min_p, 0.05), 0.05)
             repetition_penalty = max(_safe_float(repetition_penalty, 1.15), 1.08)
-    elif operator_evidence_contract:
-        temp = min(_safe_float(temp, 0.1), 0.12)
-        top_p = min(_safe_float(top_p, 0.8), 0.8)
-        min_p = max(_safe_float(min_p, 0.03), 0.03)
-        repetition_penalty = max(_safe_float(repetition_penalty, 1.15), 1.18)
     return min_p, repetition_penalty, temp, top_p
 
 

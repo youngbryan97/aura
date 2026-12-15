@@ -137,8 +137,8 @@
    "strings": 1
   },
   "core/brain/cognitive_engine_quick_reply.py": {
-   "characters": 2970,
-   "strings": 8
+   "characters": 338,
+   "strings": 1
   },
   "core/brain/cognitive_patch.py": {
    "characters": 467,
@@ -241,12 +241,8 @@
    "strings": 4
   },
   "core/brain/llm/mlx_worker.py": {
-   "characters": 2720,
-   "strings": 9
-  },
-  "core/brain/llm/mlx_worker_surface_repair.py": {
-   "characters": 671,
-   "strings": 4
+   "characters": 1861,
+   "strings": 7
   },
   "core/brain/llm/nucleus_manager.py": {
    "characters": 231,
@@ -259,10 +255,6 @@
   "core/brain/llm_health_router.py": {
    "characters": 524,
    "strings": 1
-  },
-  "core/brain/llm_health_router_endpoint_call.py": {
-   "characters": 2152,
-   "strings": 3
   },
   "core/brain/narrative_memory.py": {
    "characters": 1269,
@@ -681,8 +673,8 @@
    "strings": 2
   },
   "core/phases/response_generation_unitary.py": {
-   "characters": 9206,
-   "strings": 35
+   "characters": 5645,
+   "strings": 29
   },
   "core/phases/response_generation_unitary_proof_turns.py": {
    "characters": 147,
@@ -937,5 +929,5 @@
    "strings": 1
   }
  },
- "total_characters": 166327
+ "total_characters": 156452
 }

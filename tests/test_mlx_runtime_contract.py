@@ -441,8 +441,6 @@ def test_worker_never_expands_admitted_cap_for_mode_specific_contracts():
     # applied before the budget was spent.
     in_order(
         source,
-        "if operator_evidence_contract:",
-        "max_tokens = min(max_tokens, 192)",
         "hard_output_token_ceiling = _safe_int(",
         "kwargs = {",
         '"max_tokens": max_tokens',

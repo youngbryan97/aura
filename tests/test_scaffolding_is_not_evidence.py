@@ -1,16 +1,6 @@
-"""The worker's own scaffolding satisfied the contract it was meant to check.
+"""Structured output began where the worker forced it, not where its schema allowed.
 
-Operator-evidence answers are delivered as a fixed prefix plus the model's
-continuation, and that prefix already contains every required term — objective,
-governed, tool, receipt, trace, stop, personhood — and clears the word floor on
-its own. `_operator_evidence_model_contribution_insufficient` exists precisely
-so the model's share has to carry the claim, and the normal lane hands it the
-continuation. The cancellation lane handed it the combined text, so on that
-path it measured the prefix and passed. A preempted turn could ship scaffolding
-plus a fragment of fluff.
-
-Structured mode had the mirror problem at the other end. The first token was
-forced to `encode("{")[0]` — one token id. An array-rooted schema could
+The first token was forced to `encode("{")[0]`, one token id. An array-rooted schema could
 therefore never begin, and a tokenizer that merges the brace with what follows
 (`{"` is a single token in most BPE vocabularies) had its own natural opening
 banned, which is how "forced JSON" produced a first token the model had to
@@ -25,118 +15,6 @@ from types import SimpleNamespace
 import pytest
 
 import core.brain.llm.mlx_worker as worker
-
-
-# ─────────────────────────── the model's share carries the claim
-
-
-_PREFIX = worker._OPERATOR_EVIDENCE_PREFIX
-
-
-def test_the_fixed_prefix_contains_every_required_term():
-    """This is why the combined text cannot be the thing under test."""
-    body = _PREFIX.lower()
-
-    for term in ("objective", "governed", "tool", "receipt", "trace", "stop", "personhood"):
-        assert term in body, term
-
-
-def test_the_prefix_alone_clears_the_word_floor():
-    assert len(_PREFIX.split()) >= 16
-
-
-def test_the_prefix_alone_is_an_insufficient_contribution():
-    assert worker._operator_evidence_model_contribution_insufficient(_PREFIX) is True
-
-
-def test_a_continuation_that_restates_the_scaffolding_is_insufficient():
-    """The floor has to be met with words the prefix did not already supply."""
-    echo = (
-        "Aura should set an objective, use governed tool actions, keep each "
-        "receipt and trace, and stop when blocked or unsafe."
-    )
-
-    assert worker._operator_evidence_model_contribution_insufficient(echo) is True
-
-
-def test_a_substantive_continuation_is_sufficient():
-    continuation = (
-        "I set the objective from the request, called the governed shell action "
-        "once, kept its receipt and the trace identifier, and stopped when the "
-        "second command needed an approval nobody had granted."
-    )
-
-    assert worker._operator_evidence_model_contribution_insufficient(continuation) is False
-
-
-def test_the_cancellation_path_judges_the_continuation_not_the_whole_answer():
-    """The defect: handing the combined text to a check whose docstring says
-    it takes the model's own continuation."""
-    fluff = "Yes. That is right."
-    delivered = f"{_PREFIX}{fluff}"
-
-    refusal = worker._terminal_contract_refusal(
-        {},
-        delivered,
-        operator_evidence_contract=True,
-        model_continuation=fluff,
-    )
-
-    assert refusal == "operator_evidence_model_contribution_insufficient"
-
-
-def test_a_real_continuation_survives_the_cancellation_path():
-    continuation = (
-        "I set the objective from the request, called the governed shell action "
-        "once, kept its receipt and the trace identifier, and stopped when the "
-        "second command needed an approval nobody had granted."
-    )
-    delivered = f"{_PREFIX}{continuation}"
-
-    refusal = worker._terminal_contract_refusal(
-        {},
-        delivered,
-        operator_evidence_contract=True,
-        model_continuation=continuation,
-    )
-
-    assert refusal == ""
-
-
-def test_the_cancellation_call_site_passes_the_continuation():
-    source = inspect.getsource(worker)
-    tree = ast.parse(source)
-
-    for node in ast.walk(tree):
-        if not (
-            isinstance(node, ast.Call)
-            and getattr(node.func, "id", "") == "_terminal_contract_refusal"
-        ):
-            continue
-        passed = {keyword.arg for keyword in node.keywords}
-        assert "model_continuation" in passed, (
-            "the cancellation path still judges the combined answer"
-        )
-        return
-    raise AssertionError("the terminal-refusal call site was not found")
-
-
-def test_the_combined_text_is_still_checked_for_the_required_terms():
-    """Both halves matter: the delivered answer must contain the terms, and
-    the model must have earned them."""
-    refusal = worker._terminal_contract_refusal(
-        {},
-        "Sure, happy to help with that whenever you like.",
-        operator_evidence_contract=True,
-        model_continuation="Sure, happy to help with that whenever you like.",
-    )
-
-    assert refusal == "operator_evidence_fragment_incomplete"
-
-
-def test_an_empty_answer_refuses_nothing_here():
-    """Emptiness is not a contract failure to name; the caller handles it."""
-    assert worker._terminal_contract_refusal({}, "", operator_evidence_contract=True) == ""
 
 
 # ─────────────────────────── every legitimate JSON opening

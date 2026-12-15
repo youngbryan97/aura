@@ -1043,7 +1043,6 @@ class _AnswersTheDesktopDirectly:
                     bool(context.get("strict_answer_contract", False)),
                     bool(context.get("strict_value_contract", False)),
                     bool(context.get("proof_evaluation_contract", False)),
-                    bool(context.get("operator_evidence_contract", False)),
                     bool(context.get("completed_capability_evidence")),
                 )
             ),

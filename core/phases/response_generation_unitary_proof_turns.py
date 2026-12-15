@@ -233,7 +233,6 @@ async def _repair_an_incomplete_proof_evaluation(
 def _set_the_strict_proof_worker_arguments(
     *,
     llm_kwargs: Any,
-    operator_evidence_turn: Any,
     proof_evaluation_turn: Any,
     routing_origin: Any,
     strict_proof_answer_request: Any,
@@ -272,24 +271,6 @@ def _set_the_strict_proof_worker_arguments(
                 "temperature": 0.1,
                 "max_tokens": 640,
                 "num_predict": 640,
-                "protected_foreground_lane": True,
-            }
-        )
-    elif operator_evidence_turn:
-        llm_kwargs.update(
-            {
-                "purpose": "operator_evidence",
-                "operator_evidence_contract": True,
-                "skip_runtime_payload": True,
-                "disable_prompt_cache": True,
-                "clear_prompt_cache": True,
-                "temperature": 0.1,
-                "top_p": 0.8,
-                "min_p": 0.03,
-                "repetition_penalty": 1.18,
-                "repetition_context_size": 96,
-                "max_tokens": 220,
-                "num_predict": 220,
                 "protected_foreground_lane": True,
             }
         )

@@ -249,7 +249,6 @@ class _RunsTheGenerationSteps:
             or runtime_context.get("strict_answer_contract", False)
             or runtime_context.get("strict_value_contract", False)
             or runtime_context.get("proof_evaluation_contract", False)
-            or runtime_context.get("operator_evidence_contract", False)
         )
         resume_capability = project_user_surface_resume_capability(
             runtime_context,

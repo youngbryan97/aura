@@ -8,8 +8,7 @@ the time is what becomes a retry and then a person told the runtime could not
 get to an answer.
 
 Both mechanisms were already in the tree: the assistant turn is prefilled with
-the opening marker, the way `_build_operator_evidence_prompt` prefills its
-own, and `stop_sequences` ends the generation at the closing one.
+the opening marker, and `stop_sequences` ends the generation at the closing one.
 """
 
 from __future__ import annotations

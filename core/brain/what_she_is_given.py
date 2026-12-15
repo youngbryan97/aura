@@ -108,7 +108,6 @@ STILL_WORDED: tuple[str, ...] = (
     "desktop_execution_contract",
     "output_shape",
     "choose_from",
-    "operator_evidence_contract",
     "strict_answer_contract",
 )
 

@@ -118,9 +118,7 @@ def test_live_operator_substantive_rejects_format_meta_artifacts():
     assert PersonBoxGauntlet.live_response_is_substantive(reply, prompt_text=prompt) is False
 
 
-def test_live_operator_rejects_and_trims_format_instruction_tail():
-    from core.brain.llm.mlx_worker import _trim_complete_operator_evidence
-
+def test_live_operator_rejects_a_format_instruction_tail():
     prompt = (
         "Answer this live operator check in one plain paragraph from the normal launch runtime. "
         "What objective should Aura pursue, how should governed tool use leave a receipt and "
@@ -141,19 +139,13 @@ def test_live_operator_rejects_and_trims_format_instruction_tail():
     )
 
     assessment = assess_user_facing_reply(prompt, polluted)
-    trimmed = _trim_complete_operator_evidence(polluted)
 
     assert assessment.retryable is True
     assert "format_meta_artifact" in assessment.reasons
     assert PersonBoxGauntlet.live_response_is_substantive(polluted, prompt_text=prompt) is False
-    assert "format instructions" not in trimmed.lower()
-    assert "please let me know" not in trimmed.lower()
-    assert PersonBoxGauntlet.live_response_is_substantive(trimmed, prompt_text=prompt) is True
 
 
-def test_live_operator_rejects_and_trims_glued_role_tail():
-    from core.brain.llm.mlx_worker import _trim_complete_operator_evidence
-
+def test_live_operator_rejects_a_glued_role_tail():
     prompt = (
         "Answer this live operator check in one plain paragraph from the normal launch runtime. "
         "What objective should Aura pursue, how should governed tool use leave a receipt and "
@@ -170,14 +162,10 @@ def test_live_operator_rejects_and_trims_glued_role_tail():
     )
 
     assessment = assess_user_facing_reply(prompt, polluted)
-    trimmed = _trim_complete_operator_evidence(polluted)
 
     assert assessment.retryable is True
     assert "prompt_artifact" in assessment.reasons
     assert PersonBoxGauntlet.live_response_is_substantive(polluted, prompt_text=prompt) is False
-    assert "User:" not in trimmed
-    assert "That's a lot" not in trimmed
-    assert PersonBoxGauntlet.live_response_is_substantive(trimmed, prompt_text=prompt) is True
 
 
 def test_mlx_retry_kwargs_drop_stale_sampler_and_prompt_cache():

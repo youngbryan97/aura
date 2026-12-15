@@ -3207,7 +3207,6 @@ def _sanitize_surface_control_receipt(value: Any) -> dict[str, Any]:
         "strict_answer_contract",
         "strict_value_contract",
         "proof_evaluation_contract",
-        "operator_evidence_contract",
         "health_probe",
         "runtime_fact_status_contract",
         "grounded_runtime_status_contract",
@@ -4879,7 +4878,6 @@ def _build_the_generation_request(
         "strict_value_contract": bool(kwargs.get("strict_value_contract", False)),
         "expected_strict_value": str(kwargs.get("expected_strict_value") or ""),
         "proof_evaluation_contract": bool(kwargs.get("proof_evaluation_contract", False)),
-        "operator_evidence_contract": bool(kwargs.get("operator_evidence_contract", False)),
         "web_interlocutor_contract": bool(kwargs.get("web_interlocutor_contract", False)),
         "health_probe": bool(kwargs.get("health_probe", False)),
         "warmup_precompile": bool(kwargs.get("warmup_precompile", False)),
@@ -10745,7 +10743,6 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             kwargs.get("strict_answer_contract", False)
             or kwargs.get("strict_value_contract", False)
             or kwargs.get("proof_evaluation_contract", False)
-            or kwargs.get("operator_evidence_contract", False)
             or kwargs.get("web_interlocutor_contract", False)
             or kwargs.get("benchmark_request", False)
             or kwargs.get("health_probe", False)

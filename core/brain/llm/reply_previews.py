@@ -83,7 +83,7 @@ def ready_reply_preview(job: dict, text: str, *, thinking: Any, attempt: int,
         return ''
     if any(job.get(key) for key in (
         'user_surface_continuation_contract', 'strict_answer_contract', 'strict_value_contract',
-        'proof_evaluation_contract', 'operator_evidence_contract', 'schema', 'tools',
+        'proof_evaluation_contract', 'schema', 'tools',
     )):
         return ''
     body = (continuing_after(job) + str(text or '')).lstrip()  # a retry's text, after what she already said

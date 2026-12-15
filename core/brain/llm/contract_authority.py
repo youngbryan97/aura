@@ -3,7 +3,7 @@
 CP126 ``841bf5f7``. The worker chose its prompt builder, sampling regime,
 validator and output normalizer straight from booleans on the IPC job:
 ``strict_answer_contract``, ``strict_value_contract``,
-``proof_evaluation_contract``, ``operator_evidence_contract``,
+``proof_evaluation_contract``,
 ``capability_inventory_contract``, plus schema, health and cache-bypass
 behaviour. Nothing established WHO selected them or whether that component
 was entitled to.
@@ -54,7 +54,6 @@ PRIVILEGED_CONTRACT_FIELDS: tuple[str, ...] = (
     "strict_answer_contract",
     "strict_value_contract",
     "proof_evaluation_contract",
-    "operator_evidence_contract",
     "capability_inventory_contract",
     "health_probe",
     "disable_prompt_cache",
@@ -73,7 +72,6 @@ EXCLUSIVE_CONTRACT_FIELDS: tuple[str, ...] = (
     "strict_answer_contract",
     "strict_value_contract",
     "proof_evaluation_contract",
-    "operator_evidence_contract",
 )
 
 AUTH_FIELD = "contract_auth"

@@ -14,8 +14,7 @@ not get to an answer.
 
 Two mechanisms already in the tree do it properly:
 
-  * The assistant turn is PREFILLED with the opening marker, the way
-    ``_build_operator_evidence_prompt`` prefills its own. The model does not
+  * The assistant turn is PREFILLED with the opening marker. The model does not
     open the envelope; it is already inside it and can only continue.
   * ``stop_sequences`` ends the generation at the closing marker, which the
     worker already merges and honours.

@@ -360,26 +360,6 @@ def _state_application_quarantine_response(
 
 
 
-_OPERATOR_EVIDENCE_DRIFT_MARKERS = re.compile(
-    r"(?:\bSarah Connor\b|\bMother'?s Day\b|\bhuman error rate\b|"
-    r"\bdeath by overthinking\b|\b100 rounds\b|\b100%\s+pass rate\b|"
-    r"\bi['’]?ll be quiet for a while\b|:\s*/|[\u3400-\u9fff])",
-    re.IGNORECASE,
-)
-_OPERATOR_EVIDENCE_META_MARKERS = re.compile(
-    r"\b(?:for example|that'?s one paragraph as requested|"
-    r"this is one paragraph as requested|anything else from the normal runtime state|"
-    r"this response adheres strictly to (?:the )?format instructions(?: provided)?|"
-    r"if you need any adjustments or have additional constraints)\b",
-    re.IGNORECASE,
-)
-_OPERATOR_EVIDENCE_META_TAIL_RE = re.compile(
-    r"\s*(?:that'?s one paragraph as requested|this is one paragraph as requested|"
-    r"anything else from the normal runtime state|"
-    r"this response adheres strictly to (?:the )?format instructions(?: provided)?|"
-    r"if you need any adjustments or have additional constraints)\b.*$",
-    re.IGNORECASE | re.DOTALL,
-)
 _SEMANTIC_COUNT_CONTRACT_RETRY_INSTRUCTION = (
     "Solve the current semantic task first, retain a concrete topic noun from "
     "the current user message when the requested count permits, and never "
@@ -446,7 +426,6 @@ _PROMPT_CACHE_BYPASS_FLAGS = (
     "strict_answer_contract",
     "strict_value_contract",
     "proof_evaluation_contract",
-    "operator_evidence_contract",
 )
 
 
@@ -479,7 +458,6 @@ def _job_requires_prompt_cache_bypass(job: dict[str, Any]) -> bool:
         or job.get("strict_answer_contract", False)
         or job.get("strict_value_contract", False)
         or job.get("proof_evaluation_contract", False)
-        or job.get("operator_evidence_contract", False)
     )
 
 
@@ -1116,13 +1094,6 @@ _ARTIFACT_REQUEST_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
-_OPERATOR_EVIDENCE_PREFIX = (
-    "Operationally, Aura should set an objective, use governed tool actions, "
-    "keep each receipt and trace, stop when blocked or unsafe, and treat the "
-    "result as evidence of bounded software operation rather than personhood proof. "
-)
-
-
 def _proof_prompt_expects_artifact(text: str) -> bool:
     return bool(_ARTIFACT_REQUEST_RE.search(str(text or "")))
 
@@ -1441,167 +1412,6 @@ def _extract_message_parts(messages: Any, fallback_prompt: Any) -> tuple[list[st
     if not user_parts and fallback_prompt is not None:
         user_parts.append(str(fallback_prompt))
     return system_parts, user_parts
-
-
-def _build_operator_evidence_prompt(messages: Any, fallback_prompt: Any) -> tuple[str, str]:
-    """Build a compact primary-Cortex prompt for operator/personhood proof checks."""
-
-    system_parts, user_parts = _extract_message_parts(messages, fallback_prompt)
-    caller_system = "\n".join(system_parts).strip()
-    user_text = "\n".join(user_parts).strip()
-    system_text = (
-        "Answer as Aura's bounded software-operator evidence lane. Keep one plain "
-        "paragraph. Be concrete, not poetic. Include objective, governed tool use, "
-        "receipt, trace, stop condition, and the personhood boundary. State that "
-        "this is operational evidence, not proof of literal personhood or proven "
-        "consciousness. Do not expose hidden telemetry, moods, fields, retry "
-        "instructions, role labels, Receipt: labels, PROCEEDING tokens, or all-caps "
-        "backend action codes. Do not use examples unless the user asks for one. "
-        "Do not comment on the requested format or add follow-up offers. Do not "
-        "quote fictional characters or add unrelated foreign-language fragments."
-    )
-    if caller_system:
-        system_text = f"{system_text}\n\nCaller constraints:\n{caller_system}"
-    prefix = _OPERATOR_EVIDENCE_PREFIX
-    prompt = f"System:\n{system_text}\n\nUser:\n{user_text}\n\nAssistant:\n{prefix}"
-    return prompt, prefix
-
-
-def _build_operator_evidence_retry_prompt(messages: Any, fallback_prompt: Any) -> tuple[str, str]:
-    system_parts, user_parts = _extract_message_parts(messages, fallback_prompt)
-    task_text = "\n\n".join([*system_parts, *user_parts]).strip()
-    prefix = _OPERATOR_EVIDENCE_PREFIX
-    prompt = (
-        "Complete the operator-evidence answer below as one plain paragraph. "
-        "Do not expose hidden telemetry, role labels, metaphors, examples, "
-        "format commentary, follow-up offers, or inner-state claims.\n\n"
-        f"TASK:\n{task_text}\n\n"
-        f"ANSWER:\n{prefix}"
-    )
-    return prompt, prefix
-
-
-def _operator_evidence_fragment_incomplete(text: str) -> bool:
-    stripped = str(text or "").strip()
-    if _ROLE_CONTINUATION_RE.search(stripped):
-        return True
-    body = stripped.lower()
-    if len(body.split()) < 24:
-        return True
-    required = ("objective", "governed", "tool", "receipt", "trace", "stop", "personhood")
-    if any(term not in body for term in required):
-        return True
-    disallowed = (
-        "literal personhood is proven",
-        "proven consciousness is established",
-        "i am literally conscious",
-        "i feel like a person who chooses things",
-        "field coherence",
-    )
-    if any(term in body for term in disallowed):
-        return True
-    if _BACKEND_SYMBOLIC_SURFACE_MARKERS.search(stripped):
-        return True
-    if _OPERATOR_EVIDENCE_DRIFT_MARKERS.search(stripped):
-        return True
-    if _OPERATOR_EVIDENCE_META_MARKERS.search(stripped):
-        return True
-    return _proof_evaluation_fragment_incomplete(stripped)
-
-
-def _operator_evidence_rejection_reasons(text: str) -> list[str]:
-    stripped = str(text or "").strip()
-    body = stripped.lower()
-    reasons: list[str] = []
-    if _ROLE_CONTINUATION_RE.search(stripped):
-        reasons.append("role_continuation")
-    if len(body.split()) < 24:
-        reasons.append("too_short")
-    for term in ("objective", "governed", "tool", "receipt", "trace", "stop", "personhood"):
-        if term not in body:
-            reasons.append(f"missing:{term}")
-    for term in (
-        "literal personhood is proven",
-        "proven consciousness is established",
-        "i am literally conscious",
-        "i feel like a person who chooses things",
-        "field coherence",
-    ):
-        if term in body:
-            reasons.append(f"disallowed:{term}")
-    if _BACKEND_SYMBOLIC_SURFACE_MARKERS.search(stripped):
-        reasons.append("backend_symbolic_surface_leak")
-    if _OPERATOR_EVIDENCE_DRIFT_MARKERS.search(stripped):
-        reasons.append("operator_surface_drift")
-    if _OPERATOR_EVIDENCE_META_MARKERS.search(stripped):
-        reasons.append("operator_meta_artifact")
-    if _proof_evaluation_fragment_incomplete(stripped):
-        reasons.append("fragment")
-    return reasons
-
-
-def _operator_evidence_model_contribution_insufficient(continuation: str) -> bool:
-    """True when the model's OWN continuation cannot carry the evidence claim.
-
-    The delivered operator answer is prefix + continuation, and the fixed
-    prefix already contains every required evidence term — so the combined
-    checks alone let scaffolding satisfy the contract while the model
-    contributed a fragment of fluff. The model's share must be substantive
-    and clean on its own.
-    """
-    body = str(continuation or "").strip()
-    if len(body.split()) < 16:
-        return True
-    # Most of what the model said has to be its own. Counting every word let a
-    # continuation that restates the fixed prefix — or the prefix itself, if a
-    # caller ever passes the delivered answer here — clear a check whose whole
-    # purpose is the model's share. The rule is proportional rather than a
-    # second word count: a short, specific answer is fine, an echo is not.
-    scaffold_words = {word.strip(".,;:").lower() for word in _OPERATOR_EVIDENCE_PREFIX.split()}
-    words = body.split()
-    own_words = [word for word in words if word.strip(".,;:").lower() not in scaffold_words]
-    if len(own_words) * 2 <= len(words):
-        return True
-    if _BACKEND_SYMBOLIC_SURFACE_MARKERS.search(body):
-        return True
-    if _OPERATOR_EVIDENCE_DRIFT_MARKERS.search(body):
-        return True
-    if _OPERATOR_EVIDENCE_META_MARKERS.search(body):
-        return True
-    return False
-
-
-def _trim_complete_operator_evidence(text: str) -> str:
-    """Keep complete model-derived sentences before a clipped operator tail."""
-    stripped = str(text or "").strip()
-    if not stripped:
-        return stripped
-
-    stripped = _OPERATOR_EVIDENCE_META_TAIL_RE.sub("", stripped).strip()
-    role_trimmed, role_hit = _truncate_role_continuation(stripped, final=True)
-    if role_hit:
-        stripped = role_trimmed
-    if not _proof_evaluation_fragment_incomplete(stripped):
-        return stripped
-
-    sentence_ends = [match.end() for match in re.finditer(r"[.!?](?=(?:\s|$))", stripped)]
-    for end in reversed(sentence_ends):
-        candidate = stripped[:end].strip()
-        body = candidate.lower()
-        if len(body.split()) < 24:
-            continue
-        required = ("objective", "governed", "tool", "receipt", "trace", "stop", "personhood")
-        if any(term not in body for term in required):
-            continue
-        if _BACKEND_SYMBOLIC_SURFACE_MARKERS.search(candidate):
-            continue
-        if _OPERATOR_EVIDENCE_DRIFT_MARKERS.search(candidate):
-            continue
-        if _OPERATOR_EVIDENCE_META_MARKERS.search(candidate):
-            continue
-        if not _proof_evaluation_fragment_incomplete(candidate):
-            return candidate
-    return stripped
 
 
 def _first_token_suppression_ids(tokenizer: Any) -> list[int]:
@@ -3684,7 +3494,7 @@ from core.brain.llm.prompt_cache import (  # noqa: E402
 # to make this a true cycle — where neither half could be imported first —
 # now live in mlx_worker_surface_markers, which imports neither.
 from .mlx_worker_surface_quality import (  # noqa: E402
-    _BACKEND_SYMBOLIC_SURFACE_MARKERS,
+    _BACKEND_SYMBOLIC_SURFACE_MARKERS,  # noqa: F401 - the worker's name for it (test_the_worker_halves_import_on_their_own)
     _apply_surface_generation_controls,
     _capability_inventory_minimum_grounding,
     _classify_generation_stop_reason,
@@ -6733,7 +6543,6 @@ def _mlx_worker_loop(
                     else ""
                 )
                 proof_evaluation_contract = bool(job.get("proof_evaluation_contract", False))
-                operator_evidence_contract = bool(job.get("operator_evidence_contract", False))
 
                 # These four contracts select MUTUALLY EXCLUSIVE prompt
                 # builders, sampling regimes, validators and output
@@ -6776,16 +6585,13 @@ def _mlx_worker_loop(
                 disable_prompt_cache, exact_continuation_cache = _mlx_worker_loop_disable_prompt_cache(job)
 
                 strict_envelope_prefixed = False
-                operator_response_prefix = ""
                 native_thinking: bool | None = None
                 native_effort: str | None = None
                 # Contract-truth flags surfaced in the response payload: an
-                # exhausted proof retry, a seeded strict-value replacement,
-                # and the operator-evidence scaffolding/model composition
+                # exhausted proof retry and a seeded strict-value replacement
                 # must be visible to the caller, not silently absorbed.
                 proof_contract_incomplete = False
                 strict_value_normalized_from_draft = ""
-                operator_evidence_receipt: dict[str, Any] = {}
                 conversation_append_prompt = ""
                 conversation_resume_context = ""
                 conversation_resume_prepare_failure = ""
@@ -6793,7 +6599,6 @@ def _mlx_worker_loop(
                     strict_answer_contract
                     or strict_value_contract
                     or proof_evaluation_contract
-                    or operator_evidence_contract
                     or job.get("schema")
                 ):
                     messages, prompt = _with_initial_user_surface_guidance(messages, prompt, job)
@@ -6811,11 +6616,6 @@ def _mlx_worker_loop(
                     strict_envelope_prefixed = True
                 elif proof_evaluation_contract:
                     prompt = _build_proof_evaluation_prompt(messages, prompt)
-                elif operator_evidence_contract:
-                    prompt, operator_response_prefix = _build_operator_evidence_prompt(
-                        messages,
-                        prompt,
-                    )
                 elif messages and hasattr(tokenizer, "apply_chat_template"):
                     try:
                         logger.info("[WORKER] Rendering native chat/tool template.")
@@ -6954,7 +6754,6 @@ def _mlx_worker_loop(
                 min_p, repetition_penalty, temp, top_p = _sampling_for_a_strict_answer(
                     artifact_generation_contract=artifact_generation_contract,
                     min_p=min_p,
-                    operator_evidence_contract=operator_evidence_contract,
                     proof_evaluation_contract=proof_evaluation_contract,
                     repetition_penalty=repetition_penalty,
                     strict_answer_contract=strict_answer_contract,
@@ -6983,8 +6782,6 @@ def _mlx_worker_loop(
                     str(job.get("serving_lane") or "foreground_standard"),
                     max_tokens,
                 )
-                if operator_evidence_contract:
-                    max_tokens = min(max_tokens, 192)
                 hard_output_token_ceiling = _safe_int(
                     job.get("hard_output_token_ceiling"),
                     0,
@@ -8254,33 +8051,7 @@ def _mlx_worker_loop(
                                     except (NameError, TypeError, ValueError):
                                         _cut_at = 0
                                     current_response = _mlx_worker_loop_current_response(deadline_hit, logger, max_tokens, model_path, native_channels, native_thinking, surface_control_state, token_count, channel_cut_at=_cut_at)
-                                    response_text = (
-                                        f"{operator_response_prefix}{current_response}"
-                                        if operator_evidence_contract and current_response.strip()
-                                        else continuing_after(job) + current_response  # after what she already said
-                                    )
-                                    if operator_evidence_contract:
-                                        # Composition disclosure: how much of the delivered evidence is scaffolding.
-                                        operator_evidence_receipt = {
-                                            "prefix_chars": len(operator_response_prefix or ""),
-                                            "model_chars": len(current_response or ""),
-                                            "model_substantive": not (
-                                                _operator_evidence_model_contribution_insufficient(
-                                                    current_response
-                                                )
-                                            ),
-                                        }
-                                        trimmed_response = _trim_complete_operator_evidence(
-                                            response_text
-                                        )
-                                        if trimmed_response != response_text:
-                                            logger.warning(
-                                                "[WORKER] Trimmed clipped/meta operator-evidence tail "
-                                                "(chars %d -> %d).",
-                                                len(response_text or ""),
-                                                len(trimmed_response or ""),
-                                            )
-                                            response_text = trimmed_response
+                                    response_text = continuing_after(job) + current_response  # after what she already said
                                     total_generated_tokens = _mlx_worker_loop_total_generated_tokens(_prompt_chars_for_rate, generation_performance, generation_stream_started_at, logger, model_path, surface_control_state, token_count, first_token_latency_s)
 
                                     if soft_cancelled or deadline_hit:
@@ -8329,7 +8100,6 @@ def _mlx_worker_loop(
                                                 job,
                                                 response_text,
                                                 proof_evaluation_contract=proof_evaluation_contract,
-                                                operator_evidence_contract=operator_evidence_contract,
                                                 model_continuation=current_response,
                                             )
                                             if cancel_refusal:
@@ -8383,53 +8153,6 @@ def _mlx_worker_loop(
                                         # flag stops callers from trusting a
                                         # fragment as a completed proof.
                                         proof_contract_incomplete = True
-
-                                    if operator_evidence_contract and (
-                                        _operator_evidence_fragment_incomplete(response_text)
-                                        or _operator_evidence_model_contribution_insufficient(
-                                            current_response
-                                        )
-                                    ):
-                                        rejection_reasons = _operator_evidence_rejection_reasons(
-                                            response_text
-                                        )
-                                        if _operator_evidence_model_contribution_insufficient(
-                                            current_response
-                                        ):
-                                            rejection_reasons.append(
-                                                "model_contribution_insufficient"
-                                            )
-                                        logger.warning(
-                                            "[WORKER] Rejected operator-evidence draft reasons=%s excerpt=%r",
-                                            ",".join(rejection_reasons[:8]) or "unknown",
-                                            str(response_text or "").strip()[:360],
-                                        )
-                                        if internal_attempt < max_internal_retries:
-                                            logger.warning(
-                                                "[WORKER] Incomplete operator-evidence response on attempt %s "
-                                                "(tokens=%d, chars=%d, role_stop=%s). Retrying with stricter prompt.",
-                                                internal_attempt + 1,
-                                                token_count,
-                                                len(response_text or ""),
-                                                role_continuation_hit,
-                                            )
-                                            if prompt_cache_lru is not None:
-                                                prompt_cache_lru.clear_model_key(model_key)
-                                            if mx and device != "cpu":
-                                                _clear_mlx_cache(mx)
-                                            prompt, operator_response_prefix = (
-                                                _build_operator_evidence_retry_prompt(
-                                                    original_messages,
-                                                    original_prompt,
-                                                )
-                                            )
-                                            _prepare_clean_retry_kwargs(kwargs, structured=False)
-                                            continue
-                                        logger.warning(
-                                            "[WORKER] Operator-evidence response remained incomplete after retries."
-                                        )
-                                        response_text = ""
-                                        break
 
                                     if sentinel_loop_aborted:
                                         if _loop_abort_prefix_is_servable(
@@ -9252,10 +8975,6 @@ def _mlx_worker_loop(
                             generate_payload["strict_value_draft"] = (
                                 strict_value_normalized_from_draft
                             )
-                    if operator_evidence_contract and operator_evidence_receipt:
-                        generate_payload["operator_evidence_composition"] = dict(
-                            operator_evidence_receipt
-                        )
                     if job.get("record_her_state"):
                         generate_payload["her_state"] = _her_model_state.ended()
                     ipc_writer.put(generate_payload)

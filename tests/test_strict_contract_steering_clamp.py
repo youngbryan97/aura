@@ -44,7 +44,6 @@ def test_strict_contracts_enable_surface_clamp():
 def test_existing_contracts_still_clamped():
     assert _surface_generation_contract_enabled({"clean_user_surface_contract": True})
     assert _surface_generation_contract_enabled({"health_probe": True})
-    assert _surface_generation_contract_enabled({"operator_evidence_contract": True})
 
 
 def test_unmarked_jobs_are_clamped_fail_safe():
@@ -162,7 +161,6 @@ def test_strict_value_expected_literal_is_forwarded_to_worker():
 
 
 def test_all_user_visible_surface_alphas_are_neutral_without_certificate():
-    assert _surface_control_alpha({"operator_evidence_contract": True}, 5.0) == 0.0
     prose = _surface_control_alpha({"clean_user_surface_contract": True}, 5.0)
     assert prose == 0.0
 
