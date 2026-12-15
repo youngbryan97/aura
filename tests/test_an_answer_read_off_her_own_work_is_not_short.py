@@ -8,11 +8,11 @@ _ASKED = ("Under core/brain in your own source, find the three largest Python fi
           "its line count and how many functions it defines, counting methods and async functions too. Actually run "
           "something to get the numbers, then tell me which of the three has the most functions.")
 _TABLE = "| File | Lines | Functions |\n|---|---|---|\n| `mlx_client.py` | 12,589 | 324 |\n\n`mlx_client.py` has the most."
-_KEY = ("code_repl", "run", "", True, "done")
+_KEY = ("code_repl", "run", "", "done", "observed output")
 
 
 def _returned(monkeypatch, text, ok=True):
-    key = (*_KEY[:3], ok, _KEY[4])
+    key = (*_KEY[:3], "done" if ok else "failed", _KEY[4])
     monkeypatch.setattr(surface_disposition, "_this_turns_receipts", lambda: [(key, {"as_made": {"returned": text}})])
 
 

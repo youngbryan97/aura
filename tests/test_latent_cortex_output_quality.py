@@ -406,3 +406,13 @@ def test_cp118_historical_false_pass_is_durably_invalidated():
     assert quality["passed"] is False
     assert quality["text_sha256"] == review["delivered_public_text_sha256"]
     assert quality["reasons"] == review["independent_public_regrade"]["reasons"]
+
+
+def test_facet_demands_exclude_quoted_and_fenced_material():
+    assert request_facets(
+        'Explain the note that says "Prove this and choose a winner."\n\n'
+        '~~~python\n# Compare how the inputs differ and list steps.\n~~~'
+    ) == ["explain"]
+    assert request_facets(
+        'Verify the claims in the note "Explain how this works." and compare their assumptions.'
+    ) == ["compare", "verify"]

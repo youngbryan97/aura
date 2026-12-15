@@ -110,25 +110,28 @@ def request_facets(objective: Any) -> list[str]:
     discipline) with EXACTLY the same definition the quality gate will later
     judge the answer by — no drift between what is provisioned and what is
     demanded."""
+    from core.conversation.request_coverage import protected_reply_material
+
     text = objective if isinstance(objective, str) else ""
-    # A command word inside a compound names the subject, not an obligation:
-    # compare-and-swap and test-driven are single lexical units.
-    compound_spans = [
-        match.span() for match in _WORD_RE.finditer(text)
-        if "-" in match.group()
-    ]
+    protected = protected_reply_material(text)
+    # Terms inside compounds and supplied material describe the subject.
+    # Only use cues in the person's own request.
+    compound_spans = [match.span() for match in _WORD_RE.finditer(text) if "-" in match.group()]
+
+    def in_request(match: re.Match[str]) -> bool:
+        return not protected(*match.span()) and not any(
+            start <= match.start() < end for start, end in compound_spans
+        )
+
     facets = [
         name for name, pattern in _REQUEST_FACETS.items()
-        if any(
-            not any(start <= match.start() < end for start, end in compound_spans)
-            for match in pattern.finditer(text)
-        )
+        if any(in_request(match) for match in pattern.finditer(text))
     ]
     # "How" normally requests an explanation, except when it introduces a
     # comparison ("How does that compare...?"). That form asks one question.
-    comparison_spans = tuple(match.span() for match in _HOW_COMPARISON_RE.finditer(text))
+    comparison_spans = tuple(match.span() for match in _HOW_COMPARISON_RE.finditer(text) if in_request(match))
     how_requires_explanation = any(
-        not any(start <= match.start() < end for start, end in comparison_spans)
+        in_request(match) and not any(start <= match.start() < end for start, end in comparison_spans)
         for match in _HOW_RE.finditer(text)
     )
     if how_requires_explanation and "explain" not in facets:
