@@ -228,6 +228,48 @@ async def test_checked_specialist_output_changes_recurrent_state_only_through_th
 
 
 @pytest.mark.asyncio
+async def test_checked_specialist_result_does_not_wait_for_history_writes(monkeypatch):
+    import asyncio
+    from contextlib import nullcontext
+    from threading import Event, Lock
+
+    from core.cognition import invoking_herself as invoking
+    from core.runtime import what_she_learned as retained
+
+    started, may_finish, saved = Event(), Event(), Event()
+    writes = set()
+    guard = Lock()
+    published = []
+
+    def persist(world, _changed):
+        started.set()
+        if may_finish.wait(timeout=5):
+            with guard:
+                writes.add(world)
+                if len(writes) == 2:
+                    saved.set()
+        return True
+
+    monkeypatch.setattr(retained, "remember", persist)
+    monkeypatch.setattr(retained, "recall", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(retained, "_mutating_records", nullcontext)
+    monkeypatch.setattr(invoking, "publish_closed_invocation", lambda *args, **kwargs: published.append(kwargs))
+    concern = invoking.Concern("read this proof", "exact proof", "conversation", private=True)
+    try:
+        await asyncio.wait_for(
+            invoking.record_closed_invocation(concern, "test proof", {"status": "proved"}, 0.2, verified=True),
+            timeout=1,
+        )
+        assert published == [{"verified": True}]
+        assert await asyncio.to_thread(started.wait, 1)
+        assert not saved.is_set()
+    finally:
+        may_finish.set()
+    assert await asyncio.to_thread(saved.wait, 3)
+    assert writes == {invoking.KEPT, invoking.CAME_TO}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("broadcast", [False, True])
 async def test_inquiry_coverage_changes_recurrent_state_only_through_the_workspace(tmp_path, broadcast):
     from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE, InquiryObservation
