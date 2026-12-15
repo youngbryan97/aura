@@ -402,10 +402,8 @@ def _carry_it_out(
 ) -> Any:
     """Do the action already chosen, and write down what came of it.
 
-    Both entry points ran their own copy of this and the copies had drifted:
-    only one of them applied the action's own success test, so an action that
-    declared itself failed was recorded as kept whenever the idle loop was the
-    caller. One episode, one place.
+    The action applies its success check inside its transaction. Record the
+    disposition after the state it describes has settled.
     """
     from core.cognition.what_she_can_take_back import as_it_stands
     from core.cognition.what_she_could_do_next import DevelopmentalProposal
@@ -429,12 +427,6 @@ def _carry_it_out(
         started_by,
         f"{decided.action.name} gave {came_of_it!r}",
     )
-    if decided.action.succeeded is not None:
-        try:
-            came_of_it = came_of_it if decided.action.succeeded(came_of_it) else None
-        # not a failure: a success test that raises has failed the action it was judging.
-        except Exception:  # noqa: BLE001 - a success test that raises fails it
-            came_of_it = None
     if isinstance(came_of_it, DevelopmentalProposal):
         _note("proposal", started_by, str(came_of_it))
         return came_of_it

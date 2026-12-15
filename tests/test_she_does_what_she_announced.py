@@ -96,11 +96,15 @@ def test_an_action_that_declares_itself_failed_is_not_recorded_as_kept():
     held = dict(WHAT_SHE_COULD_DO)
     WHAT_SHE_COULD_DO.clear()
     try:
+        def make_change(situation=None):
+            WHAT_SHE_COULD_DO.pop("raw trial")
+            return "looks like it worked"
+
         action = what_she_could_do(
-            "one that says it worked and did not",
+            "raw trial",
             over="the words",
             kind="a probe",
-            do_it=lambda situation=None: "looks like it worked",
+            do_it=make_change,
             succeeded=lambda came: False,
             needs_a_case=False,
         )
@@ -112,6 +116,7 @@ def test_an_action_that_declares_itself_failed_is_not_recorded_as_kept():
         )
         _again, came_of_it = S.she_develops_herself(decided)
         assert came_of_it is None, "a failed action was recorded as kept"
+        assert WHAT_SHE_COULD_DO[action.name] is action
 
         from core.cognition.what_she_could_do_next import what_it_has_done
 

@@ -224,6 +224,7 @@ def _held_out_says_it_paid(name: str, before: Any, probe: Any) -> bool | None:
 
 def _and_takes_itself_back(
     name: str, do_it: Callable[..., Any], *, judges_itself: bool = False, target_family: str | None = None,
+    succeeded: Callable[[Any], bool] | None = None,
 ) -> Callable[..., Any]:
     """Wrap an action so a change is kept only on evidence, and undone otherwise.
 
@@ -268,6 +269,16 @@ def _and_takes_itself_back(
                 HOW_CHANGES_WERE_JUDGED["declined"] += 1
                 acted.last_outcome = "declined"
                 return None
+            if succeeded is not None:
+                try:
+                    accepted = succeeded(said)
+                except Exception as exc:  # noqa: BLE001 - a failed validator cannot admit its candidate
+                    logger.warning("The outcome check for %s raised %s.", name, type(exc).__name__)
+                    accepted = False
+                if not accepted:
+                    HOW_CHANGES_WERE_JUDGED["did not pay"] += 1
+                    acted.last_outcome = "did not pay"
+                    return None
             if isinstance(said, DevelopmentalProposal):
                 action = said.action
                 registry = f"{__name__}.WHAT_SHE_COULD_DO"
@@ -379,6 +390,7 @@ def what_she_could_do(
         kind=str(kind),
         do_it=_and_takes_itself_back(
             str(name), do_it, judges_itself=bool(judges_itself), target_family=target_family,
+            succeeded=succeeded,
         ),
         price=max(0, int(price)),
         written=written,
