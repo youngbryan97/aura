@@ -13758,7 +13758,11 @@ async def test_obligation_handoff_uses_exact_parent_partial_and_segment(monkeypa
     from core.brain import cognitive_engine as ce_module
     from core.brain.cognitive_engine import CognitiveEngine
     from core.brain.types import ThinkingMode
-    from core.utils.injected_blocks import stamp_runtime_payload
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, record_turn_world_evidence
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.security.prompt_fencing import fence
+    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_runtime_payload
 
     calls = []
 
@@ -13794,20 +13798,30 @@ async def test_obligation_handoff_uses_exact_parent_partial_and_segment(monkeypa
         ],
     }
 
-    thought = await CognitiveEngine()._direct_desktop_quick_reply(
-        segment,
-        ThinkingMode.FAST,
-        "user",
-        context,
-        timeout_s=180.0,
-    )
+    with bind_turn(TurnOutcome("t")), bind_turn_evidence_custody(session_id="s", turn_id="t"):
+        assert record_turn_world_evidence(fence("The source describes a binary heap.", label="observed passage"))
+        assert record_supporting_reply_evidence(
+            parent, producer="solver", source="heap operation", observed="The heap yields a logarithmic bound.",
+            scope="Only the supplied graph model.",
+        )
+        thought = await CognitiveEngine()._direct_desktop_quick_reply(
+            segment,
+            ThinkingMode.FAST,
+            "user",
+            context,
+            timeout_s=180.0,
+        )
 
     assert thought is not None
     call = calls[0]
-    assert call["messages"][1:-3] == [
+    assert call["messages"][1:-4] == [
         {"role": "user", "content": "Which algorithm?"},
         {"role": "assistant", "content": "Dijkstra."},
     ]
+    evidence = call["messages"][-4]
+    assert evidence["role"] == RUNTIME_EVIDENCE_ROLE
+    assert "The source describes a binary heap." in evidence["content"]
+    assert "Only the supplied graph model." in evidence["content"]
     assert call["messages"][-3:] == [
         {"role": "user", "content": parent},
         {"role": "assistant", "content": partial},

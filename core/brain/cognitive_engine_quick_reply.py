@@ -1220,7 +1220,8 @@ class _AnswersTheDesktopDirectly:
         # What she senses for this turn, and what she has verified that it bears on (L10).
         from .what_she_brings_to_a_turn import grounding_she_brings_off_the_loop
 
-        task_grounding_blocks.extend(await grounding_she_brings_off_the_loop(context, user_prompt))
+        if not (continuation_contract or obligation_contract):
+            task_grounding_blocks.extend(await grounding_she_brings_off_the_loop(context, user_prompt))
         kept_planted = None
         if not (continuation_contract or obligation_contract):
             kept_planted = await self._direct_desktop_quick_reply_kept_procedure(user_prompt, router, origin)
@@ -1257,13 +1258,18 @@ class _AnswersTheDesktopDirectly:
                 "[END RECENT COMPLETED CONVERSATION]"
             )
 
-        # Completion still needs the admitted conversation: references in the
-        # request or partial can depend on any earlier exchange. Keep that
-        # transcript while omitting newly assembled telemetry and advice.
-        # Sampler controls remain causal through router kwargs.
+        # Completion needs the observations for the original turn. Keep them
+        # while skipping a fresh read of ambient state or unrelated memory.
         if continuation_contract or obligation_contract:
+            from core.conversation.supporting_evidence import fenced_specialist_findings
+            from core.conversation.turn_evidence_custody import turn_world_evidence
+
+            request = obligation_parent_request if obligation_contract else user_prompt
+            findings = fenced_specialist_findings(request)
             contract_grounding_blocks = []
-            task_grounding_blocks = []
+            task_grounding_blocks = list(turn_world_evidence())
+            if findings:
+                task_grounding_blocks.append(findings)
             ambient_grounding_blocks = []
 
         router_generation_metadata: dict[str, Any] = {}

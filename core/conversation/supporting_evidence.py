@@ -5,7 +5,10 @@ from __future__ import annotations
 from hashlib import sha256
 from typing import Literal
 
-from core.conversation.turn_evidence_custody import current_turn_evidence_custody, record_turn_grounding
+from core.conversation.turn_evidence_custody import (
+    current_turn_evidence_custody,
+    record_turn_grounding,
+)
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.turn_outcome import current_turn
 
@@ -73,6 +76,17 @@ def supporting_reply_evidence(request: str, *, producer: str | None = None) -> s
 def supporting_reply_dispositions(request: str) -> str:
     """Render pending specialist results without granting finding or completion authority."""
     return _render_support(_DISPOSITION_KIND, request)
+
+
+
+def fenced_specialist_findings(request: str) -> str:
+    """Quote the current request's observations and unresolved computations for language generation."""
+    from core.security.prompt_fencing import fence
+
+    material = "\n".join(filter(None, (
+        supporting_reply_evidence(request), supporting_reply_dispositions(request),
+    )))
+    return fence(material, label="specialist findings and limits for this request") if material else ""
 
 
 def _render_support(kind: str, request: str, producer: str | None = None) -> str:

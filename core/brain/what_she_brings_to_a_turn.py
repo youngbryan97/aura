@@ -32,9 +32,12 @@ def grounding_she_brings(context: dict[str, Any], request: str) -> list[str]:
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("Turn sensory evidence unavailable: %s", exc)
     try:
+        from core.conversation.supporting_evidence import fenced_specialist_findings
         from core.conversation.turn_evidence_custody import turn_world_evidence
 
         blocks.extend(str(read) for read in turn_world_evidence() if str(read).strip())
+        if findings := fenced_specialist_findings(request):
+            blocks.append(findings)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("What was read for this turn unavailable: %s", exc)
     try:

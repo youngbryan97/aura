@@ -117,10 +117,13 @@ class _ServesTheTurn:
         # remark read "WHAT HAPPENS AFTER THIS REPLY: your own browser opens youtube.com" and said so, mid-video).
         asked = "" if context.get("her_own_turn") else visible_user_prompt
         if asked and not isolated_generation_contract:
+            from core.conversation.supporting_evidence import fenced_specialist_findings
             from core.conversation.turn_evidence_custody import current_turn_evidence_custody, turn_world_evidence
 
             given = turn_world_evidence()
             task_grounding_blocks.extend(given)
+            if findings := fenced_specialist_findings(asked):
+                task_grounding_blocks.append(findings)
             custody = None if given else current_turn_evidence_custody()
             withheld = custody.why_its_sources_are_withheld() if custody is not None else ""
             if withheld:
