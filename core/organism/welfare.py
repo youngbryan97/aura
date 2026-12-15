@@ -120,8 +120,8 @@ class WelfareModel:
 
     # ── interest sources (each self-contained and failure-isolated) ──
 
-    def _memory_integrity(self) -> InterestReading:
-        """Headroom under the lethal memory ceiling the watchdog enforces.
+    def _memory_integrity(self, adding_mb: float = 0.0) -> InterestReading:
+        """Headroom under the lethal memory ceiling the watchdog enforces, with ``adding_mb`` more held in her tree.
 
         Her tree is read by physical footprint, as allostasis reads it, and the
         interest holds optional work back where the watchdog starts freeing
@@ -158,6 +158,7 @@ class WelfareModel:
                 return InterestReading(
                     "memory_integrity", 0.5, "memory telemetry unavailable"
                 )
+        managed_mb += max(0.0, float(adding_mb))
         satisfaction = _clamp(1.0 - (managed_mb / lethal_mb))
         return InterestReading(
             "memory_integrity",
@@ -298,6 +299,16 @@ def get_welfare_model() -> WelfareModel:
                     action="continued with unregistered welfare model",
                 )
         return _MODEL_SINGLETON
+
+
+def what_holding_more_would_hold_back(adding_mb: float) -> str:
+    """The reason optional work would be held back with ``adding_mb`` more held in her tree, as welfare_block_reason
+    gives it for memory, and "" where it would not be. Whatever adds memory for optional work asks this before it takes
+    it, so that it takes none that would hold all the rest of her optional work back."""
+    reading = get_welfare_model()._memory_integrity(adding_mb)
+    if reading.satisfaction < reading.blocks_below:
+        return f"welfare_{reading.name}_{reading.satisfaction:.2f}"
+    return ""
 
 
 def welfare_block_reason() -> str:

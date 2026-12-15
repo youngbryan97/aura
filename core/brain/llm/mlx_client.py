@@ -78,7 +78,7 @@ from core.brain.llm.mlx_client_native_xml import (  # noqa: F401  (re-exported: 
     _strip_native_xml_framing,
     _tool_parameter_properties,
 )
-from core.brain.llm.models_let_go_when_idle import hers_puts_off_what_she_does
+from core.brain.llm.models_let_go_when_idle import held_when_let_go, hers_puts_off_what_she_does
 from core.brain.nonparametric_binding import principal_of_the_turn
 from core.conversation.continuation import continuation_state_text
 from core.runtime.atomic_writer import atomic_write_text
@@ -106,6 +106,7 @@ from core.utils.deadlines import (  # noqa: F401  (read at call time by the lift
 )
 from core.utils.memory_monitor import (
     get_memory_pressure_snapshot,  # noqa: F401  (read at call time by the lifted module)
+    process_memory_bytes,
 )
 from core.utils.task_tracker import get_task_tracker
 
@@ -11707,6 +11708,12 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         process = self._process
         if process is not None and getattr(process, "pid", None):
             freed_bytes = _observed_process_rss_bytes(int(process.pid))
+            # Its resident pages leave out the memory its model holds on the GPU, which its footprint counts.
+            try:
+                held_when_let_go(self.model_path, int(process_memory_bytes(int(process.pid))))
+            except (OSError, RuntimeError, ValueError,
+                    psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess) as exc:
+                logger.debug("what the worker held as it was let go could not be read: %s", exc)
 
         # CP126 dcae0f1f. Two lock-free safety checks only SHRINK the window;
         # they cannot close it. A request admitted between the last check and

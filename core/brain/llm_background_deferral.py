@@ -471,6 +471,15 @@ class _DefersBackgroundWork:
             # worker is the shed's to answer; critical kernel pressure and the process limit below still hold.
             max_pressure, min_available = 100.0, 0.0
         elif name == BRAINSTEM_ENDPOINT:
+            # Admission asks the shed's question too: the lane is let go as soon as her own memory is what holds all
+            # her optional work back (core/brain/llm/models_let_go_when_idle.py), so it is not loaded where it would
+            # put her there.
+            from core.brain.llm.model_registry import get_brainstem_path
+            from core.brain.llm.models_let_go_when_idle import what_loading_it_would_hold_back
+
+            held_back = what_loading_it_would_hold_back(get_brainstem_path())
+            if held_back:
+                return f"desktop_background_her_own_line:{name}:{held_back}"
             # Brainstem's floor comes from the model bound to the lane.
             #
             # It was 22.0, calibrated when the lane held a 9B at about 6GB. The
