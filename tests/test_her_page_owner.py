@@ -6,16 +6,38 @@ One of them put a subreddit's name into a script's text, so a name with a quote 
 from __future__ import annotations
 
 import ast
+import asyncio
 from pathlib import Path
 
 import pytest
 
-from core.runtime.page_gateway import PageRefused, PageScript, get_page_gateway, page_script
+from core.runtime.page_gateway import PageRefused, PageScript, await_browser_call, get_page_gateway, page_script
 
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parent.parent
 _DECLARED = page_script("(n) => n + 1")
+
+
+@pytest.mark.asyncio
+async def test_browser_timeout_settles_the_protocol_callback_before_recovery():
+    loop = asyncio.get_running_loop()
+    reply = loop.create_future()
+    started = asyncio.Event()
+
+    async def navigation():
+        # Playwright observes cancellation through the issuing task's completion.
+        asyncio.current_task().add_done_callback(lambda task: reply.cancel() if task.cancelled() else None)
+        started.set()
+        await asyncio.wait([reply])
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(None) as budget:
+            loop.call_soon(budget.reschedule, loop.time())
+            await await_browser_call(navigation())
+    assert started.is_set()
+    await asyncio.sleep(0)
+    assert reply.cancelled()
 
 
 class _Page:

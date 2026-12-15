@@ -16,6 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 from core.runtime.errors import record_degradation
+from core.runtime.page_gateway import await_browser_call
 from core.verify.invariants import Violation, invariant
 
 logger = logging.getLogger("Aura.BrowserPresence")
@@ -100,7 +101,7 @@ async def show_activity(browser: Any, action: str, *, stage: str = "started", bo
                 _VISIBLE_UNTIL[page] = math.inf
             except TypeError:
                 pass  # A transport without weak-reference support cannot track its overlay.
-        point = await asyncio.wait_for(page.evaluate(
+        point = await await_browser_call(page.evaluate(
             "data => window.__auraBrowserPresence?.show(data)",
             {"action": action, "stage": stage, "box": box, "point": _last_point_of(browser)},
         ), timeout=.5)
@@ -145,7 +146,7 @@ async def without_presence(page: Any, clip: dict | None = None) -> AsyncIterator
     capture_id = uuid.uuid4().hex
     try:
         try:
-            await asyncio.wait_for(page.evaluate(
+            await await_browser_call(page.evaluate(
                 "({ id, clip }) => window.__auraBrowserPresence?.suspend(id, clip)",
                 {"id": capture_id, "clip": clip},
             ), timeout=.5)
@@ -156,7 +157,7 @@ async def without_presence(page: Any, clip: dict | None = None) -> AsyncIterator
         # A cancelled or unanswered call may already have reached the page.
         # Releasing only this capture is safe even when it never suspended.
         try:
-            await asyncio.wait_for(page.evaluate(
+            await await_browser_call(page.evaluate(
                 "id => window.__auraBrowserPresence?.resume(id)", capture_id,
             ), timeout=.5)
         except (*_ERRORS, _PageError) as why:

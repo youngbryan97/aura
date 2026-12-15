@@ -20,17 +20,28 @@ for a page in a test is driven as before.
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 from collections import Counter
 from typing import Any
 from urllib.parse import urlsplit
 
-__all__ = ["PageGateway", "PageRefused", "PageScript", "get_page_gateway", "page_script"]
+__all__ = ["PageGateway", "PageRefused", "PageScript", "await_browser_call", "get_page_gateway", "page_script"]
 
 _DECLARING = object()
 
 #: What an address may be: a web page, a file of hers, or a blank page.
 _SCHEMES = frozenset({"http", "https", "file", "about"})
+
+
+async def await_browser_call(operation: Any, *, timeout: float | None = None) -> Any:
+    """Let Playwright observe cancellation even if the caller recovers from it.
+
+    Playwright cancels its protocol future when the task issuing the call
+    finishes cancelled. A timeout caught inside that same task leaves the
+    future orphaned until the browser closes. Always join the child here.
+    """
+    return await asyncio.wait_for(asyncio.ensure_future(operation), timeout=timeout)
 
 
 class PageRefused(PermissionError):

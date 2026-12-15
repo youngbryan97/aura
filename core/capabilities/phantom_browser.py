@@ -42,7 +42,7 @@ from core.runtime.errors import (
 from core.runtime.flags import FlagKind as _FlagKind
 from core.runtime.flags import declare as _declare
 from core.runtime.lockdep import checked_async_lock
-from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
 from core.runtime.runtime_hygiene import get_runtime_hygiene
 from core.runtime.wall_clock import monotonic_time
 from core.utils.readable_text import published_canonical_address
@@ -1049,8 +1049,9 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             page.on("download", heard)
         started = time.monotonic()
         try:
-            response = await get_page_gateway().go_to(page, url, source="phantom_browser.browse",
-                                                      timeout=_NAVIGATION_MS, wait_until='domcontentloaded')
+            response = await await_browser_call(get_page_gateway().go_to(
+                page, url, source="phantom_browser.browse", timeout=_NAVIGATION_MS, wait_until="domcontentloaded",
+            ))
             await self._human_delay(1, 2)
         except (RuntimeError, AttributeError, TypeError, ValueError, PlaywrightError) as e:
             if not downloads and "Download is starting" in str(e):
@@ -1892,7 +1893,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
         ``5d5a051a``).
         """
         try:
-            await asyncio.wait_for(close_factory(), timeout=close_timeout)
+            await await_browser_call(close_factory(), timeout=close_timeout)
             return True
         except asyncio.CancelledError:
             # Cancellation is the caller's decision, not a cleanup failure.
