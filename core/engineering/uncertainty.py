@@ -239,6 +239,7 @@ def propagate(
     *,
     unit: str = "",
     relative_step: float = 1e-6,
+    strict: bool = False,
 ) -> UncertaintyBudget:
     """First-order uncertainty propagation, the GUM's law of propagation.
 
@@ -250,6 +251,8 @@ def propagate(
     names = list(inputs)
     centre = {name: inputs[name].value for name in names}
     base = float(function(**centre))
+    if strict and not math.isfinite(base):
+        raise ValueError("the calculation has no finite central value")
     contributions: list[tuple[str, float, float]] = []
     variance = 0.0
     for name in names:
@@ -267,10 +270,14 @@ def propagate(
         # not a failure: a reading that cannot be taken, or that is not a
         # number when it is, leaves this at the value below.
         except (ValueError, ZeroDivisionError, ArithmeticError):
+            if strict:
+                raise
             sensitivity = 0.0
         contribution = sensitivity * entry.standard
         contributions.append((name, sensitivity, contribution))
         variance += contribution * contribution
+    if strict and not math.isfinite(variance):
+        raise ValueError("the calculation has no finite first-order uncertainty")
     result = Uncertain(
         base,
         math.sqrt(variance),

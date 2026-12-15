@@ -142,7 +142,11 @@ runs the bounded worker. The same handoff has been exercised with a
 checked deduction, a logical counterexample, a unit conversion, and
 uncertainty propagation. The reply carries the result and its method,
 including the assumptions of the uncertainty calculation. The turn
-still leaves any application to the situation open.
+still leaves any application to the situation open. A request to read
+a file or fetch an address and solve the observed problem now uses the
+same contracts. The result receipt binds to the complete source and its
+read receipt. The unit and uncertainty workers withhold a checked result
+when the calculation overflows or a required derivative cannot be measured.
 
 ## Irony, amusement, and play
 

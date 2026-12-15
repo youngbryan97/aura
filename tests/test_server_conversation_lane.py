@@ -18779,7 +18779,7 @@ async def test_native_support_only_starts_a_registered_well_formed_problem(monke
     async def unexpected_worker(*_args, **_kwargs):
         pytest.fail("the source does not authorize a native problem worker")
 
-    monkeypatch.setattr("core.cognition.worked_apart.worked_apart", unexpected_worker)
+    monkeypatch.setattr("core.cognition.worked_apart._run_worker", unexpected_worker)
     await record_computational_support(request_text)
 
 

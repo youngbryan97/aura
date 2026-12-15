@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from core.cognition.floor_execution import FLOOR_INPUT_DEFERRED, FLOOR_TASK_TOOL, FloorAnswer, FloorInputDeferred
+from core.cognition.floor_execution import FLOOR_INPUT_DEFERRED, FloorAnswer, FloorInputDeferred
 from core.cognition.floor_execution import read_floor_input as read_floor_input
 from core.cognition.floor_execution import work_out_floor_problem as work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
     from core.agency.task_result_bindings import ObservedFileText
     from core.cognition.operation_requests import OperationReading
+    from interface.routes.chat_http_shapes import OperationOutput
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,38 @@ def _render_floor_answer(answer: FloorAnswer, admitted: FloorTurnInput) -> str:
     return answer.text
 
 
+async def _work_observed_native_problem(
+    message: str, *, medium: str, digest: str, budget_s: float,
+) -> OperationOutput | None:
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.native_problem import work_out_native_problem
+    from core.runtime.errors import record_degradation
+    from core.runtime.the_turn_clock import time_for_supporting_read
+    from core.runtime.turn_outcome import current_turn
+    from interface.routes.chat_http_shapes import OperationOutput
+
+    budget = time_for_supporting_read(budget_s)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    answer = await work_out_native_problem(message, within_s=budget, source_roots=(f"{medium}-reading:{digest}",))
+    if answer is None:
+        return None
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("observed_native_problem", {
+            "medium": medium, "observation_sha256": digest, "backend": answer.backend,
+            "complete": answer.complete, "receipt_sha256": answer.receipt["receipt_sha256"],
+        }, once=True)
+    way = answer.receipt["way"]
+    concern = Concern(message, way, task="conversation", private=True, has_s=budget, no_more_than="pure_compute")
+    try:
+        await record_closed_invocation(concern, way, answer.receipt, loop.time() - began, verified=answer.complete)
+    except (OSError, ValueError, RuntimeError) as exc:
+        record_degradation("chat.observed_native_problem", exc, enforce_failure_policy=False,
+                           action="kept the checked result after its activity record failed")
+    status = "native_problem_checked" if answer.complete else "native_problem_unresolved"
+    return OperationOutput(answer.text, answer.complete, status=status)
+
+
 async def run_bound_source_computation(
     said: str, request: SourceComputationRequest, *, budget_s: float,
 ) -> JSONResponse | None:
@@ -85,7 +118,7 @@ async def run_bound_source_computation(
     if scope is None or custody is None or turn is None or not _active_owner(said):
         return None
     procedure = request.procedure
-    compute = procedure.__name__ if procedure is not None else FLOOR_TASK_TOOL
+    compute = procedure.__name__ if procedure is not None else "solve_observed_problem"
     is_http = source.name == HttpRequestSkill.name
     medium = "http" if is_http else "file"
     source_open = f"{medium}_proof_source_open" if procedure is None else "file_procedure_source_open"
@@ -140,9 +173,11 @@ async def run_bound_source_computation(
                 "procedure_receipt_sha256": artifact["receipt_sha256"],
             }, once=True)
             return OperationOutput(result["summary"], True, status="procedure_checked")
+        if (checked := await _work_observed_native_problem(message, medium=medium, digest=digest, budget_s=budget_s)) is not None:
+            return checked
         admitted = await read_floor_input(message)
         if admitted is None:
-            return OperationOutput("The text was read. It did not supply a complete integer problem.",
+            return OperationOutput("The text was read. It did not supply a complete problem the solvers could use.",
                                    status=f"{medium}_proof_problem_open")
         answer = await work_out_floor_problem(
             message, admitted, task="conversation", origin=f"operator-floor-{medium}",

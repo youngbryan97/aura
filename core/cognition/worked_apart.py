@@ -296,11 +296,16 @@ def _how_sure(given: Mapping[str, Any]) -> tuple[str, str, str]:
 
     expression = str(given["expression"])
     inputs = {str(one["name"]): Uncertain(float(one["value"]), float(one["plus_or_minus"])) for one in given["inputs"]}
-    if not inputs:
-        raise ValueError("nothing in it is uncertain")
-    budget = propagate(lambda **values: float(exact(expression, dict(values))), inputs)
+    if (not inputs or len(inputs) != len(given["inputs"])
+            or any(not math.isfinite(one.value) or not math.isfinite(one.standard) or one.standard < 0
+                   for one in inputs.values())):
+        raise ValueError("uncertainty needs distinct finite inputs and nonnegative standard uncertainties")
+    budget = propagate(lambda **values: float(exact(expression, dict(values))), inputs, strict=True)
     said = ", ".join(f"{name} = {u.value:g} ± {u.standard:g}" for name, u in inputs.items())
-    return (f"{expression} with {said}", f"{budget.result.value:g} ± {budget.result.standard:g}, most of it from {budget.dominant()}",
+    estimate = f"{budget.result.value:g} ± {budget.result.standard:g}"
+    if budget.result.standard > 0:
+        estimate += f", with the largest contribution from {budget.dominant()}"
+    return (f"{expression} with {said}", estimate,
             "standard uncertainties carried through to first order, taking the inputs not to depend on each other")
 
 
@@ -311,7 +316,10 @@ def _quantity(given: Mapping[str, Any]) -> tuple[str, str, str]:
     (base, what), (zero, other), (one, _) = convert(value, unit), convert(0.0, to), convert(1.0, to)
     if what != other:
         return f"{value:g} {unit} in {to}", "it cannot be: they measure different things", "their dimensions were compared"
-    return f"{value:g} {unit} in {to}", f"{(base - zero) / (one - zero):.10g} {to}", "converted, and their dimensions agree"
+    result = (base - zero) / (one - zero)
+    if not math.isfinite(result):
+        raise ValueError("the converted magnitude cannot be represented")
+    return f"{value:g} {unit} in {to}", f"{result:.10g} {to}", "converted, and their dimensions agree"
 
 
 def _game(given: Mapping[str, Any]) -> tuple[str, str, str]:

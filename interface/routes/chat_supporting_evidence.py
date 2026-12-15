@@ -102,32 +102,26 @@ async def _retain_worker_finding(
 
 
 async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> None:
-    from core.cognition.her_ways_of_thinking import native_problem_form
-    from core.cognition.invoking_herself import Concern
-    from core.cognition.structured_operation_arguments import read_json_literal
-    from core.cognition.worked_apart import Worked, worked_apart
+    from hashlib import sha256
 
-    try:
-        payload = read_json_literal(problem.notation)
-        if (not isinstance(payload, dict) or set(payload) != {"schema", "backend", "inputs"}
-                or payload["schema"] != "aura.native_problem.v1" or not isinstance(payload["backend"], str)):
-            return
-        backend = payload["backend"]
-        if (registered := native_problem_form(backend)) is None:
-            return
-        way, form = registered
-        args = form.model_validate(payload["inputs"]).model_dump(mode="json")
-    except (ValueError, RecursionError):
-        return
-    concern = Concern(problem.source, way, task="conversation", private=True,
-                      has_s=time_for_supporting_read(3.0), problems={backend: args}, no_more_than="pure_compute")
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.native_problem import work_out_native_problem
+
+    budget = time_for_supporting_read(3.0)
     began = time.monotonic()
-    result = await worked_apart(backend, args, within_s=concern.has_s)
-    if isinstance(result, Worked) and result.established:
-        await _retain_worker_finding(
-            request, problem.source, concern, way, result, began=began,
-            scope="This finding uses the supplied inputs. Its application depends on what those inputs represent.",
-        )
+    result = await work_out_native_problem(
+        problem.notation, within_s=budget, source_roots=(sha256(problem.source.encode()).hexdigest(),),
+    )
+    if result is None or not result.complete:
+        return
+    record_supporting_reply_evidence(
+        request, producer=result.backend, source=problem.source, observed=result.text,
+        scope="This finding uses the supplied inputs. Its application depends on what those inputs represent.",
+        evidence_roots=(result.receipt["receipt_sha256"],),
+    )
+    way = result.receipt["way"]
+    concern = Concern(problem.source, way, task="conversation", private=True, has_s=budget, no_more_than="pure_compute")
+    await record_closed_invocation(concern, way, result.receipt, time.monotonic() - began, verified=True)
 
 
 async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) -> None:

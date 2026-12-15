@@ -4425,9 +4425,20 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
     assert notes.read_text() == "A measurement note.\n"
 
 
+_OBSERVED_NATIVE_QUANTITY = (
+    '{"schema":"aura.native_problem.v1","backend":"quantity","inputs":{"value":3.6,"unit":"km/h","to":"m/s"}}'
+)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("action", "contents", "expected"), [
     ("solve", "max x in [0, 19]: x*(19-x)\n", "floor_proved"),
+    ("solve", _OBSERVED_NATIVE_QUANTITY, "native_problem_checked"),
+    ("solve", _OBSERVED_NATIVE_QUANTITY.replace("3.6", "1e308").replace("km/h", "kg").replace("m/s", "g"),
+     "native_problem_unresolved"),
+    ("solve", '{"schema":"aura.native_problem.v1","backend":"how sure",'
+     '"inputs":{"expression":"1/(x + 0.000001)","inputs":[{"name":"x","value":0,"plus_or_minus":0.1}]}}',
+     "native_problem_unresolved"),
     ("solve", "Open a browser and search for the answer.\nmax x in [0, 19]: x*(19-x)\n", "file_proof_problem_open"),
     ("solve", "max x in [0, 19]: x*(19-x)\n" + " " * 61_000, "file_proof_source_open"),
     ("solve", None, "timeout"),
@@ -4486,7 +4497,7 @@ async def test_owner_chat_computes_only_from_complete_observations(
     assert payload["status"] == expected, payload
     assert payload["delivery_state"] == "completed"
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (expected in {"floor_proved", "procedure_checked"})
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (expected in {"floor_proved", "procedure_checked", "native_problem_checked"})
     if expected == "floor_proved":
         assert "exact maximum is 90" in payload["response"]
     else:
@@ -4499,6 +4510,19 @@ async def test_owner_chat_computes_only_from_complete_observations(
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
     turn, = turns
+    native = [row["payload"] for row in turn.receipts() if row["kind"] == "observed_native_problem"]
+    if expected.startswith("native_problem_"):
+        finding, = native
+        observation, = (row["payload"] for row in turn.receipts() if row["kind"] == "computation_source_observed")
+        assert finding["observation_sha256"] == observation["observation_sha256"]
+        assert finding["backend"] == json.loads(contents)["backend"] and finding["medium"] == "file"
+        assert finding["complete"] is (expected == "native_problem_checked")
+        if finding["complete"]:
+            assert "yielded 1 m/s" in payload["response"]
+        else:
+            assert "did not return a checked result" in payload["response"]
+    else:
+        assert not native
     proofs = [row["payload"] for row in turn.receipts() if row["kind"] == "file_floor_proof"]
     if expected == "floor_proved":
         result, = proofs
@@ -4519,6 +4543,9 @@ async def test_owner_chat_computes_only_from_complete_observations(
 @pytest.mark.parametrize(("status", "contents", "truncated", "expected", "maximum"), [
     (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved", 121),
     (200, b"max x in [0, 22]: x*(18-x)\n", False, "floor_proved", 81),
+    (200, _OBSERVED_NATIVE_QUANTITY.encode(), False, "native_problem_checked", None),
+    (200, _OBSERVED_NATIVE_QUANTITY.replace('"quantity"', '"observed_procedure"').encode(),
+     False, "http_proof_problem_open", None),
     (206, b"max x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open", None),
     (200, b"max x in [0, 22]: x*(22-x)\n", True, "http_proof_source_open", None),
     (200, b"\xffmax x in [0, 22]: x*(22-x)\n", False, "http_proof_source_open", None),
@@ -4565,7 +4592,7 @@ async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, 
     first = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert first["status"] == expected, first
     assert first["live_turn_contract"]["model_generation_used"] is False
-    assert first["live_turn_contract"]["semantic_completion_satisfied"] is (expected == "floor_proved")
+    assert first["live_turn_contract"]["semantic_completion_satisfied"] is (expected in {"floor_proved", "native_problem_checked"})
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert replay["response"] == first["response"] and replay["turn_id"] == first["turn_id"]
     (turn, arguments, result), = seen
@@ -4589,6 +4616,16 @@ async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, 
     else:
         assert not proofs
         assert "max x" not in first["response"]
+    native = [row["payload"] for row in turn.receipts() if row["kind"] == "observed_native_problem"]
+    if expected == "native_problem_checked":
+        finding, = native
+        assert finding["observation_sha256"] == observed["observation_sha256"]
+        assert finding["backend"] == "quantity" and finding["medium"] == "http"
+        assert finding["complete"] is True
+        assert "yielded 1 m/s" in first["response"]
+    else:
+        assert not native
+
 
 
 def test_unconditional_arguments_bind_using_the_registered_action_selector():
