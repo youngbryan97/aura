@@ -19139,6 +19139,45 @@ async def test_marked_mathematics_survives_unavailable_or_overbudget_prose_parse
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("notation", "producer", "disposition"), [
+    ("max x in [0, 22]: x*(22-x)", "floor", "deferred"),
+    ("max x in [0, 22]: x*(22-x)", "floor", "unresolved"),
+    ("3*x + 5 = 17", "symbolic mathematics", "unresolved"),
+])
+async def test_an_open_formal_computation_leaves_its_own_scoped_disposition(
+    monkeypatch, notation, producer, disposition,
+):
+    from core.cognition.floor_execution import FloorAnswer
+    from core.cognition.worked_apart import Worked
+    from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    async def floor(_message, admitted, **_kwargs):
+        assert admitted.data
+        receipt = {"resource_admission": {"reason": "no specialist lane"}} if disposition == "deferred" else None
+        return FloorAnswer("No checked optimum.", "floor_unresolved", receipt)
+
+    async def symbolic(_concern):
+        return Worked("mathematics", notation, "Unconfirmed candidate x = 4", "", {"status": "unresolved"})
+
+    monkeypatch.setattr("core.cognition.floor_execution.work_out_floor_problem", floor)
+    monkeypatch.setattr("core.cognition.her_ways_of_thinking.mathematics", symbolic)
+    message = rf"What follows from \({notation}\)? Also independently check \(240 * 12\)."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="open-formal-computation", turn_id=turn.turn_id) as custody:
+        await record_computational_support(message)
+        assert "2880" in supporting_reply_evidence(message)
+        assert "candidate" not in supporting_reply_evidence(message)
+        assert supporting_reply_dispositions(message) == (
+            f"The {producer} computation in this request is {disposition}. The runtime has no checked result from it."
+        )
+        assert supporting_reply_dispositions("A different request.") == ""
+        assert custody.complete_answer(message) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", [
     _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),
     _supporting_native_problem("observed_procedure", {"text": "", "path": "/tmp/example", "apply": True}),

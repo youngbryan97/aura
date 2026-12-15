@@ -6,6 +6,7 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import TYPE_CHECKING
 
 from core.conversation.computable_math import complete_arithmetic_term
@@ -128,8 +129,6 @@ async def _retain_worker_finding(
 
 
 async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> None:
-    from hashlib import sha256
-
     from core.cognition.invoking_herself import Concern, publish_closed_invocation, record_closed_invocation
     from core.cognition.native_problem import work_out_native_problem
 
@@ -161,7 +160,7 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
     from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
     from core.cognition.her_ways_of_thinking import mathematics
     from core.cognition.invoking_herself import Concern
-    from core.cognition.worked_apart import Worked
+    from core.cognition.worked_apart import DeferredWork, Worked
 
     if (admitted := await read_floor_input(problem.notation)) is not None:
         answer = await work_out_floor_problem(problem.notation, admitted, task="conversation", origin="operator-floor-support")
@@ -170,6 +169,13 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
                 request, producer="floor", source=problem.source, observed=answer.text,
                 scope="The proof is over the stated model and its constraints.",
                 evidence_roots=(answer.receipt["receipt_sha256"],),
+            )
+        else:
+            receipt = answer.receipt if answer is not None and answer.receipt is not None else {}
+            record_supporting_computation_disposition(
+                request, producer="floor", source=problem.source,
+                status="deferred" if receipt.get("resource_admission") is not None else "unresolved",
+                evidence_roots=(receipt.get("receipt_sha256") or admitted.source_sha256,),
             )
         return
     if not problem.marked:
@@ -182,6 +188,12 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
         await _retain_worker_finding(
             request, problem.source, concern, "working out mathematics exactly", answer, began=began,
             scope="The result follows from the written mathematical problem. Its application depends on what the equation represents.",
+        )
+    elif isinstance(answer, (DeferredWork, Worked)):
+        record_supporting_computation_disposition(
+            request, producer="symbolic mathematics", source=problem.source,
+            status="deferred" if isinstance(answer, DeferredWork) else "unresolved",
+            evidence_roots=(sha256(problem.source.encode()).hexdigest(),),
         )
 
 
