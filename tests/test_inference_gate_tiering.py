@@ -5542,3 +5542,20 @@ async def test_typed_action_episode_suppresses_generic_recent_action_replay(monk
 
     assert ambient == ["## PRESENT MOMENT\nnow"]
     assert task == []
+
+
+def test_grounding_budget_preserves_quotation_boundary_for_an_observed_document():
+    from core.security.prompt_fencing import fence, fence_id_pattern
+
+    source = fence("The observed document begins here. " + "evidence " * 1000, label="observed reading")
+    fitted = InferenceGate._fit_grounding_blocks(
+        contract_blocks=["Use the supplied observations."],
+        task_blocks=[source],
+        ambient_blocks=[],
+        limit=450,
+    )
+    opening, closing = fence_id_pattern().findall(fitted)
+    assert opening.split()[1] == closing[:-1].split()[1]
+    assert "The observed document begins here." in fitted
+    assert "[Evidence excerpt truncated]" in fitted
+    assert len(fitted) <= 450

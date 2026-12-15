@@ -1243,28 +1243,33 @@ class _BuildsAndFitsThePrompt:
     ) -> str:
         """Fit complete evidence blocks using declared semantic priority.
 
-        Call order is not authority. Turn contracts and task-specific evidence
-        precede ambient state even when ambient collectors happen to run first.
-        A trailing block is dropped whole because a partial readout can change
-        the meaning of the evidence it carries.
+        Turn contracts and task-specific evidence take priority over ambient
+        state. Long quotations can supply a marked excerpt without losing the
+        scope boundary around the evidence.
         """
+        from core.security.prompt_fencing import bounded_evidence_prefix, fence_id_pattern
+
         kept: list[str] = []
         spent = 0
-        ordered_blocks = [*contract_blocks, *task_blocks, *ambient_blocks]
-        for block in ordered_blocks:
+        ordered_blocks = [
+            *((block, False) for block in contract_blocks),
+            *((block, True) for block in task_blocks),
+            *((block, False) for block in ambient_blocks),
+        ]
+        for block, source_evidence in ordered_blocks:
             text = str(block or "").strip()
+            room = limit - spent - (2 if kept else 0)
+            if not text or room <= 0:
+                continue
+            if len(text) > room:
+                if kept and not (source_evidence and fence_id_pattern().search(text)):
+                    continue
+                text = bounded_evidence_prefix(text, room)
             if not text:
                 continue
-            cost = len(text) + (2 if kept else 0)
-            if kept and spent + cost > limit:
-                continue
+            spent += len(text) + (2 if kept else 0)
             kept.append(text)
-            spent += cost
-        if not kept:
-            return ""
-        joined = "\n\n".join(kept)
-        # A single block larger than the whole allowance still has to fit.
-        return joined if len(joined) <= limit else joined[: max(1, limit - 1)].rstrip()
+        return "\n\n".join(kept)
 
     def _compact_prebuilt_messages(
         self,
