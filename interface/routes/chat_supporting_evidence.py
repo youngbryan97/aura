@@ -174,6 +174,12 @@ async def record_computational_support(request: str) -> None:
     try:
         async with asyncio.timeout(time_for_supporting_read(5.0)):
             for problem in subproblems.formal:
-                await _prove_written_subproblem(request, problem)
-    except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                try:
+                    await _prove_written_subproblem(request, problem)
+                except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                    record_degradation(
+                        "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
+                        action="continued with the independent problems in the same request",
+                    )
+    except TimeoutError as exc:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)

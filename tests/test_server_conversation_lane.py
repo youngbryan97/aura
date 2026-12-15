@@ -18778,6 +18778,35 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
 
 
 @pytest.mark.asyncio
+async def test_an_independent_problem_is_still_checked_after_the_previous_worker_fails(monkeypatch):
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    first = _supporting_native_problem("logic", {
+        "letters": [{"letter": "p", "says": "the light is green"}], "premises": ["p"], "goal": "p",
+    })
+    second = _supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
+    message = first + "\n\n" + second[second.index("```"):]
+    from core.cognition import native_problem
+
+    work = native_problem.worked_apart
+
+    async def work_with_one_unavailable_backend(engine, given, *, within_s):
+        if engine == "logic":
+            raise OSError("logic worker unavailable")
+        return await work(engine, given, within_s=within_s)
+
+    monkeypatch.setattr(native_problem, "worked_apart", work_with_one_unavailable_backend)
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="multi-problem", turn_id=turn.turn_id):
+        await record_computational_support(message)
+        assert "yielded 1 m/s" in supporting_reply_evidence(message, producer="quantity")
+        assert not supporting_reply_evidence(message, producer="logic")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("request_text", [
     _supporting_native_problem("quantity", {"value": "3.6", "unit": "km/h", "to": "m/s"}),
     _supporting_native_problem("observed_procedure", {"text": "", "path": "/tmp/example", "apply": True}),
