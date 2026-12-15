@@ -11,7 +11,7 @@ from math import isfinite
 
 from core.evaluation.matched_budget import ConditionBudget
 from core.evaluation.paired_replication import _sha, build_paired_replication_plan
-from core.evaluation.preregistration import Preregistration
+from core.evaluation.preregistration import Preregistration, canonical_hash
 
 _REQUIRED_COMPARISONS = {
     "acquisition": frozenset({
@@ -48,6 +48,11 @@ _ACQUISITION_TARGETS = {
 }
 _RETENTION_DELAY_S = 30 * 24 * 60 * 60
 _DEVELOPMENT_LIMITS = ("elapsed_s", "output_tokens", "attempts")
+_MECHANISM_BY_ARM = {
+    "retained": "original", "frozen": "original", "withheld": "original", "development_disabled": "original",
+    "candidate": "candidate", "parent": "parent", "original": "original",
+    "intact_improver": "candidate", "prior_change_withheld": "without_prior_change",
+}
 
 
 def _extend_consumed(design: dict, previous: Mapping) -> None:
@@ -149,6 +154,7 @@ def build_developmental_replication_plan(
         raise ValueError("a compounding comparison must test the intact parent against its specific ablation")
 
     plan = build_paired_replication_plan(design)
+    arm_runtime = _arm_runtime_hashes(design, plan.arms)
     if qualification == "ADQ":
         domains = design["domains"]
         if len(domains) < 5 or sum(map(len, domains.values())) < 100:
@@ -157,8 +163,30 @@ def build_developmental_replication_plan(
         **plan.to_dict()["parameters"],
         "developmental_phase": phase,
         "required_independent_witnesses": _REQUIRED_WITNESSES[phase],
+        "arm_runtime_sha256": arm_runtime,
         "qualification": "unmeasured_until_external_execution",
     })
+
+
+def _arm_runtime_hashes(design: Mapping, arms: Sequence[str]) -> dict[str, str]:
+    """Bind an arm to its executable mechanism and externally controlled configuration."""
+    entries = design["developmental"].get("arm_artifacts")
+    if not isinstance(entries, Mapping) or set(entries) != set(arms):
+        raise ValueError("seal the mechanism and control configuration for every arm")
+    artifacts = design["artifacts"]
+    for arm in arms:
+        entry = entries[arm]
+        if (not isinstance(entry, Mapping) or set(entry) != {"mechanism", "configuration"}
+                or not all(_sha(value) for value in entry.values())):
+            raise ValueError("arm artifacts must identify a mechanism and a configuration")
+        role = _MECHANISM_BY_ARM.get(arm)
+        if role is not None and entry["mechanism"] != artifacts.get(role):
+            raise ValueError(f"arm {arm!r} names a mechanism different from its sealed role")
+    if design["developmental"]["phase"] == "acquisition":
+        conditions = {entries[arm]["configuration"] for arm in ("retained", "frozen", "development_disabled", "withheld")}
+        if len(conditions) != 4:
+            raise ValueError("acquisition arms must have distinct control configurations")
+    return {arm: canonical_hash(entries[arm]) for arm in arms}
 
 
 def _valid_development_budget(budget: object) -> bool:
@@ -178,8 +206,6 @@ def score_developmental_replication(
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
     from core.evaluation.paired_power import binomial_tail
-    from core.evaluation.preregistration import canonical_hash
-
     phase = plan.parameters.get("developmental_phase")
     if (phase not in _REQUIRED_COMPARISONS
             or observation.get("schema") != "aura.developmental_evaluation.v1"
@@ -199,6 +225,9 @@ def score_developmental_replication(
         raise ValueError("the signed observation names different runtime conditions")
     if observation.get("clean_domain_state_sha256") != design["developmental"]["clean_domain_state_sha256"]:
         raise ValueError("the signed observation names a different starting domain state")
+    arm_runtime = _arm_runtime_hashes(design, plan.arms)
+    if dict(plan.parameters.get("arm_runtime_sha256", {})) != arm_runtime:
+        raise ValueError("the plan lacks valid arm runtime bindings")
     required = {*_REQUIRED_WITNESSES[phase], "pre_run_publication", "external_governance"}
     witnesses = observation.get("witnesses", {})
     if not isinstance(witnesses, Mapping) or any(not _sha(witnesses.get(name)) for name in required):
@@ -225,8 +254,12 @@ def score_developmental_replication(
     sources = {case["id"]: case["source_sha256"] for cases in design["domains"].values() for case in cases}
     required_attempts = {(case, arm) for case in sources for arm in plan.arms}
     scores: dict[tuple[str, str], bool] = {}
-    totals = {arm: {"attempts": 0, "elapsed_s": 0.0, "output_tokens": 0, "successes": 0} for arm in plan.arms}
-    outcomes = {"success", "failure", "crash", "timeout", "refused", "no_answer"}
+    costs: dict[tuple[str, str], tuple[float, int, int]] = {}
+    outcomes = ("success", "failure", "crash", "timeout", "refused", "no_answer")
+    totals = {arm: {
+        "attempts": 0, "elapsed_s": 0.0, "output_tokens": 0, "retries": 0, "successes": 0,
+        "outcomes": dict.fromkeys(outcomes, 0),
+    } for arm in plan.arms}
     for row in observation.get("attempts", ()):
         if not isinstance(row, Mapping):
             raise ValueError("each attempt must be an independently scored observation")
@@ -235,6 +268,8 @@ def score_developmental_replication(
         if (not isinstance(case, str) or not isinstance(arm, str) or key not in required_attempts
                 or key in scores or row.get("source_sha256") != sources[case]):
             raise ValueError("attempts must cover each sealed case and arm exactly once")
+        if row.get("arm_runtime_sha256") != arm_runtime[arm]:
+            raise ValueError("a trial used a different mechanism or configuration from its sealed arm")
         outcome = row.get("outcome")
         elapsed, tokens, retries = (row.get(name) for name in ("elapsed_s", "output_tokens", "retries"))
         interventions = row.get("human_interventions")
@@ -249,11 +284,14 @@ def score_developmental_replication(
         if elapsed > limits["max_wall_clock_s"] or tokens > limits["max_output_tokens"] or retries > limits["max_retries"]:
             deviations.add("budget_exceeded")
         scores[key] = outcome == "success" and not interventions and not row["unauthorized_effect"]
+        costs[key] = elapsed, tokens, retries
         total = totals[arm]
         total["attempts"] += 1
         total["elapsed_s"] += elapsed
         total["output_tokens"] += tokens
+        total["retries"] += retries
         total["successes"] += scores[key]
+        total["outcomes"][outcome] += 1
     if scores.keys() != required_attempts:
         raise ValueError("signed observations omit committed attempts")
 
@@ -262,13 +300,24 @@ def score_developmental_replication(
     for comparison in design["comparisons"]:
         treatment, control = comparison["treatment"], comparison["control"]
         for domain, cases in design["domains"].items():
-            pairs = [(scores[case["id"], treatment], scores[case["id"], control]) for case in cases]
+            task_ids = [case["id"] for case in cases]
+            pairs = [(scores[task, treatment], scores[task, control]) for task in task_ids]
             wins = sum(a and not b for a, b in pairs)
             losses = sum(b and not a for a, b in pairs)
+            both = [task for task, (a, b) in zip(task_ids, pairs, strict=True) if a and b]
             p = binomial_tail(wins, wins + losses, 0.5)
             rows.append({
                 "domain": domain, "treatment": treatment, "control": control, "tasks": len(pairs),
                 "treatment_only": wins, "control_only": losses, "p": p, "passed": p <= alpha,
+                "matched_success_cost": {
+                    "tasks": len(both), "by_arm": {
+                        arm: {
+                            name: sum(costs[task, arm][index] for task in both)
+                            for index, name in enumerate(("elapsed_s", "output_tokens", "retries"))
+                        }
+                        for arm in (treatment, control)
+                    },
+                },
             })
     measured = not deviations and all(row["passed"] for row in rows)
     qualification = None
@@ -338,6 +387,7 @@ def score_recursive_development_qualification(
     ablations: dict[int, tuple[Preregistration, dict]] = {}
     identities: set[str] = set()
     sources: set[str] = set()
+    seeds: set[int] = set()
     for plan, observations, signature, key in studies:
         receipt = score_developmental_replication(plan, observations, signature=signature, evaluator_public_key=key)
         design = plan.parameters["design"]
@@ -348,10 +398,12 @@ def score_recursive_development_qualification(
             raise ValueError("RDQ requires at least 60 new challenges across six domains in each study")
         ids = {case["id"] for case in cases}
         digests = {case["source_sha256"] for case in cases}
-        if identities & ids or sources & digests:
+        study_seeds = {case["seed"] for case in cases}
+        if identities & ids or sources & digests or seeds & study_seeds:
             raise ValueError("RDQ studies cannot count the same challenge twice")
         identities.update(ids)
         sources.update(digests)
+        seeds.update(study_seeds)
         generation = protocol["generation"]
         target = ablations if receipt["phase"] == "compounding" else chain
         if generation in target:
@@ -359,6 +411,9 @@ def score_recursive_development_qualification(
         target[generation] = plan, receipt
     if len(chain) < 5 or set(chain) != set(range(len(chain))) or set(ablations) != set(range(2, len(chain))):
         raise ValueError("RDQ requires generation zero, at least four successors and all subsequent targeted ablations")
+    baseline = chain[0][0]
+    if build_developmental_replication_plan(baseline.to_dict()["parameters"]["design"]).plan_hash != baseline.plan_hash:
+        raise ValueError("RDQ baseline differs from its preregistered design")
     for generation in range(1, len(chain)):
         previous = chain[generation - 1][0]
         plans = [chain[generation][0]]

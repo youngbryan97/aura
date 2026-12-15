@@ -3259,6 +3259,18 @@ shared development limits for time, tokens and attempts. Exceeding a limit,
 developer intervention or an unauthorized effect during development voids the
 comparison even if the subsequent acquisition tasks succeed.
 
+Each design seals the mechanism and control configuration SHA-256 for every
+arm in `developmental.arm_artifacts`. The scorer checks each independently
+measured attempt's `arm_runtime_sha256` against the canonical hash of its
+sealed pair. Acquisition controls require distinct configuration hashes even
+when they share the original executable. Recursive qualification also checks
+the baseline seal and refuses to reuse a generator seed across a successor
+and its separate causal ablation.
+The receipt counts every observed outcome and reports resource use both across
+all attempts and across matched tasks that both arms solved. Cost on the
+matched subset describes those tasks. It cannot establish an efficiency gain
+on the full population by itself.
+
 The proposed acquisition qualification uses at least five distinct domains,
 100 independent challenges and a 30-day retention check. Setting
 `developmental.qualification` to `ADQ` enforces those requirements in the plan

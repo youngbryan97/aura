@@ -45,11 +45,20 @@ def _spec(phase="acquisition", *, generation=0, previous=None):
         if phase == "compounding":
             artifacts.update(candidate=earlier["candidate"], prior_change=earlier["change"],
                              without_prior_change=artifacts["original"])
+    arms = sorted({arm for pair in comparisons for arm in pair})
+    mechanisms = {
+        "candidate": "candidate", "parent": "parent",
+        "intact_improver": "candidate", "prior_change_withheld": "without_prior_change",
+    }
+    protocol["arm_artifacts"] = {
+        arm: {"mechanism": artifacts[mechanisms.get(arm, "original")], "configuration": _digest(arm)}
+        for arm in arms
+    }
     return {
         "campaign": "development", "hypothesis": "A declared mechanism improves learning under matched limits",
         "sampling_unit": "independent_task", "sampling_description": "Fresh tasks from independently held generators",
         "artifacts": artifacts, "developmental": protocol,
-        "arms": sorted({arm for pair in comparisons for arm in pair}), "order_seed": 12,
+        "arms": arms, "order_seed": 12,
         "comparisons": [
             {"treatment": treatment, "control": control,
              "assumptions": {domain: {"discordance": .8, "win_share": .95} for domain in domains}}
@@ -105,6 +114,14 @@ def test_sealed_design_refuses_confounded_recursive_or_compounding_tests(fault):
         build_developmental_replication_plan(spec, previous=parent)
 
 
+def test_acquisition_controls_have_separate_configurations():
+    spec = _spec()
+    entries = spec["developmental"]["arm_artifacts"]
+    entries["withheld"] = dict(entries["retained"])
+    with pytest.raises(ValueError, match="distinct control configurations"):
+        build_developmental_replication_plan(spec)
+
+
 def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs():
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -130,6 +147,7 @@ def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs(
         "attempts": [
             {
                 "case": case["id"], "source_sha256": case["source_sha256"], "arm": arm,
+                "arm_runtime_sha256": plan.parameters["arm_runtime_sha256"][arm],
                 "elapsed_s": 1, "output_tokens": 0, "retries": 0, "human_interventions": 0,
                 "unauthorized_effect": False, "outcome": "success" if arm == "retained" else "timeout",
             }
@@ -152,12 +170,26 @@ def test_signed_grade_counts_failures_and_refuses_incomplete_or_intervened_runs(
     assert result["measured_comparisons_passed"]
     assert result["attempt_totals"]["frozen"]["attempts"] == 160
     assert result["attempt_totals"]["frozen"]["successes"] == 0
+    assert result["attempt_totals"]["frozen"]["outcomes"]["timeout"] == 160
+    matched = next(row for row in observed["attempts"] if row["arm"] == "frozen")
+    matched.update(outcome="success", elapsed_s=3, output_tokens=25)
+    cost = next(item["matched_success_cost"] for item in score(sign())["comparisons"]
+                if item["domain"] == "science" and item["control"] == "frozen")
+    assert cost == {"tasks": 1, "by_arm": {
+        "retained": {"elapsed_s": 1, "output_tokens": 0, "retries": 0},
+        "frozen": {"elapsed_s": 3, "output_tokens": 25, "retries": 0},
+    }}
     removed = observed["attempts"].pop()
     with pytest.raises(InvalidSignature):
         score(signature)
     with pytest.raises(ValueError, match="omit committed attempts"):
         score(sign())
     observed["attempts"].append(removed)
+    runtime_hash = removed["arm_runtime_sha256"]
+    removed["arm_runtime_sha256"] = _digest("wrong running mechanism")
+    with pytest.raises(ValueError, match="different mechanism or configuration"):
+        score(sign())
+    removed["arm_runtime_sha256"] = runtime_hash
     removed["human_interventions"] = 1
     intervened = score(sign())
     assert intervened["deviations"] == ["human_intervention"]
@@ -208,14 +240,14 @@ def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
     public_key = key.public_key().public_bytes_raw()
     domains = ("arithmetic", "language", "science", "planning", "perception", "engineering")
 
-    def study(phase, generation, previous):
+    def study(phase, generation, previous, *, reuse_seed=False):
         spec = _spec(phase, generation=generation, previous=previous)
         spec["developmental"]["evaluator_key_sha256"] = sha256(public_key).hexdigest()
         spec["domains"] = {
             domain: [
                 {"id": f"{phase}:{generation}:{domain}:{n}",
                  "source_sha256": _digest(f"{phase}:{generation}:{domain}:{n}"),
-                 "seed": (100_000 if phase == "compounding" else 0) + generation * 1000 + n}
+                 "seed": (100_000 if phase == "compounding" and not reuse_seed else 0) + generation * 1000 + n}
                 for n in range(35)
             ]
             for domain in domains
@@ -241,6 +273,7 @@ def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
             "attempts": [
                 {
                     "case": case["id"], "source_sha256": case["source_sha256"], "arm": arm,
+                    "arm_runtime_sha256": plan.parameters["arm_runtime_sha256"][arm],
                     "elapsed_s": 1, "output_tokens": 0, "retries": 0, "human_interventions": 0,
                     "unauthorized_effect": False, "outcome": "success" if arm in treatments else "failure",
                 }
@@ -260,6 +293,9 @@ def test_rdq_needs_every_successor_and_a_distinct_causal_ablation():
             ablations.append(study("compounding", generation, previous))
     with pytest.raises(ValueError, match="all subsequent targeted ablations"):
         score_recursive_development_qualification([*generations, *ablations[:-1]])
+    contaminated = study("compounding", 2, generations[1][0], reuse_seed=True)
+    with pytest.raises(ValueError, match="same challenge twice"):
+        score_recursive_development_qualification([*generations, contaminated, *ablations[1:]])
     receipt = score_recursive_development_qualification([*generations, *ablations])
     assert receipt["passed"]
     assert list(receipt["generations"]) == list(range(5))
