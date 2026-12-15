@@ -669,6 +669,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                 await save(None)
             elif playing.session.in_progress or playing.session.pending is not None:
                 _SUSPENDED_GAMES.pop(app_key, None)
+                # Whether this stretch of it moved it on: a game of her practice gone on with is the game it was,
+                # counted once against what lets her play it, only while each stretch of it plays some of it
+                # (core/executive/her_own_passes.py, a_practice_game_counted_already).
+                playing.kept_for["moved_on"] = playing.session.game.made > moves_before_resume
                 _SUSPENDED_GAMES[app_key] = playing
                 if len(_SUSPENDED_GAMES) > MAX_SUSPENDED_GAMES:
                     del _SUSPENDED_GAMES[next(iter(_SUSPENDED_GAMES))]
@@ -812,18 +816,7 @@ def a_practice_game_kept(target_app: str) -> dict[str, Any] | None:
     afresh. Blocks; run it in a thread."""
     from core.capabilities import window_server
 
-    from . import retained_board_session as checkpoints
-
-    kept: tuple[str, tuple[int, int], dict[str, Any]] | None = None
-    for app_key, playing in list(_SUSPENDED_GAMES.items()):
-        if playing.kept_for.get("practice") and playing.kept_for.get("target_app") == target_app:
-            kept = app_key, playing.owner, playing.kept_for
-            break
-    if kept is None:
-        # Kept in hand until she was started again; written under the name of the window it was played in.
-        written = checkpoints.kept_for(target_app.casefold())
-        if written is not None and written[1].get("practice") and written[1].get("target_app") == target_app:
-            kept = target_app.casefold(), written[0], written[1]
+    kept = _the_practice_game_kept_in(target_app)
     if kept is None:
         return None
     app_key, owner, kept_for = kept
@@ -832,6 +825,26 @@ def a_practice_game_kept(target_app: str) -> dict[str, Any] | None:
         return dict(kept_for)
     logger.info("the practice game kept in %r is let go: the window it was played in is gone", target_app)
     let_a_practice_game_go(target_app, app_key)
+    return None
+
+
+def what_a_practice_game_kept_was_begun_for(target_app: str) -> dict[str, Any] | None:
+    """What the game of her practice kept in ``target_app`` was begun for, as a_practice_game_kept gives it, but read
+    without its window and without letting anything go: for a check that must change nothing. Blocks."""
+    kept = _the_practice_game_kept_in(target_app)
+    return None if kept is None else dict(kept[2])
+
+
+def _the_practice_game_kept_in(target_app: str) -> tuple[str, tuple[int, int], dict[str, Any]] | None:
+    from . import retained_board_session as checkpoints
+
+    for app_key, playing in list(_SUSPENDED_GAMES.items()):
+        if playing.kept_for.get("practice") and playing.kept_for.get("target_app") == target_app:
+            return app_key, playing.owner, playing.kept_for
+    # Kept in hand until she was started again; written under the name of the window it was played in.
+    written = checkpoints.kept_for(target_app.casefold())
+    if written is not None and written[1].get("practice") and written[1].get("target_app") == target_app:
+        return target_app.casefold(), written[0], written[1]
     return None
 
 

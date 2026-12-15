@@ -138,7 +138,9 @@ BASELINE = ROOT / "config" / "aura_effect_ownership_baseline.json"
 #: on 20 November (718015b37), 2,094 by 1 December, 2,099 on 4-5 December. Raw
 #: fell from 746 to 713 in the same weeks, mostly in 0d05b1fe2 (6 December), and
 #: governed calls took the rest: 1,315 to 1,367. What the tree holds on
-#: 9 December (72d64c3c1): 2,080.
+#: 9 December (72d64c3c1): 2,080. By 15 December it had fallen to 2,079, and
+#: f67707efc wrote the stretch of practice somebody asks for through the gateway
+#: (practising_between_games.asked_to_practise, one governed call): 2,080.
 TOTAL_CEILING = 2080
 #: The document converter's private input uses a governed byte write.
 #: The two agency constructors no longer create directories.

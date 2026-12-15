@@ -121,8 +121,9 @@ async def test_a_practice_game_with_no_clock_is_kept_at_the_end_of_her_time_to_g
     assert came["moves"] >= 1
     assert closed == [] and "closed" not in came
     playing = boards._SUSPENDED_GAMES[window.owner.casefold()]
+    # It moved on in this stretch, so going on with it is the game it was (core/executive/her_own_passes.py).
     assert playing.kept_for == {"target_app": window.owner, "app_key": window.owner.casefold(), "practice": True,
-                                "settings_set": {"the other player's strength": "4"}}
+                                "settings_set": {"the other player's strength": "4"}, "moved_on": True}
     # Her next practice game finds it, while its window is open, and goes on with it at the setting it was begun at:
     # in hand, or as written where she was started again between the two.
     assert boards.a_practice_game_kept(window.owner)["settings_set"] == {"the other player's strength": "4"}

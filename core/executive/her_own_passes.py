@@ -37,6 +37,7 @@ __all__ = [
     "PRACTICE_GAME_TOOLS",
     "STANDING_YES_MODALITIES",
     "carries_bryans_standing_yes",
+    "counted_already",
     "her_passes_allow",
 ]
 
@@ -242,6 +243,48 @@ def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> 
                 return False, "her_goal_place_outside_her_workspace"
         return True, "her_goal_work"
     return None
+
+
+def counted_already(policy: str, tool_name: str, arguments: dict[str, Any]) -> str:
+    """Why a call a grant of Bryan's allows takes nothing from that grant's count, or "" where it takes one.
+
+    Bryan, 15 December 2026, of the day's practice games: a game she goes on with "should count as the same game",
+    and games in a stretch of practice somebody asked her for "should count as permission". Everything else the grant
+    asks of the call is still asked of it (her_passes_allow). Reads what her practice keeps; blocks.
+    """
+    if policy != "her_practice_game" or tool_name not in PRACTICE_GAME_TOOLS:
+        return ""
+    return a_practice_game_counted_already(arguments)
+
+
+def a_practice_game_counted_already(arguments: dict[str, Any]) -> str:
+    """Why the practice game this call plays was counted already, or "": a game gone on with whose last stretch played
+    some of it, or a game in a stretch of practice asked for at the board it is played at."""
+    import json
+
+    try:
+        target = json.loads(str(arguments.get("target") or "{}"))
+    except ValueError:
+        return ""
+    if not isinstance(target, dict):
+        return ""
+    app = str(target.get("target_app") or "")
+    if not app:
+        return ""
+    from core.agency.practising_between_games import the_asked_stretch
+    from core.skills.screen_pursuit_board_of_pieces import (
+        the_app_kept_under,
+        what_a_practice_game_kept_was_begun_for,
+    )
+
+    asked = the_asked_stretch()
+    if asked is not None and the_app_kept_under(asked.board) == app:
+        return "her_practice_game_in_a_stretch_asked_for"
+    # A stretch that played none of the game is not the game going on: a game that cannot be gone on with is counted
+    # each time it is tried, as it was before, and the day's count still ends it.
+    if target.get("resume") is True and (what_a_practice_game_kept_was_begun_for(app) or {}).get("moved_on") is True:
+        return "her_practice_game_gone_on_with"
+    return ""
 
 
 def _a_practice_game_allowed(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]:

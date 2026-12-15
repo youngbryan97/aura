@@ -890,7 +890,7 @@ def _the_call(app: str, setting: int, *, resume: bool = False) -> tuple[dict[str
     return {"action": "pursue_on_screen", "target": json.dumps(target)}, context
 
 
-def _a_grant_would_lease(app: str, setting: int) -> bool:
+def _a_grant_would_lease(app: str, setting: int, *, resume: bool = False) -> bool:
     """Whether a standing grant would lease the game now, nothing issued or spent; said once when none would.
 
     A game asked for when none would is begun, and her will refuses it as wanting Bryan's confirmation. LIVE 28
@@ -899,7 +899,7 @@ def _a_grant_would_lease(app: str, setting: int) -> bool:
     """
     from core.executive.standing_authority import get_standing_authority_manager
 
-    params, _context = _the_call(app, setting)
+    params, _context = _the_call(app, setting, resume=resume)
     if get_standing_authority_manager().grant_that_would_lease("computer_use", params, origin=PRACTICE_ORIGIN):
         _SAID_NO_GRANT[0] = False
         return True
@@ -949,11 +949,13 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
     if not app:
         return None
     setting = _the_kept_games_setting(app)
+    # Asked as the call will be made: a game gone on with is the game it was (Bryan, 15 December 2026).
+    resume = setting is not None
     if setting is None:
         if not _a_game_would_show_something(name, rehearsal):
             return None
         setting = the_setting_to_play(rehearsal)
-    if not _a_grant_would_lease(app, setting):
+    if not _a_grant_would_lease(app, setting, resume=resume):
         return None
     return name, app, setting
 

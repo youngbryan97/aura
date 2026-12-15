@@ -122,6 +122,8 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
 
     await interrupt_after_a_move()
     retained = boards._SUSPENDED_GAMES[window.owner.casefold()].session.game
+    # The stretch played some of it, so going on with it is the game it was (core/executive/her_own_passes.py).
+    assert boards._SUSPENDED_GAMES[window.owner.casefold()].kept_for["moved_on"] is True
     assert boards._ACTIVE_GAMES == set()
     assert retained.made == 1 and len(retained.played) == 1 and retained.believed.turn == SECOND
     assert retained.did.as_record()["done"] == 1
@@ -157,6 +159,7 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
         answering.cancel()
         await asyncio.gather(answering, return_exceptions=True)
     resumed = boards._SUSPENDED_GAMES[window.owner.casefold()].session.game
+    assert boards._SUSPENDED_GAMES[window.owner.casefold()].kept_for["moved_on"] is True
     assert (resumed is not retained) == restarted
     assert resumed.instance == retained.instance
     assert recovery.is_set()

@@ -3369,6 +3369,14 @@
       "scope": "<module>.InHerWorkspace._write"
     },
     {
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_json",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/agency/practising_between_games.py",
+      "scope": "<module>.asked_to_practise"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17650,6 +17658,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "9248567fb7e6c3d6e0fd2d48a7a9294217453842ed9582d9a50c69f40ba6448a",
+  "inventory_sha256": "0a993b72e688b800993acf41f966c6e5942caa89c515cf3d53016f0e443c6901",
   "schema_version": 1
 }

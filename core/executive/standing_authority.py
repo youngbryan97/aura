@@ -1027,6 +1027,19 @@ class StandingAuthorityManager:
                 return False, "maintenance_target_is_not_python"
         return True, "maintenance_targets_valid"
 
+    @staticmethod
+    def _counted_already(grant: StandingAuthorityGrant, tool_name: str, arguments: dict[str, Any]) -> str:
+        """Why ``grant``'s count already holds this call, or "" where it takes one from it. A call it cannot say for is
+        counted. Blocks."""
+        from core.executive.her_own_passes import counted_already
+
+        try:
+            return counted_already(grant.argument_policy, tool_name, arguments)
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            record_degradation("standing_authority", exc, severity="warning",
+                               action="counted the call against its grant", enforce_failure_policy=False)
+            return ""
+
     def _argument_policy_allows(
         self,
         grant: StandingAuthorityGrant,
@@ -1306,9 +1319,10 @@ class StandingAuthorityManager:
             grant, _reason = self._select_grant_locked(tool_name=name, origin=coerce_authority_origin(origin),
                                                        arguments=args, effect_scope=scope, risk_level=risk,
                                                        user_authorized=False)
-            if grant is None or self._budget_remaining_locked(grant, float(self._clock())) == 0:
-                return ""
-            return grant.grant_id
+            spent = grant is not None and self._budget_remaining_locked(grant, float(self._clock())) == 0
+        if grant is None or (spent and not self._counted_already(grant, name, args)):
+            return ""
+        return grant.grant_id
 
     def _prune_budget_locked(self, grant: StandingAuthorityGrant, now: float) -> list[float]:
         if not grant.max_actions:
@@ -1403,20 +1417,27 @@ class StandingAuthorityManager:
                     risk_level=risk,
                     user_authorized=user_auth,
                 )
+            # Whether the grant's count already holds this call (her_own_passes.counted_already): read off the event
+            # loop, since it reads what the call goes on with.
+            counted = "" if grant is None or not grant.max_actions else await asyncio.to_thread(
+                self._counted_already, grant, name, args)
+            with self._lock:
                 if grant is None:
                     denial = grant_reason
                 else:
                     remaining = self._budget_remaining_locked(grant, now)
-                    denial = "" if remaining is None or remaining > 0 else "standing_authority_budget_exhausted"
+                    denial = "" if counted or remaining is None or remaining > 0 else "standing_authority_budget_exhausted"
             if denial:
                 return await self._deny(name, resolved_origin, scope, risk, denial)
 
             assert grant is not None
+            if counted:
+                logger.info("standing authority %s leases %s without counting it: %s", grant.grant_id, name, counted)
             budget_added = False
             previous_generation = self._generation
             issue_receipt_id = f"autonomy-{uuid.uuid4()}"
             with self._lock:
-                if grant.max_actions:
+                if grant.max_actions and not counted:
                     self._budget_events.setdefault(grant.grant_id, []).append(now)
                     budget_added = True
                     self._generation += 1
@@ -1487,6 +1508,7 @@ class StandingAuthorityManager:
                     "token_digest": hashlib.sha256(token.token.encode("utf-8")).hexdigest(),
                     "expires_at": record.expires_at,
                     "grant_reason": grant_reason,
+                    "counted_already": counted,
                 },
             )
             try:

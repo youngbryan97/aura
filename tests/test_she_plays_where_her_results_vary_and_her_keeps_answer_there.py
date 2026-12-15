@@ -143,7 +143,7 @@ def test_a_practice_game_is_due_only_when_nobody_is_at_the_machine_and_never_und
     monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
-    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: True)
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting, resume=False: True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: True)
     assert practice._a_practice_game_due(("a-board", (1, 1))) is None
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
@@ -166,7 +166,7 @@ def test_a_practice_game_waits_while_the_screen_is_locked(monkeypatch) -> None:
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
     asked_for_a_grant = []
-    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: asked_for_a_grant.append(app) or True)
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting, resume=False: asked_for_a_grant.append(app) or True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
     monkeypatch.setattr(ambient_presence, "the_screen_is_locked", lambda: True)
     assert practice._a_practice_game_due(("a-board", (1, 1))) is None and asked_for_a_grant == []
@@ -189,7 +189,7 @@ def test_a_practice_game_waits_while_the_screen_may_not_be_read(monkeypatch) -> 
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
     asked_for_a_grant = []
-    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: asked_for_a_grant.append(app) or True)
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting, resume=False: asked_for_a_grant.append(app) or True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
     monkeypatch.setattr(practice, "_WAITING", "")
     monkeypatch.setattr(ambient_presence, "why_the_screen_cannot_be_read", lambda: "private_visible")
@@ -273,7 +273,7 @@ def test_a_practice_game_kept_at_the_end_of_her_last_is_gone_on_with_at_its_own_
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App", "looks": None, "rules": None},
                                             "rehearsal": rehearsal})
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
-    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: True)
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting, resume=False: True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
     # Due at the setting the kept game was begun at, not the one her results would choose now.
     assert practice._a_practice_game_due(("a-board", (1, 1))) == ("a-board", "A Board App", 6)

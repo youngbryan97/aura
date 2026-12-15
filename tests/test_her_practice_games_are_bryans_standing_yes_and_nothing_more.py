@@ -164,3 +164,121 @@ def test_a_game_somebody_asked_for_still_under_way_holds_the_board_against_her_p
     assert said == ((True, "her_practice_game") if practice else (False, "her_practice_game_waits_for_a_game_asked_for"))
     held.session.in_progress = False
     assert passes.her_passes_allow("her_practice_game", "computer_use", _call()) == (True, "her_practice_game")
+
+
+class _Receipts:
+    def __init__(self) -> None:
+        self.emitted: list = []
+
+    def emit(self, receipt) -> None:
+        self.emitted.append(receipt)
+
+
+@pytest.fixture
+def the_day_spent(nobody_at_a_board, monkeypatch):
+    """A manager whose day of practice games is spent, as the live one was by 03:42 on 28 November 2026."""
+    import time
+
+    import core.agency.practising_between_games as practice
+    import core.executive.standing_authority as standing
+    from core.executive.standing_authority import StandingAuthorityManager
+
+    now = time.time()
+    receipts = _Receipts()
+    manager = StandingAuthorityManager(clock=lambda: now, persistence_enabled=False, receipt_store=receipts)
+    monkeypatch.setattr(standing, "get_standing_authority_manager", lambda: manager)
+    monkeypatch.setattr(practice, "_SAID_NO_GRANT", [False])
+    grant = next(g for g in _builtin_grants() if g.grant_id == passes.PRACTICE_GAME_GRANT)
+    manager._budget_events[grant.grant_id] = [now - 60.0] * grant.max_actions
+    return manager, grant, receipts
+
+
+def _kept(moved_on):
+    from types import SimpleNamespace
+
+    import core.skills.screen_pursuit_board_of_pieces as board
+
+    kept_for = {"target_app": "a-board-app", "practice": True}
+    if moved_on is not None:
+        kept_for["moved_on"] = moved_on
+    board._SUSPENDED_GAMES["a board app"] = SimpleNamespace(
+        kept_for=kept_for, owner=(1, 1), session=SimpleNamespace(in_progress=True, pending=None))
+
+
+def _leased(manager, call) -> tuple[bool, str]:
+    import asyncio
+
+    decision = asyncio.run(manager.issue_child_lease("computer_use", call, origin="her_practice"))
+    return decision.approved, decision.reason
+
+
+def test_a_game_gone_on_with_is_the_game_it_was(the_day_spent) -> None:
+    """Bryan, 15 December 2026: a game she goes on with "should count as the same game". Until then each stretch of
+    one game kept at the end of her time took another of the day's 24, so one long game could spend several."""
+    import core.agency.practising_between_games as practice
+
+    manager, grant, receipts = the_day_spent
+    spent = list(manager._budget_events[grant.grant_id])
+    _kept(moved_on=True)
+    assert passes.counted_already("her_practice_game", "computer_use", _call(resume=True)) == (
+        "her_practice_game_gone_on_with")
+    assert practice._a_grant_would_lease("a-board-app", 4, resume=True)
+    assert _leased(manager, _call(resume=True))[0]
+    assert manager._budget_events[grant.grant_id] == spent
+    assert receipts.emitted[-1].metadata["counted_already"] == "her_practice_game_gone_on_with"
+    # A new game is a new game: the day's count holds it.
+    assert passes.counted_already("her_practice_game", "computer_use", _call()) == ""
+    assert not practice._a_grant_would_lease("a-board-app", 4)
+    assert _leased(manager, _call()) == (False, "standing_authority_budget_exhausted")
+
+
+@pytest.mark.parametrize("moved_on", [False, None])
+def test_a_stretch_that_played_none_of_it_is_counted_again(the_day_spent, moved_on) -> None:
+    """A game that cannot be gone on with is tried again and again: each try is counted, so the day's count still ends
+    it. Kept before a stretch said whether it moved the game on, it is counted too."""
+    import core.agency.practising_between_games as practice
+
+    manager, _grant, _receipts = the_day_spent
+    _kept(moved_on=moved_on)
+    assert passes.counted_already("her_practice_game", "computer_use", _call(resume=True)) == ""
+    assert not practice._a_grant_would_lease("a-board-app", 4, resume=True)
+    assert _leased(manager, _call(resume=True)) == (False, "standing_authority_budget_exhausted")
+
+
+def test_games_in_a_stretch_somebody_asked_for_are_their_permission(the_day_spent, nobody_at_a_board, monkeypatch,
+                                                                    tmp_path) -> None:
+    """Bryan, 15 December 2026: games in a stretch of practice he asked for "should count as permission", not as games
+    of the day's 24. Only at the board asked for, and only until the stretch ends; nobody may be at the machine still."""
+    import time
+
+    import core.agency.practising_between_games as practice
+
+    manager, grant, _receipts = the_day_spent
+    spent = list(manager._budget_events[grant.grant_id])
+    monkeypatch.setattr(practice, "_asked_path", lambda: tmp_path / "asked_practice.json")
+    began = time.time()
+    assert practice.asked_to_practise("a-board", 3600.0, now=began) is not None
+    assert passes.counted_already("her_practice_game", "computer_use", _call()) == (
+        "her_practice_game_in_a_stretch_asked_for")
+    assert practice._a_grant_would_lease("a-board-app", 4)
+    assert _leased(manager, _call())[0]
+    assert manager._budget_events[grant.grant_id] == spent
+    # Not at another board.
+    assert passes.counted_already("her_practice_game", "computer_use", _call(app="another-app")) == ""
+    # Not while somebody is at the machine: the grant's other checks are asked of it still.
+    monkeypatch.setattr(nobody_at_a_board, "seconds_since_someone_touched_it", lambda: 30.0)
+    assert not practice._a_grant_would_lease("a-board-app", 4)
+    monkeypatch.setattr(nobody_at_a_board, "seconds_since_someone_touched_it", lambda: 2_000.0)
+    # Not after the stretch has ended.
+    monkeypatch.setattr(practice.time, "time", lambda: began + 3601.0)
+    assert passes.counted_already("her_practice_game", "computer_use", _call()) == ""
+
+
+def test_what_a_kept_game_was_begun_for_is_read_without_letting_it_go(nobody_at_a_board) -> None:
+    """The check of whether a game is counted already changes nothing: a_practice_game_kept lets a game go whose window
+    has gone, and the check must not."""
+    import core.skills.screen_pursuit_board_of_pieces as board
+
+    _kept(moved_on=True)
+    assert board.what_a_practice_game_kept_was_begun_for("a-board-app")["moved_on"] is True
+    assert "a board app" in board._SUSPENDED_GAMES
