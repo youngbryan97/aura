@@ -186,11 +186,8 @@ async def _resolve_prior_answer_provenance(
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.introspection.decision_provenance import asks_why_she_did_that
 
-    # This inexpensive hint has retrieval authority, never answer authority.
-    # A lexical overlap can be incidental to the actual question.
-    asks_for_sources = asks_for_prior_answer_provenance(user_message)
     asks_for_account = asks_why_she_did_that(user_message)
-    if not asks_for_sources and not asks_for_account:
+    if not asks_for_account and not await asyncio.to_thread(asks_for_prior_answer_provenance, user_message):
         return None
     scope = current_shared_past_scope()
     recent_exchanges = await _chat_memory_state._recent_completed_conversation_exchanges(

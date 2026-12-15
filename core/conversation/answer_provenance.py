@@ -101,9 +101,8 @@ _EPISTEMIC_STANCE = frozenset(
     }
 )
 _CAUSAL_LINKS = frozenset({"based", "led", "made", "prompted"})
-_REFERENTIAL_TERMS = frozenset(
-    {"answer", "conclusion", "it", "response", "that", "this"}
-)
+_ANSWER_REFERENTS = frozenset({"answer", "conclusion", "response"})
+_REFERENTIAL_TERMS = _ANSWER_REFERENTS | {"it", "that", "this"}
 
 
 def _text(value: Any, *, limit: int) -> str:
@@ -374,12 +373,48 @@ def answer_provenance_from_turn(
     )
 
 
-def asks_for_prior_answer_provenance(value: Any) -> bool:
-    """Cheap source-retrieval hint; not authority to replace a user's answer.
+def _asks_how_answer_was_obtained(question: str) -> bool:
+    from core.language.english_grammar import parse
 
-    Content words alone do not establish subject or clause relations. Retrieved
-    facts therefore go to the ordinary reasoning path, even when this matches.
-    """
+    document = parse(question)
+    if document is None:
+        return False
+    for interrogative in document:
+        if interrogative.lower_ not in {"how", "where"} or interrogative.dep_ not in {"advmod", "pobj"}:
+            continue
+        predicate = interrogative.head
+        if predicate.dep_ == "prep":
+            predicate = predicate.head
+        if predicate.dep_ not in {"ROOT", "conj"} or predicate.lemma_ not in _EPISTEMIC_ACQUISITION:
+            continue
+        arguments = [
+            token
+            for token in predicate.children
+            if token.dep_ in {"nsubj", "nsubjpass", "dobj", "obj"}
+        ]
+        prepositional_objects = (
+            token
+            for child in predicate.children
+            if child.dep_ == "prep"
+            for token in child.children
+            if token.dep_ == "pobj"
+        )
+        if any(
+            token.lemma_ in _ANSWER_REFERENTS or token.lemma_ in _EPISTEMIC_OBJECTS
+            for token in (*arguments, *prepositional_objects)
+        ):
+            return True
+        if predicate.lemma_ in {"arrive", "come", "reach"}:
+            continue
+        if any(token.dep_ == "nsubj" and token.lower_ == "you" for token in arguments) and all(
+            token.dep_ == "nsubj" or token.lower_ in _REFERENTIAL_TERMS for token in arguments
+        ):
+            return True
+    return False
+
+
+def asks_for_prior_answer_provenance(value: Any) -> bool:
+    """Identify a request for evidence supporting an earlier answer."""
 
     focus = question_focus(value)
     if focus is None or focus.kind not in {
@@ -409,7 +444,7 @@ def asks_for_prior_answer_provenance(value: Any) -> bool:
     if focus.kind in {"mechanism_or_manner", "location"} and (
         terms & _EPISTEMIC_ACQUISITION
     ):
-        return refers_to_prior_answer or terms <= _EPISTEMIC_ACQUISITION
+        return _asks_how_answer_was_obtained(focus.question)
 
     # Why + an epistemic stance asks for its grounds.  By contrast, "what did
     # your answer say?" and "what do you think about that answer?" ask for

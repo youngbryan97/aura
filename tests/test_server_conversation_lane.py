@@ -10971,15 +10971,17 @@ async def test_api_chat_projects_verified_action_episode_without_model_generatio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("message", [
-    "How'd you know that?",
-    "But how can it redo the changes safely if some of them already reached the data files?",
-    "How can a courier deliver this safely if you already reached the building?",
-    "How did you reach that conclusion, and what are its limitations?",
+@pytest.mark.parametrize(("message", "needs_sources"), [
+    ("How'd you know that?", True),
+    ("But how can it redo the changes safely if some of them already reached the data files?", False),
+    ("How can a courier deliver this safely if you already reached the building?", False),
+    ("How did you reach that conclusion, and what are its limitations?", True),
 ])
 async def test_api_chat_source_retrieval_never_replaces_the_question(
-    monkeypatch, message,
+    monkeypatch, message, needs_sources,
 ):
+    from datetime import UTC, datetime
+
     from core.conversation.answer_provenance import AnswerProvenance
     from interface import server as server_module
     from interface.routes import chat as chat_routes
@@ -11038,11 +11040,13 @@ async def test_api_chat_source_retrieval_never_replaces_the_question(
     )
     chat_common._conversation_log.clear()
     prior_answer = "Stanisław Lem"
+    # The transcript reader admits only delivered turns that precede this request.
+    captured = datetime.now(UTC).timestamp() - 5
     provenance = AnswerProvenance(
         answer_sha256=hashlib.sha256(prior_answer.encode("utf-8")).hexdigest(),
         session_id="answer-provenance-live-route",
         turn_id="prior-answer-turn",
-        captured_at=1.0,
+        captured_at=captured,
         response_path="cognitive_engine",
         model_native_inference=True,
     )
@@ -11052,6 +11056,8 @@ async def test_api_chat_source_retrieval_never_replaces_the_question(
             "user": "Who wrote the novel Solaris?",
             "aura": prior_answer,
             "status": "complete",
+            "timestamp": datetime.fromtimestamp(captured - 1, UTC).isoformat(),
+            "completed_at": datetime.fromtimestamp(captured + 1, UTC).isoformat(),
             "session_id": "answer-provenance-live-route",
             "metadata": {"answer_provenance": provenance.to_dict()},
         }
@@ -11076,7 +11082,7 @@ async def test_api_chat_source_retrieval_never_replaces_the_question(
 
     assert len(calls) == 1
     assert calls[0][1]["visible_user_message"] == message
-    assert calls[0][1]["prior_answer_provenance"] == provenance.to_dict()
+    assert calls[0][1]["prior_answer_provenance"] == (provenance.to_dict() if needs_sources else None)
 
 
 @pytest.mark.asyncio
