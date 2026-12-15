@@ -981,6 +981,39 @@ def _alternative_is_covered(segment: Any, body: Any) -> bool | None:
     return False
 
 
+def _addresses_measured_minimum(request: re.Match[str], minimum: int, body: str) -> bool:
+    """Match a comparison to the same physical threshold, including exact SI conversions.
+
+    Coverage of a comparison does not certify its truth. Ordinary counts still
+    require a cardinality witness. Don't read the numerator of a rate alone.
+    """
+    from core.reasoning.computational_knowledge import QuantityBounds
+
+    label = request["label"]
+    if " " in label or request.string[request.end():].lstrip().startswith(("/", "*", "^", "·")):
+        return False
+    try:
+        target = QuantityBounds.of(minimum, unit=label)
+    except ValueError:
+        if len(label) <= 3 or not label.endswith("s"):
+            return False
+        try:
+            target = QuantityBounds.of(minimum, unit=label[:-1])
+        except ValueError:
+            return False
+    if target.dimension.dimensionless:
+        return False
+    for match in re.finditer(
+        r"(?:>=|≥)\s*([+-]?\d{1,64}(?:\.\d{1,64}|/\d{1,64})?)\s+([a-zA-Z]+)\b(?!\s*[/^*·])", body
+    ):
+        try:
+            if QuantityBounds.of(match[1], unit=match[2]) == target:
+                return True
+        except (ValueError, ZeroDivisionError):
+            continue
+    return False
+
+
 def _minimum_quantity_is_covered(segment: Any, body: Any) -> bool | None:
     """Prove a requested minimum from an explicit or structured witness.
 
@@ -996,6 +1029,8 @@ def _minimum_quantity_is_covered(segment: Any, body: Any) -> bool | None:
     minimum = _count_value(request.group("count"))
     if minimum is None:
         return False
+    if _addresses_measured_minimum(request, minimum, str(body or "")):
+        return True
     label_tokens = coverage_tokens(request.group("label"))
     label_head = next(reversed(sorted(label_tokens, key=len)), "")
     text = str(body or "")
@@ -1279,6 +1314,10 @@ def unanswered_question_parts(body: Any, contract: object | None) -> list[str]:
         # until it is empty?" shares no word with "240 minutes", and a
         # correct answer to a word problem was rejected as an unanswered
         # part for that (LIVE 2026-09-19).
+        if (threshold := _MINIMUM_QUANTITY_RE.search(segment)) is not None:
+            minimum = _count_value(threshold["count"])
+            if minimum is not None and _addresses_measured_minimum(threshold, minimum, local_body):
+                local_answered.update(coverage_tokens(threshold["label"]))
         if asks_for_a_quantity(segment) and states_a_quantity(local_body):
             continue
         # And a question about what the PERSON said is engaged by saying what

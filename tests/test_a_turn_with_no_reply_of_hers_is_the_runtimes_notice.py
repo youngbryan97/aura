@@ -716,3 +716,23 @@ async def test_last_resort_reads_native_evidence_once_off_the_event_loop(monkeyp
     [(message, thread, observed_custody)] = evidence_seen
     assert message == "A question" and thread != loop_thread and observed_custody is custody
     assert result["held"] == "A measured local result."
+
+
+async def test_replacement_has_its_own_output_assessment():
+    from hashlib import sha256
+
+    from interface.routes.chat_no_reply import _fallback_delivery_contract
+
+    original = {"final_requested_output_contract_satisfied": False,
+                "final_requested_output_contract_reasons": ["unanswered_question_part"]}
+    question = "Describe the ocean in exactly two sentences."
+    delivered = "The ocean is deep. Its tides vary."
+    measured = _fallback_delivery_contract(original, question, delivered)
+    assert measured["delivered_reply_sha256"] == sha256(delivered.encode()).hexdigest()
+    assert measured["final_requested_output_contract_proven"]
+    assert measured["final_requested_output_contract_required"]
+    assert not measured["full_mind_path"]
+    assert measured["rejected_candidate_output_contract"]["reasons"] == ["unanswered_question_part"]
+    assert not _fallback_delivery_contract(measured, question, "The ocean is deep.")[
+        "final_requested_output_contract_satisfied"
+    ]

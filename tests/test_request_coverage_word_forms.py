@@ -47,3 +47,23 @@ def test_deictic_followup_does_not_require_repeating_grammatical_scaffolding():
     answer = "I recommended a short story. You corrected me because you wanted a novel."
     assert unanswered_question_parts(answer, contract) == []
     assert unanswered_question_parts("The weather is sunny.", contract)
+
+
+@pytest.mark.parametrize("comparison", [">= 6 m", "≥ 600 cm", ">= 3/500 km"])
+def test_a_refuted_physical_guarantee_is_an_answer(comparison):
+    shape = SimpleNamespace(
+        requires_single_reply_coverage=True, numbered_parts=0,
+        question_segments=("Can we guarantee at least 6 metres?", "Give the range"),
+    )
+    assert not unanswered_question_parts(
+        f"The range is [5, 7] m. The claim that the result is {comparison} is refuted by 5 m.", shape,
+    )
+
+
+@pytest.mark.parametrize("comparison", [">= 6 s", ">= 6 m/s", ">= 6 m²", ">= 7 m", "< 6 m"])
+def test_different_dimension_or_threshold_does_not_answer_the_guarantee(comparison):
+    shape = SimpleNamespace(
+        requires_single_reply_coverage=True, numbered_parts=0,
+        question_segments=("Can we guarantee at least 6 metres?", "Give the range"),
+    )
+    assert unanswered_question_parts(f"The range is bounded. The guarantee is {comparison}.", shape)

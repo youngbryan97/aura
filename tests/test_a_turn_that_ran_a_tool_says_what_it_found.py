@@ -131,7 +131,7 @@ def test_the_receipt_records_what_came_back_not_only_that_it_ran() -> None:
         assert key in inference_gate._READABLE_RESULT_FIELDS, key
 
 
-def test_both_giving_up_paths_ask_what_the_tools_found() -> None:
+def test_both_giving_up_paths_ask_what_the_tools_found(monkeypatch) -> None:
     """Two places build the refusal, and a fix applied to one leaves the other.
 
     LIVE, 2026-08-27: the rescue was added to the first, the second served the
@@ -143,9 +143,12 @@ def test_both_giving_up_paths_ask_what_the_tools_found() -> None:
     source = family_text_at(Path('interface/routes/chat.py'))
     ends = source.count("_chat_no_reply.what_a_turn_with_no_reply_returns(")
     assert ends == 2, f"{ends} paths end a turn her engine could not serve through the one helper"
-    helper = Path("interface/routes/chat_no_reply.py").read_text()
-    held = helper.split("def what_the_runtime_held", 1)[1].split("\ndef ", 1)[0]
-    assert "_what_the_tools_found()" in held, "the helper gives up without asking what the tools returned"
+    from interface.routes import chat, chat_no_reply
+
+    monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
+    monkeypatch.setattr(chat._chat_conversation_repair, "_self_health_answer_or_empty", lambda _: "")
+    monkeypatch.setattr(chat, "_what_the_tools_found", lambda: "The measured length is 9 m.")
+    assert "The measured length is 9 m." in chat_no_reply.what_the_runtime_held("Measure the length.")
 
 
 def test_the_runtimes_own_plumbing_never_reaches_the_screen() -> None:

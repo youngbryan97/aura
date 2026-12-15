@@ -406,6 +406,44 @@ def _remaining_evidence(message: str) -> str:
     return "\n\n".join(part for part in (partial, identity if identity not in partial else "", sources) if part)
 
 
+def _fallback_delivery_contract(original: dict[str, Any], request: str, delivered: str) -> dict[str, Any]:
+    """Measure the replacement verbatim. Its shape cannot restore primary authorship."""
+    from hashlib import sha256
+
+    from core.conversation.response_reliability import assess_user_facing_reply, requested_output_contract
+
+    contract = dict(original)
+    prefix = "final_requested_output_contract_"
+    contract["rejected_candidate_output_contract"] = {
+        k.removeprefix(prefix): v for k, v in original.items() if k.startswith(prefix)
+    }
+    contract["full_mind_path"] = False
+    contract["delivered_reply_sha256"] = sha256(delivered.encode()).hexdigest()
+    try:
+        shape = requested_output_contract(request)
+        verdict = assess_user_facing_reply(request, delivered) if shape.needs_validation else None
+        ok = verdict is None or verdict.ok
+        contract.update(
+            final_requested_output_contract_evaluated=True,
+            final_requested_output_contract_required=shape.needs_validation,
+            final_requested_output_contract_kind=shape.kind or "none",
+            final_requested_output_contract_satisfied=ok,
+            final_requested_output_contract_proven=ok,
+            final_requested_output_contract_reasons=list(verdict.reasons) if verdict else [],
+        )
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        record_degradation("chat.fallback_output_contract", exc, enforce_failure_policy=False)
+        contract.update(
+            final_requested_output_contract_evaluated=False,
+            final_requested_output_contract_required=None,
+            final_requested_output_contract_kind="unknown",
+            final_requested_output_contract_satisfied=False,
+            final_requested_output_contract_proven=False,
+            final_requested_output_contract_reasons=["evaluation_not_completed"],
+        )
+    return contract
+
+
 async def what_a_turn_with_no_reply_returns(
     *,
     semantic_message: str,
@@ -483,8 +521,12 @@ async def what_a_turn_with_no_reply_returns(
         {
             "response": said, "status": status, "reason": reason, "conversation_lane": lane,
             "response_confidence": "fallback",
-            "live_turn_contract": live_turn_contract(
-                lane_status=lane, response_confidence="fallback", status=status, reply_source=reply_source,
+            "live_turn_contract": await asyncio.to_thread(
+                _fallback_delivery_contract,
+                live_turn_contract(
+                    lane_status=lane, response_confidence="fallback", status=status, reply_source=reply_source,
+                ),
+                original_message, said,
             ),
         },
         status_code=status_code,
