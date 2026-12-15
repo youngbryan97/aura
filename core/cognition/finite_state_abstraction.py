@@ -199,13 +199,15 @@ def recheck_finite_abstraction(world: FiniteObservationWorld, receipt: Mapping[s
 
 def transfer_finite_abstraction(
     source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
-    state_correspondence: Mapping[str, str], action_correspondence: Mapping[str, str],
+    state_correspondence: Mapping[str, str] | None, action_correspondence: Mapping[str, str],
 ) -> dict[str, Any]:
     """Reuse classes under an observed correspondence, including splits into more states."""
     source_snapshot = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
     target_snapshot = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     prior, prior_outcomes, representatives = _read_certificate(source_snapshot, receipt)
     states = target_snapshot.checked()
+    if state_correspondence is None:
+        state_correspondence = _derive_correspondence(source_snapshot.states, states, action_correspondence)
     if (state_correspondence.keys() != states.keys()
             or any(state not in prior for state in state_correspondence.values())):
         raise ValueError("each target state needs a known source state")
@@ -227,3 +229,31 @@ def transfer_finite_abstraction(
         target_snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes),
         parent=receipt["receipt_sha256"],
     )
+
+
+def _derive_correspondence(
+    source: Mapping[str, FiniteStateObservation], target: Mapping[str, FiniteStateObservation],
+    action_correspondence: Mapping[str, str],
+) -> dict[str, str]:
+    """Find equivalent states by refining the two models together."""
+    joined = {}
+    for prefix, states in (("source:", source), ("target:", target)):
+        for name, row in states.items():
+            transitions = {
+                (action_correspondence.get(action, action) if prefix == "target:" else action): prefix + following
+                for action, following in row.transitions.items()
+            }
+            if len(transitions) != len(row.transitions):
+                raise ValueError("the action correspondence merges distinct legal choices")
+            joined[prefix + name] = row.model_copy(update={"transitions": transitions})
+    classes = _stable_classes(joined)
+    known: dict[int, str] = {}
+    for name in sorted(source):
+        known.setdefault(classes["source:" + name], name)
+    correspondence = {}
+    for name in target:
+        original = known.get(classes["target:" + name])
+        if original is None:
+            raise ValueError(f"no equivalent source state was established for {name!r}")
+        correspondence[name] = original
+    return correspondence

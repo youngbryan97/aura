@@ -215,7 +215,7 @@ class _FiniteAbstractionTransfer(Form):
     source: FiniteObservationWorld
     receipt: dict[str, Any]
     target: FiniteObservationWorld
-    states: dict[str, str] = Field(min_length=1, max_length=128)
+    states: dict[str, str] | None = Field(default=None, min_length=1, max_length=128)
     actions: dict[str, str] = Field(default_factory=dict, max_length=128)
     show_certificate: bool = False
 

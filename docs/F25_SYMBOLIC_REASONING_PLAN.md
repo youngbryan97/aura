@@ -3374,7 +3374,10 @@ A retained finite-state certificate can now be supplied to another worker.
 The verifier checks terminal outcomes, successor outcomes, decreasing
 distances and optimal actions directly. A correspondence transports the
 verified result to renamed states and actions or to additional states with
-the same observed behavior. A changed transition leaves transfer unresolved.
+the same observed behavior. When no state correspondence is supplied, the
+worker refines both observed models together and finds each target state's
+equivalent source class. A state without an equivalent class leaves transfer
+unresolved.
 The source and target retain separate content hashes, and the derived
 certificate records the earlier certificate it used.
 

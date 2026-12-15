@@ -179,16 +179,32 @@ async def test_registered_transfer_reopens_a_certificate_in_a_fresh_worker():
     assert acquired is not None and acquired.complete
     artifact = json.loads(acquired.text.split("```json\n")[1].split("\n```")[0])
 
-    async def run():
+    async def run(*, derive=False):
         return await work_out_native_problem(json.dumps({
             "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
-            "inputs": {"source": source, "receipt": artifact, "target": target, "states": states, "actions": actions},
+            "inputs": {
+                "source": source, "receipt": artifact, "target": target, "actions": actions,
+                **({} if derive else {"states": states}),
+            },
         }), within_s=5)
 
-    result = await run()
+    result = await run(derive=True)
     assert result is not None and result.complete
     assert '["new_advance"]' in result.text
     target["states"]["moved_right"]["transitions"]["new_land"] = "moved_failure"
     withheld = await run()
     assert withheld is not None and not withheld.complete
     assert "changes the observed behavior" in withheld.text
+
+
+def test_state_correspondence_follows_actions_and_outcomes_instead_of_labels():
+    raw, target, explicit, actions = _transfer()
+    source = FiniteObservationWorld.model_validate(raw)
+    moved = FiniteObservationWorld.model_validate(target)
+    artifact = abstract_finite_world(source)
+    direct = transfer_finite_abstraction(source, artifact, moved, explicit, actions)
+    discovered = transfer_finite_abstraction(source, artifact, moved, None, actions)
+    assert discovered == direct
+    target["states"]["moved_east"]["transitions"]["advance"] = "moved_blocked"
+    with pytest.raises(ValueError, match="merges distinct legal choices"):
+        transfer_finite_abstraction(source, artifact, FiniteObservationWorld.model_validate(target), None, actions)

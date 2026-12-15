@@ -622,7 +622,7 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     try:
         receipt = transfer_finite_abstraction(
             FiniteObservationWorld.model_validate(given["source"]), given["receipt"],
-            FiniteObservationWorld.model_validate(given["target"]), given["states"], given["actions"],
+            FiniteObservationWorld.model_validate(given["target"]), given.get("states"), given.get("actions", {}),
         )
     except ValueError as exc:
         return asked, "transfer unresolved", str(exc), {"status": "unresolved"}
