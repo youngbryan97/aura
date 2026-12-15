@@ -3414,3 +3414,12 @@ trace can finish that goal with a checked result and a shared workspace
 receipt. An incomplete trace remains open with its observed gap. A task
 plan that reads the trace from a file can report the gap without passing it
 to a dependent write as a checked result.
+
+Partition refinement now follows incoming actions into each split class and
+revisits the smaller piece of a class after a split. It assigns the same
+classes as full signature refinement in 40 simulated sparse cyclic worlds.
+On a chain with a reset action from every step, the median partition time
+over five repetitions moved from 15.46 ms to 0.27 ms for 128 states, and
+from 2.16 s to 3.67 ms for 1,024 states. These timings cover partitioning.
+The native forms now accept up to 1,024 finite states within the existing
+observed input and worker budgets.

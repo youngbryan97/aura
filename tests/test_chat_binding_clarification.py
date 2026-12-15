@@ -4434,7 +4434,7 @@ _OBSERVED_NATIVE_WORLD = json.dumps({
     "backend": "finite state abstraction",
     "inputs": {"start": "0", "states": {
         str(index): {"observation": "unsettled checkpoint observation", "transitions": {"finish": "after"}}
-        for index in range(80)
+        for index in range(512)
     } | {"after": {"observation": "satisfied", "terminal": 1}}},
 })
 
@@ -4587,7 +4587,7 @@ async def test_owner_chat_computes_only_from_complete_observations(
         if finding["complete"]:
             if finding["backend"] == "finite state abstraction":
                 assert len(contents) > 4096
-                assert "2 exact classes covering 81 states" in payload["response"]
+                assert "2 exact classes covering 513 states" in payload["response"]
             else:
                 assert "yielded 1 m/s" in payload["response"]
         else:

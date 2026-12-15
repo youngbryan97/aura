@@ -53,6 +53,39 @@ def test_a_transition_difference_separates_identical_local_observations():
     assert not recheck_finite_abstraction(model, modified)
 
 
+def test_splitter_refinement_matches_full_signatures_on_sparse_cyclic_worlds():
+    from core.cognition.finite_state_abstraction import _stable_classes
+
+    rng = random.Random(37)
+    for _ in range(40):
+        choices = [
+            {action: rng.randrange(16) for action in ("a", "b", "c") if rng.randrange(3)}
+            for _ in range(16)
+        ]
+        raw = {
+            f"{state}:{copy}": {
+                "observation": f"observed {state % 3}",
+                "transitions": {action: f"{following}:{rng.randrange(3)}"
+                                for action, following in choices[state].items()},
+            }
+            for state in range(16) for copy in range(3)
+        }
+        model = FiniteObservationWorld.model_validate({"start": "0:0", "states": raw})
+        rows = sorted(model.states.items())
+        partition = {name: row.observation for name, row in rows}
+        while True:
+            numbers = {}
+            refined = {}
+            for name, row in rows:
+                key = (partition[name], tuple(sorted((action, partition[following])
+                       for action, following in row.transitions.items())))
+                refined[name] = numbers.setdefault(key, len(numbers))
+            if partition == refined:
+                break
+            partition = refined
+        assert _stable_classes(model.states) == partition
+
+
 def test_the_quotient_preserves_outcomes_of_uncompressed_controlled_worlds():
     rng = random.Random(25)
     for _ in range(30):

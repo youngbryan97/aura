@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_world
+from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteObservationWorld, abstract_finite_world
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 
@@ -33,7 +33,7 @@ class FiniteTraceSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     start: str = Field(min_length=1, max_length=128)
-    states: dict[str, StateObservation] = Field(min_length=1, max_length=128)
+    states: dict[str, StateObservation] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
     observations: list[TransitionObservation] = Field(max_length=4096)
     show_certificate: bool = False
 

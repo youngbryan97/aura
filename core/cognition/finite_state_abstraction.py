@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
+FINITE_STATE_LIMIT = 1024
 _LEGACY_SCHEMA = "aura.finite_state_abstraction.v1"
 _RECEIPT_SCHEMA = "aura.finite_state_abstraction.v2"
 _RECEIPT_FIELDS = {
@@ -31,7 +33,7 @@ class FiniteObservationWorld(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    states: dict[str, FiniteStateObservation] = Field(min_length=1, max_length=128)
+    states: dict[str, FiniteStateObservation] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
     start: str
 
     def checked(self) -> dict[str, FiniteStateObservation]:
@@ -63,12 +65,40 @@ def _group(signatures: Mapping[str, tuple]) -> dict[str, int]:
 
 
 def _stable_classes(states: Mapping[str, FiniteStateObservation]) -> dict[str, int]:
+    """Split by incoming actions to the current classes, visiting smaller halves next."""
     partition = _group({name: _facts(states[name]) for name in sorted(states)})
-    while True:
-        refined = _group({name: (group, _signature(states[name], partition)) for name, group in partition.items()})
-        if partition == refined:
-            return partition
-        partition = refined
+    blocks: list[set[str]] = [set() for _ in set(partition.values())]
+    incoming: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for name, row in states.items():
+        blocks[partition[name]].add(name)
+        for action, successor in row.transitions.items():
+            incoming[successor].append((action, name))
+    pending = deque(range(len(blocks)))
+    while pending:
+        predecessors: dict[str, list[str]] = defaultdict(list)
+        for destination in blocks[pending.popleft()]:
+            for action, source in incoming.get(destination, ()):
+                predecessors[action].append(source)
+        for sources in predecessors.values():
+            touched: dict[int, set[str]] = defaultdict(set)
+            for source in sources:
+                touched[partition[source]].add(source)
+            for group, subset in touched.items():
+                block = blocks[group]
+                if len(subset) == len(block):
+                    continue
+                smaller = subset if len(subset) * 2 <= len(block) else block - subset
+                block.difference_update(smaller)
+                new_group = len(blocks)
+                blocks.append(smaller)
+                for source in smaller:
+                    partition[source] = new_group
+                # An already queued group keeps its place with the larger half.
+                # Once a previous splitter was processed, its smaller half
+                # suffices to distinguish the two new blocks.
+                pending.append(new_group)
+    renumbered: dict[int, int] = {}
+    return {name: renumbered.setdefault(group, len(renumbered)) for name, group in partition.items()}
 
 
 def _checked_representatives(
