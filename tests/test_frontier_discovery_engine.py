@@ -225,6 +225,37 @@ def test_a_failed_predicate_is_unresolved_without_a_counterexample():
     assert verdict.counterexample is None and verdict.trials == 1
 
 
+def test_existing_user_proof_does_not_block_autonomous_retention(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "frontier.db")
+    statement = "For every integer n, 30 divides n^5 - n."
+    formal = "(n^5 - n) % 30 == 0  ∀ n"
+    with sqlite3.connect(path) as old:
+        old.execute(
+            """CREATE TABLE discoveries (
+                id TEXT PRIMARY KEY, statement TEXT NOT NULL UNIQUE, domain TEXT NOT NULL,
+                formal_form TEXT NOT NULL, status TEXT NOT NULL, confidence REAL NOT NULL,
+                trials INTEGER NOT NULL, exhaustive INTEGER NOT NULL, provenance TEXT NOT NULL,
+                receipt_id TEXT, created_at REAL NOT NULL
+            )"""
+        )
+        old.execute("INSERT INTO discoveries VALUES (?, ?, 'user_claim', ?, 'proven', "
+                    "0.97, 6, 1, 'user', NULL, 1)", ("disc-original", statement, formal))
+    engine = FrontierDiscoveryEngine(db_path=path, commit_enabled=False, max_candidates=600)
+    first = engine.run_discovery_cycle()
+    assert any(claim.formal_form == formal for claim in first.proven)
+    assert "proof_storage_unavailable" not in first.notes
+
+    reopened = FrontierDiscoveryEngine(db_path=path, commit_enabled=False, max_candidates=600)
+    second = reopened.run_discovery_cycle()
+    assert second.candidates_examined == 0 and not second.proven
+    with sqlite3.connect(path) as restored:
+        rows = restored.execute("SELECT domain, provenance FROM discoveries WHERE statement=? ORDER BY domain",
+                                (statement,)).fetchall()
+    assert rows == [("polynomial_divisibility", "structured"), ("user_claim", "user")]
+
+
 @pytest.mark.parametrize("already_observed", [False, True])
 def test_rechecks_retained_proof_and_recovers_legacy_scientific_projection(tmp_path, monkeypatch, already_observed):
     import json

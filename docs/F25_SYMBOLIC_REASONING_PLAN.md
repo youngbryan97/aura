@@ -3530,3 +3530,25 @@ compressed cycle types against enumeration on a measured four-axis
 slice and count reflection representatives on axes of width
 `2 × 10^45 + 1`. Motions that cannot be lifted to the supported
 coordinate transformations still leave the orbit count open.
+
+### Foreground availability and discovery retention
+
+Signed-runtime telemetry measured two explicit full Python collections
+holding Aura’s event loop, for 674 ms during worker recycle and for 836 ms
+during periodic memory hygiene. Worker recycle now relies on confirmed
+process exit to release the child’s memory. Periodic history maintenance
+leaves collection to Python and the resource governor. Foreground
+admission measures headroom after shedding workers and requests a
+collection only if pressure remains. The resource governor reads process
+and host memory and checkpoints SQLite from its maintenance worker.
+It reports an unreadable memory observation as unknown. Automatic
+collector pauses still need signed-runtime measurement.
+
+The signed runtime repeatedly verified one already known polynomial
+statement without retaining it as a discovery. The store used the
+display sentence as a unique key, even though the user’s proof and the
+autonomous proof had different scope and provenance. On a copy of the
+runtime database, migration preserved the user’s record. The first cycle
+retained the autonomous proof and skipped 548 recorded refutations.
+The next cycle evaluated zero new candidates. SQLite integrity passed.
+The replay used the archive alone, with belief writes disabled.

@@ -69,6 +69,7 @@ logger = logging.getLogger("Aura.FrontierDiscovery")
 Predicate = Callable[[int], bool]
 PropositionIdentity = tuple[str, str]
 _RESIDUE_CHECK_REVISION = 1
+_DISCOVERY_SCHEMA_REVISION = 2
 
 
 class EpistemicStatus(str, Enum):
@@ -340,21 +341,10 @@ class FrontierDiscoveryEngine:
     def _init_schema(self) -> None:
         try:
             with connecting(self._connect()) as conn:
-                conn.execute(
-                    """CREATE TABLE IF NOT EXISTS discoveries (
-                        id TEXT PRIMARY KEY,
-                        statement TEXT NOT NULL UNIQUE,
-                        domain TEXT NOT NULL,
-                        formal_form TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        confidence REAL NOT NULL,
-                        trials INTEGER NOT NULL,
-                        exhaustive INTEGER NOT NULL,
-                        provenance TEXT NOT NULL,
-                        receipt_id TEXT,
-                        created_at REAL NOT NULL
-                    )"""
-                )
+                conn.execute("BEGIN IMMEDIATE")
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                if version < _DISCOVERY_SCHEMA_REVISION:
+                    self._upgrade_discoveries(conn)
                 conn.execute(
                     """CREATE TABLE IF NOT EXISTS frontier_refutations (
                         domain TEXT NOT NULL,
@@ -369,14 +359,53 @@ class FrontierDiscoveryEngine:
         except (sqlite3.Error, OSError) as exc:
             record_degradation("frontier_schema", exc)
 
+    @staticmethod
+    def _upgrade_discoveries(conn: sqlite3.Connection) -> None:
+        # A display sentence is not an identity. The owner may ask about
+        # the same formula that an autonomous pass later proves, and the
+        # scope that authorized each observation must survive independently.
+        legacy = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='discoveries'",
+        ).fetchone()
+        if legacy:
+            conn.execute("ALTER TABLE discoveries RENAME TO discoveries_v1")
+        conn.execute(
+            """CREATE TABLE discoveries (
+                id TEXT PRIMARY KEY,
+                statement TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                formal_form TEXT NOT NULL,
+                status TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                trials INTEGER NOT NULL,
+                exhaustive INTEGER NOT NULL,
+                provenance TEXT NOT NULL,
+                receipt_id TEXT,
+                created_at REAL NOT NULL,
+                UNIQUE(domain, formal_form, statement)
+            )"""
+        )
+        if legacy:
+            columns = ("id, statement, domain, formal_form, status, confidence, trials, "
+                       "exhaustive, provenance, receipt_id, created_at")
+            conn.execute(f"INSERT INTO discoveries ({columns}) SELECT {columns} FROM discoveries_v1")
+            conn.execute("DROP TABLE discoveries_v1")
+        conn.execute(f"PRAGMA user_version={_DISCOVERY_SCHEMA_REVISION}")
+
     def _persist(self, c: Conjecture) -> bool:
         try:
             with connecting(self._connect()) as conn:
                 conn.execute(
-                    """INSERT OR IGNORE INTO discoveries
+                    """INSERT INTO discoveries
                        (id, statement, domain, formal_form, status, confidence, trials,
                         exhaustive, provenance, receipt_id, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(domain, formal_form, statement) DO UPDATE SET
+                           status=excluded.status, confidence=excluded.confidence, trials=excluded.trials,
+                           exhaustive=excluded.exhaustive, provenance=excluded.provenance
+                       WHERE excluded.status='proven' AND excluded.exhaustive=1
+                           AND (discoveries.status<>'proven' OR discoveries.exhaustive=0)
+                           AND discoveries.receipt_id IS NULL""",
                     (
                         f"disc-{uuid.uuid4().hex[:10]}", c.statement, c.domain, c.formal_form,
                         c.status.value, c.confidence, c.trials, int(c.exhaustive),
@@ -385,13 +414,14 @@ class FrontierDiscoveryEngine:
                 )
                 if c.receipt_id is not None:
                     conn.execute(
-                        "UPDATE discoveries SET receipt_id=? WHERE statement=? AND formal_form=? "
+                        "UPDATE discoveries SET receipt_id=? WHERE statement=? AND domain=? AND formal_form=? "
                         "AND status=? AND receipt_id IS NULL",
-                        (c.receipt_id, c.statement, c.formal_form, c.status.value),
+                        (c.receipt_id, c.statement, c.domain, c.formal_form, c.status.value),
                     )
                 row = conn.execute(
-                    "SELECT receipt_id FROM discoveries WHERE statement=? AND formal_form=? AND status=?",
-                    (c.statement, c.formal_form, c.status.value),
+                    "SELECT receipt_id FROM discoveries "
+                    "WHERE statement=? AND domain=? AND formal_form=? AND status=?",
+                    (c.statement, c.domain, c.formal_form, c.status.value),
                 ).fetchone()
                 conn.commit()
                 if row is None:
@@ -638,9 +668,12 @@ class FrontierDiscoveryEngine:
         else:
             report.supported.append(c)
             self._emit_metric("frontier_discovery_supported_total")
-        if self._persist(c) and self._commit_enabled and self._governance_ok(c):
-            if self._commit_to_mind(c):
-                report.committed += 1
+        if not self._persist(c):
+            if "proof_storage_unavailable" not in report.notes:
+                report.notes.append("proof_storage_unavailable")
+            return
+        if self._commit_enabled and self._governance_ok(c) and self._commit_to_mind(c):
+            report.committed += 1
 
     # ── governance ─────────────────────────────────────────────────────────
     def _governance_ok(self, c: Conjecture) -> bool:
