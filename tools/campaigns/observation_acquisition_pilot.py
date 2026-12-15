@@ -53,10 +53,11 @@ def run(seed: int, count: int) -> dict:
     for index in range(seed, seed + count):
         for family, rows, hidden, reference in fixtures(index):
             expected = [reference(row) for row in hidden]
-            for arm in ("fixed_order", "discriminating_rebuilt", "discriminating_reused"):
+            for arm in ("fixed_order", "discriminating_rebuilt", "discriminating_reused", "two_observation_policy"):
                 clocks = time.process_time()
                 observations: tuple[TaskInstance, ...] = ()
-                pool = compile_observation_pool(rows) if arm == "discriminating_reused" else None
+                reuses_pool = arm in {"discriminating_reused", "two_observation_policy"}
+                pool = compile_observation_pool(rows) if reuses_pool else None
                 evaluations = pool.evaluated if pool else 0
                 stopped = "observation_limit"
                 for probe_index in range(2):
@@ -68,7 +69,8 @@ def run(seed: int, count: int) -> dict:
                             choice = what_to_observe(observations, tuple(row for row in rows if row not in consumed))
                             evaluations += choice.evaluated
                         else:
-                            choice = pool.choose(observations)
+                            horizon = 2 - probe_index if arm == "two_observation_policy" else 1
+                            choice = pool.choose(observations, observations_left=horizon)
                         probe = choice.probe
                         if probe is None:
                             stopped = "pool_consensus" if choice.consensus else "selection_unresolved"

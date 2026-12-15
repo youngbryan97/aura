@@ -63,6 +63,33 @@ def test_partial_search_cannot_certify_its_only_observed_hypothesis():
         what_to_observe(support, ((1,), (7,)))
 
 
+def test_second_observation_can_depend_on_the_first_measurement(monkeypatch):
+    from core.learning import active_procedure
+    from core.learning.procedure_induction import Program
+
+    predictions = (
+        (1, 1, 1, 1, 0), (0, 1, 1, 0, 0), (0, 0, 0, 1, 0), (1, 1, 0, 0, 1),
+        (1, 0, 1, 1, 1), (1, 1, 1, 1, 1), (0, 1, 0, 0, 1), (0, 1, 0, 0, 0),
+    )
+    rows = tuple((index,) for index in range(5))
+    # Only the observation policy is under test. The finite behavior vectors
+    # stand in for predictions from the executable grammar.
+    hypotheses = tuple((vector, Program(1, (), projection=0)) for vector in predictions)
+    pool = active_procedure.ProcedureObservationPool(rows, hypotheses, 0, True)
+    immediate = pool.choose(())
+    looked_ahead = pool.choose((), observations_left=2)
+    assert immediate.probe == (0,)
+    assert looked_ahead.probe == (2,)
+    assert looked_ahead.worst_remaining == immediate.worst_remaining == 4
+    assert looked_ahead.worst_after_plan == 2
+    for value in (0, 1):
+        second = pool.choose((TaskInstance(looked_ahead.probe, value),))
+        assert second.worst_remaining <= looked_ahead.worst_after_plan
+    monkeypatch.setattr(active_procedure, "_MAX_POLICY_INTERSECTIONS", 0)
+    limited = pool.choose((), observations_left=2)
+    assert limited.probe == immediate.probe and not limited.complete_plan
+
+
 @pytest.mark.asyncio
 async def test_registered_worker_chooses_an_observation_without_witnessing_its_output():
     from core.cognition.native_problem import work_out_native_problem

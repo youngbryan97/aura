@@ -3317,3 +3317,20 @@ checked observation choice with zero model generations. These local results
 measure one typed acquisition mechanism and the effect of removing its
 retained computation. Independent acquisition and recursive qualification
 remain separate evidence requirements.
+
+The same worker can plan a second observation conditional on the first outcome.
+It intersects exact outcome classes and minimizes the worst remaining class
+after the second query. When the policy budget permits only one query, the
+receipt keeps the second step open. In a finite control, the best immediate
+choice left three possible behaviors after the next observation. The two-step
+policy guaranteed at most two.
+
+The two-step policy scored 203/288 on inventory and 246/288 on scheduling,
+compared with 180/288 and 226/288 for one-step selection. Sensor clearance and
+token transformation stayed at 288/288. Calibration dropped from 288/288 to
+276/288. In the failing calibration case, two observations also fit a
+different formula that scored 0/12 on held-out inputs. The runtime exposes
+the longer planning horizon as an explicit input and retains one-step
+selection as the default. A narrower finite prediction class is evidence
+about the chosen pool. A distinct check must still validate the fitted
+procedure before it is retained.

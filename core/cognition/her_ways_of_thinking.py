@@ -203,6 +203,7 @@ class _ObservationChoice(Form):
     support: list[_ObservedExample] = Field(max_length=23)
     probes: list[list[int | list[int]]] = Field(min_length=1, max_length=24)
     depth: int = Field(default=2, ge=1, le=3)
+    observations_left: int = Field(default=1, ge=1, le=2)
 
 
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:

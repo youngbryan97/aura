@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +18,23 @@ from core.learning.semantic_program_ir import SemanticValue, normalize_semantic_
 _MAX_FIT_VALUES = 120_000
 _MAX_VECTOR_COUNT = 1_500
 _MAX_ROWS = 24
+_MAX_POLICY_INTERSECTIONS = 2_000_000
+
+
+def _two_observation_bound(
+    first: int, partitions: dict[int, tuple[int, ...]],
+) -> int:
+    """Evaluate the second choice separately for each possible first outcome."""
+    future = [parts for index, parts in partitions.items() if index != first]
+    worst = 1
+    for branch in partitions[first]:
+        if branch.bit_count() <= worst:
+            continue
+        best_continuation = min(
+            max((branch & part).bit_count() for part in parts) for parts in future
+        )
+        worst = max(worst, best_continuation)
+    return worst
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +47,9 @@ class ObservationChoice:
     consensus: Program | None
     evaluated: int
     complete_search: bool
+    observations_planned: int = 0
+    worst_after_plan: int | None = None
+    complete_plan: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +61,9 @@ class ProcedureObservationPool:
     evaluated: int
     complete: bool
 
-    def choose(self, support: tuple[TaskInstance, ...]) -> ObservationChoice:
+    def choose(self, support: tuple[TaskInstance, ...], *, observations_left: int = 1) -> ObservationChoice:
+        if type(observations_left) is not int or not 1 <= observations_left <= 2:
+            raise ValueError("observation planning accepts one or two successive observations")
         normalized = {
             _inputs(item.inputs): normalize_semantic_value(item.output) for item in support
         }
@@ -61,10 +82,34 @@ class ProcedureObservationPool:
             consensus = viable[0][1] if self.complete and len(viable) == 1 else None
             return ObservationChoice(None, len(viable), None, consensus, self.evaluated, self.complete)
 
-        groups = [(Counter(values[index] for values, _ in viable), index)
-                  for index in open_indices]
-        worst, index = min((max(counts.values()), index) for counts, index in groups)
-        return ObservationChoice(self.rows[index], len(viable), worst, None, self.evaluated, self.complete)
+        # A bit represents one viable behavior. Intersecting outcome classes
+        # computes the exact residual set for every pair of observations.
+        partitions = {}
+        for index in open_indices:
+            outcomes: dict[SemanticValue, int] = {}
+            for number, (values, _) in enumerate(viable):
+                outcome = values[index]
+                outcomes[outcome] = outcomes.get(outcome, 0) | (1 << number)
+            partitions[index] = tuple(outcomes.values())
+        immediate = {index: max(part.bit_count() for part in parts) for index, parts in partitions.items()}
+        planned = min(observations_left, len(open_indices))
+        after = immediate
+        complete_plan = True
+        if planned == 2:
+            all_parts = sum(map(len, partitions.values()))
+            work_bound = sum(
+                sum(part.bit_count() > 1 for part in parts) * (all_parts - len(parts))
+                for parts in partitions.values()
+            )
+            if work_bound > _MAX_POLICY_INTERSECTIONS:
+                planned, complete_plan = 1, False
+            else:
+                after = {first: _two_observation_bound(first, partitions) for first in partitions}
+        index = min(open_indices, key=lambda position: (after[position], immediate[position], position))
+        return ObservationChoice(
+            self.rows[index], len(viable), immediate[index], None, self.evaluated, self.complete,
+            planned, after[index], complete_plan,
+        )
 
 
 def _inputs(values: tuple[Any, ...]) -> tuple[SemanticValue, ...]:
@@ -147,7 +192,7 @@ def compile_observation_pool(
 
 def what_to_observe(
     support: tuple[TaskInstance, ...], probes: tuple[tuple[SemanticValue, ...], ...], *,
-    depth: int = 2, fuel: int = _MAX_FIT_VALUES,
+    depth: int = 2, fuel: int = _MAX_FIT_VALUES, observations_left: int = 1,
 ) -> ObservationChoice:
     """Minimise the worst remaining behavior count after a measured observation.
 
@@ -157,4 +202,4 @@ def what_to_observe(
     if not probes:
         raise ValueError("observation selection needs a nonempty probe pool")
     pool = compile_observation_pool((*tuple(item.inputs for item in support), *probes), depth=depth, fuel=fuel)
-    return pool.choose(support)
+    return pool.choose(support, observations_left=observations_left)
