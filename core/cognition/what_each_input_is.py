@@ -970,6 +970,18 @@ def _partitive_measure(token: Any) -> tuple[UnitMagnitude, Any, Any] | None:
     return (measure, unit, article) if measure is not None else None
 
 
+def _one_of_a_unit(token: Any) -> tuple[UnitMagnitude, Any, Any] | None:
+    """Read one of a unit from the indefinite article that is all its noun phrase holds: "for an hour", "a minute". Not
+    where the noun says more ("an hour and a half", "a few hours"), which is another quantity."""
+    if token.dep_ != "det" or "Ind" not in token.morph.get("Definite") or token.i + 1 >= len(token.doc):
+        return None
+    unit = token.doc[token.i + 1]
+    if token.head != unit or tuple(unit.children) != (token,) or "Sing" not in unit.morph.get("Number"):
+        return None
+    measure = _measure_in_unit(Fraction(1), unit)
+    return (measure, unit, token) if measure is not None else None
+
+
 _REQUEST_OBSERVATIONS: ContextVar[dict[tuple[str, str], tuple[Held, ...]] | None] = ContextVar(
     "argument_observations_for_request", default=None,
 )
@@ -1080,7 +1092,7 @@ def _held_in(
         number = begins.get(token.idx)
         measure = None
         unit_end = 0
-        partitive = _partitive_measure(token) if number is None else None
+        partitive = (_partitive_measure(token) or _one_of_a_unit(token)) if number is None else None
         if partitive is not None and in_request(token):
             measure, unit, _ = partitive
             sort, value, start = "number", token.text, _back(written, token.idx - ahead)

@@ -49,6 +49,8 @@ EXPECTED_REGISTERED_SKILLS = {
     "http_request",
     "pursue_on_screen",
     "reminder",
+    # A stretch of practice at a board she keeps, for as long as asked (core/skills/practising_at_a_board.py, 15 December 2026).
+    "practise_at_a_board",
     "ManageAbilities",
     "add_belief",
     "auto_refactor",

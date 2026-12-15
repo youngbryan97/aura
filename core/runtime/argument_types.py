@@ -177,9 +177,12 @@ class NamedOperation:
     operand_type: ArgumentType
     selector: str
     operation: str
+    #: Adpositions that may carry the named resource where it is not the direct object: "practise in the app".
+    locators: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if any(not term.isalpha() or term != term.casefold() for term in (self.predicate, self.role, self.designation)):
+        if any(not term.isalpha() or term != term.casefold()
+               for term in (self.predicate, self.role, self.designation, *self.locators)):
             raise ValueError("a named operation needs canonical grammatical terms")
         if not self.selector.isidentifier() or not self.operation.isidentifier():
             raise ValueError("a named operation needs a declared selector and action")

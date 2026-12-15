@@ -60,6 +60,17 @@ def read_named_operation(
         return None, "", ""
     field, info, action = declarations[0]
     objects = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    # Where nothing is its object, the resource may be carried by an adposition the operation declares for it.
+    locators = [word for word in root.children if not objects and word.dep_ == "prep" and word.lemma_ in action.locators
+                and any(child.dep_ == "pobj" for child in word.children)]
+    if len(locators) > 1:
+        return None, "", ""
+    if locators:
+        objects = [child for child in locators[0].children if child.dep_ == "pobj"]
+    operands = _anchored_operands(form, field, root, said, written, ahead, leaving_out=frozenset(locators))
+    if operands is None:
+        return None, "", ""
+    carried, carried_words, carried_spans = operands
     descriptors = [word for word in objects if word.lemma_ in {action.role, action.designation}]
     if len(descriptors) > 1:
         return None, "", ""
@@ -81,15 +92,19 @@ def read_named_operation(
     begin = _back(written, name_tokens[0].idx - ahead)
     end = _back(written, name_tokens[-1].idx + len(name_tokens[-1].text) - ahead)
     index = positions.get(name_tokens[0].idx - ahead)
+    # A literal inside an operand the operation declares is that operand's; any other is unaccounted for.
+    elsewhere = [item for item in written
+                 if not any(start <= item[2] and item[3] <= stop for start, stop in carried_spans)]
     if index is not None:
         sort, value, begin, end = written[index]
-        if sort != "quoted words" or len(name_tokens) != 1 or len(written) != 1:
+        if sort != "quoted words" or len(name_tokens) != 1 or len(elsewhere) != 1:
             return None, "", ""
-    elif written:
+    elif elsewhere:
         return None, "", ""
     else:
         value = said[begin:end]
-    covered = {root.i, *(word.i for word in descriptors), *(word.i for word in name_tokens)}
+    covered = {root.i, *(word.i for word in descriptors), *(word.i for word in name_tokens), *carried_words}
+    covered.update(word.i for word in locators)
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     covered.update(word.i for word in document if word.head.i in covered and word.dep_ == "det"
                    and "Art" in word.morph.get("PronType"))
@@ -101,9 +116,49 @@ def read_named_operation(
     if identity is None:
         return None, action.operation, "The named resource could not be verified in the current inventory."
     valid, accepted = _could_be(Held(identity, "words", action.role, "inventory"), info, action.operand_type)
-    if not valid or action.selector not in form.model_fields or action.selector == field:
+    if not valid or action.selector not in form.model_fields or action.selector == field or action.selector in carried:
         return None, action.operation, "The observed resource does not fit this operation's contract."
-    return {field: accepted, action.selector: action.operation}, action.operation, ""
+    return {**carried, field: accepted, action.selector: action.operation}, action.operation, ""
+
+
+def _anchored_operands(
+    form: Any, anchor: str, root: Any, said: str, written: list[tuple[str, str, int, int]], ahead: int,
+    *, leaving_out: frozenset[Any] = frozenset(),
+) -> tuple[dict[str, Any], set[int], list[tuple[int, int]]] | None:
+    """What the adpositions on ``root`` carry into the fields declared for them on ``anchor``: each field's value, the
+    words read, and where in what was said each value lies. An adposition no field declares is left unread, for the
+    caller to refuse as words it cannot account for. None where one is read more than one way, or carries nothing its
+    field can hold."""
+    observed: list[Held] | None = None
+    arguments: dict[str, Any] = {}
+    words: set[int] = set()
+    spans: list[tuple[int, int]] = []
+    for locator in root.children:
+        if locator.dep_ != "prep" or locator in leaving_out:
+            continue
+        fields = [name for name, info in form.model_fields.items() if any(
+            isinstance(rule, PrepositionalOperand) and rule.anchor in {anchor, None}
+            and rule.preposition == locator.lemma_ for rule in _argument_metadata(info))]
+        objects = [word for word in locator.children if word.dep_ == "pobj"]
+        if not fields:
+            continue
+        if len(fields) != 1 or len(objects) != 1 or fields[0] in arguments:
+            return None
+        name, = fields
+        operand = sorted(objects[0].subtree, key=lambda word: word.i)
+        span = (_back(written, operand[0].idx - ahead), _back(written, operand[-1].idx + len(operand[-1].text) - ahead))
+        if observed is None:
+            observed = held_in(said)
+        info = form.model_fields[name]
+        readings = [_could_be(item, info, _semantic_type(info)) for item in observed
+                    if item.at == span and not item.outside]
+        valid = [value for fits, value in readings if fits]
+        if not valid or any(value != valid[0] for value in valid):
+            return None
+        arguments[name] = valid[0]
+        words.update((locator.i, *(word.i for word in operand)))
+        spans.append(span)
+    return arguments, words, spans
 
 
 def _instrumental_literal_action(

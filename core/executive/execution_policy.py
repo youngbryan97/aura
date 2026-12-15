@@ -709,6 +709,10 @@ def classify_execution_risk(
         # LIVE 19 November 2026, 23:01: rated high by its read_write_artifacts scope, it was withheld from the turn that
         # asked "Can you remind me in 20 minutes to stretch my back?", and no reminder was set.
         return "low"
+    if name == "practise_at_a_board":
+        # One stretch of practice the person asked for, written into her own store, as a reminder is. Each game played
+        # in it is authorised by the standing grant it always was (core/skills/practising_at_a_board.py).
+        return "low"
     if name in _CRITICAL_TOOLS:
         if name == "computer_use" and scope == "read_only":
             return "low"

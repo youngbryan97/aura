@@ -16,6 +16,11 @@ against the world's other player is played only once her play has changed by a t
 (core/cognition/where_practice_pays.py): before that it plays the same player as the last, and LIVE 14 to 15 December
 2026 it took the machine for a game after every round of rehearsal.
 
+A stretch of practice somebody asks for is not hers to choose (core/skills/practising_at_a_board.py). Bryan, 15
+December 2026: "if we ask aura to practice for whatever duration, she should be able to do it". Until it ends her turn
+of practice at that board is owed, and her own time takes what is owed before anything she would choose; after it ends
+practice is her choice again, as it was before.
+
 Nothing here knows a game: a board is any record she keeps of one.
 """
 from __future__ import annotations
@@ -23,9 +28,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -33,7 +40,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.PractisingBetweenGames")
 
-__all__ = ["a_turn_of_practice", "at_a_board", "practice_she_could_do", "the_boards_she_keeps"]
+__all__ = ["AskedStretch", "a_turn_of_practice", "asked_to_practise", "at_a_board", "practice_she_could_do",
+           "the_asked_stretch", "the_board_named", "the_boards_she_keeps"]
 
 #: The suffix her records of boards of pieces carry (core/skills/screen_pursuit_board_of_pieces.py).
 _A_BOARD = "-board-of-pieces"
@@ -139,6 +147,80 @@ def the_boards_she_keeps() -> list[tuple[str, tuple[int, int]]]:
 def _the_board_she_last_played() -> tuple[str, tuple[int, int]] | None:
     boards = the_boards_she_keeps()
     return boards[0] if boards else None
+
+
+def the_board_named(name: str) -> str | None:
+    """The board she keeps that ``name`` names: its record's name, or the application it is played in, named as her
+    records name it (core/runtime/what_she_learned.py), as said or as it is spelled where it is installed. None where it
+    names none of them."""
+    from core.runtime.app_target_resolution import exact_installed_app
+    from core.runtime.what_she_learned import named
+
+    said = str(name or "").strip()
+    boards = [board for board, _written in the_boards_she_keeps()]
+    if not said or not boards:
+        return None
+    if said in boards:
+        return said
+    installed = exact_installed_app(said)
+    apps = {named(said), *((named(installed.name),) if installed is not None else ())}
+    found = [board for board in boards if board.removesuffix(_A_BOARD) in apps]
+    return found[0] if len(found) == 1 else None
+
+
+@dataclass(frozen=True)
+class AskedStretch:
+    """A stretch of practice somebody asked for: at which board, from when, and until when (seconds since the epoch)."""
+
+    board: str
+    asked_at: float
+    until: float
+
+
+def _asked_path() -> Path:
+    from core.runtime.state_ownership import state_root
+
+    return state_root() / "data" / "asked_practice.json"
+
+
+def asked_to_practise(board: str, for_s: float, *, now: float | None = None) -> AskedStretch | None:
+    """Keep a stretch of practice at ``board`` lasting ``for_s`` seconds from ``now``, in place of any stretch asked for
+    before. None where ``board`` is no board she keeps, the length is no length, or it could not be kept: the asker must
+    not be told she will practise when nothing holds her to it. Blocks; run it in a thread."""
+    from core.runtime.file_write_gateway import get_file_write_gateway
+    from core.runtime.errors import record_degradation
+
+    at = time.time() if now is None else float(now)
+    if board not in dict(the_boards_she_keeps()) or not math.isfinite(for_s) or for_s <= 0:
+        return None
+    stretch = AskedStretch(board=board, asked_at=at, until=at + float(for_s))
+    try:
+        get_file_write_gateway().write_json(_asked_path(), asdict(stretch), schema_name="asked_practice",
+                                            schema_version=1, require_sync=True, source="practising_between_games")
+    except (OSError, RuntimeError, TypeError, ValueError) as why:
+        record_degradation("practising_between_games", why, severity="warning",
+                           action="a stretch of practice somebody asked for was not kept")
+        return None
+    return stretch
+
+
+def the_asked_stretch(*, now: float | None = None) -> AskedStretch | None:
+    """The stretch of practice somebody asked for that has not ended, or None."""
+    try:
+        held = json.loads(_asked_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as why:
+        logger.info("A stretch of practice somebody asked for could not be read: %s", why)
+        return None
+    if isinstance(held, dict) and held.get("schema") == "asked_practice":
+        held = held.get("payload")
+    try:
+        stretch = AskedStretch(board=str(held["board"]), asked_at=float(held["asked_at"]), until=float(held["until"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    at = time.time() if now is None else float(now)
+    return stretch if math.isfinite(stretch.until) and at < stretch.until else None
 
 
 def _prepare_some(name: str) -> tuple[int, float]:
@@ -1051,11 +1133,15 @@ def practice_she_could_do() -> list[Any]:
 
     if _why_not_now():
         return []
+    asked = the_asked_stretch()
     out = []
     for name, _written in the_boards_she_keeps():
         pays = _where_it_pays(name)
+        owed = asked is not None and asked.board == name
         out.append(Option(f"practise:{name}", "practise", f"practise at the board she keeps as {name}",
-                          "her practice there changes what she will do", cost_s=GOING_ON_S,
+                          f"somebody asked her to practise there until {time.strftime('%H:%M', time.localtime(asked.until))}"
+                          if owed and asked is not None else "her practice there changes what she will do",
+                          cost_s=GOING_ON_S, owed=owed,
                           known={"paying": pays.paying(), "changed": min(1.0, float(pays.since_a_game))},
                           does=lambda name=name: a_turn_of_practice(name)))
     return out
@@ -1075,7 +1161,10 @@ async def a_turn_of_practice(name: str) -> Any:
     pays = _where_it_pays(name)
     changed_before, waiting_before = float(pays.since_a_game), sum(pays.waiting.values())
     rounds = 0
-    while time.monotonic() - began < GOING_ON_S:
+    # A turn taken while somebody's stretch here stands is theirs, and ends with it.
+    asked = the_asked_stretch()
+    lasts = min(GOING_ON_S, asked.until - time.time()) if asked is not None and asked.board == name else GOING_ON_S
+    while time.monotonic() - began < lasts:
         if why := _why_not_now():
             _waits(why)
             break
