@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from core.engineering.units import DIMENSIONLESS, Dimension, DimensionError, Q, dimension_of
+from core.engineering.units import DIMENSIONLESS, Dimension, DimensionError, rational_unit_scale
 from core.verify.invariants import invariant
 from typing import Any
 
@@ -59,12 +59,9 @@ class QuantityBounds:
     def of(
         cls, lower: int | float | str | Fraction, upper: int | float | str | Fraction | None = None, unit: str = "count",
     ) -> QuantityBounds:
-        zero, one = Q(0, unit), Q(1, unit)
-        if zero.value != 0 or one.value <= 0:
-            raise ValueError("use absolute SI values for offset units")
-        scale = _rational(one.value)
+        scale, dimension = rational_unit_scale(unit)
         return cls(_rational(lower) * scale,
-                   _rational(lower if upper is None else upper) * scale, one.dimension)
+                   _rational(lower if upper is None else upper) * scale, dimension)
 
     def to_dict(self) -> dict[str, Any]:
         return {"lower": str(self.lower), "upper": str(self.upper),
@@ -211,7 +208,7 @@ def _expression_dimension(text: Any, units: dict[str, Any]) -> Any:
         if isinstance(node, ast.Name):
             if node.id not in units:
                 raise ValueError("computed expression names an undeclared input")
-            return dimension_of(units[node.id])
+            return rational_unit_scale(units[node.id])[1]
         if isinstance(node, ast.Constant) and type(node.value) in {int, float}:
             value = ast.get_source_segment(text, node) if isinstance(node.value, float) else node.value
             _rational(value)
@@ -287,7 +284,7 @@ class ComputationModel:
                 or not set((*self.nonnegative, *self.positive)) <= set(names)):
             raise ValueError("computed model declaration is invalid")
         # Declaration checks must not assume arbitrary numeric inputs are valid.
-        if _expression_dimension(self.expression, dict(self.inputs)) != dimension_of(self.output_unit):
+        if _expression_dimension(self.expression, dict(self.inputs)) != rational_unit_scale(self.output_unit)[1]:
             raise DimensionError("computed model output dimension differs")
 
     @property
@@ -381,14 +378,14 @@ def compute_knowledge(request: ComputationRequest, context: KnowledgeContext) ->
     values = {}
     for name, unit in model.inputs:
         value = premises[bindings[name]].value
-        if not isinstance(value, QuantityBounds) or value.dimension != dimension_of(unit):
+        if not isinstance(value, QuantityBounds) or value.dimension != rational_unit_scale(unit)[1]:
             raise DimensionError("computed input differs from the required quantity dimension")
         if (name in model.nonnegative and value.lower < 0
                 or name in model.positive and value.lower <= 0):
             raise ValueError("computed inputs extend outside the model's declared domain")
         values[name] = value
     result = _expression(model.expression, values)
-    if result.dimension != dimension_of(model.output_unit):
+    if result.dimension != rational_unit_scale(model.output_unit)[1]:
         raise DimensionError("computed consequence lost the model's dimensions")
     return ComputedKnowledge(request, context, result, used,
                              all(item.kind in {"given", "measurement"} for item in premises.values()))

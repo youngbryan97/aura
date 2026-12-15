@@ -55,6 +55,23 @@ def test_valid_formula_registration_does_not_depend_on_dummy_denominator_values(
         compute_knowledge(request, zero)
 
 
+@pytest.mark.parametrize(("lower", "upper", "unit", "standard"), [
+    ("3.6", "7.2", "km/h", QuantityBounds.of(1, 2, "m/s")),
+    (36, 72, "milliwatt / (centimetre * K)", QuantityBounds.of("3.6", "7.2", "W/(m K)")),
+    (30, 60, "lpm", QuantityBounds.of("1/2000", "1/1000", "m^3/s")),
+])
+def test_compound_units_preserve_exact_scale(lower, upper, unit, standard):
+    assert QuantityBounds.of(lower, upper, unit) == standard
+
+
+@pytest.mark.parametrize("unit", ["m + s", "m/", "m/(s", "m/s/K", "1 deg", "degC", "rpm"])
+def test_rational_units_reject_unread_syntax_or_nonrational_scale(unit):
+    from core.engineering.units import DimensionError
+
+    with pytest.raises(DimensionError):
+        QuantityBounds.of(1, unit=unit)
+
+
 def test_attainable_ranges_require_independent_nonconstant_operands():
     model = ComputationModel("box.v1", "arithmetic", (("a", "count"), ("b", "count")),
                              "count", "a * b", (), "rational algebra")

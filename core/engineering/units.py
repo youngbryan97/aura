@@ -48,6 +48,7 @@ __all__ = [
     "LUMINOUS",
     "PREFIXES",
     "convert",
+    "rational_unit_scale",
     "si_symbol",
 ]
 
@@ -410,19 +411,18 @@ _WHOLE_SYMBOLS = frozenset(
 )
 
 
-def _resolve_symbol(symbol: str) -> tuple[float, Dimension, float]:
-    """Turn one unit symbol, prefix and all, into its SI conversion."""
+def _symbol_and_prefix(symbol: str) -> tuple[str, float]:
+    """Resolve an atomic symbol without multiplying its prefix and scale."""
     text = symbol.strip()
     if text in UNITS:
-        return UNITS[text]
+        return text, 1.0
     if text in _SI_UNIT_NAMES:
-        return UNITS[_SI_UNIT_NAMES[text]]
+        return _SI_UNIT_NAMES[text], 1.0
     if text in _WHOLE_SYMBOLS:
         raise KeyError(text)
     for name, prefix in _SI_PREFIX_NAMES.items():
         if text.startswith(name) and (stem := _SI_UNIT_NAMES.get(text[len(name):])):
-            factor, dimension, _ = UNITS[stem]
-            return factor * PREFIXES[prefix], dimension, 0.0
+            return stem, PREFIXES[prefix]
     for prefix, scale in PREFIXES.items():
         if not text.startswith(prefix) or len(text) <= len(prefix):
             continue
@@ -430,13 +430,20 @@ def _resolve_symbol(symbol: str) -> tuple[float, Dimension, float]:
         entry = UNITS.get(stem)
         if entry is None:
             continue
-        factor, dimension, offset = entry
+        _, _, offset = entry
         if offset:
             # A prefixed degree Celsius has no meaning; refuse rather than
             # silently scale an offset scale.
             continue
-        return (factor * scale, dimension, 0.0)
+        return stem, scale
     raise KeyError(symbol)
+
+
+def _resolve_symbol(symbol: str) -> tuple[float, Dimension, float]:
+    """Turn one unit symbol, prefix and all, into its SI conversion."""
+    base, prefix = _symbol_and_prefix(symbol)
+    factor, dimension, offset = UNITS[base]
+    return factor * prefix, dimension, offset
 
 
 _TERM_RE = re.compile(r"([A-Za-zµμ%][A-Za-z_0-9µμ%]*)\s*(?:\^|\*\*)?\s*(-?\d+(?:/\d+)?)?")
@@ -474,6 +481,62 @@ def convert(value: float, unit: str) -> tuple[float, Dimension]:
     """Convert ``value`` expressed in ``unit`` into SI base units."""
     factor, dimension, offset = _parse_unit_expression(unit)
     return (value * factor + offset, dimension)
+
+
+# Exact definitions of the compound atomic aliases in the unit registry.
+_RATIONAL_ALIASES = {
+    "lpm": Fraction("0.001") / 60,
+    "gpm": Fraction("0.003785411784") / 60,
+}
+_IRRATIONAL_SCALE_UNITS = frozenset({"deg", "turn", "rpm"})
+_RATIONAL_UNIT_TERM = re.compile(
+    r"(?P<symbol>[A-Za-zµμ%][A-Za-z_0-9µμ%]*|1)(?:\s*(?:\^|\*\*)\s*(?P<power>-?\d+))?"
+)
+_UNIT_PRODUCT_SEPARATOR = re.compile(r"(?:\s*[*·]\s*|\s+)")
+
+
+def rational_unit_scale(unit: str) -> tuple[Fraction, Dimension]:
+    """An SI scale using the registry's declared rational definitions.
+
+    Integral powers, products, and one quotient are admitted. An offset,
+    irrational scale, or unconsumed unit syntax leaves the conversion open.
+    """
+    body = unit.strip() or "1"
+    if len(body) > 256:
+        raise DimensionError("unit expression exceeds the rational conversion budget")
+    numerator, slash, denominator = body.partition("/")
+    factor, dimension = Fraction(1), DIMENSIONLESS
+    sides = ((numerator, 1), (denominator, -1)) if slash else ((numerator, 1),)
+    for part, sign in sides:
+        product = part.strip()
+        if product.startswith("(") and product.endswith(")"):
+            product = product[1:-1].strip()
+        cursor = 0
+        while True:
+            term = _RATIONAL_UNIT_TERM.match(product, cursor)
+            if term is None:
+                raise DimensionError("expected a complete product of unit symbols")
+            symbol = term["symbol"]
+            power = sign * int(term["power"] or "1")
+            if abs(power) > 64:
+                raise DimensionError("unit exponent exceeds the rational conversion budget")
+            try:
+                base, prefix = _symbol_and_prefix("" if symbol == "1" else symbol)
+            except KeyError as exc:
+                raise DimensionError(f"unknown unit symbol {symbol!r}") from exc
+            scale, unit_dimension, offset = UNITS[base]
+            if offset or base in _IRRATIONAL_SCALE_UNITS:
+                raise DimensionError(f"{symbol!r} has no rational SI scale with a shared origin")
+            exact = _RATIONAL_ALIASES.get(base, Fraction(str(scale))) * Fraction(str(prefix))
+            factor *= exact ** power
+            dimension *= unit_dimension ** power
+            if term.end() == len(product):
+                break
+            separator = _UNIT_PRODUCT_SEPARATOR.match(product, term.end())
+            if separator is None:
+                raise DimensionError("invalid unit product separator")
+            cursor = separator.end()
+    return factor, dimension
 
 
 def si_symbol(dimension: Dimension) -> str:
