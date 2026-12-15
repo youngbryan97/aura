@@ -427,6 +427,18 @@ async def _answer_from_fallback_ladder(
         async with asyncio.timeout(time_left()):
             dialogue = await _fallback_conversation_messages(text)
             asked = await asyncio.to_thread(with_this_turns_files, text)
+        from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
+        from core.security.prompt_fencing import fence
+
+        # Keep the binding to the original request bytes, independent of any
+        # attachment formatting. Findings can contain user-supplied literals.
+        original = str(user_message or "")
+        material = "\n".join(filter(None, (
+            supporting_reply_evidence(original), supporting_reply_dispositions(original),
+        )))
+        if material:
+            block = fence(material, label="specialist findings and limits for this request")
+            asked = f"{block}\n\n{asked}"
         messages = [
             {"role": "system", "content": identity},
             *dialogue,

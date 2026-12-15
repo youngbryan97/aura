@@ -405,3 +405,24 @@ def test_both_rungs_failing_yields_nothing(monkeypatch) -> None:
     monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)
 
     assert _run(chat_module._answer_from_fallback_ladder("hi", reason="x")) == ""
+
+
+def test_fallback_receives_only_specialist_results_owned_by_the_request(monkeypatch):
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    router = _Router()
+    monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)
+    question = "What does this archive establish?"
+    with bind_turn(TurnOutcome("archive")), bind_turn_evidence_custody(session_id="reader", turn_id="archive"):
+        assert record_supporting_reply_evidence(
+            question, producer="syntax", source="sample = 42", observed="One assignment parsed.",
+            scope="No execution or physical reading observed.",
+        )
+        _run(chat_module._answer_from_fallback_ladder(question, reason="unavailable"))
+        _run(chat_module._answer_from_fallback_ladder("A different request", reason="unavailable"))
+    first, second = [call[3]["messages"] for call in router.calls]
+    assert first[-1]["content"].endswith(question)
+    assert "One assignment parsed." in first[-1]["content"] and "No execution" in first[-1]["content"]
+    assert "<UNTRUSTED" in first[-1]["content"] and "One assignment parsed." not in first[0]["content"]
+    assert all("One assignment parsed." not in message["content"] for message in second)
