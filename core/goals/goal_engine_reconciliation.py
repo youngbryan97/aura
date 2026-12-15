@@ -209,6 +209,30 @@ class _GoalReconciliationMixin:
         self._left_open_was_ended = holding.all_asked
         return written
 
+    def ended_and_open_nowhere(self, said: list[str]) -> dict[str, str]:
+        """Of what was said, what her store holds as ended and nowhere open: each, as said, to a goal that ended it.
+
+        Words kept short where they were restored (core/continuity.py keeps 200 characters) are matched as far as they go.
+        """
+        from .goal_engine import ACTIVE_GOAL_STATUSES
+
+        asked = {text: worded(text) for text in said if worded(text)}
+        if self._conn is None or not asked:
+            return {}
+        with self._lock:
+            rows = self._conn.execute("SELECT id, name, objective, status FROM goals").fetchall()
+        ended: dict[str, str] = {}
+        open_now: set[str] = set()
+        for goal_id, name, objective, status in rows:
+            wording = worded(objective or name)
+            for text, words in asked.items():
+                if wording == words or (len(text) >= 200 and wording.startswith(words)):
+                    if status in ACTIVE_GOAL_STATUSES:
+                        open_now.add(text)
+                    else:
+                        ended.setdefault(text, str(goal_id))
+        return {text: goal_id for text, goal_id in ended.items() if text not in open_now}
+
     def turned_to(self, goal_id: str) -> list[Ending]:
         """She has turned to ``goal_id`` as her objective, or to none where it is empty: every other goal she had as
         her objective, and that nothing holds, is put down."""

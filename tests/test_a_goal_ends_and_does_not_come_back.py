@@ -554,3 +554,42 @@ def test_a_promise_taken_back_is_neither_kept_nor_broken_and_stays_so(monkeypatc
     assert engine.reliability_score == 1.0 and engine._broken_count == 0 and engine.active_count == 0
     assert commitments.CommitmentStatus("withdrawn") is commitments.CommitmentStatus.WITHDRAWN
     assert GoalEngine._coerce_status("withdrawn") == "abandoned"
+
+
+# ── what a restart puts back ────────────────────────────────────────────────
+
+
+def test_the_store_says_which_words_have_ended_and_are_open_nowhere(her) -> None:
+    engine = her.begins()
+    _made(engine, "Label the jam jars", status="abandoned")
+    _made(engine, "Oil the hinges", status="completed")
+    _made(engine, "Oil the hinges", status="queued")
+    long_words = "Write down every bird seen at the feeder " + "and the hour it came " * 12
+    kept_id = _made(engine, long_words, status="failed")
+    said = ["label the jam jars.", "Oil the hinges", "Water the fern", long_words[:200]]
+    ended = engine.ended_and_open_nowhere(said)
+    # Ended and open nowhere; open somewhere; never a goal; cut where it was restored and matched as far as it goes.
+    assert set(ended) == {"label the jam jars.", long_words[:200]}
+    assert ended[long_words[:200]] == kept_id
+
+
+def test_an_initiative_a_restart_put_back_is_not_taken_up_where_its_goal_has_ended(her, monkeypatch) -> None:
+    """LIVE 25 November 2026 a restart put back what she had pending, and it was taken up again by its words."""
+    from core.consciousness.executive_authority import ExecutiveAuthority
+
+    engine = her.begins()
+    _made(engine, "Label the jam jars", status="abandoned")
+    _made(engine, "Oil the hinges", status="in_progress")
+    restored = [{"goal": words, "source": "continuity", "continuity_restored": True,
+                 "metadata": {"continuity_restored": True}} for words in ("Label the jam jars", "Oil the hinges")]
+    formed_now = {"goal": "Label the jam jars", "source": "motivation_update", "metadata": {}}
+    state = AuraState()
+    state.cognition.pending_initiatives = [*restored, formed_now]
+    monkeypatch.setattr("core.consciousness.executive_authority.ServiceContainer.get",
+                        staticmethod(lambda name, default=None: engine if name == "goal_engine" else default))
+
+    kept = asyncio.run(ExecutiveAuthority(None)._without_what_has_ended(state))
+
+    # The one a restart put back for an ended goal is gone; the one still open, and the one formed now, are taken up.
+    assert kept == [restored[1], formed_now]
+    assert state.cognition.pending_initiatives == kept

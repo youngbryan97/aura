@@ -381,6 +381,29 @@ class ExecutiveAuthority:
             await repo.commit(new_state, f"executive_authority:{source}")
         return decision
 
+    async def _without_what_has_ended(self, state: Any) -> list[Any]:
+        """Her pending initiatives, less those a restart brought back that her goal store has ended (F24).
+
+        Continuity puts back what she had pending when she stopped, by its words. Where her store has since ended the
+        goal those words were, and holds none of them open, taking them up would make the goal again: Bryan, 30
+        November 2026, "it's ok for her to be done with a goal". What she takes up while she runs is not held here.
+        """
+        pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
+        restored = [item for item in pending if isinstance(item, dict) and (
+            item.get("continuity_restored") or (item.get("metadata") or {}).get("continuity_restored"))]
+        engine = ServiceContainer.get("goal_engine", default=None)
+        if not restored or engine is None or not hasattr(engine, "ended_and_open_nowhere"):
+            return pending
+        ended = await asyncio.to_thread(engine.ended_and_open_nowhere, [str(item.get("goal") or "") for item in restored])
+        if not ended:
+            return pending
+        for text, goal_id in ended.items():
+            logger.info("Not taken up again after a restart: goal %s has ended, and nothing of hers holds it open (%d characters).",
+                        goal_id, len(text))
+        kept = [item for item in pending if not (item in restored and str(item.get("goal") or "") in ended)]
+        state.cognition.pending_initiatives = kept
+        return kept
+
     async def promote_next_initiative(
         self,
         state: Any,
@@ -404,7 +427,7 @@ class ExecutiveAuthority:
                 goal=str(state.cognition.current_objective or ""),
             )
 
-        pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
+        pending = await self._without_what_has_ended(state)
         if not pending:
             return state, None, self._record("rejected", "no_pending_initiatives", source=source)
 
