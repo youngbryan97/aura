@@ -24,7 +24,8 @@ async def test_llm_code_generator_uses_router_and_validates_python():
 
         async def think(self, prompt, **kwargs):
             self.kwargs = kwargs
-            assert "Target module: core/example.py" in prompt
+            # The request goes as its caller wrote it, with no orders added (F06).
+            assert prompt == "# Module Reimplementation Task"
             return "```python\ndef run():\n    return 'ok'\n```"
 
     router = Router()
@@ -38,7 +39,8 @@ async def test_llm_code_generator_uses_router_and_validates_python():
     assert "def run" in code
     assert router.kwargs["origin"] == "reimplementation_lab"
     assert router.kwargs["is_background"] is True
-    assert router.kwargs["system_prompt"]
+    # A caller that wrote no system text sends none.
+    assert router.kwargs["system_prompt"] == ""
 
 
 @pytest.mark.asyncio

@@ -102,12 +102,8 @@ class PromptBuilder:
             sections.append(f"```python\n__all__ = [{names}]\n```")
             sections.append("")
 
-        sections.append("## Instructions")
-        sections.append("Implement the complete module from scratch.")
-        sections.append("You must preserve the exact public interface.")
-        sections.append("Do not hardcode test outputs.")
-        sections.append("Return ONLY valid Python source code.")
-
+        # No orders follow (F06): the interface comparison, the hardcoding audit
+        # and the parse are what hold a candidate to them.
         return "\n".join(sections)
 
 

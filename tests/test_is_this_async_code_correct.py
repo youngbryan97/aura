@@ -287,8 +287,9 @@ def test_a_draft_with_async_mistakes_is_redrafted_once_against_the_findings() ->
     """Found and served anyway is what this row was open for.
 
     The first draft drops a coroutine. The second draft is asked with the
-    checker's findings attached as data, and it awaits. The second is served,
-    and what was found is recorded against the draft that shipped.
+    first draft and the checker's findings in it, and it awaits. The second is
+    served, and what was found is recorded against the draft that shipped. The
+    findings point into the first draft by line, so the draft goes with them.
     """
     import asyncio
 
@@ -307,7 +308,7 @@ def test_a_draft_with_async_mistakes_is_redrafted_once_against_the_findings() ->
     code = asyncio.run(made.generate_async("write it", {"module_path": "x.py"}))
 
     assert len(asked) == 2
-    assert "<<<FINDINGS" in asked[1] and "FINDINGS>>>" in asked[1]
+    assert wrong.strip() in asked[1]
     assert "line 6:" in asked[1], asked[1][-300:]
     assert "await go()" in code
     assert made.last_async_findings == ()

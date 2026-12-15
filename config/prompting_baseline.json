@@ -184,10 +184,6 @@
    "characters": 332,
    "strings": 2
   },
-  "core/brain/llm/code_generator.py": {
-   "characters": 951,
-   "strings": 2
-  },
   "core/brain/llm/compiler.py": {
    "characters": 907,
    "strings": 2
