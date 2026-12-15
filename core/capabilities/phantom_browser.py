@@ -118,7 +118,7 @@ def _chromium_graphics_arguments(backend: str = 'host') -> list[str]:
 async def _browser_graphics(browser: Any) -> dict | None:
     cdp = None
     try:
-        cdp = await asyncio.wait_for(browser.new_browser_cdp_session(), timeout=3.)
+        cdp = await await_browser_call(browser.new_browser_cdp_session(), timeout=3.)
         gpu = (await asyncio.wait_for(cdp.send('SystemInfo.getInfo'), timeout=3.))['gpu']
         return {'renderer': gpu.get('auxAttributes', {}).get('glRenderer'), 'features': gpu.get('featureStatus', {})}
     except (PlaywrightError, RuntimeError, AttributeError, TypeError, KeyError, ValueError, TimeoutError) as why:
@@ -709,6 +709,22 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             self._startup_error = ""
             logger.info("✓ Phantom Browser initialized (Visible: %s, UA: %s...)", self.visible, (user_agent or "its own")[:30])
             return True
+        except asyncio.CancelledError:
+            # A cancelled launch can own a driver and pages before it sets
+            # is_active. Release them before the next startup takes over.
+            try:
+                await self._abandon_partial_startup()
+            finally:
+                driver, self.playwright = self.playwright, None
+                try:
+                    if driver is not None:
+                        await self._close_resource("playwright", driver.stop, close_timeout=5.0)
+                finally:
+                    self._driver_pid = None
+                    self._driver_registered = False
+                    self.is_active = False
+                    self._release_resource_lock()
+            raise
         except (
             ImportError,
             PlaywrightError,
@@ -736,7 +752,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             self._release_resource_lock()
             if self.playwright is not None:
                 try:
-                    await asyncio.wait_for(self.playwright.stop(), timeout=5.0)
+                    await await_browser_call(self.playwright.stop(), timeout=5.0)
                 except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as stop_exc:
                     _record_browser_degradation(
                         stop_exc,
@@ -812,7 +828,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
                 browser = await self.playwright.chromium.launch(**kwargs)
                 self._graphics = await _browser_graphics(browser)
                 if self.graphics_backend == 'software' and not software_graphics_verified(self._graphics):
-                    await asyncio.wait_for(browser.close(), timeout=5.)
+                    await await_browser_call(browser.close(), timeout=5.)
                     raise RuntimeError('requested software renderer was not verified by the browser')
                 self._executable = executable or str(getattr(getattr(self.playwright, "chromium", None), "executable_path", "") or "")
                 return browser, label

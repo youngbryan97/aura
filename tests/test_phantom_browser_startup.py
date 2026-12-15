@@ -277,3 +277,35 @@ def test_her_desktop_window_browses_as_a_desktop_browser(monkeypatch):
     browser = PhantomBrowser(browser_type="chromium")
     drawn = {browser._get_random_ua() for _ in range(200)}
     assert drawn and not any("iPhone" in agent or "iPad" in agent or "Mobile" in agent for agent in drawn)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_startup_releases_the_driver_and_allows_retry(monkeypatch):
+    import asyncio
+
+    from core.runtime.page_gateway import await_browser_call
+
+    driver = _FakePlaywright(firefox_fail=False)
+    real_launch = driver.firefox.launch
+    started = asyncio.Event()
+
+    async def stall(**_kwargs):
+        started.set()
+        await asyncio.Future()
+
+    driver.firefox.launch = stall
+    monkeypatch.setattr(phantom_module, "PLAYWRIGHT_AVAILABLE", True)
+    monkeypatch.setattr(phantom_module, "STEALTH_AVAILABLE", False)
+    monkeypatch.setattr(phantom_module, "async_playwright", lambda: _AsyncPlaywrightFactory(driver))
+    browser = PhantomBrowser(browser_type="firefox")
+    task = asyncio.create_task(await_browser_call(browser.ensure_ready()))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert driver.stopped and browser.playwright is None
+    assert not browser.is_active and browser._driver_pid is None
+    assert browser._resource_lock is None and not browser._lifecycle_lock.locked()
+
+    driver.firefox.launch = real_launch
+    assert await browser.ensure_ready()
