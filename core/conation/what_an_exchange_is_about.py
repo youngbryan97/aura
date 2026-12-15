@@ -245,9 +245,6 @@ class WhatItIsAbout:
             return "her encoder is not loaded"
         return ""
 
-    def _opening(self, doc_id: int, title: str) -> str:
-        return f"{title}: " + " ".join(str(self.store().body(doc_id, max_chars=OPENING_CHARS) or "").split())
-
     def meaning_space(self) -> int | None:
         """A production reading must compare vectors measured within one resident encoder revision."""
         if self._vectors is not _her_vectors:
@@ -266,13 +263,15 @@ class WhatItIsAbout:
         openings: list[str] = []
         tries = 0
         while top and len(openings) < CHANCE_DRAWN and tries < 50 * CHANCE_DRAWN:
-            tries += 1
-            found = store.documents([rng.randint(1, top)])
-            if not found:
-                continue
-            opening = self._opening(found[0].doc_id, found[0].title)
-            if len(opening) > len(found[0].title) + 2 and not _lists_senses(found[0].title, opening):
-                openings.append(opening)
+            # Preserve the seeded sample with replacement, including missing ids.
+            size = min(CHANCE_DRAWN - len(openings), 50 * CHANCE_DRAWN - tries)
+            ids = [rng.randint(1, top) for _ in range(size)]
+            tries += size
+            for hit in store.documents(ids, passage_chars=OPENING_CHARS):
+                passage = " ".join(hit.snippet.split())
+                opening = f"{hit.title}: {passage}"
+                if passage and not _lists_senses(hit.title, opening):
+                    openings.append(opening)
         if len(openings) != CHANCE_DRAWN:
             return ()
         with self._lock:

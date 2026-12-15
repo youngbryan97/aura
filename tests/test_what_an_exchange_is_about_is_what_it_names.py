@@ -64,8 +64,9 @@ class Library:
     def largest_id(self):
         return max(self.docs)
 
-    def documents(self, doc_ids):
-        return [self._hit(i) for i in doc_ids if i in self.docs]
+    def documents(self, doc_ids, *, passage_chars=None):
+        return [replace(self._hit(i), snippet=self.body(i, max_chars=passage_chars))
+                for i in doc_ids if i in self.docs]
 
     def search(self, words, limit=5, *, opening_chars=None, **_how):
         used = [(body.lower().count(words.lower()), i) for i, (_title, body) in self.docs.items() if words.lower() in body.lower()]

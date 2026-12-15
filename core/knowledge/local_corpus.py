@@ -666,8 +666,8 @@ class LocalCorpusStore:
                 conn.close()
         return self.has_title_index()
 
-    def documents(self, doc_ids: Sequence[int]) -> list[CorpusHit]:
-        """The documents with these ids, in the order given; an id with no document is left out."""
+    def documents(self, doc_ids: Sequence[int], *, passage_chars: int | None = None) -> list[CorpusHit]:
+        """Read ordered, possibly repeated ids and optional openings from one snapshot."""
         ids = [int(i) for i in doc_ids]
         if not ids or not self.db_path.exists():
             return []
@@ -677,14 +677,19 @@ class LocalCorpusStore:
             return []
         try:
             marks = ",".join("?" * len(ids))
+            opening = "''"
+            parameters = ids
+            if passage_chars is not None:
+                opening = "(SELECT substr(body, 1, ?) FROM docs_fts WHERE rowid = docs.id)"
+                parameters = [max(1, int(passage_chars)), *ids]
             rows = {int(r[0]): r for r in conn.execute(
-                f"SELECT id, title, source, ingested_at FROM docs WHERE id IN ({marks})", ids)}
+                f"SELECT id, title, source, ingested_at, {opening} FROM docs WHERE id IN ({marks})", parameters)}
         except sqlite3.OperationalError as exc:
             logger.debug("Corpus document lookup degraded to none: %s", exc)
             return []
         finally:
             conn.close()
-        return [CorpusHit(title=str(rows[i][1]), snippet="", source=str(rows[i][2]), rank=0.0, doc_id=i,
+        return [CorpusHit(title=str(rows[i][1]), snippet=str(rows[i][4] or ""), source=str(rows[i][2]), rank=0.0, doc_id=i,
                           ingested_at=float(rows[i][3] or 0.0)) for i in ids if i in rows]
 
     def body(self, doc_id: int, *, max_chars: int = DOCUMENT_READ_CHARS) -> str:

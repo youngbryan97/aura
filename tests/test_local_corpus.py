@@ -42,6 +42,25 @@ def _seeded_store(tmp_path: Path) -> LocalCorpusStore:
 
 
 class TestLocalCorpusStore:
+    def test_sampled_openings_preserve_duplicates_order_and_gaps(self, tmp_path, monkeypatch):
+        store = _seeded_store(tmp_path)
+        ids = [3, 100, 2, 3, 1]
+        expected = [(hit.doc_id, hit.title, store.body(hit.doc_id, max_chars=12))
+                    for hit in store.documents(ids)]
+        connect = store._connect_ro
+        opened = []
+
+        def counted_connection():
+            conn = connect()
+            opened.append(conn)
+            return conn
+
+        monkeypatch.setattr(store, "_connect_ro", counted_connection)
+        hits = store.documents(ids, passage_chars=12)
+        assert len(opened) == 1
+        assert [hit.doc_id for hit in hits] == [3, 2, 3, 1]
+        assert [(hit.doc_id, hit.title, hit.snippet) for hit in hits] == expected
+
     def test_title_families_and_openings_use_one_catalog_snapshot(self, tmp_path, monkeypatch):
         store = _seeded_store(tmp_path)
         store.add_documents([("Chlorophyll (book)", "A book about plant life.", "books")])
