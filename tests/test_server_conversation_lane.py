@@ -19199,16 +19199,18 @@ async def test_native_support_only_starts_a_registered_well_formed_problem(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("contents", "expected"), [
-    ("max x in [0, 22]: x*(22-x)", "exact maximum is 121"),
-    ("The source is missing its formula.", "did not return a checked result"),
+@pytest.mark.parametrize(("contents", "expected", "complete"), [
+    ("max x in [0, 22]: x*(22-x)", "exact maximum is 121", True),
+    ("The source is missing its formula.", "has no checked result", False),
 ])
-async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader_question(monkeypatch, contents, expected):
+async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader_question(
+    monkeypatch, contents, expected, complete,
+):
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
     from core.cognition import invoking_herself
-    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
     from core.ethics.conscience import Verdict
     from core.runtime.what_this_turn_asks import this_turn
     from core.security.defensive_runtime import IngressDecision
@@ -19241,7 +19243,10 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
     async def no_cognitive_reply(*_args, **_kwargs):
         asked = this_turn()
         assert asked is not None and asked.said == message and not asked.acts
-        assert expected in supporting_reply_evidence(message, producer="source_computation")
+        finding = supporting_reply_evidence(message, producer="source_computation")
+        pending = supporting_reply_dispositions(message)
+        assert bool(finding) is complete and bool(pending) is not complete
+        assert expected in (finding if complete else pending)
         return None
 
     monkeypatch.setattr(http_request, "request_public_http", transport)
@@ -19258,8 +19263,13 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
                               client=SimpleNamespace(host="test"))
     body = chat_routes.ChatRequest(message=message)
     first = json.loads((await chat_routes.api_chat(body, request, None, None)).body)
-    assert first["status"] == "supporting_evidence_delivered", first
-    assert expected in first["response"] and "the rest" in first["response"].lower()
+    assert first["status"] == (
+        "supporting_evidence_delivered" if complete else "supporting_computation_unresolved"
+    ), first
+    assert expected in first["response"]
+    assert first["live_turn_contract"]["response_authority_kind"] == (
+        "native_runtime_result" if complete else "native_runtime_disposition"
+    )
     assert first["live_turn_contract"]["semantic_completion_satisfied"] is False
     replay = json.loads((await chat_routes.api_chat(chat_routes.ChatRequest(message=message), request, None, None)).body)
     assert replay["turn_id"] == first["turn_id"] and replay["response"] == first["response"]

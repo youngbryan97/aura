@@ -93,7 +93,8 @@ async def _work_observed_native_problem(
         record_degradation("chat.observed_native_problem", exc, enforce_failure_policy=False,
                            action="kept the checked result after its activity record failed")
     status = f"native_problem_{answer.receipt['status']}"
-    return OperationOutput(answer.text, answer.complete, status=status)
+    return OperationOutput(answer.text, answer.complete, status=status,
+                           computation_deferred=answer.receipt["status"] == "deferred")
 
 
 async def run_explicit_native_problem(said: str) -> JSONResponse | None:
@@ -207,8 +208,9 @@ async def run_bound_source_computation(
             result = await procedure(output.file_text)
             if result.get("ok") is not True or result.get("verified") is not True:
                 reason = result.get("reason") or result["error"]
-                status = "procedure_deferred" if result.get("status") == "deferred" else "procedure_open"
-                return OperationOutput(reason, status=status)
+                deferred = result.get("status") == "deferred"
+                status = "procedure_deferred" if deferred else "procedure_open"
+                return OperationOutput(reason, status=status, computation_deferred=deferred)
             artifact = result["procedure_evidence"]
             turn.record_receipt("file_procedure_computation", {
                 "file_observation_sha256": digest, "computation": compute,
@@ -235,21 +237,26 @@ async def run_bound_source_computation(
         return OperationOutput(
             answer.text if question_at is not None else _render_floor_answer(answer, admitted),
             answer.complete, status=answer.status,
+            computation_deferred=(answer.receipt or {}).get("resource_admission") is not None,
         )
 
     try:
         async with asyncio.timeout(time_for_supporting_read(budget_s)):
             output = await execute()
     except FloorInputDeferred as exc:
-        output = OperationOutput(str(exc), status=FLOOR_INPUT_DEFERRED)
+        output = OperationOutput(str(exc), status=FLOOR_INPUT_DEFERRED, computation_deferred=True)
     except TimeoutError:
-        output = OperationOutput("The read and computation exceeded this turn's time budget.", status="timeout")
+        output = OperationOutput("The read and computation exceeded this turn's time budget.",
+                                 status="timeout", computation_deferred=True)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.bound_source_computation", exc, enforce_failure_policy=False)
         output = OperationOutput("The read or computation did not return checked evidence.",
                                  status="floor_unresolved" if procedure is None else "procedure_open")
     if question_at is not None:
-        from core.conversation.supporting_evidence import record_supporting_reply_evidence
+        from core.conversation.supporting_evidence import (
+            record_supporting_computation_disposition,
+            record_supporting_reply_evidence,
+        )
 
         roots = tuple(
             row["payload"].get(key, "") for row in turn.receipts()
@@ -261,17 +268,25 @@ async def run_bound_source_computation(
             if row["kind"] == kind and row["payload"].get(key)
         )
         supporting_source = said[:question_at].strip()
-        turn.record_receipt("source_computation_for_question", {
+        complete = output.complete and bool(roots)
+        record = {
             "request_sha256": sha256(said.encode()).hexdigest(),
             "source_sha256": sha256(supporting_source.encode()).hexdigest(), "question_at": question_at,
-            "status": output.status, "complete": output.complete, "evidence_roots": roots,
-        }, once=True)
-        observed = output.text if output.complete and roots else "The source computation did not return a checked result."
-        record_supporting_reply_evidence(
-            said, producer="source_computation", source=supporting_source, observed=observed,
-            scope="Any application to the remaining question needs its own evidence.",
-            evidence_roots=roots,
-        )
+            "status": output.status, "complete": complete, "evidence_roots": roots,
+        }
+        turn.record_receipt("source_computation_for_question", record, once=True)
+        if complete:
+            record_supporting_reply_evidence(
+                said, producer="source_computation", source=supporting_source, observed=output.text,
+                scope="Any application to the remaining question needs its own evidence.",
+                evidence_roots=roots,
+            )
+        else:
+            record_supporting_computation_disposition(
+                said, producer=f"{medium} source", source=supporting_source,
+                status="deferred" if output.computation_deferred else "unresolved",
+                evidence_roots=(canonical_request_hash(record),),
+            )
         return None
     record_response_path(output.status, model_generation=False)
     await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
