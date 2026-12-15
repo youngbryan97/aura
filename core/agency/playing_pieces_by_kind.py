@@ -1459,6 +1459,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     if seen_moves is not None:
                         shown = unmarked
             if seen_moves is None:
+                beside = _a_move_beside_marks(game.believed, shown, game.learned.family())
+                if beside is not None:
+                    seen_moves, shown = beside
+            if seen_moves is None:
                 misread += 1
                 settled = unexplained is not None and shown == unexplained
                 unexplained = shown
@@ -2749,6 +2753,27 @@ def _held_by_each(learned: HowThePiecesMove) -> dict[int, set[str]]:
 def _without_marks_where_nothing_stood(shown: dict, believed: dict) -> dict:
     """The board read without the looks she could not read on squares she held empty."""
     return {square: held for square, held in shown.items() if held[1] is not None or square in believed}
+
+
+def _a_move_beside_marks(believed: Position, shown: dict, family: Family) -> tuple[list[Move], dict] | None:
+    """The board read as one move of the side to move or none, with every look of the other side on a square empty
+    before and after it set aside as a mark: where exactly one move, or none, explains the rest of what is seen. A piece
+    only comes to an empty square by a move, and the other side has made none, so a look of theirs where nothing stood
+    is no piece, though it reads as a kind she knows (the dots a picked-up piece's squares show). LIVE 14
+    December 2026, her third move against Stockfish at full strength, a knight of hers showed its squares as Stockfish
+    answered, they read as pieces, no move explained the board, and the game was given up 90 s later as out of sight."""
+    held = believed.cells
+    found = []
+    for move in [None, *moves(family, believed)]:
+        cells = held if move is None else after(family, believed, move).cells
+        kept = {square: look for square, look in shown.items() if square in cells or square in held}
+        if any(shown[square][0] == believed.turn for square in set(shown) - set(kept)):
+            continue
+        if len(kept) < len(shown) and _agrees(kept, cells):
+            found.append(([] if move is None else [move], kept))
+            if len(found) > 1:
+                return None
+    return found[0] if found else None
 
 
 def _read_against(shown: dict, believed: dict, others: dict[int, set[str]] | None = None,
