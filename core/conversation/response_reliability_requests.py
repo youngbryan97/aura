@@ -7,6 +7,7 @@ take from that module is imported at CALL time, for the same reason.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -199,7 +200,7 @@ def _requested_word_count_range(user_message: Any) -> tuple[int, int] | None:
     return minimum, maximum
 
 
-def _requested_sentence_count(user_message: Any) -> int | None:
+def _sentence_count_in(user_message: Any) -> int | None:
     from .response_reliability import (
         _ACTION_SENTENCE_COUNT_REQUEST_RE,
         _LIMIT_SENTENCE_COUNT_REQUEST_RE,
@@ -239,6 +240,32 @@ def _requested_line_count(user_message: Any) -> int | None:
     if not candidates:
         return None
     return max(candidates, key=lambda item: (item[0], item[1]))[2]
+
+
+@lru_cache(maxsize=128)
+def _counted_answer_parts(text: str) -> tuple[tuple[str, int], ...]:
+    """Keep line and sentence counts under the separate acts that request them."""
+    if len(text) > 4096 or _sentence_count_in(text) is None or _requested_line_count(text) is None:
+        return ()
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+
+    parts = []
+    for act in the_acts_asked_of_her(text) or ():
+        lines, sentences = _requested_line_count(act), _sentence_count_in(act)
+        if lines is not None and sentences is not None:
+            # A line count and a sentence count in the same act constrain
+            # the same artifact. Their counts cannot be added.
+            return ()
+        if lines is not None:
+            parts.append(("lines", lines))
+        if sentences is not None:
+            parts.append(("sentences", sentences))
+    return tuple(parts) if {unit for unit, _count in parts} == {"lines", "sentences"} else ()
+
+
+def _requested_sentence_count(user_message: Any) -> int | None:
+    text = str(user_message or "")
+    return None if _counted_answer_parts(text) else _sentence_count_in(text)
 
 
 def requested_count(user_message: Any, *units: str) -> int | None:
@@ -453,6 +480,12 @@ def requested_output_contract(user_message: Any) -> RequestedOutputContract:
         )
 
     word_range = _requested_word_count_range(raw)
+    parts = _counted_answer_parts(raw)
+    if parts:
+        minimum, maximum = word_range or (None, None)
+        return RequestedOutputContract(kind="counted_parts", counted_parts=parts, confidence=1.0,
+                                       word_min=minimum, word_max=maximum)
+
     sentence_count = _requested_sentence_count(raw)
     explicit_brevity = _explicit_brevity_requested(raw)
     compact_style = word_range is not None or _compact_output_style_requested(raw)

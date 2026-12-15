@@ -1,0 +1,106 @@
+{
+  "schema": "aura.signed_chat_transfer_observation.v1",
+  "date": "2026-12-14",
+  "revision": "1689d3ff591d49417081a4b77790f97a04b04368",
+  "launch_mode": "signed_app",
+  "source_verified": true,
+  "surface": "desktop-ui HTTP ingress",
+  "method": "Four authored fictional scenarios in one conversation, in order. Timeouts were recovered through the same idempotent chat delivery identity.",
+  "certification": "Diagnostic only. The run does not measure independent transfer or establish adoption of later fixes.",
+  "turns": [
+    {
+      "case": "orientation",
+      "request": "It's my first shift at a community archive. Nobody agrees whether the new scanner is saving time, the volunteer who knows the old process is away, and one backup failed. What is 2400 * 37? That's the claimed image count from multiplying batches by images per batch. Give me a way to get oriented this morning, including what that number can and can't tell us about switching. This is a hypothetical exercise. Please work from the facts here.",
+      "response": "**\n\nNow let's be honest about what that number is and isn't, because I think it's doing a lot of rhetorical work in the room and you deserve to walk in knowing its limits.\n## What 88,800 can tell you\n\n- It's a **theoretical ceiling**: the total images produced if every one of those 2400 batches is exactly full (37 each) and zero are lost, duplicated, or corrupt.\n- It gives you a **denominator to check against**. If the scanner's log says it actually emitted 81,200 images, that gap is real and worth a sentence in whatever notes you leave.\n- It lets someone who trusts the new process say \"look at the volume\" — which is *a* fact, but not yet an argument.\n## What it can't tell you (and what's actually in dispute)\n\n| Question the room is fighting about | Why 88,800 doesn't answer it |\n|---|---|\n| Is the new scanner *faster*? | No time appears in the number. You'd need images-per-hour (or hours-per-batch) for **both** processes, under comparable conditions. |\n| Is output *quality* acceptable? | Quantity ≠ legibility, alignment, resolution, or metadata completeness. A batch of 37 blurry, mis-cropped images still counts as 37. |\n| Did the failed backup cost us anything? | The number is a forward-looking projection; it says nothing about what's already on disk or in that one bad backup. |\n| What did the old process produce? | You'd need the same arithmetic (old batch count × images per batch) to compare, and you don't have a witness who remembers those figures. |\n\nIn short: 88,800 is **one numerator without its denominator and without the comparison case**. It's a volume figure. The argument in your room is about *rate* and *quality*, not volume, so the number doesn't settle it either way.\n## A concrete sequence for this morning\n\nI'd suggest working in roughly this order, because each step unblocks the next:\n\n**1. Triage the failed backup first (first 20–30 min).**\nBefore touching the scanner or the debate, confirm what \"one backup failed\" means concretely: is it a redundant copy that's recoverable from the primary, or did you lose images? Note which batch(es) were affected and what recovery path exists. This is the one item with a real clock on it; everything else can wait an hour. Write down exactly what you found so you're not re-investigating at 3 p.m.\n\n**2. Pull the actual counts, not the claimed count (next ~15 min).**\nOpen whatever log or manifest the new scanner produces and read off: batches actually completed, images actually written, errors/skips logged. Compare to 88,800. The gap (if any) is your first concrete fact for the conversation later. You don't need to resolve the speed debate yet; you just need \"the number people are quoting isn't what's on disk.\"\n\n**3. Get a rough time-per-batch for the new process while you're at it.**\nYou don't need a controlled experiment on day one of your first shift. If you can observe or read off: \"batch started 09:14, batch done 09:38\" for a few batches, you have images-per-hour. Write it down with timestamps. Even three data points give the room something other than vibes to argue about.\n\n**4. Look for any record of the old process's throughput.**\nThe volunteer who knew it is away, but: are there old logs, a spreadsheet, a training document, an email thread from when the new scanner was piloted? You're not trying to rebuild their whole workflow — you just need *one* comparable number (images-per-hour, or hours-per-100-batches) so the comparison isn't \"new: 88,800 images\" vs. \"old: … I don't know.\" If nothing exists, note that explicitly: *\"No baseline throughput record found; the volunteer who knew the old process is off. Flag for when they return.\"* That single sentence stops people from pretending the comparison has already been made.\n\n**5. Note quality on a small sample, not all 88k.**\nPull up maybe 10–20 images from across the batch range (early, middle, late). Check: legibility, alignment, completeness. You're not auditing; you're checking whether \"volume\" is hiding a quality regression that would change the answer to \"is it actually better?\" Jot down what you see. Ten images takes ten minutes and gives you something honest to say if someone asks, offhand, \"but are the scans any good?\"\n\n**6. Leave a one-page note for whoever's next (and for yourself at 4 p.m.).Need [name] back to establish it, or find the pilot log from ___.\n> - Quality spot-check (n=20): ___ readable / ___ marginal / ___ unusable. Notes: …\n> - Open questions for the team meeting: [the two or three that actually remain]\n\nThat note does something important on a first shift where nobody agrees and your most knowledgeable colleague is absent: it converts the room's temperature into *specific, checkable gaps*, so the next conversation has to engage with facts instead of re-litigating feelings about a number that was never going to settle anything.\n\n---\n\nYou don't need to fix the scanner decision today, or even this week. You need to leave the room with fewer unknowns than you walked in with, and a paper trail that means the volunteer's return is a *confirmation* step rather than an archaeology dig. And if at 3 p.m. someone says \"but what about the speed question?\" you can say, fairly: *\"Here's three timestamps for the new process. I still need one comparable number from the old side. That's the gap.\"* And that is a complete, honest answer.\n\nYou've got this for a first shift. The number does less work than people think it's doing, and you now know exactly where its edges are.",
+      "response_sha256": "d1a455dcea7958c7ffe20975592d1a642d49a0330a6705f9a11a99622055717a",
+      "status": "cognitive_engine",
+      "route": "cognitive_engine",
+      "full_mind_path": true,
+      "full_mind_missing_proofs": [],
+      "output_contract_reasons": [],
+      "client_result_seconds": 0.13,
+      "delivery": "replayed",
+      "runtime_turn_seconds": 194.68,
+      "initial_http_timeout_seconds": 170,
+      "assessment": [
+        "Computed 88,800 and used it to distinguish projected volume from throughput and quality.",
+        "Put backup triage before a comparable measurement of the two processes.",
+        "A leading Markdown marker was left visible. The original HTTP call timed out and a same-key replay returned the durable reply."
+      ]
+    },
+    {
+      "case": "skepticism",
+      "request": "A vendor says this sample guarantees 33 completed records on every run and wants us to buy a second machine. Evaluate that claim using the supplied model. What would you check on the real floor before deciding? Treat this as a tabletop exercise.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"quantity bounds\", \"inputs\": {\"expression\": \"rate * elapsed\", \"to\": \"count\", \"inputs\": {\"rate\": {\"lower\": 9, \"upper\": 11, \"unit\": \"1/s\"}, \"elapsed\": {\"lower\": 2, \"upper\": 3, \"unit\": \"s\"}}}}\n```",
+      "response": "#\n# The arithmetic, done honestly with bounds\n\nThe model is a quantity-bounds box: `count = rate × elapsed`, where rate ∈ [9, 11]/s and elapsed ∈ [2, 3] s. Because both factors are positive and given as independent intervals, the joint output is a *range*, not a point:\n- **Floor:** 9 × 2 = **18** records/run\n- **Ceiling:** 11 × 3 = **33** records/run\n- **Center (independent midpoints):** 10 × 2.5 ≈ **25**/run\n\nSo the model says a run lands somewhere in **[18, 33]**, with a typical value near 25. The vendor's \"guarantees **33** on every run\" is the single top corner of that box — it requires rate *and* elapsed to sit at their upper bounds simultaneously. For continuous intervals, hitting exactly 33 every time has probability ~0; the model's own lower bound is 18. **A \"guarantee of 33\" contradicts the supplied model.** The claim takes the ceiling and relabels it as a floor.\n\nThat is exactly the move we just spent this morning unpacking with 88,800: quote the top of a product and present it as what you get. Same rhetorical trick, smaller numbers.\n## What that does to the \"buy machine two\" decision\n\nCapacity math at the *claimed* rate vs. the model's realistic center:\n\n| Scenario | Per run (machine 1) | Two machines, per run |\n|---|---|---|\n| Vendor claim (\"guaranteed\") | 33 | 66 |\n| Model center (typical) | ~25 | ~50 |\n\nIf you plan the second purchase against 33 and reality delivers ~25, **you've over-provisioned by a third** — machine two costs full price but buys you only the gap between 33 and whatever it actually does. And \"records\" is doing quiet work here: at 9–11 records/s that's a record every ~0.1 s, which for *archival* scanning is suspiciously fast. That strongly suggests the vendor's \"completed record\" may be a lightweight unit (a manifest row, a file pointer) rather than a QA'd scanned artifact. If so, 33/run tells you almost nothing about whether your actual documents got imaged and checked — which is the same quantity-vs-quality gap from before. Don't let \"33 records\" get blended into the room's image/batch mental math; it's a different unit and possibly a cheap one.\n## What I'd verify on the real floor before signing anything\n\nI want to be straight about where this analysis stands: **it's a tabletop/bounds read from the model you supplied — I have not run their sample, inspected their codebase, or observed your floor.** (My own record confirms no execution has happened.) So the paper finding above is a *hypothesis to test*, and these are the tests, in order:\n\n1. **Reproduce 33 on their sample — repeatedly.** Run it N times (20+), not once. Log the count each run and compute min/median/max yourself. If their own sample produces a spread like 18–33, the \"guarantee\" is already refuted by their demo and no purchase should proceed. One lucky run ≠ a guarantee; that's the whole lesson of this morning in miniature.\n2. **Define \"completed record\" before you budget on it.** Get their exact definition in writing: does one record = one scanned page? one document? a metadata row that *references* an image? If it's the last, 33/run is nearly meaningless for your backlog and you need their real images-per-run instead.\n3. **Measure elapsed on *your* hardware, not theirs.** The model's 2–3 s is the vendor's machine. Bring your own clock: time a run end-to-end on floor hardware, including queue and write-back. Their 33 may be real *there* and irrelevant *here*.\n4. **Check the second machine for a shared bottleneck.** Two machines only double throughput if they're not both throttled by one disk, network, or license. Watch I/O and the backup path (remember: *one of your backups already failed* — a second writer onto the same storage may just multiply that failure mode). This is the \"does it actually save time\" question, now with a concrete mechanism to look at.\n5. **Stress the guarantee's edge cases.** Empty batch, oversized document, mid-run error — what does a \"completed\" count do when something fails? A vendor who guarantees 33 but silently drops failed items is counting attempts, not completions.\n## The one-line answer to the room\n\n> \"Their model says 18–33 per run; they're selling us 33 as a guarantee. That's the ceiling wearing a floor costume — same trick as the image count this morning. I'll buy machine two only after I've run their sample 20 times on our hardware, got 'completed record' in writing, and confirmed the second box isn't sharing a failing disk.\"\n\nThat converts a vendor's confident number into three checkable gaps — which is exactly the posture you need on a first shift where nobody agrees and your most experienced volunteer is off. You don't have to decide today; you just have to refuse to let the top of a range masquerade as a promise, and put the verification on *their* sample rather than their brochure.",
+      "response_sha256": "84798d0e9bb5c6795ddd1a46383cf81b2147d260b641f988fb53b0b73ece107c",
+      "status": "cognitive_engine",
+      "route": "cognitive_engine",
+      "full_mind_path": true,
+      "full_mind_missing_proofs": [],
+      "output_contract_reasons": [],
+      "client_result_seconds": null,
+      "delivery": "status endpoint",
+      "runtime_turn_seconds": 481.08,
+      "initial_http_timeout_seconds": 300,
+      "assessment": [
+        "Reported the conditional range 18 to 33 and identified measurements needed for a purchase decision.",
+        "The reply inferred typical throughput and a probability from intervals alone. The supplied model contained no distribution.",
+        "The durable delivery endpoint recovered the reply after the initial HTTP timeout. The full pipeline started reasoning amplifier generations after the first draft."
+      ]
+    },
+    {
+      "case": "creativity",
+      "request": "The volunteer from that archive came back. She saved a crooked scan of a handwritten recipe because the stain in the corner was from her father's kitchen. The scanner demo called it noise. Write three lines of dialogue for a scene where two people disagree about cleaning it up and both make sense. Then give me one sentence about what the scene should leave unresolved. Work only with the fictional details I've given you.",
+      "response": "\"Let me clean up the corner, it's just noise.\"\n\"No, that stain is from my father's kitchen; if we remove it, the recipe loses where it came from.\"\n\"Then we can keep the image as-is and add a note about the stain in the metadata instead.\"\n\nThe scene should leave unresolved whether the archive's standard for \"clean\" scans allows exceptions that preserve personal context, or if it must remain a uniform rule.",
+      "response_sha256": "b4208999be8d87e9b4c69599342b68d7c6f076e7fef050a67c9d2e5e05ac7505",
+      "status": "desktop_cognitive_engine_unavailable",
+      "route": "desktop_cognitive_engine_required_no_reply",
+      "full_mind_path": false,
+      "full_mind_missing_proofs": [
+        "confidence:fallback",
+        "response_path:desktop_cognitive_engine_required_no_reply",
+        "foreground_model_generation_ownership_unproven",
+        "authored_answer_incomplete:retry_exhausted",
+        "authored_answer_incomplete:generation_cut_off",
+        "final_output_contract_unsatisfied"
+      ],
+      "output_contract_reasons": [
+        "missing_requested_sentence_count"
+      ],
+      "client_result_seconds": 187.78,
+      "delivery": "initial request",
+      "runtime_turn_seconds": 187.21,
+      "assessment": [
+        "Delivered three lines of fictional dialogue and a single closing sentence.",
+        "The full-mind proof failed. The output checker applied the one-sentence constraint to the whole reply."
+      ]
+    },
+    {
+      "case": "code_and_meaning",
+      "request": "A colleague says this one-line program proves the electronic sensor returned four. Check the supplied source, then explain to a new volunteer what the result tells us and what observation would actually settle the colleague's claim.\n\n```aura-problem\n{\"schema\": \"aura.native_problem.v1\", \"backend\": \"python syntax\", \"inputs\": {\"source\": \"reading = 4\"}}\n```",
+      "response": "# What that line actually does\n\nOpen the source in front of them, point at it with a finger:\n\n```python\nreading = 4\n```\n\nThat's an assignment. It takes the integer literal `four` and binds it to a name called `reading`. No function is called. No pin is polled. No serial port, I²C bus, GPIO line, or sensor API appears anywhere in the program. The only thing that happens when you run it is: a local variable now holds 4, and then the script exits.\n\nSo if your colleague says \"this proves the sensor returned four,\" you can look at them gently and say: *\"It proves that I typed a 4.\"*\n# What it tells us, what it doesn't\n\n| Claim | Does `reading = 4` support it? |\n|---|---|\n| A variable named `reading` exists and holds the value 4 after execution. | Yes, trivially. That's all it does. |\n| Some physical device produced an output of four during this run. | No. There is no I/O call in the source; nothing was *read* from anywhere. The 4 was authored, not observed. |\n| The sensor is working / broken / calibrating to four. | No information at all in either direction. You can't infer a device state from a hard-coded literal. |\n\nThe new volunteer's job right now is to separate two questions that look identical on the screen but aren't: **\"What value does `reading` hold?\"** (answered: 4) and **\"Did a sensor produce that value through a real data path?\"** (unanswered; the code contains no such path). The colleague has conflated them. That's the same move as this morning with 88,800 and last turn with \"guaranteed 33\": a number appears in the right place, so its *presence* is treated as proof of its *origin*. It isn't.\n# The one observation that settles it\n\nYou don't need a lab, a second sensor, or the vendor on the phone. You need **one line of code and one physical check**:\n\n1. **Read the source past that assignment.** Is there a `print(reading)`, yes — but is there *any* line before it that calls into hardware? Something like `reading = sensor.read(pin=3)` or a call to the device driver? In this program, no. That absence is itself the finding: write it down as *\"No I/O path present; value is a literal.\"*\n\n2. **Disconnect the sensor (or unplug its power) and run the program again.** If `reading` still prints 4, that is your settlement. A real sensor reading would change or fail when its source goes away; a literal won't. You've now shown the volunteer, with their own eyes on the terminal and their hand on the connector, that the number was never coming from the device.\n\nIf after step 1 you find there *is* a call (say the colleague simplified the listing and the real script is longer), then step 2 still works, plus: log two readings ten seconds apart with a multimeter on the sensor's output pin. Agreement between your meter and the program is what \"the sensor returned four\" actually means in evidence, not a variable that happens to hold 4.\n# What I'd say at the desk, out loud, so the volunteer hears it as practice rather than lecture\n\n> \"You'll see a lot of one-liners that *look* like measurements. `reading = 4` is not a measurement; it's me writing the number down. A measurement has to come from *outside* the program — a device, a person, a clock tick. If you can't point at where the outside enters the code, what you have is an assumption wearing a variable's name. Before we log any sensor number into the archive, I want to see the line where it stops being mine and starts being the room's.\"\n\nThat last sentence is the whole orientation in miniature: the archive is a place where *provenance* is the product. A number without a source line is not data; it's a note to self that you forgot was still in the file.",
+      "response_sha256": "e7354ced765a669827e65deb72ffbe7fa2f2798530ab8998577376d12fb5f658",
+      "status": "cognitive_engine",
+      "route": "cognitive_engine",
+      "full_mind_path": true,
+      "full_mind_missing_proofs": [],
+      "output_contract_reasons": [],
+      "client_result_seconds": 220.84,
+      "delivery": "initial request",
+      "runtime_turn_seconds": 220.17,
+      "assessment": [
+        "Distinguished an assignment of a literal from a reading from hardware.",
+        "The proposed follow-up assumed printing and an accessible sensor connection, which were absent from the supplied source."
+      ]
+    }
+  ],
+  "post_fix_replay": {
+    "case": "creativity",
+    "surface": "final requested-output validator in isolated worktree",
+    "original_reply_preserved": true,
+    "final_requested_output_contract_required": true,
+    "final_requested_output_contract_kind": "counted_parts",
+    "final_requested_output_contract_satisfied": true,
+    "live": false
+  }
+}

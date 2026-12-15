@@ -1080,6 +1080,36 @@ def test_exact_reply_contract_does_not_discard_followup_actions(prompt):
     )
 
 
+@pytest.mark.parametrize(("request_text", "reply", "shape"), [
+    (
+        "Write three lines of dialogue about preserving a stained family recipe. "
+        "Then give me one sentence about what the scene should leave unresolved.",
+        "\"The scanner calls this a blemish.\"\n\"That mark is from my father's kitchen.\"\n"
+        "\"Keep the original and make a separate copy.\"\n\n"
+        "Leave open whether a cleaned copy can carry the memory when someone sees it without the original.",
+        (("lines", 3), ("sentences", 1)),
+    ),
+    (
+        "Give me two sentences about packet loss. Then write three lines of sample measurements.",
+        "Packet loss is the share of messages that never reach their destination. "
+        "A single trial cannot establish the usual rate.\n\n"
+        "Monday 1 out of 100\nTuesday 3 out of 100\nWednesday 2 out of 100",
+        (("sentences", 2), ("lines", 3)),
+    ),
+])
+def test_explicit_counts_stay_with_their_own_reply_parts(request_text, reply, shape):
+    from core.conversation.response_reliability import requested_output_contract
+    from core.conversation.response_request_coverage import _instruction_coverage_reasons
+
+    contract = requested_output_contract(request_text)
+    assert contract.counted_parts == shape
+    assert contract.needs_validation
+    assert contract.hard_token_ceiling is None
+    assert not _instruction_coverage_reasons(request_text, reply)
+    incomplete = reply.rsplit("\n", 1)[0].rstrip()
+    assert "missing_requested_counted_parts" in _instruction_coverage_reasons(request_text, incomplete)
+
+
 def test_sentence_count_repair_keeps_a_semantic_shortfall_visible():
     from core.conversation.response_reliability import (
         assess_user_facing_reply,

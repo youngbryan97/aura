@@ -401,7 +401,7 @@ def _enforce_final_requested_output_contract(
             if desktop_execution_contract is None
             else bool(desktop_execution_contract)
         )
-        if is_execution_turn and contract.constrained:
+        if is_execution_turn and contract.needs_validation:
             trace.update(
                 {
                     "final_requested_output_contract_evaluated": True,
@@ -417,7 +417,7 @@ def _enforce_final_requested_output_contract(
         reply_text = _drop_sentences_that_put_words_in_his_mouth(
             trace, user_message=user_message, reply_text=reply_text
         )
-        if not contract.constrained:
+        if not contract.needs_validation:
             trace.update(
                 {
                     "final_requested_output_contract_evaluated": True,

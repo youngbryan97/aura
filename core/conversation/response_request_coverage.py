@@ -72,6 +72,33 @@ def visible_user_request(user_message: Any) -> str:
     return remainder
 
 
+def _covers_counted_answer_parts(reply: str, parts: tuple[tuple[str, int], ...]) -> bool:
+    """Check whether the ordered parts can use distinct spans of the reply."""
+    from .response_reliability_sentences import _split_sentences
+
+    lines = [line.strip() for line in reply.splitlines() if line.strip()]
+    # Explicit line structure gives the boundaries of line-counted work.
+    # A sentence-counted part can span multiple lines.
+    boundaries = {0}
+    for unit, count in parts:
+        stops = set()
+        for start in boundaries:
+            if unit == "lines":
+                if start + count <= len(lines):
+                    stops.add(start + count)
+                continue
+            for stop in range(start + 1, len(lines) + 1):
+                observed = len(_split_sentences("\n".join(lines[start:stop])))
+                if observed > count:
+                    break
+                if observed == count:
+                    stops.add(stop)
+        if not stops:
+            return False
+        boundaries = stops
+    return len(lines) in boundaries
+
+
 def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[str]:
     from .response_reliability import (
         _FACT_COUNT_REQUEST_RE,
@@ -124,6 +151,7 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
     # person sees that the placement they asked for is missing from it.
     from .asked_scale import answers_the_scale_it_was_asked_for, asks_for_a_rating
     from .closed_answer import gives_a_closed_answer
+    from .response_reliability_requests import _counted_answer_parts
 
     if asks_for_a_rating(user) and not answers_the_scale_it_was_asked_for(user, reply):
         reasons.append("missing_requested_scale_placement")
@@ -141,7 +169,11 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
             reasons.append("missing_requested_sentence_count")
 
     requested_lines = _requested_line_count(user)
-    if requested_lines and requested_lines > 1:
+    counted_parts = _counted_answer_parts(user)
+    if counted_parts:
+        if not _covers_counted_answer_parts(reply, counted_parts):
+            reasons.append("missing_requested_counted_parts")
+    elif requested_lines and requested_lines > 1:
         # Lenient on FORM, strict on COUNT. Someone asking for four lines
         # wants four of something; whether they arrive as four newlines or
         # four sentences in a paragraph is a formatting preference, and

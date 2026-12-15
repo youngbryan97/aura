@@ -2293,10 +2293,15 @@ class RequestedOutputContract:
     semantic_token_cap: int | None = None
     hard_token_ceiling: int | None = None
     confidence: float = 0.0
+    counted_parts: tuple[tuple[str, int], ...] = ()
 
     @property
     def constrained(self) -> bool:
         return self.hard_token_ceiling is not None
+
+    @property
+    def needs_validation(self) -> bool:
+        return self.constrained or bool(self.counted_parts)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -2311,6 +2316,7 @@ class RequestedOutputContract:
             "semantic_token_cap": self.semantic_token_cap,
             "hard_token_ceiling": self.hard_token_ceiling,
             "confidence": self.confidence,
+            **({"counted_parts": self.counted_parts} if self.counted_parts else {}),
         }
 
 
@@ -2847,6 +2853,7 @@ _REQUEST_COVERAGE_REASONS = frozenset(
         "missing_requested_scale_placement",
         "missing_requested_word_count",
         "missing_requested_sentence_count",
+        "missing_requested_counted_parts",
         "missing_requested_reference_value",
         "missing_requested_paragraph_count",
         "missing_requested_list_count",
@@ -7118,6 +7125,7 @@ _RETRYABLE_USER_FACING_REASONS = _HARD_USER_FACING_REASONS | frozenset(
         "missing_requested_choice_clarification",
         "missing_requested_word_count",
         "missing_requested_sentence_count",
+        "missing_requested_counted_parts",
         "missing_current_topic_anchor",
         "missing_requested_exact_reply",
         "missing_requested_reference_value",
