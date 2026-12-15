@@ -7800,6 +7800,11 @@ needs her 27B free (her app down, or her app's own influence trials).
   top-p, min-p and repetition, not length. The census does not count those six sentences, each under its length
   floor. The unitary reply phase, on the same router, told her model the same kind of thing from thresholds on her
   chemistry and phi, and a word budget; those were taken out on main the same day (d05c9c120).
+  14 December 2026, census (`tools/where_she_is_still_prompted.py`): 119,804 characters in 376 strings across 205 files.
+  Five of them, 6,133 characters, are read by nothing but tests; 121 are read only in their own file and 250 beyond it.
+  The unitary reply phase holds 31 (6,815 characters) and runs live for her background turns: from 6 December it sent
+  499 generations to her tertiary tier. Its operator-evidence lane, found by eleven phrases and a count of words, tells
+  her model what to say and checks the reply for four required words; it reaches 32 files and did not run in that time.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the
@@ -8733,6 +8738,10 @@ needs her 27B free (her app down, or her app's own influence trials).
       would show more, and waits until that or the code that works it changes
       (`tests/test_a_goal_in_her_source_is_worked_by_evidence.py`).
     - Left: all of it seen live, and more ways for a goal to find what it is about than the faults she has kept.
+    - 14 December 2026: three goals of what keeps failing her have been queued since 26 November with nothing done. Her
+      own time offers each as work on her own goal. Of her last 400 choices it took a goal of hers once, which came to
+      -0.17, while making something is expected to come to +0.15 and was taken 163 times of the 351 with an outcome.
+      Left: a fault of hers that she mends because it is the best thing she could do, not when nothing else is.
 
 - [ ] F17 She carries out what she is asked to make, in full. Added 24 November, Bryan: "a polished, correct, and
     working product", for any game, app, site, tool or document, by systems that drive correctness past the 27B.
@@ -9879,6 +9888,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     put into words what came of one, and where it cannot, what its steps came to says it
     (`tests/test_she_sets_out_on_an_objective_of_her_own.py`). Left as before, and a way for her to set out on something
     she wants that nothing measures, which her model does not decide.
+  - 14 December 2026, from her project ledger: the objective she set out on at 06:28 on 1 December had no pass until
+    04:49 on 13 December. It was then revised twice on what its steps came to and ended at 07:41 on evidence: the change
+    came to nothing two passes in a row, and each of the two causes found had been tried. The objective she set out on
+    at 08:06 on 13 December has had no pass since, across four starts. Her executive's objectives are still what her
+    drives name: 66 since 7 December, from closure (29), her goal engine's own pursuit (15), her drives (14) and
+    continuity (8), each put down with nothing done. Left: an objective worked across two days, which her own time does
+    not yet choose to do.
 
 - [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its
@@ -10127,6 +10143,12 @@ needs her 27B free (her app down, or her app's own influence trials).
   - Built, not yet live: a goal ends by what was done and by what still holds it, never by its age
     (`core/goals/what_ends_a_goal.py`, `tests/test_a_goal_ends_and_does_not_come_back.py`). Where something that may
     hold it cannot be asked, it is left. Left to find out: what took an old goal up again on 25 November.
+  - 14 December 2026, her store and her logs from 29 November (`aura_json.log`, `.1` and `.2`): 123 goals were ended by
+    what ends a goal, 106 put down, 11 done already and 6 whose work was gone. Every one is still ended, none is open
+    again, and none was made again in the same words. Seven are open, all made before her last start: four she always
+    has, and three of what keeps failing her, queued since 26 November (F16). Each of the day's four starts (13:16,
+    16:24, 16:27 and 17:09) put down one objective taken up in the run before with nothing done toward it. Left: those
+    three goals hang around, and what took an old goal up again on 25 November, whose logs are gone.
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
