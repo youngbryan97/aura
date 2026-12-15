@@ -165,7 +165,8 @@ class NarrativeEngine:
         except _NARRATIVE_RECOVERABLE as exc:
             record_degradation("narrative_memory.daily", exc, action="could not retain the completed day")
         try:
-            recent = await get_episodic_memory().recall_recent_async(limit=20)
+            # Index maintenance must not rehearse memories or change their later recall ranking.
+            recent = await asyncio.to_thread(get_episodic_memory().inspect_recent, limit=20)
             entries = sorted(
                 (episode for episode in recent if episode.episode_id and 0 < episode.timestamp <= now),
                 key=lambda episode: (episode.timestamp, episode.episode_id),
@@ -177,6 +178,7 @@ class NarrativeEngine:
             newest = entries[-1].timestamp
             text = f"Recent episode index. {len(source_ids)} episodes from {entries[0].timestamp} through {newest}."
             if self._journal_signature == (tuple(source_ids), text):
+                self._last_consolidation = now
                 return
             written = await vector_mem.add_memory(
                 text=text,

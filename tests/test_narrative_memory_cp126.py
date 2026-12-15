@@ -27,7 +27,7 @@ class _Episodic:
         self._episodes = list(episodes)
         self.deleted: list[str] = []
 
-    async def recall_recent_async(self, *a, **k):
+    def inspect_recent(self, *a, **k):
         return list(self._episodes)
 
     async def delete_episodes_async(self, ids):
@@ -178,6 +178,46 @@ async def test_episode_index_is_read_after_restart_without_rewriting_it(tmp_path
     await next_run.consolidate_episodes()
     assert "1 recent episode indexed" in next_run.get_narrative_context()
     assert len(list((gateway.root / nm._JOURNAL_FAMILY).glob("*.json"))) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_maintenance_does_not_rehearse_episodes_or_retry_an_unchanged_index(tmp_path, monkeypatch):
+    import time
+
+    from core.brain import narrative_memory as nm
+    from core.memory import memory_write_gateway as backend
+    from core.memory.episodic_memory import EpisodicMemory
+
+    episodes = EpisodicMemory(db_path=str(tmp_path / "episodes.sqlite3"))
+    with episodes._get_conn() as conn:
+        conn.execute(
+            "INSERT INTO episodes(episode_id, timestamp, action, context, outcome, success) "
+            "VALUES (?, ?, 'read', '', '', 1)",
+            ("episode-to-index", time.time() - 1.0),
+        )
+    gateway = backend.ConcreteMemoryWriteGateway(root=tmp_path / "memory")
+    monkeypatch.setattr(backend, "get_memory_write_gateway", lambda: gateway)
+    monkeypatch.setattr(nm, "get_episodic_memory", lambda: episodes)
+    writes = []
+
+    async def store(text, metadata):
+        writes.append(metadata["source_episode_ids"])
+        return True
+
+    monkeypatch.setattr(nm, "get_runtime_service", lambda name, default=None: SimpleNamespace(add_memory=store))
+    engine = NarrativeEngine(SimpleNamespace())
+    await engine.consolidate_episodes()
+    engine._last_consolidation = 0.0
+    await engine.consolidate_episodes()
+
+    assert writes == [["episode-to-index"]]
+    assert time.time() - engine._last_consolidation < 60
+    with episodes._get_conn() as conn:
+        row = conn.execute(
+            "SELECT access_count, reconsolidation_count FROM episodes WHERE episode_id='episode-to-index'"
+        ).fetchone()
+    assert tuple(row) == (0, 0)
 
 
 def test_narrative_safe_keeps_real_content():

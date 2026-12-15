@@ -73,7 +73,7 @@ async def test_her_journal_retries_unconfirmed_writes_and_keeps_source(monkeypat
     episode = SimpleNamespace(timestamp=1_700_000_000.0, episode_id="e1")
 
     class Episodic:
-        async def recall_recent_async(self, limit=20):
+        def inspect_recent(self, limit=20):
             return [episode]
 
         async def delete_episodes_async(self, ids):

@@ -25,7 +25,7 @@ async def test_her_journal_indexes_the_record_without_generation(monkeypatch):
     deleted, written, asked = [], [], []
 
     class Episodic:
-        async def recall_recent_async(self, limit=20):
+        def inspect_recent(self, limit=20):
             return [episode]
 
         async def delete_episodes_async(self, ids):
