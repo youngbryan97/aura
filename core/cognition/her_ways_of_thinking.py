@@ -140,6 +140,22 @@ class _Quantity(Form):
     to: str = Field(description="The unit it is wanted in: m/s")
 
 
+class _BoundedInput(Form):
+    lower: int | str
+    upper: int | str
+    unit: str
+
+
+class _QuantityBounds(Form):
+    expression: str
+    inputs: dict[str, _BoundedInput] = Field(min_length=1, max_length=64)
+    to: str
+
+
+class _PythonSyntax(Form):
+    source: str = Field(min_length=1)
+
+
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     """``text`` as a problem of mathematics, where the whole of it is one and says what is to be done with it: a
     calculation to work out, or an equation in one unknown to solve. None where it is words, or leaves that open."""
@@ -283,6 +299,18 @@ async def how_sure(concern: Concern) -> Worked | DeferredWork | None:
 @_exact_way("quantity", _Quantity, "converting a quantity", "converts a physical quantity from one unit to another, and says where the two measure different things")
 async def quantity(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("quantity", _Quantity, concern)
+
+
+@_exact_way("quantity bounds", _QuantityBounds, "bounding a quantity",
+               "encloses a formula's result under supplied input ranges and compatible physical dimensions")
+async def quantity_bounds(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("quantity bounds", _QuantityBounds, concern)
+
+
+@_exact_way("python syntax", _PythonSyntax, "checking Python syntax",
+               "reads Python source into a syntax tree and reports whether the parser accepts it")
+async def python_syntax(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("python syntax", _PythonSyntax, concern)
 
 
 @a_way_she_can("solving a game of moves",

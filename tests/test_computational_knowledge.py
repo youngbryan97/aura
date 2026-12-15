@@ -186,6 +186,19 @@ def cross_domain():
     return recipe, replace(context, premises=context.premises + extras)
 
 
+
+def test_interval_constants_preserve_written_precision_and_bound_exponent_growth():
+    from core.reasoning.computational_knowledge import _expression
+
+    assert _expression("0.000000000000000000123456789012345678901 + 0xff", {}) == QuantityBounds.of(
+        "255.000000000000000000123456789012345678901",
+    )
+    with pytest.raises(ValueError, match="size bound"):
+        _expression("1e100000000000", {})
+    with pytest.raises(ValueError, match="size bound"):
+        QuantityBounds.of("1e-100000000000")
+
+
 def test_unordered_cross_domain_cells_solve_as_one_graph_and_keep_ancestor_freshness():
     recipe, context = cross_domain()
     context = replace(context, premises=(replace(context.premises[0], valid_until=11), *context.premises[1:]))

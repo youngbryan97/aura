@@ -18718,6 +18718,15 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
                    {"name": "acceleration", "value": 10, "plus_or_minus": 0}],
     }), "20 ± 1"),
     (_supporting_native_problem("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"}), "yielded 1 m/s"),
+    (_supporting_native_problem("quantity bounds", {
+        "expression": "rate * elapsed", "to": "count",
+        "inputs": {"rate": {"lower": 9, "upper": 11, "unit": "1/s"},
+                   "elapsed": {"lower": 2, "upper": 3, "unit": "s"}},
+    }), "yielded [18, 33] count"),
+    (_supporting_native_problem("python syntax", {"source": "answer = 2 + 3"}),
+     "the parser accepted the source"),
+    (_supporting_native_problem("python syntax", {"source": "answer = ("}),
+     "the parser rejected the source at line 1"),
 ])
 async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(monkeypatch, request_text, expected):
     from core.conversation.supporting_evidence import supporting_reply_evidence

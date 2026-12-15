@@ -322,6 +322,59 @@ def _quantity(given: Mapping[str, Any]) -> tuple[str, str, str]:
     return f"{value:g} {unit} in {to}", f"{result:.10g} {to}", "converted, and their dimensions agree"
 
 
+def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.reasoning.computational_knowledge import (
+        ComputationModel,
+        ComputationRequest,
+        KnowledgeContext,
+        QuantityBounds,
+        ScopedPremise,
+        compute_knowledge,
+    )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    expression, output_unit, inputs = given["expression"], given["to"], given["inputs"]
+    scope = canonical_request_hash({"expression": expression, "inputs": inputs, "to": output_unit})
+    model = ComputationModel(
+        "supplied_interval_formula.v1", "quantity bounds", tuple((name, row["unit"]) for name, row in inputs.items()),
+        output_unit, expression, (), "Formula supplied with the request",
+    )
+    context = KnowledgeContext(scope, 0.0, tuple(
+        ScopedPremise(name, scope, QuantityBounds.of(row["lower"], row["upper"], row["unit"]),
+                      "supplied_input", f"{scope}:{name}", "assumption")
+        for name, row in inputs.items()
+    ))
+    request = ComputationRequest("result", model, tuple((name, name) for name in inputs))
+    computed = compute_knowledge(request, context)
+    scale = QuantityBounds.of(1, unit=output_unit).lower
+    lower, upper = computed.result.lower / scale, computed.result.upper / scale
+    interval = str(lower) if lower == upper else f"[{lower}, {upper}]"
+    assumptions = ", ".join(f"{name} in [{row['lower']}, {row['upper']}] {row['unit']}" for name, row in inputs.items())
+    return (
+        f"bound {expression} with {assumptions}", f"{interval} {output_unit}",
+        "an enclosing range from unit-checked rational interval arithmetic, conditional on the supplied formula and input ranges",
+        {"status": "proved", "computation": computed.to_dict()},
+    )
+
+
+def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:
+    import ast
+    import hashlib
+
+    text = given["source"]
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    try:
+        ast.parse(text)
+    except SyntaxError as exc:
+        detail = f"the parser rejected the source at line {exc.lineno}, column {exc.offset}"
+        return "parse the supplied Python module", detail, "reported by the Python syntax parser", {
+            "status": "refuted", "source_sha256": digest, "line": exc.lineno, "column": exc.offset, "reason": exc.msg,
+        }
+    return "parse the supplied Python module", "the parser accepted the source", "checked by building its syntax tree", {
+        "status": "proved", "source_sha256": digest,
+    }
+
+
 def _game(given: Mapping[str, Any]) -> tuple[str, str, str]:
     from core.reasoning.finite_game import GameSpec, Move, Variable, solve_game
 
@@ -427,6 +480,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
+    "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
 }
 
 

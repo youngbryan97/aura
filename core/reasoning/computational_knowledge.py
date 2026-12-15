@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 from core.engineering.units import DIMENSIONLESS, Dimension, DimensionError, Q, dimension_of
@@ -24,8 +25,16 @@ def _rational(value: Any) -> Any:
         raise ValueError("quantity bounds must be finite rational numbers")
     if type(value) is float and not math.isfinite(value):
         raise ValueError("quantity bounds must be finite rational numbers")
-    if type(value) is str and len(value) > 2048:
-        raise ValueError("quantity arithmetic exceeds the declared size bound")
+    if isinstance(value, str):
+        if len(value) > 2048:
+            raise ValueError("quantity arithmetic exceeds the declared size bound")
+        if "e" in value.lower():
+            try:
+                magnitude = Decimal(value)
+            except InvalidOperation as exc:
+                raise ValueError("quantity bounds must be finite rational numbers") from exc
+            if not magnitude.is_finite() or abs(magnitude.as_tuple().exponent) > 4096:
+                raise ValueError("quantity arithmetic exceeds the declared size bound")
     result = Fraction(str(value)) if type(value) is float else Fraction(value)
     if max(result.numerator.bit_length(), result.denominator.bit_length()) > 4096:
         raise ValueError("quantity arithmetic exceeds the declared size bound")
@@ -47,7 +56,9 @@ class QuantityBounds:
             raise ValueError("quantity bounds or dimensions are invalid")
 
     @classmethod
-    def of(cls, lower: int, upper: int=None, unit: str='count') -> Any:
+    def of(
+        cls, lower: int | float | str | Fraction, upper: int | float | str | Fraction | None = None, unit: str = "count",
+    ) -> QuantityBounds:
         zero, one = Q(0, unit), Q(1, unit)
         if zero.value != 0 or one.value <= 0:
             raise ValueError("use absolute SI values for offset units")
@@ -171,7 +182,8 @@ def _expression(text: Any, values: dict[str, Any]) -> Any:
         if isinstance(node, ast.Name):
             return values[node.id]
         if isinstance(node, ast.Constant) and type(node.value) in {int, float}:
-            return QuantityBounds.of(node.value)
+            value = ast.get_source_segment(text, node) if isinstance(node.value, float) else node.value
+            return QuantityBounds.of(value)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return -walk(node.operand)
         if isinstance(node, ast.BinOp):
@@ -201,7 +213,8 @@ def _expression_dimension(text: Any, units: dict[str, Any]) -> Any:
                 raise ValueError("computed expression names an undeclared input")
             return dimension_of(units[node.id])
         if isinstance(node, ast.Constant) and type(node.value) in {int, float}:
-            _rational(node.value)
+            value = ast.get_source_segment(text, node) if isinstance(node.value, float) else node.value
+            _rational(value)
             return DIMENSIONLESS
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return walk(node.operand)
