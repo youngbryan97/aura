@@ -44,6 +44,31 @@ def test_novel_dependency_composition_is_selected_without_executing():
     assert len(registry.procedures()) == 4
 
 
+def test_scoped_plan_runs_the_reachable_composition_without_loading_unrelated_contracts(monkeypatch):
+    registry = ProcedureRegistry()
+    measure = _register(registry, "measure", writes=(Effect("width", "integer"),))
+    report = _register(registry, "report", reads=(Precondition("width", "integer"),),
+                       writes=(Effect("report", "string"),), backend=Backend.MACRO)
+    requested = compose(registry, (measure, report), intern=True)
+    _register(registry, "unrelated", writes=(Effect("report", "string"),), value=100)
+
+    def unrelated_inventory(**_kwargs):
+        pytest.fail("a successful scoped plan need only read its reachable contracts")
+
+    monkeypatch.setattr(registry, "procedures", unrelated_inventory)
+    backends = {
+        Backend.TOOL: lambda *_: BackendResult({"width": 7}),
+        Backend.MACRO: lambda _, state, __: BackendResult({"report": f"{state['width']} metres"}),
+    }
+    plan = _plan(registry, {}, (Precondition("report", "string"),),
+                 eligible=(requested.procedure_id,), backends=backends)
+    assert plan.procedure_ids == (requested.procedure_id,)
+    observed = execute_procedure_plan(registry, plan, {}, backends=backends, closed_types=True)
+    assert observed.completed
+    assert observed.execution.resulting_state["report"] == "7 metres"
+    assert [step.procedure_id for step in observed.execution.steps] == [measure.procedure_id, report.procedure_id]
+
+
 def test_constant_goal_rejects_a_more_valuable_opposite_effect():
     registry = ProcedureRegistry()
     _register(registry, "disable", writes=(Effect("enabled", "boolean", False),), value=100)

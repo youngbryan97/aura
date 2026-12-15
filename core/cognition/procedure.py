@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Literal
@@ -1094,6 +1094,31 @@ class ProcedureRegistry:
             self._refresh_if_stale()
         with self._lock:
             return list(self._procedures.values())
+
+    def execution_snapshot(
+        self, roots: Iterable[str], *, expected_bindings: Sequence[tuple[str, tuple]] = (),
+    ) -> dict[str, Procedure]:
+        """Read the relevant definitions at the same admission as their bindings."""
+        with self._lock:
+            for identity, expected in expected_bindings:
+                current = self.plan_binding(identity)
+                if current is None:
+                    raise ValueError("planned procedure is no longer available")
+                if current != expected:
+                    raise ValueError("planned procedure contract changed")
+            snapshot: dict[str, Procedure] = {}
+            pending = list(roots)
+            while pending:
+                identity = pending.pop()
+                if identity in snapshot:
+                    continue
+                procedure = self._procedures.get(identity)
+                if procedure is None:
+                    continue
+                snapshot[identity] = procedure
+                if not procedure.retired and procedure.origin is not None and procedure.origin.learner == "compose":
+                    pending.extend(procedure.parts)
+            return snapshot
 
 
 def compose(

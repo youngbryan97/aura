@@ -355,17 +355,17 @@ def _search_procedure_plans(
         return ProcedurePlanSearch(requested, (satisfied,), 0, True, "already_satisfied")
     allowed = frozenset(eligible) if eligible is not None else None
     inventory_revision = registry.inventory_revision(refresh=allowed is None)
-    available = (
-        registry.procedures() if allowed is None
-        else [p for identity in allowed if (p := registry.get(identity)) is not None]
+    reachable = (
+        {p.procedure_id: p for p in registry.procedures()} if allowed is None
+        else registry.execution_snapshot(allowed)
     )
     candidates = sorted(
-        (p for p in available if not p.retired),
+        (p for p in reachable.values() if not p.retired and (allowed is None or p.procedure_id in allowed)),
         key=lambda p: (-p.value.net, p.procedure_id),
     )
     executable = (
         frozenset(p.procedure_id for p in candidates) if backends is None else
-        _executable_procedure_ids({p.procedure_id: p for p in registry.procedures()}, backends)
+        _executable_procedure_ids(reachable, backends)
     )
     by_effect: dict[str, list[tuple[str, Effect]]] = {}
     ordered_candidates = {procedure.procedure_id: index for index, procedure in enumerate(candidates)}
@@ -596,6 +596,8 @@ def execute_procedure_plan(
         closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
         step_postconditions=checkpoints,
         require_owned_inputs=require_owned_inputs,
+        expected_bindings=tuple(zip(plan.procedure_ids, plan.execution_bindings, strict=True))
+        if plan.execution_bindings is not None else (),
     )
     return ProcedureGoalExecution(
         plan, execution,

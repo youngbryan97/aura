@@ -81,11 +81,11 @@ def _events(
     registry: ProcedureRegistry,
     procedure_id: str,
     backends: Mapping[Backend, BackendExecutor],
-    *, checks: int = 0,
+    *, checks: int = 0, expected_bindings: Sequence[tuple[str, tuple]] = (),
 ) -> list[tuple[str, Procedure, int | None]]:
     """Resolve a finite composition before invoking any backend."""
 
-    procedures = {item.procedure_id: item for item in registry.procedures()}
+    procedures = registry.execution_snapshot((procedure_id,), expected_bindings=expected_bindings)
     events: list[tuple[str, Procedure, int | None]] = []
     active: set[str] = set()
     pending = [(False, procedure_id, 0 if checks == 1 else None)]
@@ -189,6 +189,7 @@ def execute_procedure(
     context_sources: Mapping[str, frozenset[str]] | None = None,
     step_postconditions: Sequence[tuple[Precondition, ...]] = (),
     require_owned_inputs: bool = False,
+    expected_bindings: Sequence[tuple[str, tuple]] = (),
 ) -> ProcedureExecution:
     """Run a registered composition with caller-supplied backend capabilities.
 
@@ -204,7 +205,9 @@ Owned-input execution exposes only declared state and caller-owned context.
     if type(require_owned_inputs) is not bool:
         raise ValueError("owned input mode must be boolean")
     handlers = dict(backends)
-    events = _events(registry, procedure_id, handlers, checks=len(step_postconditions))
+    events = _events(
+        registry, procedure_id, handlers, checks=len(step_postconditions), expected_bindings=expected_bindings,
+    )
     if closed_types:
         for items in step_postconditions:
             for item in items:
