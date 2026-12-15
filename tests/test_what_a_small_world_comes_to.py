@@ -5,7 +5,7 @@ deals something of its own between her acts; nothing in it knows which (core/cog
 """
 from __future__ import annotations
 
-from core.cognition.what_a_small_world_comes_to import AGAINST, CHANCE, HERS, worked_out
+from core.cognition.what_a_small_world_comes_to import AGAINST, CHANCE, HERS, worked_out, worked_out_by_number
 
 
 def test_a_world_she_acts_in_alone_is_worked_out_to_the_fewest_acts() -> None:
@@ -187,3 +187,28 @@ def test_where_she_may_go_round_by_choice_beside_a_gamble_the_bounds_stand_apart
                         lambda s: CHANCE if s == "dealing" else HERS)
     at = worked.at("start")
     assert not worked.chance_settled and worked.chance[at] <= 0.5 <= worked.chance_upper[at]
+
+
+def test_numbered_frontier_preserves_forced_distances_and_unknown_successors() -> None:
+    transitions = {
+        0: [1, 7],  # a known winning child is sufficient
+        2: [1, 1, 3],  # the reply can delay, including duplicate legal paths
+        3: [1],
+        4: [1, 7],  # while a missing reply prevents a forced win
+        5: [5],
+        8: [2, 3],
+        9: [10, 11],
+        11: [10],
+    }
+    terminals = {1: 1.0, 6: 0.0, 10: -1.0}
+    owners = {2: AGAINST, 4: AGAINST}
+    result = worked_out_by_number(
+        12, lambda state: None if state == 7 else state,
+        lambda state: transitions.get(state, ()), terminals.get,
+        lambda state: owners.get(state, HERS),
+    )
+    assert not result.complete
+    assert [result.what_it_comes_to(state) for state in range(12)] == [
+        (1, 1), (1, 0), (1, 2), (1, 1), (0, -1), (0, -1), (0, 0), None,
+        (1, 2), (-1, 2), (-1, 0), (-1, 1),
+    ]

@@ -279,8 +279,8 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
     situation numbered ``n`` when it is asked for, or None where no situation has that number (a placement that cannot
     happen is never listed, and costs nothing past the asking). ``next_of(situation)`` gives the number each act leads
     to; ``end_of`` and ``whose`` are as for ``worked_out``. What is kept is a few numbers a situation and one an act,
-    and each pass back from the ends settles exactly the situations one act further from them, from what the passes
-    before it settled. What no pass settles comes to neither. A world that deals by chance is worked out by
+    and a queue propagates each settled outcome along incoming edges in order of distance. Any unsettled state
+    comes to neither. A world that deals by chance is worked out by
     ``worked_out``, which keeps the shares.
 
     Bryan, 3 December 2026: "With each move, a set of boards becomes impossible ... if both exist, then the non-potential
@@ -288,11 +288,16 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
     delete instances that cant exist?"; "make it all as general as possible ... beyond chess"."""
     began = time.monotonic()
     listed = np.zeros(count, dtype=bool)
-    end = np.full(count, np.nan, dtype=np.float64)
-    kind = np.zeros(count, dtype=np.int8)
-    begins = array("q")
-    leads = array("q")
-    owners_ = array("q")
+    forced = np.zeros(count, dtype=np.int8)
+    turns = np.full(count, -1, dtype=np.int32)
+    # A linked reverse index keeps both the memory and the propagation work
+    # proportional to the graph, even when optimal play takes many moves.
+    first_incoming = array("q", [-1]) * count
+    incoming_source = array("q")
+    next_incoming = array("q")
+    outstanding = array("q", [0]) * count
+    preferred = array("b", [0]) * count
+    frontier: deque[int] = deque()
     complete = True
     for number in range(count):
         if seconds is not None and time.monotonic() - began > seconds:
@@ -304,34 +309,46 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
         listed[number] = True
         worth = end_of(state)
         if worth is not None:
-            end[number] = float(worth)
+            worth = float(worth)
+            if not np.isnan(worth):
+                turns[number] = 0
+                forced[number] = (worth > 0) - (worth < 0)
+                if forced[number]:
+                    frontier.append(number)
             continue
         who = whose(state)
         if who == CHANCE:
             raise ValueError("a world that deals by chance is worked out by worked_out, which keeps the shares")
-        kind[number] = _WHO[who]
-        start = len(leads)
-        for child in next_of(state):
-            leads.append(int(child) if 0 <= int(child) < count else -1)
-        if len(leads) > start:
-            owners_.append(number)
-            begins.append(start)
-    forced = np.zeros(count, dtype=np.int8)
-    turns = np.full(count, -1, dtype=np.int32)
-    forced[end > 0], forced[end < 0] = 1, -1
-    turns[~np.isnan(end)] = 0
-    owners = np.frombuffer(owners_, dtype=np.int64).copy() if len(owners_) else np.zeros(0, dtype=np.int64)
-    if len(owners):
-        first = np.frombuffer(begins, dtype=np.int64).copy()
-        child = np.frombuffer(leads, dtype=np.int64)
-        listed_child = (child >= 0) & listed[np.where(child >= 0, child, 0)]
-        complete = complete and bool(listed_child.all())
-        safe = np.where(listed_child, child, 0)
-        for side in (1, -1):
-            _forced_by(side, forced, turns, owners, first, safe, listed_child, kind[owners])
-    # A situation that goes on and offers no act is an end worth nothing to either side.
-    return WorkedByNumber(listed=listed, forced=np.where(listed, forced, 0).astype(np.int8),
-                          turns=np.where(listed, turns, -1).astype(np.int32), complete=complete)
+        preferred[number] = 1 if _WHO[who] == _WHO[HERS] else -1
+        for successor in next_of(state):
+            child = int(successor)
+            outstanding[number] += 1
+            if not 0 <= child < count:
+                complete = False
+                continue
+            incoming_source.append(number)
+            next_incoming.append(first_incoming[child])
+            first_incoming[child] = len(incoming_source) - 1
+
+    complete = complete and all(edge < 0 or listed[child] for child, edge in enumerate(first_incoming))
+    while frontier:
+        child = frontier.popleft()
+        side, distance = int(forced[child]), int(turns[child])
+        edge = first_incoming[child]
+        while edge >= 0:
+            parent = incoming_source[edge]
+            edge = next_incoming[edge]
+            if forced[parent]:
+                continue
+            outstanding[parent] -= 1
+            # The queue advances in nondecreasing distance. The first
+            # favorable child gives the shortest win; the last forced loss
+            # gives the longest delay, and every choice must lead to it.
+            if preferred[parent] == side or not outstanding[parent]:
+                forced[parent] = side
+                turns[parent] = distance + 1
+                frontier.append(parent)
+    return WorkedByNumber(listed=listed, forced=forced, turns=turns, complete=complete)
 
 
 def _forced_by(side: int, forced: np.ndarray, turns: np.ndarray, owners: np.ndarray, first: np.ndarray,
