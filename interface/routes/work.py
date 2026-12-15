@@ -80,13 +80,12 @@ def _work_progress(seen: dict[str, Any], request: WorkRequest) -> None:
         seen.update(progress=request.stands, can_resume=False)
 
 
-def _listed(work: Work) -> dict[str, Any]:
+def _listed(work: Work, request: WorkRequest | None) -> dict[str, Any]:
     seen = work.seen(after=10**9)
     seen.pop("happened")
     seen["now"] = {k: v for k, v in seen["now"].items() if k != "writing"}
-    folder = _folder(work.id)
+    folder = _folder(request)
     seen["icon"] = folder is not None and (folder / "icon.png").is_file()
-    request = get_requests_of_her().get(work.id)
     name, description = work_design_identity(request, work)
     # What she made for herself, with nobody asking for it.
     seen["hers"] = request is not None and request.conversation == "herself"
@@ -114,9 +113,8 @@ def _listed(work: Work) -> dict[str, Any]:
     return seen
 
 
-def _folder(work_id: str) -> Path | None:
+def _folder(request: WorkRequest | None) -> Path | None:
     """The folder of what a work is making, where there is one."""
-    request = get_requests_of_her().get(work_id)
     page = str((request.made.get("page") or "") if request is not None and not request.removed_at else "")
     return Path(page).parent if page and Path(page).is_file() else None
 
@@ -126,17 +124,19 @@ async def works(_: None = Depends(_require_internal)) -> JSONResponse:
     """The works, the newest first."""
     def snapshot() -> dict[str, Any]:
         ledger = get_requests_of_her()
-        works = [work for work in reversed(get_workbench().all()) if _visible(ledger.get(work.id))]
+        records = ledger.all()
+        by_id = {request.id: request for request in records}
+        works = [work for work in reversed(get_workbench().all()) if _visible(by_id.get(work.id))]
         # Programs outlive the session log's display window.
         known = {work.id for work in works}
-        for project in reversed(ledger.all()):
+        for project in reversed(records):
             if (
                 project.id not in known and _visible(project)
                 and (project.user_held or project.waiting_for_admission or is_catalogued_program(project))
             ):
                 works.append(_from_project(project))
-        return {"works": [_listed(work) for work in works],
-                "experiments": project_lifecycle.experiment_budget(ledger)}
+        return {"works": [_listed(work, by_id.get(work.id)) for work in works],
+                "experiments": project_lifecycle.experiment_budget(ledger, records=records)}
 
     return JSONResponse(await asyncio.to_thread(snapshot))
 

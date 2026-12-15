@@ -404,6 +404,32 @@ async def test_deleting_a_project_ends_an_open_work_stream(ledger):
 
 
 @pytest.mark.asyncio
+async def test_work_catalogue_and_experiment_budget_use_one_ledger_read(ledger, monkeypatch):
+    from core.understanding.workbench import Workbench
+
+    project = _project(ledger)
+    project.made["page"] = str(_write(projects.project_root(project)))
+    bench = Workbench()
+    monkeypatch.setattr(work, "get_workbench", lambda: bench)
+    read = ledger.all
+    reads = []
+
+    def held():
+        reads.append("catalogue")
+        return read()
+
+    def unexpected_get(_id):
+        pytest.fail("work catalogue reopened the ledger after taking its inventory")
+
+    monkeypatch.setattr(ledger, "all", held)
+    monkeypatch.setattr(ledger, "get", unexpected_get)
+    inventory = json.loads((await work.works()).body)
+    assert reads == ["catalogue"]
+    assert [row["id"] for row in inventory["works"]] == [project.id]
+    assert inventory["experiments"]["slots"] == 1
+
+
+@pytest.mark.asyncio
 async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletable(ledger, monkeypatch):
     monkeypatch.setattr(work, "request_access_profile", lambda _request: {"surface": "owner"})
     project = _project(ledger)

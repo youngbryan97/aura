@@ -64,12 +64,13 @@ def _existing_directory(path: Path) -> Path:
     return path
 
 
-def experiment_budget(ledger: RequestsOfHer) -> ExperimentBudget:
+def experiment_budget(ledger: RequestsOfHer, *, records: list[Request] | None = None) -> ExperimentBudget:
     """Observe storage without making the project inventory depend on it."""
     from core.runtime.disk_budget import allocated_tree_bytes, free_space
 
     root = experiment_root()
-    records = ledger.all()
+    if records is None:
+        records = ledger.all()
     active = sum(r.experiment and not r.removed_at and not r.retained_at for r in records)
     # Count orphaned and pending-removal artifacts as well. Kept projects are
     # separately authorized, but still count against actual volume headroom.
