@@ -426,6 +426,11 @@ def install_endogenous_processor(
     reason = str(receipt.get("reason") or "")
     if decision_is_expected_absence(reason):
         return receipt, ""
+    if reason.split(":", 1)[0] == "tokenizer_mismatch" and _SERVES_HER_CORTEX[0] is False:
+        # Her head is fitted to her cortex's tokenizer, and this worker serves another model: it was never this
+        # worker's head. LIVE 9-15 December 2026 a worker of the 1.7B lane started every 13 minutes or so, and each
+        # one refused her head with a fault, 214 of them. The receipt still says why it was refused.
+        return receipt, ""
     if reason.split(":", 1)[0] in _STANDING_REFUSALS:
         # The head is loaded once per process and a worker keeps its tokenizer for life, so a head fitted for
         # another tokenizer, layout or meaning is refused on every generation for as long as the worker lives.
@@ -445,6 +450,14 @@ def install_endogenous_processor(
 #: Refusals a worker's life cannot change: the head and the tokenizer are each loaded once.
 _STANDING_REFUSALS = frozenset({"tokenizer_mismatch", "layout_mismatch", "semantics_mismatch"})
 _STANDING_REFUSALS_SAID: set[str] = set()
+#: Whether this worker serves her cortex: None until the worker says, and then for its life.
+_SERVES_HER_CORTEX: list[bool | None] = [None]
+
+
+def this_worker_serves_her_cortex(serves: bool | None) -> None:
+    """Said once by a worker as it loads its model: whether the model is her cortex, whose words her head is fitted
+    to. None, as before any worker says, holds every refusal a fault."""
+    _SERVES_HER_CORTEX[0] = serves
 
 
 def reset_standing_refusals() -> None:
@@ -453,4 +466,4 @@ def reset_standing_refusals() -> None:
         _STANDING_REFUSALS_SAID.clear()
 
 
-__all__ += ["install_endogenous_processor", "reset_standing_refusals"]
+__all__ += ["install_endogenous_processor", "reset_standing_refusals", "this_worker_serves_her_cortex"]

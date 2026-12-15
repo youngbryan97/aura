@@ -6510,6 +6510,10 @@ def _mlx_worker_loop(
         # then sent the parent only the boolean, so the parent warned about a
         # deliberate, signed detachment on every call.
         _steering_disposition = str(steering_attachment.disposition or "")
+        # Her vocabulary head is fitted to her cortex's words: a worker serving another model is told so once.
+        from core.brain.llm.endogenous_decode import this_worker_serves_her_cortex
+
+        this_worker_serves_her_cortex(_steering_disposition != "non_cortex_model")
         latent_bridge, recurrent_depth_status = _mlx_worker_loop_part_3(_steering_active, engine, latent_bridge, latent_readout_mem, logger, model, model_path, substrate_mem)
 
         (

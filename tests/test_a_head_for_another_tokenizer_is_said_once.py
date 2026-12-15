@@ -27,3 +27,32 @@ def test_a_refusal_that_can_change_is_said_every_time(monkeypatch):
                         lambda *_a, **_k: (None, {"reason": "state_payload_rejected"}))
     assert decode.install_endogenous_processor(object(), {}, [])[1] == "state_payload_rejected"
     assert decode.install_endogenous_processor(object(), {}, [])[1] == "state_payload_rejected"
+
+
+def test_a_worker_serving_another_model_has_no_fault_from_her_heads_tokenizer(monkeypatch):
+    """LIVE 9-15 December 2026: a worker of the 1.7B lane started every 13 minutes or so, and each one refused her
+    head with a fault, 214 of them."""
+    decode.reset_standing_refusals()
+    monkeypatch.setattr(decode, "_SERVES_HER_CORTEX", [None])
+    monkeypatch.setattr(decode, "build_endogenous_processor",
+                        lambda *_a, **_k: (None, {"reason": "tokenizer_mismatch", "tokenizer": "45800e70"}))
+    decode.this_worker_serves_her_cortex(False)
+    receipt, fault = decode.install_endogenous_processor(object(), {}, [])
+    assert fault == ""
+    assert receipt["reason"] == "tokenizer_mismatch", "the receipt still says why"
+    decode.reset_standing_refusals()
+
+
+def test_her_cortex_refusing_her_head_is_still_a_fault(monkeypatch):
+    decode.reset_standing_refusals()
+    monkeypatch.setattr(decode, "_SERVES_HER_CORTEX", [None])
+    monkeypatch.setattr(decode, "build_endogenous_processor",
+                        lambda *_a, **_k: (None, {"reason": "tokenizer_mismatch", "tokenizer": "45800e70"}))
+    decode.this_worker_serves_her_cortex(True)
+    assert decode.install_endogenous_processor(object(), {}, [])[1].startswith("tokenizer_mismatch")
+    decode.reset_standing_refusals()
+    # And another model's worker refuses a layout it was given as before: only the tokenizer is the cortex's alone.
+    decode.this_worker_serves_her_cortex(False)
+    monkeypatch.setattr(decode, "build_endogenous_processor", lambda *_a, **_k: (None, {"reason": "layout_mismatch"}))
+    assert decode.install_endogenous_processor(object(), {}, [])[1].startswith("layout_mismatch")
+    decode.reset_standing_refusals()
