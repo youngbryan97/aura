@@ -206,6 +206,8 @@ class _ObservationChoice(Form):
     probes: list[list[int | list[int]]] = Field(min_length=1, max_length=24)
     depth: int = Field(default=2, ge=1, le=3)
     observations_left: int = Field(default=1, ge=1, le=2)
+    probe_costs: list[int] | None = Field(default=None, min_length=1, max_length=24)
+    observation_budget: int | None = Field(default=None, ge=0, le=2**31 - 1)
 
 
 class _FiniteAbstractionInput(FiniteObservationWorld):

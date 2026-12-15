@@ -85,6 +85,13 @@ def test_second_observation_can_depend_on_the_first_measurement(monkeypatch):
     for value in (0, 1):
         second = pool.choose((TaskInstance(looked_ahead.probe, value),))
         assert second.worst_remaining <= looked_ahead.worst_after_plan
+    budgeted = pool.choose((), observations_left=2, probe_costs=(1, 2, 3, 4, 5), observation_budget=2)
+    assert budgeted.probe == (0,) and budgeted.probe_cost == 1
+    assert budgeted.observations_planned == 1
+    assert budgeted.worst_after_plan == budgeted.worst_remaining
+    exhausted = pool.choose((), observation_budget=0)
+    assert exhausted.probe is None and exhausted.budget_exhausted
+    assert exhausted.viable_behaviors == len(predictions) and exhausted.consensus is None
     monkeypatch.setattr(active_procedure, "_MAX_POLICY_INTERSECTIONS", 0)
     limited = pool.choose((), observations_left=2)
     assert limited.probe == immediate.probe and not limited.complete_plan
@@ -106,6 +113,13 @@ async def test_registered_worker_chooses_an_observation_without_witnessing_its_o
     assert found["probe"] in [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]]
     assert 0 < found["worst_remaining"] < found["viable_behaviors"]
     assert "output" not in found
+    source = json.loads(problem)
+    source["inputs"].update(observation_budget=0, probe_costs=[1, 3, 2])
+    unaffordable = await work_out_native_problem(json.dumps(source), within_s=4)
+    assert unaffordable is not None and not unaffordable.complete
+    receipt = unaffordable.receipt["worker_evidence"]
+    assert receipt["budget_exhausted"] and receipt["probe"] is None
+    assert receipt["status"] == "unresolved"
 
 
 @pytest.mark.asyncio

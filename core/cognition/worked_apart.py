@@ -571,13 +571,22 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
 
     support = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in given["support"])
     probes = tuple(tuple(row) for row in given["probes"])
-    result = what_to_observe(support, probes, depth=given["depth"], observations_left=given["observations_left"])
+    costs = given.get("probe_costs")
+    result = what_to_observe(
+        support, probes, depth=given["depth"], observations_left=given["observations_left"],
+        probe_costs=tuple(costs) if costs is not None else None, observation_budget=given.get("observation_budget"),
+    )
     scope = f"within the supplied pool and expression depth {given['depth']}"
     if result.probe is not None:
         value = f"observe {json.dumps(result.probe)} next"
         method = f"At most {result.worst_remaining} of {result.viable_behaviors} computed behaviors would remain {scope}"
         if result.observations_planned > 1:
             method += f". With a second observation chosen from its outcome, at most {result.worst_after_plan} would remain"
+        if result.observation_budget is not None:
+            method += f". This observation costs {result.probe_cost} of the {result.observation_budget} remaining units"
+    elif result.budget_exhausted:
+        value = "no affordable observation"
+        method = f"Every remaining probe exceeds the budget of {result.observation_budget} {scope}"
     elif result.consensus is not None:
         value = result.consensus.describe()
         method = f"One predicted behavior remains {scope}"
@@ -589,7 +598,7 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
     if not result.complete_plan:
         method += ". The policy budget permitted only the first observation"
     evidence = {
-        "status": "proved" if result.complete_search and result.complete_plan else "unresolved",
+        "status": "proved" if result.complete_search and result.complete_plan and not result.budget_exhausted else "unresolved",
         "problem_sha256": canonical_request_hash(dict(given)),
         "primitive_set": PRIMITIVE_SET_SHA,
         "probe": result.probe,
@@ -602,6 +611,9 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
         "policy_complete": result.complete_plan,
         "consensus": result.consensus.to_dict() if result.consensus else None,
     }
+    if result.observation_budget is not None or result.probe_cost is not None:
+        evidence.update(probe_cost=result.probe_cost, observation_budget=result.observation_budget,
+                        budget_exhausted=result.budget_exhausted)
     return "choose the next observation", value, method, evidence
 
 

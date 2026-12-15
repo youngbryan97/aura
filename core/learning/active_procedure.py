@@ -22,12 +22,11 @@ _MAX_POLICY_INTERSECTIONS = 2_000_000
 
 
 def _two_observation_bound(
-    first: int, partitions: dict[int, tuple[int, ...]],
+    first_parts: tuple[int, ...], future: list[tuple[int, ...]],
 ) -> int:
-    """Evaluate the second choice separately for each possible first outcome."""
-    future = [parts for index, parts in partitions.items() if index != first]
+    """Evaluate an affordable second choice separately for each first outcome."""
     worst = 1
-    for branch in partitions[first]:
+    for branch in first_parts:
         if branch.bit_count() <= worst:
             continue
         best_continuation = min(
@@ -50,6 +49,9 @@ class ObservationChoice:
     observations_planned: int = 0
     worst_after_plan: int | None = None
     complete_plan: bool = True
+    probe_cost: int | None = None
+    observation_budget: int | None = None
+    budget_exhausted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,9 +63,17 @@ class ProcedureObservationPool:
     evaluated: int
     complete: bool
 
-    def choose(self, support: tuple[TaskInstance, ...], *, observations_left: int = 1) -> ObservationChoice:
+    def choose(
+        self, support: tuple[TaskInstance, ...], *, observations_left: int = 1,
+        probe_costs: tuple[int, ...] | None = None, observation_budget: int | None = None,
+    ) -> ObservationChoice:
         if type(observations_left) is not int or not 1 <= observations_left <= 2:
             raise ValueError("observation planning accepts one or two successive observations")
+        if observation_budget is not None and (type(observation_budget) is not int or observation_budget < 0):
+            raise ValueError("the remaining observation budget needs a nonnegative integer")
+        costs = (1,) * len(self.rows) if probe_costs is None else probe_costs
+        if len(costs) != len(self.rows) or any(type(cost) is not int or cost < 1 for cost in costs):
+            raise ValueError("each probe needs one positive integer cost")
         normalized = {
             _inputs(item.inputs): normalize_semantic_value(item.output) for item in support
         }
@@ -80,36 +90,56 @@ class ProcedureObservationPool:
                   and all(values[index] == expected for index, expected in observations)]
         if len(viable) < 2 or not open_indices:
             consensus = viable[0][1] if self.complete and len(viable) == 1 else None
-            return ObservationChoice(None, len(viable), None, consensus, self.evaluated, self.complete)
+            return ObservationChoice(
+                None, len(viable), None, consensus, self.evaluated, self.complete,
+                observation_budget=observation_budget,
+            )
+        affordable = [
+            index for index in open_indices
+            if observation_budget is None or costs[index] <= observation_budget
+        ]
+        if not affordable:
+            return ObservationChoice(
+                None, len(viable), None, None, self.evaluated, self.complete,
+                observation_budget=observation_budget, budget_exhausted=True,
+            )
 
         # A bit represents one viable behavior. Intersecting outcome classes
         # computes the exact residual set for every pair of observations.
         partitions = {}
-        for index in open_indices:
+        for index in affordable:
             outcomes: dict[SemanticValue, int] = {}
             for number, (values, _) in enumerate(viable):
                 outcome = values[index]
                 outcomes[outcome] = outcomes.get(outcome, 0) | (1 << number)
             partitions[index] = tuple(outcomes.values())
         immediate = {index: max(part.bit_count() for part in parts) for index, parts in partitions.items()}
-        planned = min(observations_left, len(open_indices))
-        after = immediate
-        complete_plan = True
-        if planned == 2:
-            all_parts = sum(map(len, partitions.values()))
-            work_bound = sum(
-                sum(part.bit_count() > 1 for part in parts) * (all_parts - len(parts))
-                for parts in partitions.values()
-            )
-            if work_bound > _MAX_POLICY_INTERSECTIONS:
-                planned, complete_plan = 1, False
-            else:
-                after = {first: _two_observation_bound(first, partitions) for first in partitions}
-        index = min(open_indices, key=lambda position: (after[position], immediate[position], position))
+        future = {
+            first: [
+                parts for second, parts in partitions.items()
+                if first != second and (observation_budget is None or costs[first] + costs[second] <= observation_budget)
+            ]
+            for first in affordable
+        } if observations_left == 2 else {}
+        work_bound = sum(
+            sum(part.bit_count() > 1 for part in partitions[first]) * sum(map(len, following))
+            for first, following in future.items() if following
+        )
+        complete_plan = work_bound <= _MAX_POLICY_INTERSECTIONS
+        after = immediate.copy()
+        if complete_plan:
+            for first, following in future.items():
+                if following:
+                    after[first] = _two_observation_bound(partitions[first], following)
+        index = min(affordable, key=lambda position: (after[position], immediate[position], costs[position], position))
+        planned = 2 if complete_plan and future.get(index) else 1
         return ObservationChoice(
             self.rows[index], len(viable), immediate[index], None, self.evaluated, self.complete,
             planned, after[index], complete_plan,
+            probe_cost=costs[index] if probe_costs is not None or observation_budget is not None else None,
+            observation_budget=observation_budget,
         )
+
 
 
 def _inputs(values: tuple[Any, ...]) -> tuple[SemanticValue, ...]:
@@ -193,6 +223,7 @@ def compile_observation_pool(
 def what_to_observe(
     support: tuple[TaskInstance, ...], probes: tuple[tuple[SemanticValue, ...], ...], *,
     depth: int = 2, fuel: int = _MAX_FIT_VALUES, observations_left: int = 1,
+    probe_costs: tuple[int, ...] | None = None, observation_budget: int | None = None,
 ) -> ObservationChoice:
     """Minimise the worst remaining behavior count after a measured observation.
 
@@ -202,4 +233,8 @@ def what_to_observe(
     if not probes:
         raise ValueError("observation selection needs a nonempty probe pool")
     pool = compile_observation_pool((*tuple(item.inputs for item in support), *probes), depth=depth, fuel=fuel)
-    return pool.choose(support, observations_left=observations_left)
+    if probe_costs is not None and len(probe_costs) != len(probes):
+        raise ValueError("each supplied probe needs a cost")
+    costs = None if probe_costs is None else (1,) * len(support) + probe_costs
+    return pool.choose(support, observations_left=observations_left, probe_costs=costs,
+                       observation_budget=observation_budget)
