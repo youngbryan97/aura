@@ -786,6 +786,38 @@ async def test_native_acquisition_gathers_missing_reachable_trials_before_provin
     assert set(model["world"]["states"]) == set(expected.states)
 
 
+@pytest.mark.asyncio
+async def test_native_acquisition_recovers_local_choices_without_observed_action_menus():
+    from core.cognition.finite_state_abstraction import recheck_finite_abstraction
+    from core.cognition.native_problem import work_out_native_problem
+
+    full = _model()
+    world = {**full, "states": {name: full["states"][name] for name in ("north", "left", "success")}}
+    inputs = {"world": world, "reveal_action_inventories": False, "transition_budget": 3}
+
+    async def learn():
+        request = {"schema": "aura.native_problem.v1", "backend": "finite trace acquisition", "inputs": inputs}
+        answer = await work_out_native_problem(json.dumps(request), within_s=8)
+        assert answer is not None
+        return answer.complete, answer.receipt["worker_evidence"]
+
+    complete, stopped = await learn()
+    assert not complete and stopped["termination"] == "transition_budget"
+    assert stopped["model"]["next_observation"]["kind"] == "probe_action"
+    assert stopped["trace"]["unavailable_actions"] == [{"state": "north", "action": "land"}]
+
+    inputs["transition_budget"] = 6
+    complete, result = await learn()
+    assert complete and result["transitions_requested"] == 6
+    assert result["trace"]["action_candidates"] == ["advance", "land"]
+    assert result["trace"]["unavailable_actions"] == [
+        {"state": "north", "action": "land"}, {"state": "left", "action": "advance"},
+    ]
+    assert all(reading["legal_actions"] is None for reading in result["trace"]["states"].values())
+    expected = FiniteObservationWorld.model_validate(world)
+    assert recheck_finite_abstraction(expected, result["model"]["abstraction"])
+
+
 def test_exploration_does_not_follow_a_changed_path_into_a_proved_policy():
     from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
     from core.cognition.finite_trace_model import StateObservation, TransitionObservation
