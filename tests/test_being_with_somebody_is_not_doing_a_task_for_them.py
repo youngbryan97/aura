@@ -876,7 +876,8 @@ def test_a_remark_from_a_different_activity_does_not_read_the_current_desk_chat(
 
 
 
-def test_a_finished_remark_cannot_take_the_floor_after_someone_started_talking(monkeypatch):
+@pytest.mark.parametrize("interruption_finished", [False, True])
+def test_a_finished_remark_cannot_take_the_floor_after_someone_started_talking(monkeypatch, interruption_finished):
     import asyncio
 
     from core.together.remarks import remark_in_a_with
@@ -885,7 +886,8 @@ def test_a_finished_remark_cannot_take_the_floor_after_someone_started_talking(m
     later = held.turns[-1].until + 60.0
 
     async def compose(_observation):
-        held.said(THEM, time.time() - 1.0)
+        at = time.time() - 1.0
+        held.said(THEM, at, until=at + 0.5 if interruption_finished else None)
         return "Here is something from the earlier silence."
 
     said = asyncio.run(remark_in_a_with(held, _Screen("A heron in the shallows"), now=later, compose=compose))

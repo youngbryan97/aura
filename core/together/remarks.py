@@ -209,6 +209,7 @@ async def remark_in_a_with(
     logger.info("Watching with %s: %s (%s).", held.who, "says something" if say.speak else "stays quiet", say.why)
     if not say.speak:
         return ""
+    previous_turn = held.turns[-1] if held.turns else None
     text = await (compose(observation) if compose is not None else _her_remark(held, capture, source))
     if not text or not held.open:
         return ""
@@ -217,7 +218,10 @@ async def remark_in_a_with(
         return ""
     ready_at = time.time()
     subject = thing or shown
-    if not held.open or held.speaking(ready_at) or held.she_has_said_her_piece(subject):
+    latest_turn = held.turns[-1] if held.turns else None
+    # A turn may have started and finished while this remark was composing.
+    if (not held.open or latest_turn is not previous_turn or held.speaking(ready_at)
+            or held.she_has_said_her_piece(subject)):
         return ""
 
     def displayed(at: float) -> None:
