@@ -131,8 +131,8 @@ def test_structured_observation_fills_a_gap_and_recomputes_the_actual_choice():
     assert outcome.receipt["source_interpretation_proven"] is False
 
 
-@pytest.mark.parametrize("expires", [None, 1.5])
-def test_live_observation_advances_the_horizon_and_rechecks_earlier_evidence(expires):
+@pytest.mark.parametrize(("expires", "refresh"), [(None, False), (1.5, False), (1.5, True)])
+def test_live_observation_advances_the_horizon_and_rechecks_earlier_evidence(expires, refresh):
     portfolio, consequence = fixture()
     recipe = Formulation("inventory", "Balance after a new observation.",
                          (consequence.request,), (consequence.request.identity,))
@@ -141,9 +141,12 @@ def test_live_observation_advances_the_horizon_and_rechecks_earlier_evidence(exp
     clock = [1.]
 
     async def observe(required, request_context):
-        assert required == ("removed",) and request_context.now == 1.
-        clock[0] = 2.
-        return (replace(incoming, kind="measurement", valid_from=1.9, valid_until=3.),)
+        if required == ("removed",):
+            assert request_context.now == 1.
+            clock[0] = 2.
+            return (replace(incoming, kind="measurement", valid_from=1.9, valid_until=3.),)
+        assert required == ("remaining",) and request_context.now == 2.
+        return (replace(before, ref="inventory:3", kind="measurement", valid_from=2., valid_until=4.),) if refresh else ()
 
     outcome = asyncio.run(run_semantic_computation_loop(
         portfolio=portfolio, formulation=recipe, context=context, observation_providers={"instrument": observe},
@@ -153,9 +156,40 @@ def test_live_observation_advances_the_horizon_and_rechecks_earlier_evidence(exp
     assert first["admitted"] == ["removed"] and (first["as_of_before"], first["as_of_after"]) == (1., 2.)
     if expires is None:
         assert outcome.result == 28 and outcome.receipt["unresolved_gaps"] == 0
+        return
+    second = outcome.receipt["observation_rounds"][1]
+    assert second["requested"] == ("remaining",)
+    if refresh:
+        assert outcome.result == 28 and outcome.receipt["unresolved_gaps"] == 0
+        assert second["superseded"] == [context.premises[0].to_dict()]
+        fresh = outcome.formulation.context.premise("remaining")
+        assert fresh.valid_from == 2. and fresh.ref == "inventory:3"
     else:
         assert outcome.selection is None and outcome.receipt["unresolved_gaps"] == 1
-        assert not outcome.receipt["observation_rounds"][1]["requested"]
+        assert not second["superseded"]
+
+
+def test_observation_loop_stops_when_readings_have_no_shared_valid_time():
+    portfolio, consequence = fixture(kind="measurement")
+    recipe = Formulation("inventory", "Both stocks must be valid at one time.",
+                         (consequence.request,), (consequence.request.identity,))
+    empty = replace(consequence.context, premises=())
+    clock = [0.]
+    requests = []
+
+    def observe(required, _context):
+        requests.append(required)
+        clock[0] += 1.
+        value = consequence.context.premise(required[0])
+        return (replace(value, valid_from=clock[0], valid_until=clock[0]),)
+
+    outcome = asyncio.run(run_semantic_computation_loop(
+        portfolio=portfolio, formulation=recipe, context=empty,
+        observation_providers={"instrument": observe}, observation_clock=lambda: clock[0],
+    ))
+    assert requests == [("remaining", "removed"), ("removed",)]
+    assert outcome.selection is None and outcome.receipt["unresolved_gaps"] == 1
+    assert not outcome.receipt["observation_rounds"][-1]["requested"]
 
 
 def test_live_observation_does_not_advance_to_the_instruments_claimed_time():

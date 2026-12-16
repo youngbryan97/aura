@@ -28,7 +28,8 @@ class SemanticComputationOutcome:
 
 
 async def _observe_missing_premises(
-    outcome: Any, providers: Any, *, observation_clock: Callable[[], float] | None = None,
+    outcome: Any, providers: Any, *, already_observed: set[str],
+    observation_clock: Callable[[], float] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Caller-bound observation ports can supply data; text retrieval cannot."""
     import inspect
@@ -39,9 +40,17 @@ async def _observe_missing_premises(
 
     context = outcome.context
     cells = {cell.identity for cell in outcome.formulation.cells}
-    required = tuple(sorted({identity for gap in outcome.gaps
-        for identity in gap["required_premises"] if identity not in cells}
-        - {premise.identity for premise in context.premises}))
+    retained = {premise.identity: premise for premise in context.premises}
+    expired = {
+        item.identity for item in context.premises
+        if item.scope == context.scope and not item.dependencies
+        and item.valid_until is not None and item.valid_until < context.now
+    }
+    required = tuple(sorted({
+        identity for gap in outcome.gaps for identity in gap["required_premises"]
+        if identity not in cells and identity not in already_observed
+        and (identity not in retained or identity in expired)
+    }))
     candidates, attempts, batches = {}, {}, {}
     if required:
         for name, provider in sorted(providers.items()):
@@ -89,13 +98,16 @@ async def _observe_missing_premises(
             conflicts.append(identity)
             continue
         admitted.append(first)
-    if len(context.premises) + len(admitted) + len(cells) > 256:
+    superseded = [retained[item.identity] for item in admitted if item.identity in retained]
+    retained.update((item.identity, item) for item in admitted)
+    if len(retained) + len(cells) > 256:
         raise ValueError("observed formulation would exceed the context bound")
-    updated = replace(current, premises=(*current.premises, *admitted))
+    updated = replace(current, premises=tuple(retained.values()))
     body = {"schema": "aura.computation_observation_round.v1", "scope": context.scope,
             "requested": required, "attempts": [attempts[name] for name in sorted(attempts)], "conflicts": conflicts,
             "as_of_before": context.now, "as_of_after": current.now,
             "admitted": [item.identity for item in admitted],
+            "superseded": [item.to_dict() for item in superseded],
             "observations": {identity: [{"provider": name, "premise": item.to_dict()}
                 for name, item in rows] for identity, rows in sorted(candidates.items())},
             "before_context_sha256": _sha(context.to_dict()),
@@ -124,8 +136,8 @@ async def run_semantic_computation_loop(
     material for those proposals; this function cannot admit passages as facts.
     Explicit observation ports may supply fresh, scoped input data. A caller
     supplying its live clock rechecks the whole graph at the acquisition
-    horizon. An as-of calculation keeps its original horizon. Only a newly
-    admitted input earns another observation round.
+    horizon. An as-of calculation keeps its original horizon. An expired
+    input can be replaced, and each input can be admitted once per run.
     """
     if context.scope != portfolio.source_sha256:
         raise ValueError("computation loop and semantic portfolio describe different problems")
@@ -138,11 +150,14 @@ async def run_semantic_computation_loop(
     initial_context_sha256 = _sha(context.to_dict())
     calculated = await run_formulation_async(formulation, context)
     observation_rounds = []
+    already_observed: set[str] = set()
     while calculated.gaps and observation_providers:
         updated_context, observation = await _observe_missing_premises(
-            calculated, observation_providers, observation_clock=observation_clock,
+            calculated, observation_providers, already_observed=already_observed,
+            observation_clock=observation_clock,
         )
         observation_rounds.append(observation)
+        already_observed.update(observation["admitted"])
         if updated_context == context:
             break
         new_evidence = updated_context.premises != context.premises
