@@ -218,20 +218,6 @@ class TestCacheIdentity:
         assert cache.get("k") is None
 
 
-class TestToolAuthorization:
-    def test_bounded_without_registry(self):
-        tools = {f"tool_{i}": {"name": f"tool_{i}"} for i in range(40)}
-        tools["x" * 300] = {}
-        authorized = IntelligentLLMRouter._authorized_tool_map(tools)
-        assert authorized is not None
-        assert len(authorized) <= 16
-        assert all(len(name) <= 128 for name in authorized)
-
-    def test_none_and_empty_passthrough(self):
-        assert IntelligentLLMRouter._authorized_tool_map(None) is None
-        assert IntelligentLLMRouter._authorized_tool_map({}) == {}
-
-
 class _EmitsThenFailsStream:
     """Streams real content, then dies mid-stream."""
 

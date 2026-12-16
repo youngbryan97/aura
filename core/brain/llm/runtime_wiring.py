@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 import asyncio
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import time
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from core.dialogue.referents import UNATTRIBUTED, attribute, speaker_of
@@ -20,7 +21,6 @@ from core.phases.response_contract import (
 )
 from core.runtime import service_access
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
-from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -840,6 +840,50 @@ class CapabilityHandoff:
     messages: list[dict[str, Any]]
     remaining_s: float
     notice: str | None = None
+
+
+async def run_router_capability_request(
+    objective: str,
+    tools: dict[str, Any],
+    *,
+    context: dict[str, Any] | None,
+    options: dict[str, Any],
+) -> dict[str, Any]:
+    """Allow legacy router callers only the runtime's owned, fully bound reads."""
+    from core.brain.inference_gate_living_context import _BuildsTheLivingContext
+    from core.runtime.tool_result_contracts import (
+        tool_requires_reconciliation,
+        tool_route_execution_unknown,
+    )
+
+    empty = {"content": "", "turns": 0, "tool_calls": []}
+    if (options.get("allow_tools") is False or options.get("_contract_tool_handoff")
+            or options.get("is_background") or options.get("_non_chat_inference")):
+        return {**empty, "error": "capability_request_not_admitted"}
+    try:
+        budget_s = float(options.get("timeout", 180.0))
+        if (context or {}).get("write_by") is not None:
+            budget_s = min(budget_s, float(context["write_by"]) - time.monotonic())
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "error": "invalid_capability_budget"}
+    if not math.isfinite(budget_s) or budget_s <= 0:
+        return {**empty, "error": "invalid_capability_budget"}
+    try:
+        async with asyncio.timeout(budget_s):
+            dispatch = await _BuildsTheLivingContext.dispatch_foreground_capability(
+                None, visible=objective, timeout_s=budget_s,
+                origin=str(options.get("origin") or ""), bound_reads_only=True,
+                allowed_skills=frozenset(tools),
+            )
+    except TimeoutError:
+        return tool_route_execution_unknown()
+    if not dispatch.calls:
+        return {**empty, "error": "capability_unresolved", "notice": dispatch.notice}
+    calls = list(dispatch.calls)
+    result = {**empty, "tool_calls": calls}
+    if any(tool_requires_reconciliation(call) for call in calls):
+        return {**result, "manual_reconciliation_required": True, "retryable": False}
+    return result
 
 
 async def prepare_capability_handoff(

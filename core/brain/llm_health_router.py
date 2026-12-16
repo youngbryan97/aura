@@ -49,9 +49,9 @@ from core.brain.llm.runtime_wiring import (
     _merge_system_prompt,
     prepare_capability_handoff,
     prepare_runtime_payload,
+    run_router_capability_request,
     should_force_tool_handoff,
 )
-from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.brain.llm_health_router_waiting import (  # noqa: F401  (re-exported: they were defined here)
     _A_TURNS_ANSWER_TOKENS,
     _A_TURNS_PROMPT_CHARS,
@@ -1850,9 +1850,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         Always returns a dict: {"ok": bool, "text": str, "endpoint": str, "tokens": int}
         """
         admission_started = time.monotonic()
-        # Set by think_and_act's fallback when this coroutine is already
-        # running INSIDE a held generation-gate lease (its own or the gated
-        # caller's). Acquiring again would self-deadlock the process gate.
+        # A caller already inside the generation lease must not acquire it again.
         gate_already_held = bool(kwargs.pop("_gate_already_held", False))
         if gate_already_held:
             return await self._generate_with_metadata_gated(
@@ -2487,224 +2485,14 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         context: dict[str, Any] | None = None,
         **kwargs,
     ) -> dict[str, Any]:
-        # True when the gated generate path invoked us while HOLDING its
-        # generation-gate lease: we must not try to re-acquire the same
-        # process-wide gate (self-deadlock), and our fallback think() call
-        # must dispatch inside the caller's lease for the same reason.
-        from core.runtime.tool_result_contracts import tool_route_execution_unknown
-
-        called_from_gated = bool(kwargs.pop("_contract_tool_handoff", False))
-        origin = str(kwargs.get("origin", "") or "").lower()
-        purpose = str(kwargs.get("purpose", "") or "").lower()
-        is_bg = self._is_background_request(
-            origin=origin,
-            purpose=purpose,
-            explicit_background=bool(kwargs.get("is_background", False)),
-            explicit_foreground=bool(kwargs.get("foreground_request", False))
-            or bool(kwargs.get("health_probe", False)),
-        )
-        state = kwargs.pop("state", None)
-        objective, system_prompt, prepared_messages, contract, runtime_state = await prepare_runtime_payload(
-            prompt=objective,
-            system_prompt=system_prompt,
-            messages=kwargs.get("messages"),
-            state=state,
-            origin=origin,
-            is_background=is_bg,
-        )
-        if prepared_messages is not None:
-            kwargs["messages"] = prepared_messages
-        else:
-            kwargs.pop("messages", None)
-        prefer_tier = self._normalize_prefer_tier(kwargs.get("prefer_tier"))
-        agent_context = dict(context or {})
-        if contract:
-            agent_context.setdefault("response_contract", contract.to_dict())
-        if prepared_messages is not None:
-            agent_context.setdefault("messages", prepared_messages)
-        if contract:
-            max_turns = min(max_turns, max(1, int(getattr(contract, "max_tool_turns", max_turns) or max_turns)))
-
-        preferred_names = self._fallback_endpoint_names(
-            prefer_tier or "primary",
-            False,
-            is_background=is_bg,
-        )
-        # probe_eligible: candidate ENUMERATION must not consume half-open
-        # probe leases; the mutating is_available admission runs per-endpoint
-        # immediately before dispatch below.
-        available = [ep for ep in self.endpoints.values() if ep.probe_eligible()]
-        ordered: list[EndpointHealth] = []
-        seen = set()
-        for name in preferred_names:
-            ep = self.endpoints.get(name)
-            if ep and ep.probe_eligible():
-                ordered.append(ep)
-                seen.add(ep.name)
-        for ep in available:
-            if ep.name not in seen:
-                ordered.append(ep)
-
-        def _call_kwargs(method: Any) -> dict[str, Any]:
-            try:
-                sig = inspect.signature(method)
-            except (TypeError, ValueError):
-                return dict(kwargs)
-
-            if any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()):
-                return dict(kwargs)
-
-            return {key: value for key, value in kwargs.items() if key in sig.parameters}
-
-        # One wall-clock deadline for the whole tool-capable route: the
-        # public path previously called endpoint clients with NO timeout at
-        # all, so a wedged client held the caller (and now the gate) forever.
-        try:
-            route_budget_s = float(kwargs.get("timeout", 180.0))
-        except (TypeError, ValueError):
-            route_budget_s = 180.0
-        if not math.isfinite(route_budget_s) or route_budget_s <= 0.0:
-            route_budget_s = 180.0
-
-        # The public tool-capable route must own the same process-wide
-        # generation lane as every routed generation — it previously drove
-        # GB-scale local inference completely outside generation admission.
-        lease_id: int | None = None
-        if not called_from_gated:
-            lease_id = await acquire_external_generation_gate_lease(
-                owner=_generation_gate_owner(origin or "tool_route", purpose or "think_and_act"),
-                timeout_s=route_budget_s + 10.0,
-                wait_s=(
-                    _BACKGROUND_GENERATION_GATE_WAIT_S
-                    if is_bg
-                    else _GENERATION_GATE_WAIT_S
-                ),
-                stands_aside=is_bg,
-            )
-            if lease_id is None:
-                holder = _oldest_generation_gate_lease()
-                holder_owner = holder[2] if holder is not None else "unknown"
-                logger.info(
-                    "Router: tool-capable route deferred behind gate owner=%s.",
-                    holder_owner[:120],
-                )
-                return {
-                    "content": "",
-                    "turns": 0,
-                    "tool_calls": [],
-                    "error": "generation_gate_saturated",
-                    "deferred": True,
-                }
-        route_deadline = time.monotonic() + route_budget_s
-
-        try:
-            for ep in ordered:
-                if is_bg and self._tier_is_background_only(self._tier_name(ep)) is False and not kwargs.get("prefer_endpoint"):
-                    continue
-                client = ep.client
-                if not client or not hasattr(client, "think_and_act"):
-                    continue
-                remaining_s = route_deadline - time.monotonic()
-                if remaining_s <= 0.0:
-                    logger.warning(
-                        "think_and_act route deadline exhausted (%.1fs) before %s.",
-                        route_budget_s,
-                        ep.name,
-                    )
-                    break
-                # Admission check at dispatch time — grants the half-open probe
-                # lease only to the endpoint we actually call.
-                if not ep.is_available():
-                    continue
-                call_started = time.monotonic()
-                try:
-                    result = await asyncio.wait_for(
-                        client.think_and_act(
-                            objective,
-                            system_prompt=system_prompt,
-                            tools=tools,
-                            max_turns=max_turns,
-                            context=written_by(agent_context, route_deadline),
-                            **_call_kwargs(client.think_and_act),
-                        ),
-                        timeout=remaining_s,
-                    )
-                    if not isinstance(result, dict):
-                        raise TypeError("the tool endpoint returned an unstructured response")
-                    text = str(result.get("content") or "").strip()
-                    calls = result.get("tool_calls")
-                    if result.get("manual_reconciliation_required") is True and not result.get("error"):
-                        return result
-                    if result.get("error"):
-                        ep.record_failure(str(result["error"]))
-                        if calls or result.get("manual_reconciliation_required") is True:
-                            return {**result, "content": ""}
-                        if tools:
-                            return tool_route_execution_unknown()
-                        continue
-                    if text or calls:
-                        ep.record_success(
-                            len(text.split()),
-                            (time.monotonic() - call_started) * 1000,
-                        )
-                        self.last_tier = ep.tier
-                        self.last_endpoint = ep.name
-                        if is_bg:
-                            self.last_background_endpoint = ep.name
-                            self.last_background_tier = ep.tier
-                        else:
-                            self.last_user_endpoint = ep.name
-                            self.last_user_tier = ep.tier
-                        return result
-                    # Empty content is visible telemetry but NOT a circuit
-                    # failure: "no tool result" legitimately falls through to
-                    # the plain think() route below.
-                    with ep._lock:
-                        ep.empty_responses += 1
-                except TimeoutError as exc:
-                    _record_router_degradation(
-                        exc,
-                        action="recorded that the tool-route endpoint exceeded its deadline",
-                        severity="error",
-                    )
-                    logger.warning(
-                        "think_and_act on %s timed out after %.1fs.",
-                        ep.name,
-                        time.monotonic() - call_started,
-                    )
-                    ep.record_failure(f"think_and_act_timeout:{ep.name}")
-                    if tools:
-                        return tool_route_execution_unknown()
-                except _ROUTER_CLIENT_ERRORS as exc:
-                    _record_router_degradation(
-                        exc,
-                        action="recorded a failed tool-route endpoint",
-                        severity="degraded",
-                    )
-                    logger.warning("think_and_act on %s failed: %s", ep.name, exc)
-                    ep.record_failure(str(exc))
-                    if tools:
-                        return tool_route_execution_unknown()
-
-            if tools:
-                return {"content": "", "turns": 0, "tool_calls": [], "error": "no_agentic_endpoint"}
-            kwargs_clean = dict(kwargs)
-            kwargs_clean.pop("_contract_tool_handoff", None)
-            # Either we hold a lease (public path) or our caller does (gated
-            # handoff): the fallback think() must dispatch inside that lease
-            # instead of waiting on the gate it can never acquire.
-            text = await self.think(
-                objective,
-                system_prompt=system_prompt,
-                state=runtime_state,
-                _contract_tool_handoff=True,
-                _gate_already_held=True,
-                **kwargs_clean,
-            )
-            return {"content": text or "", "turns": 0, "tool_calls": []}
-        finally:
-            if lease_id is not None:
-                release_external_generation_gate_lease(lease_id)
+        """Dispatch a bound read or return a text-only answer."""
+        if tools:
+            return await run_router_capability_request(objective, tools, context=context, options=kwargs)
+        kwargs.pop("tool_choice", None)
+        kwargs["allow_tools"] = False
+        kwargs["_contract_tool_handoff"] = True
+        content = await self.think(objective, system_prompt=system_prompt, **kwargs)
+        return {"content": content or "", "turns": 0, "tool_calls": []}
 
     async def _get_mycelial_direction(self, prompt: str) -> dict[str, Any] | None:
         """Query Mycelium for routing guidance (v31)."""

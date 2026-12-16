@@ -41,9 +41,9 @@ from core.brain.llm.runtime_wiring import (
     derive_substrate_generation_overrides,
     prepare_capability_handoff,
     prepare_runtime_payload,
+    run_router_capability_request,
     should_force_tool_handoff,
 )
-from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.conversation.word_markers import names_any
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.service_access import resolve_inference_gate
@@ -1404,67 +1404,6 @@ class IntelligentLLMRouter:
         return ""
 
     @staticmethod
-    def _authorized_tool_map(tools: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Filter a caller-provided tool map against the capability registry.
-
-        think_and_act used to forward arbitrary tool dictionaries straight to
-        endpoint clients — any caller reaching the router could attempt to
-        expand executable capability. Tool names must exist in the capability
-        engine's registered definitions when the registry is available; when
-        it is not, the map is bounded and the unverified passthrough is
-        receipted rather than silent.
-        """
-        if not tools:
-            return tools
-        bounded: dict[str, Any] = {}
-        for name, spec in tools.items():
-            if not isinstance(name, str) or not name.strip() or len(name) > 128:
-                continue
-            bounded[name.strip()] = spec
-            if len(bounded) >= 16:
-                break
-
-        registry_names: set[str] | None = None
-        try:
-            from core.container import ServiceContainer
-
-            cap = ServiceContainer.get("capability_engine", default=None)
-            if cap is not None and hasattr(cap, "get_tool_definitions"):
-                registry_names = set()
-                for entry in cap.get_tool_definitions() or []:
-                    fn = entry.get("function", {}) if isinstance(entry, dict) else {}
-                    tool_name = str(fn.get("name") or "").strip()
-                    if tool_name:
-                        registry_names.add(tool_name)
-        except ROUTER_RECOVERABLE_ERRORS as exc:
-            _record_router_degradation(
-                exc,
-                action="forwarded bounded tool map without registry verification (capability engine unavailable)",
-                severity="warning",
-                extra={"tool_count": len(bounded)},
-            )
-            registry_names = None
-
-        if registry_names is None:
-            return bounded or None
-
-        authorized = {name: spec for name, spec in bounded.items() if name in registry_names}
-        dropped = sorted(set(bounded) - set(authorized))
-        if dropped:
-            _record_router_degradation(
-                ValueError(f"unregistered_tools:{','.join(dropped[:5])}"),
-                action="dropped tool names not present in the capability registry before agentic dispatch",
-                severity="warning",
-                extra={"dropped_count": len(dropped)},
-            )
-            logger.warning(
-                "think_and_act: dropped %d unregistered tool(s): %s",
-                len(dropped),
-                ", ".join(dropped[:5]),
-            )
-        return authorized or None
-
-    @staticmethod
     def _request_budget_s(value: Any) -> float:
         """Absolute wall-clock budget for one routed request (all endpoints)."""
         try:
@@ -2296,162 +2235,14 @@ class IntelligentLLMRouter:
         context: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """Agentic ReAct loop — delegates to the best endpoint that supports tool calling.
-
-        Tries endpoints in priority order.  If no endpoint supports
-        ``think_and_act`` natively, falls back to the standard ``think()``
-        path (no tool use, but still returns the right dict shape).
-        """
-        from core.runtime.tool_result_contracts import tool_route_execution_unknown
-
-        kwargs.pop("_contract_tool_handoff", False)
-        # Admission bounds: a negative/absurd max_turns must never reach an
-        # endpoint client, and caller tool maps are filtered against the
-        # capability registry (arbitrary tool specs are an authority
-        # expansion, not a request parameter).
-        try:
-            max_turns = max(1, min(int(max_turns), 12))
-        except (TypeError, ValueError):
-            max_turns = 5
-        tools = self._authorized_tool_map(tools)
-        origin = str(kwargs.get("origin", "") or "").lower()
-        # Substring, deliberately: `origin` is an origin KEY —
-        # `metabolic_background`, `reflex_probe` — where the word is
-        # compounded with underscores.
-        is_background = bool(kwargs.get("is_background", False)) or any(
-            token in origin for token in ("metabolic", "background", "consolidation", "reflex")
-        )
-        if is_background:
-            background_deferral = self._background_deferral_reason(origin)
-            if background_deferral:
-                logger.debug(
-                    "think_and_act: background inference deferred for origin=%s (%s).",
-                    origin or "background",
-                    background_deferral,
-                )
-                return {"content": "", "turns": 0, "tool_calls": []}
-        prefer_tier = self._resolve_tier(kwargs.pop("prefer_tier", None))
-        prefer_endpoint = normalize_endpoint_name(kwargs.pop("prefer_endpoint", None))
-        deep_handoff = bool(kwargs.get("deep_handoff") or kwargs.get("allow_deep_handoff"))
-        state = kwargs.pop("state", None)
-        objective, system_prompt, prepared_messages, contract, runtime_state = await prepare_runtime_payload(
-            prompt=objective,
-            system_prompt=system_prompt,
-            messages=kwargs.get("messages"),
-            state=state,
-            origin=origin,
-            is_background=is_background,
-        )
-        self._apply_substrate_generation_overrides(
-            kwargs,
-            derive_substrate_generation_overrides(
-                runtime_state=runtime_state,
-                objective=objective,
-                origin=origin,
-                is_background=is_background,
-            ),
-        )
-        if prepared_messages is not None:
-            kwargs["messages"] = prepared_messages
-            system_prompt = ""
-        else:
-            kwargs.pop("messages", None)
-
-        agent_context = dict(context or {})
-        if contract:
-            agent_context.setdefault("response_contract", contract.to_dict())
-        if prepared_messages is not None:
-            agent_context.setdefault("messages", prepared_messages)
-        if contract:
-            max_turns = min(max_turns, max(1, int(getattr(contract, "max_tool_turns", max_turns) or max_turns)))
-
-        # Find an endpoint whose client has think_and_act
-        ordered = self._get_ordered_endpoints(
-            prefer_tier,
-            prefer_endpoint=prefer_endpoint,
-            allow_secondary=deep_handoff and not is_background,
-            is_background=is_background,
-        )
-        for name in ordered:
-            if not self.health_monitor.is_healthy(name):
-                continue
-            ep = self.endpoints[name]
-            client = ep.client
-            if client and hasattr(client, "think_and_act"):
-                try:
-                    # One generation budget per allowed turn, hard-capped:
-                    # an agentic loop must not be able to run unbounded.
-                    agent_budget = min(600.0, max(30.0, float(ep.timeout)) * max_turns)
-                    result = await asyncio.wait_for(
-                        client.think_and_act(
-                            objective,
-                            system_prompt=system_prompt,
-                            tools=tools,
-                            max_turns=max_turns,
-                            context=written_by(agent_context, time.monotonic() + agent_budget),
-                            **kwargs,
-                        ),
-                        timeout=agent_budget,
-                    )
-                    if not isinstance(result, dict):
-                        raise TypeError(f"{name}.think_and_act returned {type(result).__name__}, expected dict")
-                    content = str(result.get("content", "") or "").strip()
-                    tool_calls = result.get("tool_calls") or []
-                    if result.get("manual_reconciliation_required") is True and not result.get("error"):
-                        return result
-                    if result.get("error"):
-                        # A result carrying an error field is a failure even
-                        # when content rode along — accepting it marked
-                        # failing clients healthy and served their error
-                        # prose as an agentic answer.
-                        self.health_monitor.record_failure(name, str(result["error"]))
-                        if tool_calls or result.get("manual_reconciliation_required") is True:
-                            return {**result, "content": ""}
-                        if tools:
-                            return tool_route_execution_unknown()
-                        continue
-                    if not content and not tool_calls:
-                        self.health_monitor.record_failure(name, f"{name}.think_and_act returned no content or tool calls")
-                        continue
-                    self.health_monitor.record_success(name)
-                    return result
-                except (TimeoutError, *ROUTER_RECOVERABLE_ERRORS) as e:
-                    _record_router_degradation(
-                        e,
-                        action="recorded a failed tool-route endpoint",
-                        severity="degraded",
-                        extra={"endpoint": name, "tool_count": len(tools or {})},
-                    )
-                    logger.warning("think_and_act on %s failed: %s", name, e)
-                    self.health_monitor.record_failure(name, str(e))
-                    if tools:
-                        return tool_route_execution_unknown()
-                    continue
-
+        """Dispatch a bound read or return a text-only answer."""
         if tools:
-            _record_router_degradation(
-                RuntimeError("no_agentic_endpoint"),
-                action="blocked tool-required route instead of hallucinating a tool result without execution",
-                severity="degraded",
-                extra={"tool_count": len(tools), "prefer_endpoint": prefer_endpoint},
-            )
-            return {
-                "content": "",
-                "turns": 0,
-                "tool_calls": [],
-                "error": "no_agentic_endpoint",
-            }
-
-        # Fallback: plain think() — wraps in expected dict
-        logger.info("think_and_act: no agentic endpoint available, falling back to think()")
-        text = await self.think(
-            objective,
-            system_prompt=system_prompt,
-            state=runtime_state,
-            _contract_tool_handoff=True,
-            **kwargs,
-        )
-        return {"content": text, "turns": 0, "tool_calls": []}
+            return await run_router_capability_request(objective, tools, context=context, options=kwargs)
+        kwargs.pop("tool_choice", None)
+        kwargs["allow_tools"] = False
+        kwargs["_contract_tool_handoff"] = True
+        content = await self.think(objective, system_prompt=system_prompt, **kwargs)
+        return {"content": content or "", "turns": 0, "tool_calls": []}
 
     def get_stats(self) -> dict[str, Any]:
         # peek_healthy: observability reads must never transition circuit
