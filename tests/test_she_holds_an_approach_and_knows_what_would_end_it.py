@@ -12,9 +12,6 @@ from __future__ import annotations
 
 from screen_pursuit_support import pursuit_loop_source
 
-import asyncio
-import logging
-
 import pytest
 
 from core.agency import standing_strategy
@@ -24,7 +21,6 @@ from core.agency.standing_strategy import (
     RECONSIDER_AFTER,
     Strategy,
     read_strategy,
-    settle_on_an_approach,
     still_holds,
 )
 
@@ -82,50 +78,6 @@ def test_an_approach_nobody_revisits_is_a_habit():
 def test_no_approach_yet_is_not_an_approach():
     holding, why = still_holds(None, "anything")
     assert not holding and why
-
-
-@pytest.mark.asyncio
-async def test_she_is_asked_for_the_line_not_for_the_next_move():
-    asked = {}
-
-    async def think(objective, evidence):
-        asked["objective"] = objective
-        asked["evidence"] = list(evidence)
-        return SPOKEN
-
-    held = await settle_on_an_approach("reach 4096", "a board", MOVES, think=think, moves_made=7)
-    assert held is not None
-    assert held.adopted_on_move == 7
-    assert "not just the next move" in asked["objective"]
-    assert any("what is visible now" in line.lower() for line in asked["evidence"])
-
-
-@pytest.mark.asyncio
-async def test_the_approach_she_left_behind_is_part_of_the_next_question():
-    """Deciding again with no memory of what just failed is starting over."""
-    asked = {}
-
-    async def think(objective, evidence):
-        asked["evidence"] = list(evidence)
-        return SPOKEN
-
-    before = read_strategy(SPOKEN)
-    await settle_on_an_approach(
-        "reach 4096", "a board", MOVES, think=think, previous=before, moves_made=3
-    )
-    assert any("The approach I was taking" in line for line in asked["evidence"])
-    assert any("stopped being right" in line for line in asked["evidence"])
-
-
-@pytest.mark.asyncio
-async def test_language_out_of_reach_leaves_her_without_a_stated_approach():
-    """Not a crash and not a made-up plan. She carries on choosing moves."""
-
-    async def think(objective, evidence):
-        raise TimeoutError("no answer in time")
-
-    assert await settle_on_an_approach("reach 4096", "a board", MOVES, think=think) is None
-    assert await settle_on_an_approach("reach 4096", "a board", MOVES, think=None) is None
 
 
 def test_the_approach_reads_as_something_a_person_would_say():
@@ -485,64 +437,6 @@ def test_a_move_or_a_preference_is_not_an_approach(said):
     """A bare option name is a move and two words of encouragement is a
     preference. Anchoring either to the board would dress it up as a plan."""
     assert read_strategy(said, MOVES, situation=BOARD) is None
-
-
-class _ThinkingThatFails:
-    """A mind that fails in a way nobody wrote a tuple for."""
-
-    def __init__(self, raising: BaseException) -> None:
-        self.raising = raising
-
-    async def __call__(self, *_args, **_kwargs):
-        raise self.raising
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "failure",
-    [KeyError("gone"), OSError("no socket"), ZeroDivisionError("nonsense")],
-)
-async def test_a_thought_that_fails_any_way_at_all_is_still_no_plan(failure, caplog):
-    """Whatever her thinking raises, the answer is no plan — and it is said."""
-    with caplog.at_level(logging.INFO, logger="Aura.Strategy"):
-        settled = await standing_strategy.settle_on_an_approach(
-            "get to 256", "2 4 8", MOVES, think=_ThinkingThatFails(failure)
-        )
-    assert settled is None
-    assert "could not settle on an approach" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_a_thought_that_ran_out_of_time_is_no_plan_not_a_teardown(caplog):
-    with caplog.at_level(logging.INFO, logger="Aura.Strategy"):
-        settled = await standing_strategy.settle_on_an_approach(
-            "get to 256",
-            "2 4 8",
-            MOVES,
-            think=_ThinkingThatFails(asyncio.CancelledError()),
-        )
-    assert settled is None
-    assert "ran out of time" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_a_real_cancellation_keeps_travelling():
-    """Tearing the task down must not be read as an ordinary failed thought."""
-    thinking = asyncio.Event()
-
-    async def never_answers(*_args, **_kwargs):
-        thinking.set()
-        await asyncio.Event().wait()
-
-    task = asyncio.ensure_future(
-        standing_strategy.settle_on_an_approach(
-            "get to 256", "2 4 8", MOVES, think=never_answers
-        )
-    )
-    await thinking.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
 
 
 ASKED = (

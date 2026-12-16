@@ -47,14 +47,3 @@ async def test_something_genuinely_unusable_still_raises():
 def test_a_mind_out_of_reach_is_still_reported():
     source = inspect.getsource(her_reasoning.generator)
     assert 'raise RuntimeError("no model router is registered")' in source
-
-
-def test_failing_to_plan_is_recorded_once_rather_than_every_cycle():
-    """The condition worth recording is that she keeps failing to form a
-    plan, and one entry says that as well as twenty do."""
-    from core.agency import standing_strategy
-
-    source = inspect.getsource(standing_strategy.settle_on_an_approach)
-    assert "_said_it_could_not_plan" in source
-    where = source.index("_said_it_could_not_plan")
-    assert "record_degradation" in source[where : where + 400]

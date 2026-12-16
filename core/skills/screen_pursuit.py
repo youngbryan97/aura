@@ -939,7 +939,6 @@ async def pursue_on_screen(
     )
     from core.agency.how_good_is_this import a_trial_is_running as _a_trial_is_running
     from core.agency.inventing_a_measure import measure_named
-    from core.agency.standing_strategy import Strategy
     from core.agency.what_i_can_do_here import WhatWorksHere
     from core.agency.what_i_cannot_explain import WhatICannotExplain
     from core.agency.what_makes_it_good_here import WhatMakesItGoodHere
@@ -1168,7 +1167,7 @@ async def pursue_on_screen(
         #: whenever what she is doing stops working.
         knowledge: dict[str, Any] = {"held": None, "relearned": 0, "meant": []}
         # The approach she is taking, and how often she has had to change it.
-        plan: dict[str, Any] = {"held": None, "changes": 0, "asked_at": -1}
+        plan: dict[str, Any] = {"held": None, "changes": 0}
 
         async def observe() -> dict[str, Any]:
             """Lifted to screen_pursuit_observing.py; the scope is handed over per call.
@@ -1677,17 +1676,8 @@ async def pursue_on_screen(
         # produce. Whether to accept it or begin again is hers, made the same way
         # every other choice is, and it is only offered when there is really a
         # way to begin again.
-        # The line that worked here before, resumed as a stance rather than as
-        # words. She holds it from the first move, and the ordinary machinery
-        # tests it against what is really here: still_holds drops it the moment
-        # its condition stops being true, exactly as it would drop a fresh one.
-        if plan["held"] is None:
-            worked = lines.suggests(A_LINE_HERE)
-            if worked:
-                again = Strategy.from_memory(lines_held.get(worked) or knew.get("approach") or worked)
-                if again is not None:
-                    plan["held"] = again
-                    logger.info("taking up the line that worked here before: %r", again.approach)
+        # A saved description can explain prior play. A new pursuit needs
+        # its own observations before that operation can influence play.
 
         # Before anything else, put what she came for on screen.
         #

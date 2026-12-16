@@ -774,13 +774,6 @@ def _her_reasoning(stakes: float) -> Any:
     return reasoning_for(stakes)
 
 
-def _reasoning_for_a_plan() -> Any:
-    """Her judgement on how to go about something, which is not a move."""
-    from core.agency.her_reasoning import reasoning_for_a_plan
-
-    return reasoning_for_a_plan()
-
-
 def _say_intent(
     key: str, chosen: Any = None, *, out_loud: bool = False, following_on: bool = False
 ) -> None:

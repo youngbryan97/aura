@@ -20,16 +20,14 @@ starting over in the worst moment to start over.
 """
 from __future__ import annotations
 
-import asyncio
-
 import logging
 import re
 import time
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any, Sequence
 
-from core.agency.deliberate_action import ActionOption, Expectation
-from core.runtime.errors import record_degradation
+from core.agency.deliberate_action import ActionOption, Attempt, Expectation
 from core.utils.an_answer import adds_nothing_to, was_cut_off, what_was_finished
 
 logger = logging.getLogger("Aura.Strategy")
@@ -61,6 +59,7 @@ class Strategy:
     otherwise: tuple[str, ...] = ()
     adopted_at: float = field(default_factory=lambda: time.time())
     adopted_on_move: int = 0
+    preferred_action: str = ""
 
     def as_evidence(self) -> list[str]:
         """The approach, as lines a decision can rest on."""
@@ -155,6 +154,67 @@ class Strategy:
         if watching and not _already_said(watching, said):
             said = f"{said}. Watching for: {watching.rstrip(' .')}"
         return said
+
+
+def _measured_progress(attempt: Attempt) -> bool | None:
+    if not attempt.verdict.measured:
+        return None
+    if attempt.verdict.held is False:
+        return False
+    if attempt.verdict.held is True:
+        return attempt.progressed
+    return None
+
+
+def plan_from_observed_progress(
+    options: Sequence[ActionOption], history: Sequence[Attempt], *, moves_made: int,
+) -> Strategy | None:
+    """Prefer a currently available action with the strongest observed progress."""
+    available = {option.name for option in options if not option.needs_words}
+    outcomes: dict[str, list[bool]] = {name: [] for name in available}
+    latest: dict[str, bool | None] = {}
+    for attempt in history:
+        if attempt.option not in outcomes:
+            continue
+        progress = _measured_progress(attempt)
+        latest[attempt.option] = progress
+        if progress is not None:
+            outcomes[attempt.option].append(progress)
+
+    ranked = sorted(
+        ((Fraction(sum(values), len(values)), len(values), name)
+         for name, values in outcomes.items() if latest.get(name) is True),
+        reverse=True,
+    )
+    if not ranked or (len(ranked) > 1 and ranked[0][:2] == ranked[1][:2]):
+        return None
+    rate, trials, name = ranked[0]
+    return Strategy(
+        approach=f"Favor the observed action {name}",
+        because=f"It advanced the goal in {int(rate * trials)} of {trials} measured attempts",
+        holds_while=Expectation(changed=False, describes="the action stays available and advances the goal"),
+        otherwise=tuple(alternative for _, _, alternative in ranked[1:]),
+        adopted_on_move=moves_made,
+        preferred_action=name,
+    )
+
+
+def observed_plan_still_holds(
+    strategy: Strategy | None, options: Sequence[ActionOption], history: Sequence[Attempt], *,
+    moves_made: int,
+) -> tuple[bool, str]:
+    """Check present availability and the latest outcome in the same pursuit."""
+    if strategy is None or not strategy.preferred_action:
+        return False, "no approach supported by observations in this pursuit"
+    name = strategy.preferred_action
+    if not any(option.name == name and not option.needs_words for option in options):
+        return False, "the action is no longer available"
+    latest = next((attempt for attempt in reversed(history) if attempt.option == name), None)
+    if latest is None or _measured_progress(latest) is not True:
+        return False, "the latest attempt did not establish progress"
+    if moves_made - strategy.adopted_on_move >= RECONSIDER_AFTER:
+        return False, "the observations are due for review"
+    return True, ""
 
 
 #: Ways of naming a place in something laid out in rows.
@@ -704,124 +764,6 @@ def read_strategy(
         because=because,
         holds_while=Expectation(changed=False, contains=keep, absent=avoid, describes=condition),
         otherwise=tuple(otherwise),
-    )
-
-
-#: Whether the last attempt to form an approach already went unrecorded, so a
-#: question asked on nearly every cycle cannot fill the ledger on its own.
-_said_it_could_not_plan: dict[str, bool] = {"value": False}
-
-
-def _asking_for_an_approach(goal: str, situation: str, options: Sequence[ActionOption]) -> str:
-    names = ", ".join(option.name for option in options)
-    return (
-        f"Decide how to play toward this goal, not just the next move: {goal}. "
-        f"Say the approach you are taking, why, and what you are watching for that "
-        f"would tell you to change it. The moves available are: {names}."
-    )
-
-
-async def settle_on_an_approach(
-    goal: str,
-    situation: str,
-    options: Sequence[ActionOption],
-    *,
-    think: Any,
-    knowledge: Sequence[str] = (),
-    history: Sequence[Any] = (),
-    previous: Strategy | None = None,
-    moves_made: int = 0,
-    anchored_in: str = "",
-) -> Strategy | None:
-    """Decide the line to take, and what would end it.
-
-    Asked as its own question rather than folded into choosing a move: an
-    approach that is re-derived every move is not an approach, and a move
-    chosen without one is a reaction.
-    """
-    if think is None:
-        logger.info("asked how to go about %r with no mind to ask", str(goal or "")[:60])
-        return None
-    logger.info("asking how to go about %r", str(goal or "")[:60])
-    evidence = [f"What is visible now: {situation}", *knowledge]
-    if previous is not None:
-        evidence.append(f"The approach I was taking — {previous.approach}")
-        evidence.append("It stopped being right, which is why this is being decided again.")
-    for attempt in list(history)[-3:]:
-        if hasattr(attempt, "as_evidence"):
-            evidence.append(attempt.as_evidence())
-    try:
-        reply = await think(_asking_for_an_approach(goal, situation, options), evidence)
-    except asyncio.CancelledError:
-        # Her own deadline, or ours.
-        #
-        # A thought that ran out of time arrives here the same way a task
-        # being torn down does, and the two must not be treated alike: the
-        # first is an ordinary answer of "not this time", the second is a
-        # shutdown that has to keep travelling. The current task knows which
-        # it is, because only a real cancellation is recorded against it.
-        current = asyncio.current_task()
-        if current is not None and current.cancelling():
-            raise
-        logger.info("her thinking ran out of time before it named an approach")
-        return None
-    except Exception as exc:  # noqa: BLE001 - see below
-        # Not having a plan this time is an ordinary outcome, not damage.
-        #
-        # Recorded once and then left alone. Measured live: twenty of these
-        # in half an hour opened a runtime integrity incident, because a
-        # question she asks on almost every cycle was reporting each
-        # unanswered attempt as a subsystem degradation. The condition worth
-        # recording is that she keeps failing to form a plan, and one entry
-        # says that as well as twenty do.
-        # Caught wide on purpose. A narrow tuple here read as care and was
-        # blindness: anything outside it left this function without touching
-        # a single line of logging, and the caller — which must survive a
-        # thought that fails — swallowed it. LIVE 2026-08-26: twenty-five
-        # approach questions asked, not one answer, not one word about why.
-        logger.info("could not settle on an approach: %s", exc.__class__.__name__)
-        if not _said_it_could_not_plan["value"]:
-            _said_it_could_not_plan["value"] = True
-            record_degradation(
-                "standing_strategy",
-                exc,
-                severity="info",
-                action="carried on without a stated approach",
-            )
-        return None
-    _said_it_could_not_plan["value"] = False
-    logger.info(
-        "she answered how to go about it (%d chars): %r",
-        len(str(reply or "")),
-        " ".join(str(reply or "").split())[:900],
-    )
-    settled = read_strategy(
-        reply or "",
-        options,
-        situation=situation,
-        asked=_asking_for_an_approach(goal, situation, options),
-        anchored_in=anchored_in,
-    )
-    if settled is None:
-        # She answered, and what she said was not an approach.
-        #
-        # The only silent exit left in this organ. Everything else records
-        # why, and this one — the one that actually happens — left nothing,
-        # so "she never states a plan" could not be told apart from "she is
-        # never asked". LIVE 2026-08-26: whole games with no approach held
-        # and no trace of why.
-        logger.info(
-            "no approach in her answer (%d chars): %r",
-            len(str(reply or "")),
-            " ".join(str(reply or "").split())[:900],
-        )
-        return None
-    return Strategy(
-        approach=settled.approach,
-        because=settled.because,
-        holds_while=settled.holds_while,
-        otherwise=settled.otherwise,
-        adopted_on_move=int(moves_made),
     )
 
 

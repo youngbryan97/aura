@@ -172,12 +172,21 @@ def _thinks(*replies):
 
 
 @pytest.mark.asyncio
-async def test_she_is_offered_the_choice_when_her_voice_is_behind(body):
-    think = _thinks("press on")
+async def test_she_is_offered_the_choice_when_her_voice_is_behind(body, monkeypatch):
+    from core.agency import deliberate_action
+
+    offered = []
+    settle = deliberate_action.deliberate
+
+    async def observed(goal, situation, options, **kwargs):
+        offered.extend(option.name for option in options)
+        return await settle(goal, situation, options, **kwargs)
+
+    monkeypatch.setattr(deliberate_action, "deliberate", observed)
     await sp.pursue_on_screen(
         goal="raise the number",
         success_when="never happens",
-        think=think,
+        think=_thinks("press on"),
         max_cycles=2,
         max_seconds=10.0,
         narrate=True,
@@ -185,8 +194,7 @@ async def test_she_is_offered_the_choice_when_her_voice_is_behind(body):
         spine=_Store(),
         graph=_Store(),
     )
-    offered = [line for call in think.asked for line in call if line.startswith("Available move")]
-    assert any(SLOW_DOWN in line for line in offered)
+    assert SLOW_DOWN in offered
 
 
 @pytest.mark.asyncio
@@ -353,11 +361,8 @@ def test_language_is_asked_where_it_changes_the_answer():
     source = pursuit_loop_source()
     assert "lost = not sees and (stuck(history) or (tried_everything and no_model))" in source
     assert "if asking and not (lost or offered_pacing):" in source
-    # A line to take is thought over beside the play, so the world does not
-    # wait for it at all, lost or not (live, 2026-09-23: every question asked
-    # in line was cancelled at eight seconds with nothing said).
-    assert 'plan["thinking"] = _thought_over_beside_the_play(' in source
-    assert "await settle_on_an_approach(" not in source
+    assert "fresh = plan_from_observed_progress(" in source
+    assert "settle_on_an_approach(" not in source
     # Only when lost — and not while a lookup that timed out is waiting.
     assert "if lost and may_look and (knowledge[" in source
     assert screen_pursuit._ask_again_after(0) == screen_pursuit.LANGUAGE_EVERY
@@ -447,23 +452,6 @@ def test_a_plan_that_disagrees_with_the_conclusion_is_not_a_plan():
 
     source = inspect.getsource(deliberate_action.deliberate)
     assert "planned[0] is not chosen" in source
-
-
-def test_a_pivot_is_immediate_and_a_first_attempt_is_not_retried_every_move():
-    """The condition breaking is news and is worth the pass that answers it.
-
-    Having no stated approach yet is not news. A loop that asks for one every
-    cycle pays a full language pass per move for an answer that was not there
-    last time either, and the same answer coming back again is not news
-    either: each repeat doubles the wait before asking again.
-    """
-    from core.skills import screen_pursuit
-
-    source = pursuit_function_source("_decide_the_next_move_part_14")
-    assert 'plan["held"] is not None' in source, "a real pivot is answered at once"
-    assert "_ask_again_after(" in source, "a first attempt waits for the rhythm"
-    assert 'plan.get("same_again", 0)' in source, "the same line again waits longer"
-    assert screen_pursuit._ask_again_after(0) == screen_pursuit.LANGUAGE_EVERY
 
 
 def test_what_she_is_doing_is_held_where_the_rest_of_her_can_read_it():

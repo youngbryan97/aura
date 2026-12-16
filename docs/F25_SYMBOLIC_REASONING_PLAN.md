@@ -3778,3 +3778,10 @@ model generations. The same runtime served the preview, source and icon
 of a saved Work entry. An unknown Work ID returned HTTP 404. The signed
 launcher verified the loaded source revision and reported its older bundle
 manifest separately.
+
+Screen pursuit now retains a standing action preference from directly
+attributed progress. It updates or withdraws the preference when a fresh
+outcome contradicts it, the reading becomes unmeasurable, or the action
+leaves the available set. The native per-move decision still uses current
+forecasts and action authority. Retained prose cannot restore an executable
+strategy on a fresh pursuit.

@@ -26,7 +26,6 @@ from core.perception.where_it_responds import (
 )
 from core.skills.screen_pursuit_bearings import (
     START_OVER,
-    _ask_again_after,
     _both_of_the_thing,
     _expects,
     _left_her_better_off,
@@ -218,64 +217,6 @@ def _decide_the_next_move_learned_same_measurement(
             acting=previous.chosen.name if previous.chosen is not None else "",
             response_state=response_state,
         )
-
-def _decide_the_next_move_part_14(
-    ended: Any,
-    holding: bool,
-    looking_at_the_thing: Any,
-    moves: Any,
-    plan: Any,
-    costs: Any=None,
-) -> bool:
-    from .screen_pursuit import logger
-    if plan["held"] is not None and holding is False:
-        logger.info("the line she was taking stopped holding: %s", ended)
-    # A pivot is immediate; a first attempt is not retried every move.
-    #
-    # The condition breaking is news and is worth the pass that
-    # answers it. Having no stated approach yet is not news, and a run
-    # that asks for one every cycle pays a full language pass per move
-    # for an answer that was not there last time either.
-    # Asked when there is something to base an approach on.
-    #
-    # This asked on the first cycle, when the only thing she has seen
-    # is a whole screen: on a page holding a game that is the board,
-    # the score, the browser's own tabs and bookmarks, an "Ask Gemini"
-    # button and a copyright line. Live 2026-08-26, she was asked how
-    # she would play and answered by reading the page back, three
-    # runs in a row, because that is what the question was about.
-    #
-    # The part of the screen that answers to her is known a few moves
-    # in, from what changed when she acted. That is the first moment
-    # the question has a subject. The count is still a backstop, so a
-    # screen that never resolves into anything is not a screen she
-    # goes on playing with no line at all.
-    # A pivot costs a move: she cannot judge a line she never tried.
-    #
-    # The condition on a fresh approach is checked on the very next
-    # cycle, before she has acted under it, and an anchor bound to a
-    # tile that merges away breaks at once. Live 2026-08-26: ten
-    # approaches decided for nine moves made, each one a full pass at
-    # her reasoning, and the run spent its whole budget deciding how
-    # to play rather than playing.
-    tried_it = len(moves) > plan["asked_at"]
-    since = len(moves) - plan["asked_at"]
-    # What a pass costs in moves not made, measured on this run. Asking every
-    # few moves is right where a pass is nearly free and wrong where one costs
-    # the time of ten moves: then it is most of what she does.
-    dear = max(1.0, _a_pass_in_moves(costs or {}))
-    # And each time the same line came back, twice as long before asking again.
-    # And each time it came back with nothing at all.
-    patience = 2 ** min(6, int(plan.get("same_again", 0)) + int(plan.get("unanswered", 0)))
-    time_to_ask = (
-        holding is False
-        and plan["held"] is not None
-        and tried_it
-        and since >= patience
-        or since >= _ask_again_after(plan["asked_at"]) * dear * patience
-        or (plan["asked_at"] < 0 and looking_at_the_thing)
-    )
-    return time_to_ask
 
 def _a_move_here(run: Any) -> float:
     """How long a move in this world has been taking, from her own looks.
@@ -711,46 +652,6 @@ def _decide_the_next_move_while_there_something(
                 )
                 return None
     return _FALL_THROUGH
-
-
-def _thought_over_beside_the_play(question: Any) -> Any:
-    """Put a question to her voice without holding the play still for it.
-
-    Returns the thought in flight, to be taken up on whichever move it lands.
-    None where it could not be started, and the question is then not asked.
-    """
-    from core.runtime.errors import record_degradation
-    from core.utils.task_tracker import get_task_tracker
-
-    try:
-        return get_task_tracker().create_task(question, name="screen_pursuit.a_line_to_take")
-    except (RuntimeError, TypeError) as exc:
-        question.close()
-        record_degradation(
-            "screen_pursuit", exc, severity="info", action="played on without asking for a line"
-        )
-        return None
-
-
-def _what_the_thought_came_to(thought: Any) -> Any:
-    """What a finished thought answered, or None when it answered nothing.
-
-    A thought that ran out of time or found its voice unavailable has
-    answered nothing, which is an ordinary answer: she played on with the line
-    she had.
-    """
-    from .screen_pursuit import logger
-
-    if thought.cancelled():
-        logger.info("the line she was thinking over was dropped before it was answered")
-        return None
-    failed = thought.exception()
-    if failed is not None:
-        logger.info(
-            "thinking over a line came to nothing (%s): %s", type(failed).__name__, failed
-        )
-        return None
-    return thought.result()
 
 
 def _the_view(laid_out: Any) -> str:

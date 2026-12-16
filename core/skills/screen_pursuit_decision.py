@@ -122,7 +122,6 @@ from .screen_pursuit_looking import (
     _no_more_than_a_fresh_one_is_worth,  # noqa: F401 (compatibility export)
     _placed_in,  # noqa: F401 (compatibility export)
     _put_her_own_window_away,
-    _reasoning_for_a_plan,
     _take_in_the_screen,
     _the_best_reading_available,
     _the_kind_of_world_this_is,
@@ -442,7 +441,7 @@ def _decide_the_next_move_part_10(
         pending["arranged"],
         laid_out,
         success_when,
-        plan["held"].approach if plan["held"] is not None else "",
+        "",
     )
     return went_well
 
@@ -493,7 +492,7 @@ async def decide_the_next_move(
     from core.agency.deliberate_action import confirm, deliberate
     from core.agency.how_good_is_this import terms, worth_comparing
     from core.agency.looking_ahead import look_ahead, worth_finding_out
-    from core.agency.standing_strategy import settle_on_an_approach, still_holds
+    from core.agency.standing_strategy import observed_plan_still_holds, plan_from_observed_progress
     from core.agency.task_knowledge import learn_about, stuck, work_out_what_it_means
     from core.agency.worth_thinking_about import worth_a_pass
     from core.perception.where_it_responds import within
@@ -669,6 +668,7 @@ async def decide_the_next_move(
     # weak evidence the move was understood, and one that broke is strong
     # evidence it was not — measured live, a run pressed the same key
     # forty times because nothing ever checked that the board moved.
+    progress_history = plan.setdefault("progress_history", [])
     previous = pending["deliberation"]
     if previous is not None:
         if expected["took"] > 1 and expected["after"] is not None:
@@ -701,6 +701,9 @@ async def decide_the_next_move(
             change_state=response_state,
         )
         history.append(attempt)
+        if previous.chosen is not None and expected["took"] == 1:
+            progress_history.append(attempt)
+            del progress_history[:-RECENT_ATTEMPTS]
         if pending["arranged"] is not None and attempt.progressed is not None:
             went.append((pending["arranged"], bool(attempt.progressed)))
             # And against WHAT KIND of situation it went that way, which
@@ -731,7 +734,6 @@ async def decide_the_next_move(
                     terms(
                         laid_out,
                         toward=success_when or _what_there_is_to_aim_at(laid_out),
-                        approach=plan["held"].approach if plan["held"] is not None else "",
                     ),
                     rose,
                 )
@@ -797,7 +799,6 @@ async def decide_the_next_move(
                 how_it_was_answered(
                     knows.rules, foretold, knows.rules.the_thing(laid_out), world,
                     toward=success_when or _what_there_is_to_aim_at(laid_out),
-                    approach=plan["held"].approach if plan["held"] is not None else "",
                     weights=matters.weights(),
                 )
             went_well = _decide_the_next_move_part_10(dropped, expected, knows, laid_out, pending, plan, previous, responds, success_when)
@@ -1011,124 +1012,9 @@ async def decide_the_next_move(
                 knowledge["held"],
                 seen,
                 screen_options(move_keys),
-                think=_within_the_run(
-                    think or _her_reasoning(stakes), ends_at, _a_move_here(run)
-                ),
                 history=history[-RECENT_ATTEMPTS:],
             )
         learned = learned + [meaning.as_evidence() for meaning in knowledge["meant"]]
-
-        # The line she is taking, and the thing that would end it.
-        #
-        # Choosing a move from what is on screen is reacting: it assumes
-        # the world sits still and corrects once the world says
-        # otherwise. Anywhere the world keeps moving while she works, an
-        # approach is the missing middle — a line held across moves, with
-        # the condition that would make it wrong named when she adopts it
-        # rather than discovered when it fails. The condition is checked
-        # here, before she acts, so a pivot is something she was watching
-        # for and not something that happened to her.
-        holding, ended = still_holds(plan["held"], seen, len(moves))
-        # An approach is reconsidered because it has stopped working, not
-        # because a number of moves has gone by. Her own record of what a
-        # rung costs here is what says so.
-        if holding and going is not None:
-            stalled = going.why_reassess(len(moves))
-            if stalled:
-                holding = False
-                ended = f"it has not moved me on: {stalled}"
-                # And a line dropped for not moving her is a line that did
-                # not work here, which is the other half of learning one.
-                if plan["held"] is not None:
-                    lines.learned(A_LINE_HERE, plan["held"].approach, False)
-                going.it_was_reassessed()
-                logger.info("the approach is being looked at again: %s", stalled)
-        # The line is thought over beside the play, not in place of it.
-        #
-        # Asked in line, the question held the board still until it was
-        # answered, so it was given the time ten moves take and no more.
-        # LIVE 2026-09-23: the 27B needs about a hundred seconds to read the
-        # question and write a line, the board moved every two and a half,
-        # and every question was cancelled at eight with nothing said. A
-        # person playing fast thinks about how to play while their hands keep
-        # going, and takes up the answer when it comes. Asked that way it
-        # costs no move, so it is not kept for when she is lost.
-        thinking = plan.get("thinking")
-        fresh = None
-        if thinking is not None and thinking.done():
-            plan["thinking"] = None
-            fresh = _what_the_thought_came_to(thinking)
-            # A voice that came back with nothing is asked again later each
-            # time, the way a lookup that timed out is. Asked again five moves
-            # on, it was put the same question every ten seconds while it
-            # could not answer any of them (live, 2026-09-23).
-            plan["unanswered"] = 0 if fresh is not None else plan.get("unanswered", 0) + 1
-            ended = plan.pop("asked_because", ended)
-            # Counted from the answer, so the next question waits for her to
-            # have played under this one.
-            plan["asked_at"] = len(moves)
-        a_line_is_due = (
-            plan.get("thinking") is None
-            and fresh is None
-            and _decide_the_next_move_part_14(ended, holding, looking_at_the_thing, moves, plan, costs)
-        )
-        if not holding and a_line_is_due:
-            plan["asked_at"] = len(moves)
-            plan["asked_because"] = ended
-            plan["thinking"] = _thought_over_beside_the_play(
-                settle_on_an_approach(
-                    goal,
-                    seen,
-                    screen_options(move_keys),
-                    # Deciding the line she will hold across a hundred moves
-                    # is not the same question as deciding one of them, and
-                    # asking it with the thinking that suits a move got the
-                    # model's own warm-up handed back as a plan.
-                    #
-                    # Bounded by the run and not by a move: nothing waits.
-                    think=_within_the_run(think or _reasoning_for_a_plan(), ends_at),
-                    knowledge=_with_the_guide(learned),
-                    history=history[-RECENT_ATTEMPTS:],
-                    previous=plan["held"],
-                    moves_made=len(moves),
-                    anchored_in=laid_out.as_text() if _is_a_thing_laid_out(laid_out) else "",
-                )
-            )
-        if fresh is not None:
-            changing = plan["held"] is not None
-            # The same line again is not a new line. Asking and getting the
-            # answer she already had says the question is not what is
-            # changing, so it is not said again and she waits longer before
-            # putting it again. LIVE 2026-09-17, a plan about a corner the
-            # board did not yet hold: judged broken on every move, asked
-            # again on every move, and announced on every move.
-            same = changing and " ".join(fresh.approach.split()).casefold() == " ".join(
-                plan["held"].approach.split()
-            ).casefold()
-            plan["same_again"] = plan.get("same_again", 0) + 1 if same else 0
-            plan["held"] = fresh
-            plan["changes"] += 1 if changing and not same else 0
-            # Held where the rest of her can see it, not in this loop.
-            doing.going_about_it(
-                fresh.approach,
-                because=fresh.because,
-                watching_for=fresh.holds_while.describes,
-                alternatives=fresh.otherwise,
-                spine=spine,
-                lived=lived,
-            )
-            _narrate_a_fresh_plan(
-                changing=changing,
-                ended=ended,
-                fresh=fresh,
-                going=going,
-                knowledge=knowledge,
-                moves=moves,
-                narrate=narrate,
-                same=same,
-            )
-        if plan["held"] is not None:
-            learned = learned + plan["held"].as_evidence()
 
         available, ended = _decide_the_next_move_nothing_task_working(
             can_do, move_keys, observation, offered_a_restart, responds, knows=knows, laid_out=laid_out
@@ -1212,7 +1098,6 @@ async def decide_the_next_move(
         # 2026-08-26: seventeen passes for fourteen moves, twenty seconds
         # a move, and a run that spent its budget deliberating over a
         # button she was never going to press.
-        held_line = plan["held"].approach if plan["held"] is not None else ""
         unusual = stuck(history) or ended or offered_pacing
         weight = stakes if unusual else min(stakes, 0.3)
         # What she has decided to keep true takes moves off the table
@@ -1305,7 +1190,7 @@ async def decide_the_next_move(
         # What she is playing for, which the request does not always say.
         aiming_at = success_when or _what_there_is_to_aim_at(laid_out)
         pending["aiming_at"] = aiming_at
-        if worth_comparing(aiming_at, held_line):
+        if worth_comparing(aiming_at, ""):
             # As far ahead as there is time to look, which is decided from
             # what a level of looking has been measured costing.
             # About as long to think as it takes to look. Looking is the pace
@@ -1353,7 +1238,7 @@ async def decide_the_next_move(
 
             thought = await think_it_through(
                 knows.rules, knows.rules.the_thing(laid_out), [option.name for option in available],
-                toward=aiming_at, approach=held_line, budget_s=thinking_for, world=world,
+                toward=aiming_at, approach="", budget_s=thinking_for, world=world,
                 weights=matters.weights(), no_deeper_than=as_far_as_it_carries, been_before=stood_on,
             ) if knows.rules is not None else None
             if thought is not None:
@@ -1365,7 +1250,6 @@ async def decide_the_next_move(
                     laid_out,
                     [option.name for option in available],
                     toward=aiming_at,
-                    approach=held_line,
                     budget_s=thinking_for,
                     world=world,
                     # What matters HERE, once she has watched enough to say.
@@ -1452,7 +1336,7 @@ async def decide_the_next_move(
         # and what she has been getting per act.
         ahead = _lean_where_the_world_could_swing(
             ahead, knows=knows, laid_out=laid_out, choices=[option.name for option in available],
-            held_line=held_line, world=world, success_when=success_when,
+            held_line="", world=world, success_when=success_when,
             ends_at=ends_at, began=began, began_at=began_at,
         )
         # Where what answers her here has been seen to choose, her answer to
@@ -1461,7 +1345,7 @@ async def decide_the_next_move(
         # there, I go here".
         ahead = _with_her_answers_ready(
             ahead, knows=knows, laid_out=laid_out, choices=[option.name for option in available],
-            world=world, toward=aiming_at, approach=held_line, weights=matters.weights(),
+            world=world, toward=aiming_at, approach="", weights=matters.weights(),
         )
         # And whether this world has learned what she keeps doing.
         ahead, available = marked_down(run, ahead, available, moves, narrate, observation)
@@ -1495,6 +1379,52 @@ async def decide_the_next_move(
                 available = sorted(
                     available, key=lambda one: order.get(one.name, len(order))
                 )
+        # A standing preference comes from measured progress in this pursuit.
+        # The per-move chooser still evaluates current foresight and authority.
+        former = plan["held"]
+        holding, plan_end = observed_plan_still_holds(former, available, progress_history, moves_made=len(moves))
+        if holding and going is not None and (stalled := going.why_reassess(len(moves))):
+            holding = False
+            plan_end = stalled
+            progress_history[:] = [
+                attempt for attempt in progress_history if attempt.option != former.preferred_action
+            ]
+            lines.learned(A_LINE_HERE, former.approach, False)
+            going.it_was_reassessed()
+        fresh = None
+        if not holding:
+            plan["held"] = None
+            fresh = plan_from_observed_progress(available, progress_history, moves_made=len(moves))
+        if fresh is not None:
+            changing = former is not None
+            same = changing and fresh.preferred_action == former.preferred_action
+            plan["held"] = fresh
+            plan["changes"] += 1 if changing and not same else 0
+            # Held where the rest of her can see it, not in this loop.
+            doing.going_about_it(
+                fresh.approach,
+                because=fresh.because,
+                watching_for=fresh.holds_while.describes,
+                alternatives=fresh.otherwise,
+                spine=spine,
+                lived=lived,
+            )
+            _narrate_a_fresh_plan(
+                changing=changing,
+                ended=plan_end,
+                fresh=fresh,
+                going=going,
+                knowledge=knowledge,
+                moves=moves,
+                narrate=narrate,
+                same=same,
+            )
+        if plan["held"] is not None:
+            learned = learned + plan["held"].as_evidence()
+
+        if plan["held"] is not None:
+            preferred = plan["held"].preferred_action
+            available = sorted(available, key=lambda option: option.name != preferred)
         recognised = (
             skilled.suggests(kind, tuple(option.name for option in available))
             if kind
@@ -1581,7 +1511,6 @@ async def decide_the_next_move(
         else:
             costs["was_quiet"] = 1.0
         pending["ahead"] = dict(ahead or {})
-        pending["held_line"] = held_line
         if not chosen.reached:
             # Stop rather than press something for no reason. A loop that
             # keeps acting once its judgement is out of reach is the exact
@@ -1639,6 +1568,8 @@ async def decide_the_next_move(
             restarts["because"] = because or "nothing here was moving the board"
             intending["value"] = START_OVER
             history.clear()
+            progress_history.clear()
+            plan["held"] = None
             was_showing = seen
 
             async def begin_again() -> bool:
@@ -1763,7 +1694,7 @@ async def decide_the_next_move(
             pending.get("ahead") or {},
             weights=matters.weights(),
             toward=str(pending.get("aiming_at") or success_when or ""),
-            approach=str(pending.get("held_line") or ""),
+            approach="",
             biggest_so_far=max(float(furthest.get("here") or 0.0), float(furthest.get("again") or 0.0)),
             last_said=pending.setdefault("reason_last_said", {}),
         )
@@ -1779,9 +1710,7 @@ async def decide_the_next_move(
     # speed and describe it, play silently, or narrate something else
     # entirely, and the loop should read the same in all three cases.
 
-    # The aim and the line as kept: a run on a given policy never weighed its moves, so never bound either name.
     aim = str(pending.get("aiming_at") or success_when or "")
-    line = plan["held"].approach if plan["held"] is not None else ""
     made = pending["deliberation"]
     named = [option.name for option in getattr(made, "then", ()) or ()] if made else []
     # And where she named no sequence, one taken on the model instead.
@@ -1792,7 +1721,7 @@ async def decide_the_next_move(
     def pick(board: Any, names: Sequence[str]) -> str:
         ahead_now = look_ahead(
             knows.rules, board, list(names),
-            toward=aim, approach=line,
+            toward=aim,
             budget_s=0.05, world=world, weights=matters.weights(), settles_how_far=False,
         )
         return max(ahead_now, key=lambda one: ahead_now[one][0]) if ahead_now else ""
@@ -1931,16 +1860,13 @@ from core.skills.screen_pursuit_decision_branches import (  # noqa: E402
     _decide_the_next_move_learned_same_measurement,
     _decide_the_next_move_nothing_task_working,
     _decide_the_next_move_part_12,
-    _decide_the_next_move_part_14,
     _decide_the_next_move_what_she_what,
     _decide_the_next_move_where_move_she,
     _decide_the_next_move_while_there_something,
     _how_long_to_think,
     _it_did_nothing_from_here,
     _leaving_out_what_just_did_nothing,
-    _thought_over_beside_the_play,
     _what_she_says_as_she_moves,
-    _what_the_thought_came_to,
 )
 
 

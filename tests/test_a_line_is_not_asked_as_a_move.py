@@ -38,14 +38,3 @@ def test_a_line_question_carries_no_move_choosing_role(monkeypatch):
 def test_a_move_question_keeps_its_role(monkeypatch):
     sent = _asked(monkeypatch, her_reasoning.CHOOSING_ROLE)
     assert sent[0] == {"role": "system", "content": her_reasoning.CHOOSING_ROLE}
-
-
-def test_the_plan_reasoning_asks_without_it(monkeypatch):
-    """How to go about the game, asked through the plan reasoning itself."""
-    router = _Router()
-    monkeypatch.setattr(her_reasoning, "_router", lambda: router)
-    monkeypatch.setattr(her_reasoning, "time_this_question_needs", lambda _p, _t, floor: floor)
-    monkeypatch.setattr(her_reasoning, "_not_started_if_it_cannot_finish", lambda *_a: None)
-    think = her_reasoning.reasoning_for_a_plan()
-    assert asyncio.run(think("how will you play this game", [])) == "a line"
-    assert [message["role"] for message in router.sent[0]] == ["user"]

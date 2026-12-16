@@ -1,48 +1,55 @@
-"""An approach is not judged before she has acted under it.
+"""A screen strategy depends on checked progress and present affordances."""
 
-Measured live on 2026-08-26: ten approaches decided for nine moves made, each
-one a full pass at her reasoning, and the run spent its whole budget deciding
-how to play rather than playing. The condition on a fresh approach was
-checked on the very next cycle, and an anchor bound to a tile that merged
-away broke at once.
-"""
-
-from __future__ import annotations
-
-from screen_pursuit_support import pursuit_source
-
-import re
-from pathlib import Path
-
-SOURCE = pursuit_source()
-BODY = SOURCE[SOURCE.index("async def pursue_on_screen") :]
+from core.agency.deliberate_action import ActionOption, Attempt, Verdict
+from core.agency.standing_strategy import (
+    RECONSIDER_AFTER,
+    Strategy,
+    observed_plan_still_holds,
+    plan_from_observed_progress,
+)
 
 
-def test_a_fresh_approach_is_not_re_decided_before_a_move_is_made():
-    window = BODY[BODY.index("time_to_ask = (") - 900 : BODY.index("time_to_ask = (") + 400]
-    assert 'tried_it = len(moves) > plan["asked_at"]' in window
-    assert re.search(r"holding is False\s*\n\s*and plan\[\"held\"\] is not None\s*\n\s*and tried_it", window)
+def _observed(name, progressed, *, measured=True, held=True):
+    return Attempt(name, "measured effect", Verdict(held, True, measured=measured), progressed)
 
 
-def test_the_count_still_brings_the_question_back_on_its_own():
-    window = BODY[BODY.index("time_to_ask = (") : BODY.index("time_to_ask = (") + 400]
-    assert "_ask_again_after" in window
+def test_no_evidence_no_preference():
+    options = [ActionOption("seek"), ActionOption("wait")]
+    assert plan_from_observed_progress(options, [], moves_made=0) is None
+    assert plan_from_observed_progress(options, [
+        _observed("seek", None), _observed("wait", True, measured=False),
+    ], moves_made=2) is None
+    assert plan_from_observed_progress(options, [
+        _observed("seek", True), _observed("wait", True),
+    ], moves_made=2) is None
 
 
-def test_a_line_that_stops_holding_says_so():
-    assert "the line she was taking stopped holding" in BODY
+def test_checked_progress_can_support_a_preference_across_moves():
+    options = [ActionOption("seek"), ActionOption("wait")]
+    history = [_observed("seek", True), _observed("seek", True), _observed("wait", True)]
+    strategy = plan_from_observed_progress(options, history, moves_made=3)
+    assert strategy.preferred_action == "seek"
+    assert strategy.otherwise == ("wait",)
+    assert observed_plan_still_holds(strategy, options, history, moves_made=4) == (True, "")
+    holds, _ = observed_plan_still_holds(strategy, options, history, moves_made=3 + RECONSIDER_AFTER)
+    assert not holds
 
 
-def test_a_voice_that_came_back_with_nothing_is_asked_again_later_each_time():
-    """Asked again five moves on, it was put the same question every ten seconds
-    while it could not answer any of them (live, 2026-09-23)."""
-    from core.skills.screen_pursuit_decision_branches import _decide_the_next_move_part_14
+def test_contradiction_unmeasured_effect_or_lost_authority_ends_the_preference():
+    options = [ActionOption("seek"), ActionOption("wait")]
+    history = [_observed("seek", True), _observed("wait", True), _observed("seek", True)]
+    strategy = plan_from_observed_progress(options, history, moves_made=3)
+    for outcome in (_observed("seek", False), _observed("seek", None, measured=False),
+                    _observed("seek", True, held=False)):
+        changed = [*history, outcome]
+        assert not observed_plan_still_holds(strategy, options, changed, moves_made=4)[0]
+        assert plan_from_observed_progress(options, changed, moves_made=4).preferred_action == "wait"
+    unavailable = [ActionOption("seek", needs_words=True), ActionOption("wait")]
+    assert not observed_plan_still_holds(strategy, unavailable, history, moves_made=4)[0]
+    assert plan_from_observed_progress(unavailable, history, moves_made=4).preferred_action == "wait"
 
-    def due(unanswered: int, since: int) -> bool:
-        plan = {"held": None, "asked_at": 10, "unanswered": unanswered}
-        return bool(_decide_the_next_move_part_14("", False, True, [None] * (10 + since), plan, {}))
 
-    assert due(0, 6)
-    assert not due(3, 6)
-    assert due(3, 6 * 8)
-    assert 'plan["unanswered"] = 0 if fresh is not None else' in BODY
+def test_old_text_cannot_supply_a_strategy_for_a_fresh_pursuit():
+    restored = Strategy.from_memory({"approach": "Always press seek", "preferred_action": "seek"})
+    options = [ActionOption("seek")]
+    assert not observed_plan_still_holds(restored, options, [], moves_made=0)[0]
