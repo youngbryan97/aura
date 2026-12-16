@@ -329,6 +329,41 @@ async def test_a_place_she_has_been_is_a_place_she_knows_how_to_get_to():
     assert got.because == "I have been here before"
 
 
+def test_new_arrival_evidence_supersedes_the_old_outcome_for_that_resource():
+    from core.agency.reach_place import _remember_key, where_she_went_before
+
+    restored = "https://games.example:443/play"
+    earlier = "https://games.example/backup"
+    rows = [
+        {"outcome": earlier, "success": True},
+        {"outcome": "https://games.example/play", "success": True},
+        {"outcome": restored, "success": False},
+    ]
+    graph = _Graph({_remember_key("puzzle"): rows})
+    assert where_she_went_before("puzzle", graph=graph) == earlier
+    rows.append({"outcome": restored, "success": True})
+    assert where_she_went_before("puzzle", graph=graph) == restored
+
+
+def test_arrival_memory_separates_purposes_and_long_target_identities():
+    from core.agency.reach_place import _remember_key, where_she_went_before
+
+    collection = "the classic catalogue of mathematical and spatial puzzles " * 3
+    requested = collection + "navigation"
+    other = collection + "rules"
+    graph = _Graph({
+        _remember_key(other, "play"): [
+            {"outcome": "https://games.example/other", "success": True},
+        ],
+        _remember_key(requested, "read"): [
+            {"outcome": "https://games.example/manual", "success": True},
+        ],
+    })
+
+    assert where_she_went_before(requested, purpose="play", graph=graph) == ""
+    assert where_she_went_before(requested, purpose="read", graph=graph) == "https://games.example/manual"
+
+
 @pytest.mark.asyncio
 async def test_arriving_somewhere_new_is_remembered_for_next_time():
     graph = _Graph()

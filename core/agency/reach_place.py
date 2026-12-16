@@ -19,6 +19,8 @@ assumed from the click. A destination she cannot justify is not opened.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -103,42 +105,46 @@ def _usable(rows: Any) -> list[dict[str, str]]:
 REMEMBERED_AS = "reach"
 
 
-def _remember_key(wanted: str) -> str:
-    return f"{REMEMBERED_AS}:{' '.join(str(wanted or '').lower().split())[:80]}"
+def _remember_key(wanted: str, purpose: str = "") -> str:
+    target = " ".join(wanted.lower().split())
+    action = " ".join(purpose.lower().split())
+    if not action and len(target) <= 80:
+        return f"{REMEMBERED_AS}:{target}"
+    identity = json.dumps([target, action], ensure_ascii=True).encode()
+    return f"{REMEMBERED_AS}-sha256:{hashlib.sha256(identity).hexdigest()}"
 
 
-def where_she_went_before(wanted: str, *, graph: Any = None) -> str:
-    """Somewhere she has already reached for this, if there is one.
-
-    A place she has been is a place she knows how to get to. Searching for it
-    again is forgetting: it costs a network round trip, it re-opens a decision
-    she already made, and it can land somewhere else this time because search
-    results move.
-    """
+def where_she_went_before(wanted: str, *, purpose: str = "", graph: Any = None) -> str:
+    """Read the latest retained evidence for each resource and purpose."""
     try:
         if graph is None:
             from core.world_model.acg import acg as graph  # noqa: PLC0415
-        rows = graph.query_consequences(_remember_key(wanted)) or []
+        rows = graph.query_consequences(_remember_key(wanted, purpose)) or []
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("reach_place", exc, severity="info", action="recall where she went before")
         return ""
-    for row in rows:
-        if not isinstance(row, dict) or not row.get("success"):
+    considered = set()
+    for row in reversed(rows):
+        if not isinstance(row, dict) or type(row.get("success")) is not bool:
             continue
         remembered = str(row.get("outcome") or "").strip()
-        if remembered.startswith(("http://", "https://")):
+        resource = _destination(remembered)
+        if resource is None or resource in considered:
+            continue
+        if row["success"]:
             return remembered
+        considered.add(resource)
     return ""
 
 
-def _remember_arrival(wanted: str, url: str, *, graph: Any = None) -> None:
+def _remember_arrival(wanted: str, url: str, *, purpose: str = "", graph: Any = None) -> None:
     """File where this want led, so the next one is a visit and not a search."""
     if not url:
         return
     try:
         if graph is None:
             from core.world_model.acg import acg as graph  # noqa: PLC0415
-        graph.record_outcome(_remember_key(wanted), "getting to where a task happens", url, True)
+        graph.record_outcome(_remember_key(wanted, purpose), "getting to where a task happens", url, True)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("reach_place", exc, severity="info", action="remember where she went")
 
@@ -174,7 +180,7 @@ async def _once_it_has_settled(browser: Any, going_to: str) -> dict[str, str]:
         await asyncio.sleep(LOOK_EVERY_S)
 
 
-def _forget_arrival(wanted: str, url: str, *, graph: Any = None) -> None:
+def _forget_arrival(wanted: str, url: str, *, purpose: str = "", graph: Any = None) -> None:
     """Unfile a place that turned out not to be there."""
     if not url:
         return
@@ -182,7 +188,7 @@ def _forget_arrival(wanted: str, url: str, *, graph: Any = None) -> None:
         if graph is None:
             from core.world_model.acg import acg as graph  # noqa: PLC0415
         graph.record_outcome(
-            _remember_key(wanted), "getting to where a task happens", url, False
+            _remember_key(wanted, purpose), "getting to where a task happens", url, False
         )
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation(
@@ -345,7 +351,7 @@ async def reach(
 
     if not url:
         # Somewhere she has already been, before asking anyone.
-        known = where_she_went_before(wanted, graph=graph)
+        known = where_she_went_before(wanted, purpose=purpose, graph=graph)
         if known:
             url = known
             outcome.because = "I have been here before"
@@ -432,7 +438,7 @@ async def reach(
             # more, has to stop being the place she goes first. Left in, it
             # sends her to the same dead link every run, and the search she
             # would have done instead never happens.
-            _forget_arrival(wanted, going_to, graph=graph)
+            _forget_arrival(wanted, going_to, purpose=purpose, graph=graph)
             # Getting to the right server is not getting to the thing.
             #
             # Arrival was judged on the host alone, so a page that answered
@@ -452,6 +458,6 @@ async def reach(
                 f"{outcome.because + '; ' if outcome.because else ''}"
                 f"the first {attempt} did not exist"
             )
-        _remember_arrival(wanted, outcome.url, graph=graph)
+        _remember_arrival(wanted, outcome.url, purpose=purpose, graph=graph)
         return outcome
     return outcome
