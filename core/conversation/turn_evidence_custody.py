@@ -144,6 +144,7 @@ class TurnEvidenceCustody:
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
         self._operational_self = ""
+        self._exchange_appraisal: dict[str, Any] | None = None
         self._work_subjects: tuple[str, ...] = ()
         self._work_subject_confirmed = False
         self._work_status_project: str = ""
@@ -316,6 +317,21 @@ class TurnEvidenceCustody:
                 for answer in (*for_request, *for_semantics)
             }
             return next(iter(answers.values())) if len(answers) == 1 else None
+
+    def record_exchange_appraisal(self, appraisal: dict[str, Any]) -> bool:
+        if not self.admits_current_execution():
+            return False
+        with self._lock:
+            if self._closed:
+                return False
+            self._exchange_appraisal = deepcopy(appraisal)
+            return True
+
+    def exchange_appraisal(self) -> dict[str, Any] | None:
+        if not self.admits_current_execution():
+            return None
+        with self._lock:
+            return None if self._closed else deepcopy(self._exchange_appraisal)
 
     def append_generation(self, generation: dict[str, Any]) -> bool:
         """Record that a model generated text for this turn."""
@@ -601,6 +617,7 @@ class TurnEvidenceCustody:
             self._runtime_notices.clear()
             self._grounding.clear()
             self._operational_self = ""
+            self._exchange_appraisal = None
             self._world_evidence.clear()
             self._world_sources.clear()
             self._transcript = None

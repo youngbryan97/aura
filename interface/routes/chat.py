@@ -7011,6 +7011,7 @@ async def api_chat(
         principal_id=request_principal,
         principal_surface=_CHAT_REQUEST_SURFACE.get(),
         desktop_continuity=not bool(request_profile.get("conversation_only")),
+        delivered_appraisal=_chat_preflight.admitted_transcript_owns_appraisal(),
     )
     session_token = _CHAT_REQUEST_SESSION.set(conversation_session)
     quality_snapshot_token = _CHAT_REPLY_QUALITY_SNAPSHOTS.set({})

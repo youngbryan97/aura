@@ -103,6 +103,10 @@ def admitted_transcript_session() -> str:
     return capture.session_id if capture is not None else ""
 
 
+def admitted_transcript_owns_appraisal() -> bool:
+    return _TERMINAL_EXCHANGES.get() is not None and _conversation_memory_outbox_available()
+
+
 def reset_terminal_exchanges(token) -> None:
     _TERMINAL_EXCHANGES.reset(token)
 
@@ -117,6 +121,7 @@ def capture_terminal_tool_receipts(exchange_id: str) -> None:
     custody = current_turn_evidence_custody()
     if entry is not None and custody is not None and entry["session"] == custody.session_id:
         entry["tool_receipts"] = bounded_turn_tool_receipts()
+        entry["appraisal"] = custody.exchange_appraisal()
 
 
 async def finalize_terminal_exchanges(
@@ -146,6 +151,16 @@ async def finalize_terminal_exchanges(
                     "delivery_status": str(payload.get("status") or ""),
                     "delivered_response_sha256": hashlib.sha256(reply.encode("utf-8")).hexdigest(),
                 })
+                appraisal = entry.get("appraisal")
+                if appraisal and entry["principal"] and entry["surface"]:
+                    # The measurement belongs to the turn. Its joint payoff
+                    # can teach about a reply only if those exact words arrived.
+                    measured = appraisal["reply_sha256"] == metadata["delivered_response_sha256"]
+                    metadata["delivered_appraisal"] = {
+                        "reading": appraisal["reading"] if measured else {},
+                        "admitted_at": appraisal["admitted_at"],
+                        "reply_sha256": metadata["delivered_response_sha256"],
+                    }
                 state = await _complete_logged_exchange(
                     exchange_id, entry["user"], reply,
                     regenerated=entry.get("regenerated", False),
@@ -1094,8 +1109,13 @@ async def _run_chat_turn_memory_log_item(
             scope = SharedPastScope(
                 session_id, user_id, principal_surface,
                 desktop_continuity=principal_surface == "owner",
+                exchange_id=exchange_id,
             )
             with bind_shared_past_scope(scope), relational_principal_scope(user_id):
+                if window and (appraisal := getattr(window[-1], "appraisal", None)):
+                    from core.phases.learning_phase import read_delivered_exchange
+
+                    await read_delivered_exchange(scope, operation_id, (user_message, aura_response), appraisal)
                 await record_conversation_experience(
                     user_message, aura_response, principal_id=user_id, tool_receipts=receipts,
                 )

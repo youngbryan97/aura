@@ -362,6 +362,7 @@ class WhatSheWants(_WantReadouts):
     def __init__(self, path: str | Path | None = None, *, engine: Any = None) -> None:
         self._lock = checked_lock("conation.what_she_wants", reentrant=True)
         self._things: dict[str, Thing] = {}
+        self._applied_exchange_reads: dict[str, None] = {}
         self._turns = 0
         self._good_turns = 0
         #: Running mean of her squared prediction errors: how far a turn's
@@ -413,6 +414,10 @@ class WhatSheWants(_WantReadouts):
 
     # ── a turn ───────────────────────────────────────────────────────────
 
+    def read_exchange_already(self, operation_id: str) -> bool:
+        with self._lock:
+            return operation_id in self._applied_exchange_reads
+
     def met(
         self,
         present: Iterable[str],
@@ -425,6 +430,7 @@ class WhatSheWants(_WantReadouts):
         fated: Iterable[str] = (),
         bound_to_turn: bool = False,
         defer_persistence: bool = False,
+        save_contact: bool = True,
     ) -> dict[str, Any]:
         """One turn's contact with everything it was about.
 
@@ -533,7 +539,8 @@ class WhatSheWants(_WantReadouts):
                     thing.stood_out += (max(0.0, min(1.0, float(share))) - thing.stood_out) / min(thing.named, _WINDOW)
             self._noise += (error * error - self._noise) / min(self._read, _WINDOW)
             self._noise = max(1e-9, self._noise)
-        _save(self, defer=defer_persistence)
+        if save_contact:
+            _save(self, defer=defer_persistence)
         _teach(self, things, liking, error, shares)
         return {"read": True, "predicted": predicted, "error": error, "shares": shares}
 
@@ -1061,6 +1068,7 @@ def read_turn(
     said: Iterable[str] = (),
     conversation: tuple[str, float] | None = None,
     defer_persistence: bool = False,
+    operation_id: str = "",
 ) -> dict[str, Any]:
     """Fold the turn that just ended into what she has met.
 
@@ -1070,6 +1078,10 @@ def read_turn(
     on, and the one topic label the turn arrived with is not used.
     """
     record = record or get_what_she_wants()
+    if operation_id and record.read_exchange_already(operation_id):
+        if not _save(record):
+            raise OSError("appraisal snapshot did not commit")
+        return {"read": False}
     keys = [str(key) for key in present if str(key).strip()]
     words = [str(text) for text in said if str(text or "").strip()]
     from core.conation.what_an_exchange_is_about import shares_of
@@ -1084,8 +1096,8 @@ def read_turn(
         # The words are still counted, for what reads a reply's words beside the words it answers. What the exchange
         # is about is the things it names that her library knows: LIVE 27 November 2026, read as words, the six
         # things she most wanted were "parameter", "hash", "quiet hours", "this reply", "flights" and "too cool".
-        record.talk.about(*words)
         subjects = record.about.read(*words)
+        record.talk.about(*words)
         about = [subject.title for subject in subjects]
         keys.extend(f"topic:{title}" for title in about)
         stood_out = {f"topic:{title}": share for title, share in shares_of(subjects).items()}
@@ -1113,12 +1125,22 @@ def read_turn(
             fated=record.care.felt(only=keys if conversation is not None else None),
             bound_to_turn=conversation is not None,
             defer_persistence=defer_persistence,
+            save_contact=not bool(operation_id),
         )
+        if operation_id:
+            # The outbox owns one application of this revision. Keep its
+            # acknowledgement in the same durable snapshot as the contacts.
+            with record._lock:
+                record._applied_exchange_reads[operation_id] = None
+                while len(record._applied_exchange_reads) > MAX_THINGS:
+                    record._applied_exchange_reads.pop(next(iter(record._applied_exchange_reads)))
+            if not _save(record):
+                raise OSError("appraisal snapshot did not commit")
         return result
     finally:
         # A measured contact saves the whole exchange, including its care
         # and language records. Without a contact the exchange still happened.
-        if words and (result is None or not result["read"]):
+        if not operation_id and words and (result is None or not result["read"]):
             _save(record, defer=defer_persistence)
 
 
@@ -1146,6 +1168,9 @@ def _load(self) -> None:
     try:
         if int(stored.get("schema", 0)) != SCHEMA:
             return
+        self._applied_exchange_reads = dict.fromkeys(
+            key for key in stored.get("applied_exchange_reads", [])[-MAX_THINGS:] if isinstance(key, str)
+        )
         self._turns = max(0, int(stored.get("turns", 0)))
         self._good_turns = max(0, min(self._turns, int(stored.get("good_turns", 0))))
         self._noise = max(1e-9, float(stored.get("noise", _UNKNOWN)))
@@ -1202,6 +1227,7 @@ def _held(self) -> dict[str, Any]:
         "going": self._going,
         "saved_at": time.time(),
         "things": [thing.to_dict() for thing in self._things.values()],
+        "applied_exchange_reads": list(self._applied_exchange_reads),
         "subjects_read_as": READ_AS,
         "words_let_go": list(self._words_let_go),
         **self.talk.held(),
@@ -1228,7 +1254,7 @@ def _care_of(self, stored: Any = None) -> WhatSheCaresAbout:
     )
 
 
-def _save(self, *, defer: bool = False) -> None:
+def _save(self, *, defer: bool = False) -> bool:
     """Read the latest state in writer order, and encode it outside the record lock."""
     def snapshot() -> str:
         with self._lock:
@@ -1244,12 +1270,13 @@ def _save(self, *, defer: bool = False) -> None:
         with local_internal_governed_scope("what_she_wants.save", domain="state_mutation",
                                            receipt_prefix="what-she-wants",
                                            constraints={"artifact": "aura.what_she_wants.v1", "operation": "replace"}):
-            write_text_behind(path, snapshot, encoding="utf-8", source="what_she_wants", defer=defer)
+            return write_text_behind(path, snapshot, encoding="utf-8", source="what_she_wants", defer=defer)
     except (OSError, TypeError, ValueError) as exc:
         record_degradation(
             "what_she_wants", exc, severity="warning",
             action="kept what she met this turn in memory only",
         )
+        return False
 
 
 def _conation(self) -> Any:

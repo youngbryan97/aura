@@ -19,6 +19,7 @@ from core.state.aura_state import AuraState
 from core.verify.turn_receipt import timed_as
 
 if TYPE_CHECKING:
+    from core.conversation.our_shared_past import SharedPastScope
     from core.kernel.aura_kernel import AuraKernel
 
 logger = logging.getLogger("Aura.LearningPhase")
@@ -269,8 +270,6 @@ async def read_what_the_turn_was_worth(
             # her likes, dislikes and wants are read off this record.
             # See core/conation/what_she_wants.py.
             from core.conation.what_she_wants import load_what_she_wants
-            from core.conation.what_she_wants import read_turn as met_this_turn
-
             taught_at = time.monotonic()
             record = await load_what_she_wants()
             await asyncio.to_thread(_recall_her_talk)
@@ -297,23 +296,20 @@ async def read_what_the_turn_was_worth(
                     defer_persistence=True,
                 )
             said = _said_this_turn(state) if exchange is None else list(exchange)
-            # Whoever the turn was with, named by the door it came through or
-            # by her own reading of who was in it. A turn through the kernel
-            # arrives with no place on it.
-            who = next((key for key in about if key.startswith("person:")), "")
-            if who and len(said) > 1:
-                await _how_they_are_reaches_her(who)
-                # Her turn in whatever she and they are doing together.
-                from core.together.taking_it_up import get_taking_it_up
+            if conversation is not None and scope.delivered_appraisal and said:
+                from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
-                await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
-            relationship_at = time.monotonic()
-            # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
-            # 13 November 2026 (lockdep).
-            await asyncio.to_thread(
-                met_this_turn, about, reading, record, said=said, conversation=conversation,
-                defer_persistence=bool(sent_from),
-            )
+                custody = current_turn_evidence_custody()
+                if custody is not None and custody.record_exchange_appraisal({
+                    "admitted_at": scope.admitted_at,
+                    "reply_sha256": sha256((said[1] if len(said) > 1 else "").encode()).hexdigest(),
+                    "reading": reading.as_dict(),
+                }):
+                    if about and len(said) > 1:
+                        await _how_they_are_reaches_her(about[0])
+                    return
+            relationship_at = await _read_the_exchange(record, about, reading, said, conversation,
+                                                       defer_persistence=bool(sent_from))
             finished = time.monotonic()
             if sent_from and finished - started >= 1:
                 logger.info(
@@ -328,6 +324,52 @@ async def read_what_the_turn_was_worth(
             action="left this turn's payoff unread; her chemistry and connections were not taught by it",
             state=state,
         )
+
+
+async def _read_the_exchange(
+    record: Any, about: list[str], reading: Any, said: list[str], conversation: tuple[str, float] | None,
+    *, defer_persistence: bool = False, operation_id: str = "",
+) -> float:
+    from core.conation.what_she_wants import read_turn as met_this_turn
+
+    # Whoever the turn was with, named by the door it came through or
+    # by her own reading of who was in it. A turn through the kernel
+    # arrives with no place on it.
+    who = next((key for key in about if key.startswith("person:")), "")
+    if who and len(said) > 1 and (not operation_id or not record.read_exchange_already(operation_id)):
+        if not operation_id:
+            await _how_they_are_reaches_her(who)
+        # Her turn in whatever she and they are doing together.
+        from core.together.taking_it_up import get_taking_it_up
+
+        await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
+    relationship_at = time.monotonic()
+    # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
+    # 13 November 2026 (lockdep).
+    await asyncio.to_thread(
+        met_this_turn, about, reading, record, said=said, conversation=conversation,
+        defer_persistence=defer_persistence, operation_id=operation_id,
+    )
+    return relationship_at
+
+
+async def read_delivered_exchange(
+    scope: SharedPastScope, operation_id: str, words: tuple[str, str], appraisal: dict[str, Any],
+) -> None:
+    """Associate the turn's payoff with the transcript revision delivered to its principal."""
+    from core.affect.what_it_was_worth import Worth
+    from core.conation.what_she_wants import load_what_she_wants
+
+    identity = json.dumps((scope.session_id, scope.principal_id, scope.principal_surface))
+    conversation = sha256(identity.encode()).hexdigest(), float(appraisal["admitted_at"])
+    record = await load_what_she_wants()
+    try:
+        reading = Worth(**appraisal["reading"])
+    except (TypeError, KeyError) as exc:
+        record_degradation("learning_phase.appraisal", exc, action="read the delivered words without a payoff")
+        reading = None
+    about = [f"person:{scope.principal_id}"]
+    await _read_the_exchange(record, about, reading, list(words), conversation, operation_id=operation_id)
 
 
 class LearningPhase(Phase):

@@ -303,6 +303,7 @@ class DeliveredExchange:
     revision: int
     user: str
     reply: str
+    appraisal: dict[str, Any] | None = None
 
 
 class ConversationPersistence:
@@ -1639,7 +1640,7 @@ class ConversationPersistence:
                 return ()
             anchor = con.execute(
                 "SELECT a.rowid AS answer_position, u.rowid AS question_position, "
-                "u.created_at AS asked_at, a.created_at AS answered_at, "
+                "u.created_at AS asked_at, a.created_at AS answered_at, a.metadata_json AS answer_metadata, "
                 "(a.content = ? AND u.content = ?) AS matches, "
                 "COALESCE(r.revision, 1) AS revision, COALESCE(r.updated_at, a.created_at) AS revised_at "
                 "FROM turns a JOIN turns u ON u.session_id = a.session_id AND u.cid = ? AND u.role = 'user' "
@@ -1657,8 +1658,11 @@ class ConversationPersistence:
             if not (may_read_exchange(current["asked_at"], current["answered_at"], policy)
                     and may_be_read_during(current["revised_at"], policy)):
                 return ()
+            appraisal = _turn_metadata(current["answer_metadata"]).get("delivered_appraisal")
+            if not isinstance(appraisal, dict) or appraisal.get("reply_sha256") != _content_sha256(reply):
+                appraisal = None
             if limit == 1 or (max_context_chars is not None and len(user) + len(reply) >= max_context_chars):
-                return (DeliveredExchange(exchange_id, revision, user, reply),)
+                return (DeliveredExchange(exchange_id, revision, user, reply, appraisal),)
             # A deliberately withheld period is a boundary for a contiguous
             # context window. Do not join episodes across it as one interaction.
             boundary = readable_suffix_start(current["asked_at"], policy)
@@ -1697,7 +1701,10 @@ class ConversationPersistence:
         keys = {row["exchange_id"] for row in rows}
         if len(keys) != len(rows):
             return ()
-        return tuple(DeliveredExchange(**dict(row)) for row in reversed(rows))
+        return tuple(
+            DeliveredExchange(**dict(row), appraisal=appraisal if row["exchange_id"] == exchange_id else None)
+            for row in reversed(rows)
+        )
 
     def get_recent_history(
         self,

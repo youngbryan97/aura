@@ -304,3 +304,112 @@ def test_racing_first_turns_seed_the_same_reference_once(tmp_path, monkeypatch):
 
     assert results == [0, 1]
     assert record.talk.held()["exchanges"] == 1
+
+
+def test_delivered_appraisal_uses_the_served_revision_and_survives_outbox_replay(
+    tmp_path, monkeypatch, service_container,
+):
+    from core.conversation import response_reliability
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.persistence import ConversationPersistence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.memory import chat_turn_logger
+    from core.phases import learning_phase
+    from core.runtime import conversation_support
+    from core.together import taking_it_up
+    from interface.routes import chat_preflight
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    store = ConversationPersistence(tmp_path / "chat.sqlite3")
+    service_container.register_instance("persistence", store)
+    session = "lunchroom"
+    user = "How should we place the plant on the sill?"
+    answer = "I would place the anemone on the shaded side."
+    replaced_answer = "I would check the light requirements before moving it."
+    ledger = tmp_path / "wants.json"
+    record = what_she_wants.WhatSheWants(ledger, engine=ConationEngine())
+    subjects_read = []
+    took_up = []
+
+    class Library:
+        def read(self, *words):
+            subjects_read.append(words)
+            return NamesThese("anemone").read(*words)
+
+    async def no_op(*args, **kwargs):
+        pass
+
+    async def episodic(*args, **kwargs):
+        return True
+
+    record.about = Library()
+    monkeypatch.setattr(what_she_wants, "_RECORD", record)
+    monkeypatch.setattr(learning_phase, "_recall_her_talk", lambda: 0)
+    monkeypatch.setattr(learning_phase, "_how_they_are_reaches_her", no_op)
+    monkeypatch.setattr(taking_it_up, "get_taking_it_up",
+                        lambda: SimpleNamespace(she_said=lambda words, *, who: took_up.append((words, who))))
+    monkeypatch.setattr(what_it_was_worth, "disabled", lambda: False)
+    monkeypatch.setattr(what_it_was_worth, "read_turn", lambda state: what_it_was_worth.Worth(
+        payoff={"valence": 0.1}, worth=0.45, size=0.5, measured=True,
+    ))
+    monkeypatch.setattr(what_it_was_worth, "broadcast", lambda reading: "")
+    monkeypatch.setattr(what_it_was_worth, "teach_connections", lambda reading: [])
+    monkeypatch.setattr(response_reliability, "assess_conversation_learning_admission",
+                        lambda *a, **kw: SimpleNamespace(ok=True, reasons=()))
+    monkeypatch.setattr(chat_turn_logger, "local_chat_turn_learning_rejection_reason", lambda *a, **kw: "")
+    monkeypatch.setattr(chat_turn_logger, "log_chat_turn_auto", episodic)
+    monkeypatch.setattr(conversation_support, "record_conversation_experience", no_op)
+    monkeypatch.setattr(chat_preflight, "_keep_what_she_said_of_herself", lambda *args: None)
+
+    async def deliver(turn_id, final_reply):
+        capture, token = chat_preflight.bind_terminal_exchanges(session_id=session)
+        principal = chat_preflight._CHAT_REQUEST_PRINCIPAL.set("ines")
+        surface = chat_preflight._CHAT_REQUEST_SURFACE.set("owner")
+        try:
+            assert chat_preflight.admitted_transcript_owns_appraisal()
+            exchange_id = await chat_preflight._begin_logged_exchange(user, session_id=session)
+            scope = SharedPastScope(session, "ines", "owner", exchange_id=exchange_id, delivered_appraisal=True)
+            with bind_turn_evidence_custody(session_id=session, turn_id=turn_id), bind_shared_past_scope(scope):
+                state = _state(0.1, 1)
+                observed_count = len(subjects_read)
+                await read_what_the_turn_was_worth(state, sent_from="desktop_ui", exchange=(user, answer))
+                assert state.response_modifiers["worth"]["measured"]
+                assert len(subjects_read) == observed_count
+                chat_preflight.capture_terminal_tool_receipts(exchange_id)
+            assert await chat_preflight.finalize_terminal_exchanges(
+                capture, {"response": final_reply, "turn_id": turn_id, "status": "cognitive_engine"},
+            )
+        finally:
+            chat_preflight._CHAT_REQUEST_SURFACE.reset(surface)
+            chat_preflight._CHAT_REQUEST_PRINCIPAL.reset(principal)
+            chat_preflight.reset_terminal_exchanges(token)
+
+    async def run():
+        await deliver("one", answer)
+        assert subjects_read == []
+        work, = store.claim_memory_log_batch(limit=1)
+        outcome, error = await chat_preflight._run_chat_turn_memory_log_item({**work, "consciousness_updated": True})
+        assert (outcome, error) == ("completed", "")
+        assert subjects_read == [(user, answer)]
+        assert record.thing("person:ines").contacts == 1
+        assert record.thing("topic:anemone").contacts == 1
+
+        reloaded = what_she_wants.WhatSheWants(ledger, engine=ConationEngine())
+        reloaded.about = record.about
+        monkeypatch.setattr(what_she_wants, "_RECORD", reloaded)
+        # Replaying a claim that died before marking its stage is idempotent.
+        outcome, error = await chat_preflight._run_chat_turn_memory_log_item({**work, "consciousness_updated": True})
+        assert (outcome, error) == ("completed", "")
+        assert subjects_read == [(user, answer)]
+        assert reloaded.thing("person:ines").contacts == 1
+        store.settle_memory_log_item(work["operation_id"], outcome="completed", claimed_at=work["claimed_at"])
+
+        await deliver("two", replaced_answer)
+        work, = store.claim_memory_log_batch(limit=1)
+        outcome, error = await chat_preflight._run_chat_turn_memory_log_item({**work, "consciousness_updated": True})
+        assert (outcome, error) == ("completed", "")
+        assert subjects_read == [(user, answer), (user, replaced_answer)]
+        assert reloaded.thing("person:ines").contacts == 1
+        assert took_up == [(answer, "person:ines"), (replaced_answer, "person:ines")]
+
+    asyncio.run(run())
