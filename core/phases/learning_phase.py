@@ -245,6 +245,7 @@ async def read_what_the_turn_was_worth(
         )
 
         if not disabled():
+            started = time.monotonic()
             reading = read_turn(state)
             direction = broadcast(reading)
             lessons = await asyncio.to_thread(teach_connections, reading)
@@ -270,8 +271,10 @@ async def read_what_the_turn_was_worth(
             from core.conation.what_she_wants import load_what_she_wants
             from core.conation.what_she_wants import read_turn as met_this_turn
 
+            taught_at = time.monotonic()
             record = await load_what_she_wants()
             await asyncio.to_thread(_recall_her_talk)
+            loaded_at = time.monotonic()
             from core.conversation.our_shared_past import current_shared_past_scope
 
             scope = current_shared_past_scope()
@@ -304,12 +307,20 @@ async def read_what_the_turn_was_worth(
                 from core.together.taking_it_up import get_taking_it_up
 
                 await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
+            relationship_at = time.monotonic()
             # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
             # 13 November 2026 (lockdep).
             await asyncio.to_thread(
                 met_this_turn, about, reading, record, said=said, conversation=conversation,
                 defer_persistence=bool(sent_from),
             )
+            finished = time.monotonic()
+            if sent_from and finished - started >= 1:
+                logger.info(
+                    "Foreground turn learning timing: teaching=%.3fs history=%.3fs relationship=%.3fs exchange=%.3fs",
+                    taught_at - started, loaded_at - taught_at, relationship_at - loaded_at,
+                    finished - relationship_at,
+                )
     except _LEARNING_RECOVERABLE_ERRORS as e:
         _record_learning_degradation(
             e,

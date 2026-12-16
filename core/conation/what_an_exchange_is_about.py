@@ -291,8 +291,12 @@ class WhatItIsAbout:
             held = self._company.get(key)
         if held is None:
             held = []
+            # A comparison document must use the name as a phrase. A
+            # fallback result containing even one word measures the company
+            # of that word and can scan a much larger posting list.
             for hit in self.store().search(
-                name, limit=CHANCE_DRAWN + 2, require_complete=True, opening_chars=OPENING_CHARS,
+                name, limit=CHANCE_DRAWN + 2, require_complete=True, as_written=True,
+                opening_chars=OPENING_CHARS,
             ):
                 opening = f"{hit.title}: " + " ".join(hit.snippet.split())
                 if not _lists_senses(hit.title, opening):

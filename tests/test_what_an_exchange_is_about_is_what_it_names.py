@@ -148,6 +148,24 @@ def test_comparison_cohorts_share_one_read_and_keep_each_candidate_score(grammar
     assert len([texts for texts in received if "A village" in texts]) > 1
 
 
+def test_comparison_documents_use_the_complete_name_and_skip_its_defining_page(tmp_path):
+    from core.knowledge.local_corpus import LocalCorpusStore
+
+    corpus = LocalCorpusStore(tmp_path / "comparison.sqlite3")
+    corpus.add_documents([
+        ("Blue glass", "Blue glass is a material.", "fixture"),
+        ("Design notebook", "An example uses blue glass in the border.", "fixture"),
+        ("Lighting", "The blue lamp reflects from the glass window.", "fixture"),
+        ("Window", "Glass in a window reflects a lamp.", "fixture"),
+    ])
+    defining = corpus.by_title("Blue glass")
+    assert defining is not None
+    reader = WhatItIsAbout(store=corpus, vectors=_vectors)
+    assert reader._company_of("blue glass", defining.doc_id) == [
+        "Design notebook: An example uses blue glass in the border.",
+    ]
+
+
 @pytest.mark.parametrize("unavailable", ["search", "encoder"])
 def test_an_unmeasured_comparison_does_not_become_a_subject_or_a_completed_read(grammar, monkeypatch, unavailable):
     reader = _reader(grammar, TIDE)

@@ -3463,7 +3463,12 @@ A separate owner-ingress check on signed revision `ed3fe5f78` asked for
 `86 × 13` and one additional sentence explaining why the result was an
 upper bound on seedlings shipped. The 73.24-second reply gave 1,118, named
 three practical constraints, satisfied the response contract, and recorded
-completed delivery. This check used the older signed app.
+completed delivery. The runtime measured 24.61 seconds in turn learning and
+35.07 seconds in prefill and decode. Learning now logs the time spent
+teaching, loading history, updating relationships, and reading the exchange.
+The subject reader compares a multiword name to documents that contain the
+phrase. A document that contains separate words contributes no comparison.
+These changes still need signed timing measurements.
 
 On the same signed runtime, PhiCore received 61 consecutive residual
 transitions and selected the activation-geometry estimate for the observed
