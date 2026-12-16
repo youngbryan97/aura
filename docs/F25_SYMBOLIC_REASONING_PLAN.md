@@ -3447,6 +3447,27 @@ requires observations from the domain that uses the map.
 [Peyré, Cuturi and Solomon on relational alignment](https://proceedings.mlr.press/v48/peyre16.html).
 [Harnad on symbol grounding](https://arxiv.org/abs/cs/9906002).
 
+The standalone Structural Rosetta Stone passed all 11 of its tests in a
+local replay. The alignment code computes its first assignment from distance
+matrices and uses canonical IDs to score it. The multilingual adapter chooses
+the same authored 16-concept inventory in each language and uses small
+corpora built around that inventory. The acoustic experiment constructs
+its shapes from measured sharpness, so the sound-to-shape correlation
+measures that construction. Human judgments and independent recordings
+would provide a separate test. The full-rank anchor experiment establishes
+recovery for its constructed rigid transformation. Physical information
+bounds alone supply no theorem that two finite representations are isometric.
+
+Aura now checks a related idea on attributed transition records. When the
+observation labels differ, the worker adds a separate relation for which
+label each state reports. An exact search matches those relations alongside
+legal transitions, state owners, and terminal outcomes. This can recover
+both observation and action correspondences without a dictionary when
+the observed structure identifies them. A symmetric example keeps two
+valid readings open. One supplied observation anchor resolves the example.
+The worker independently checks the translated policy on the target model.
+It uses neither the lab's estimated couplings nor a neural model to grant a proof.
+
 In a 128-state chain with 20 repetitions, solving the renamed model took a
 median of 11.62 ms. Checking and transporting its certificate took 1.54 ms.
 Both proved the same 127-move result. A fresh native worker accepted a

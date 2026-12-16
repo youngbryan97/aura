@@ -335,6 +335,48 @@ async def test_action_correspondence_can_translate_anchored_observation_labels()
     assert not merged.complete and "merges distinct readings" in merged.text
 
 
+@pytest.mark.asyncio
+async def test_worker_discovers_both_observation_names_and_actions_without_a_dictionary():
+    from core.cognition.native_problem import work_out_native_problem
+
+    source, target, _, actions = _transfer()
+    observations = {"at checkpoint": "chime-f", "at approach": "pulsing bar", "settled": "chime-g"}
+    for row in target["states"].values():
+        row["observation"] = observations[row["observation"]]
+    source_certificate = abstract_finite_world(FiniteObservationWorld.model_validate(source))
+    result = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+        "inputs": {"source": source, "receipt": source_certificate, "target": target,
+                   "discover_actions": True, "discover_observations": True},
+    }), within_s=5)
+    assert result is not None and result.complete, None if result is None else result.text
+    evidence = result.receipt["worker_evidence"]
+    assert evidence["observed_correspondence"]["actions"] == actions
+    assert evidence["observed_correspondence"]["observations"] == {label: raw for raw, label in observations.items()}
+    assert recheck_finite_abstraction(FiniteObservationWorld.model_validate(target), evidence["certificate"])
+
+
+def test_joint_discovery_leaves_symmetric_observation_names_open_until_anchored():
+    from core.cognition.finite_state_abstraction import discover_finite_correspondences
+
+    def world(actions, observations):
+        return FiniteObservationWorld.model_validate({"start": "start", "states": {
+            "start": {"observation": observations[0], "transitions": dict(zip(actions, ("a", "b"), strict=True))},
+            "a": {"observation": observations[1], "terminal": 1},
+            "b": {"observation": observations[2], "terminal": 1},
+        }})
+
+    source = world(("save", "park"), ("free", "upper", "lower"))
+    target = world(("one", "two"), ("blink", "amber", "cyan"))
+    with pytest.raises(AmbiguousActionCorrespondence, match="more than one"):
+        discover_finite_correspondences(source, target, {}, {}, discover_actions=True)
+    actions, observations = discover_finite_correspondences(
+        source, target, {}, {"amber": "upper"}, discover_actions=True,
+    )
+    assert actions == {"one": "save", "two": "park"}
+    assert observations == {"blink": "free", "amber": "upper", "cyan": "lower"}
+
+
 def test_draw_strategy_avoids_a_forced_loss_and_transfers_from_legacy_proofs():
     world = FiniteObservationWorld.model_validate({
         "start": "start", "states": {

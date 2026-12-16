@@ -222,6 +222,7 @@ class _FiniteAbstractionTransfer(Form):
     actions: dict[str, str] = Field(default_factory=dict, max_length=128)
     observations: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     discover_actions: bool = False
+    discover_observations: bool = False
     show_certificate: bool = False
 
 

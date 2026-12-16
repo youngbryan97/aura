@@ -696,23 +696,30 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import (
         AmbiguousActionCorrespondence, FiniteObservationWorld, discover_finite_action_correspondence,
-        transfer_finite_abstraction,
+        discover_finite_correspondences, transfer_finite_abstraction,
     )
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     asked = "check reuse of the retained behavior classes"
     discover = given.get("discover_actions") is True
+    discover_observations = given.get("discover_observations") is True
     observations = given.get("observations", {})
+    observation_anchors = observations
     try:
         source = FiniteObservationWorld.model_validate(given["source"])
         target = FiniteObservationWorld.model_validate(given["target"])
         states, actions = given.get("states"), given.get("actions", {})
-        if discover:
+        if discover or discover_observations:
             if states is not None:
-                raise ValueError("action discovery derives the state correspondence from the two observed worlds")
-            actions = discover_finite_action_correspondence(
-                source, target, actions, observation_correspondence=observations,
-            )
+                raise ValueError("symbol discovery derives the state correspondence from the two observed worlds")
+            if discover_observations:
+                actions, observations = discover_finite_correspondences(
+                    source, target, actions, observations, discover_actions=discover,
+                )
+            else:
+                actions = discover_finite_action_correspondence(
+                    source, target, actions, observation_correspondence=observations,
+                )
         receipt = transfer_finite_abstraction(
             source, given["receipt"], target, states, actions, observation_correspondence=observations,
         )
@@ -722,22 +729,26 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
                   "An observation that distinguishes those choices would let me check the correspondence.")
         return asked, "transfer unresolved", method, {
             "status": "unresolved",
-            "next_observation": {"kind": "distinguish_action", "action": exc.target_action,
+            "next_observation": {"kind": f"distinguish_{exc.kind}", exc.kind: exc.target_action,
                                  "alternatives": exc.source_candidates},
         }
     except ValueError as exc:
         return asked, "transfer unresolved", str(exc), {"status": "unresolved"}
     result = _finite_abstraction_result(receipt, asked, show_certificate=given.get("show_certificate") is True)
-    if not discover and not observations:
+    if not (discover or observations or discover_observations):
         return result
     question, answer, method, certificate = result
     evidence: dict[str, Any] = {"actions": actions, "certificate_sha256": receipt["receipt_sha256"]}
-    if observations:
-        evidence["declared_observations"] = observations
+    if observation_anchors:
+        evidence["declared_observations"] = observation_anchors
+    if discover_observations:
+        evidence["observations"] = observations
     observed = {**evidence, "correspondence_sha256": canonical_request_hash(evidence)}
     correspondence = ", ".join(f"{json.dumps(name)} ↔ {json.dumps(actions[name])}" for name in sorted(actions))
     description = f"The observed action correspondence is {correspondence}. " if correspondence else ""
-    if observations:
+    if discover_observations:
+        description += "The observation labels were matched by their place in the transition models. "
+    elif observations:
         description += "This check uses the supplied correspondence between observation labels. "
     return question, answer, f"{description}{method}", {
         "status": "proved", "certificate": certificate, "observed_correspondence": observed,

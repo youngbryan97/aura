@@ -323,12 +323,13 @@ def _action_profiles(states: Mapping[str, FiniteStateObservation]) -> dict[str, 
 
 
 class AmbiguousActionCorrespondence(ValueError):
-    """Two verified renamings disagree on the identity of an action."""
+    """Two verified renamings disagree on the identity of an observed symbol."""
 
-    def __init__(self, first: Mapping[str, str], second: Mapping[str, str]) -> None:
-        super().__init__("more than one action correspondence fits the observed behavior")
-        self.target_action = min(name for name in first if first[name] != second[name])
-        self.source_candidates = tuple(sorted((first[self.target_action], second[self.target_action])))
+    def __init__(self, target: str, candidates: tuple[str, ...], *, kind: str = "action") -> None:
+        super().__init__(f"more than one {kind} correspondence fits the observed behavior")
+        self.target_action = target
+        self.source_candidates = candidates
+        self.kind = kind
 
 
 def discover_finite_action_correspondence(
@@ -338,6 +339,50 @@ def discover_finite_action_correspondence(
     """Bind action identities only when one renaming preserves observed transitions."""
     source_states, target_states = source.checked(), target.checked()
     target_states = _in_observation_frame(source_states, target_states, observation_correspondence)
+    return _discover_renaming(source_states, target_states, anchors)
+
+
+def _discovery_graph(states: Mapping[str, FiniteStateObservation]) -> dict[str, FiniteStateObservation]:
+    """Give each state an observation edge, separate from its actual transitions."""
+    graph = {"observation": FiniteStateObservation(observation="observed symbol")}
+    for name, row in states.items():
+        actions = {f"action:{action}": f"state:{following}" for action, following in row.transitions.items()}
+        actions[f"observation:{row.observation}"] = "observation"
+        graph[f"state:{name}"] = row.model_copy(update={"observation": "", "transitions": actions})
+    return graph
+
+
+def discover_finite_correspondences(
+    source: FiniteObservationWorld, target: FiniteObservationWorld,
+    action_anchors: Mapping[str, str], observation_anchors: Mapping[str, str],
+    *, discover_actions: bool,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Check action and observation names together, using optional independently supplied anchors."""
+    source_graph, target_graph = _discovery_graph(source.checked()), _discovery_graph(target.checked())
+    anchors = {f"action:{name}": f"action:{prior}" for name, prior in action_anchors.items()}
+    if not discover_actions:
+        for row in target.states.values():
+            for action in row.transitions:
+                anchors.setdefault(f"action:{action}", f"action:{action}")
+    anchors.update({f"observation:{name}": f"observation:{prior}" for name, prior in observation_anchors.items()})
+    try:
+        correspondences = _discover_renaming(source_graph, target_graph, anchors)
+    except AmbiguousActionCorrespondence as exc:
+        kind, _, name = exc.target_action.partition(":")
+        candidates = tuple(option.partition(":")[2] for option in exc.source_candidates)
+        raise AmbiguousActionCorrespondence(name, candidates, kind=kind) from exc
+    actions, observations = {}, {}
+    for target_name, source_name in correspondences.items():
+        kind, _, name = target_name.partition(":")
+        mapping = actions if kind == "action" else observations
+        mapping[name] = source_name.partition(":")[2]
+    return actions, observations
+
+
+def _discover_renaming(
+    source_states: Mapping[str, FiniteStateObservation], target_states: Mapping[str, FiniteStateObservation],
+    anchors: Mapping[str, str],
+) -> dict[str, str]:
     source_profiles, target_profiles = _action_profiles(source_states), _action_profiles(target_states)
     if len(source_profiles) > 128 or len(target_profiles) > 128:
         raise ValueError("action correspondence exceeded the symbol budget")
@@ -368,7 +413,8 @@ def discover_finite_action_correspondence(
             except ValueError:
                 return
             if verified is not None:
-                raise AmbiguousActionCorrespondence(verified, assigned)
+                different = min(name for name in verified if verified[name] != assigned[name])
+                raise AmbiguousActionCorrespondence(different, tuple(sorted((verified[different], assigned[different]))))
             verified = dict(assigned)
             return
         action, options = min(
