@@ -39,11 +39,11 @@ def _skill(monkeypatch, decision: dict[str, Any], said: list[str]):
     async def _understood(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"here": "a survey", "to_progress": "answer", "done_when": "submitted"}
 
-    async def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
+    def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
         return dict(decision)
 
     monkeypatch.setattr(skill, "_understand_page", _understood)
-    monkeypatch.setattr(skill, "_decide_next_actions", _decided)
+    monkeypatch.setattr(skill, "_next_observed_pursuit_action", _decided)
     monkeypatch.setattr(skill, "_asks_about_the_one_answering", lambda *_a: False)
     monkeypatch.setattr(skill, "_narrate", lambda step: said.append(str(step.get("why") or "")))
     monkeypatch.setattr(skill, "_say_out_loud", lambda line, *_a, **_k: said.append(str(line)))

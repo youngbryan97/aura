@@ -42,7 +42,7 @@ def _transcript(monkeypatch) -> tuple[SovereignBrowserSkill, list[str]]:
 
     rounds = {"n": 0}
 
-    async def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
+    def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
         rounds["n"] += 1
         if rounds["n"] > 1:
             return {"done": True, "actions": [], "why": "finished"}
@@ -65,7 +65,7 @@ def _transcript(monkeypatch) -> tuple[SovereignBrowserSkill, list[str]]:
         return None
 
     monkeypatch.setattr(skill, "_understand_page", _understood)
-    monkeypatch.setattr(skill, "_decide_next_actions", _decided)
+    monkeypatch.setattr(skill, "_next_observed_pursuit_action", _decided)
     monkeypatch.setattr(skill, "_handle_interact", _interacted)
     monkeypatch.setattr(skill, "_asks_about_the_one_answering", lambda *_a: False)
     monkeypatch.setattr(skill, "_narrate", lambda *_a, **_k: None)

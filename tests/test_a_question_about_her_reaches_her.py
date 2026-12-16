@@ -81,7 +81,7 @@ def test_the_split_is_wired_into_the_loop():
         "the detector must route the items, not merely exist"
     )
     routed = loop.index("_asks_about_the_one_answering(observation)")
-    whole_page = loop.index("_decide_next_actions(")
+    whole_page = loop.index("_next_observed_pursuit_action(")
     assert routed < whole_page, "items must be offered to her before the page is"
 
     body = inspect.getsource(SovereignBrowserSkill._decide_next_actions)

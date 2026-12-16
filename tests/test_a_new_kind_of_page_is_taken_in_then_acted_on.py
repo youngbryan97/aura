@@ -41,70 +41,23 @@ class _Browser:
         return page
 
 
-def _skill(understood: list[Any], settled: list[bool], expect: str = "") -> SovereignBrowserSkill:
-    """A decision that expects nothing particular, so no round is a surprise."""
-    skill = SovereignBrowserSkill.__new__(SovereignBrowserSkill)
-
-    async def _decide(goal, observation, history, understanding=None, **kw: Any):
-        settled.append(bool(kw.get("settled")))
-        if len(settled) > 2:
-            return {"done": True, "actions": []}
-        return {"actions": [{"index": 0, "type": "click"}], "why": "on", "expect": expect}
-
-    async def _understand(goal, observation, prior, mind, recalled="", acts_from=""):
-        understood.append(observation["url"])
-        return {"here": observation["url"], "to_progress": f"look {len(understood)}"}
-
-    async def _mind() -> str:
-        return ""
-
-    async def _interact(*_a: Any, **_k: Any) -> dict[str, Any]:
-        return {"ok": True}
-
-    skill._decide_next_actions = _decide
-    skill._understand_page = _understand
-    skill._assembled_mind = _mind
-    skill._handle_interact = _interact
-    return skill
-
-
 @pytest.mark.asyncio
-async def test_a_page_of_another_kind_is_taken_in_on_arrival():
-    understood: list[Any] = []
-    settled: list[bool] = []
-    pages = [
-        _page("https://a.example/", _LINKS),
-        _page("https://a.example/", _LINKS),
-        _page("https://a.example/test/", _START),
-        _page("https://a.example/test/", _START),
-        _page("https://a.example/test/1", _START),
-    ]
-    await _skill(understood, settled)._handle_pursue(_Browser(pages), None, "take the test", 3)
-    assert understood[:2] == ["https://a.example/", "https://a.example/test/"]
+async def test_unknown_page_keeps_action_open_without_asking_language(monkeypatch):
+    skill = SovereignBrowserSkill()
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("the language path cannot choose the next browser move")
+
+    monkeypatch.setattr(skill, "_understand_page", forbidden)
+    monkeypatch.setattr(skill, "_decide_next_actions", forbidden)
+    monkeypatch.setattr(skill, "_handle_interact", forbidden)
+    monkeypatch.setattr(skill, "_hold_for_reading", lambda _args: asyncio.sleep(0))
+    pages = [_page("https://a.example/", _LINKS), _page("https://a.example/test/", _START)]
+    result = await skill._handle_pursue(_Browser(pages), None, "use this tool", 2)
+    assert result["landed_total"] == 0 and result["completed"] is False
+    assert "browser_next_action_unbound" in result["error"]
 
 
-@pytest.mark.asyncio
-async def test_the_move_after_a_fresh_reading_is_settled():
-    understood: list[Any] = []
-    settled: list[bool] = []
-    pages = [_page("https://a.example/", _LINKS), _page("https://a.example/", _LINKS)]
-    await _skill(understood, settled)._handle_pursue(_Browser(pages), None, "take the test", 2)
-    assert settled[0] is True
-    assert settled[1] is False, "a second decision on the same page is worked out"
-
-
-@pytest.mark.asyncio
-async def test_a_page_that_did_not_do_what_she_expected_is_read_again():
-    understood: list[Any] = []
-    settled: list[bool] = []
-    pages = [_page("https://a.example/", _LINKS), _page("https://a.example/", _LINKS)]
-    await _skill(understood, settled, expect="a new page")._handle_pursue(
-        _Browser(pages), None, "take the test", 2
-    )
-    assert len(understood) == 2 and settled[:2] == [True, True]
-
-
-@pytest.mark.unit
 def test_a_settled_decision_does_not_open_her_private_channel(monkeypatch):
     skill = SovereignBrowserSkill()
     asked: list[dict[str, Any]] = []

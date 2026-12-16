@@ -52,7 +52,7 @@ class _Browser:
 def _skill_with(decisions, executed):
     skill = SovereignBrowserSkill.__new__(SovereignBrowserSkill)
 
-    async def _decide(goal, observation, history, understanding=None, *, said_before="", noticed="", settled=False):
+    def _decide(goal, observation, **kwargs):
         return decisions.pop(0) if decisions else {"done": True, "actions": []}
 
     async def _understand(goal, observation, prior, mind, recalled="", acts_from=""):
@@ -65,7 +65,7 @@ def _skill_with(decisions, executed):
         executed.append(list(actions))
         return {"ok": True}
 
-    skill._decide_next_actions = _decide
+    skill._next_observed_pursuit_action = _decide
     skill._understand_page = _understand
     skill._assembled_mind = _mind
     skill._handle_interact = _interact
@@ -283,7 +283,7 @@ class TestSheActsFromAnUnderstandingNotAStepCount:
         skill._understand_page = _counting_understand
         pages = [_page(), _page(url="https://example.com/q2"), _page(url="https://example.com/q3")]
         await skill._handle_pursue(_Browser(pages), None, "go", 2)
-        assert len(calls) == 1, "the page moved as expected, so nothing needed re-deriving"
+        assert calls == [], "browser interaction can proceed without a generated reading"
 
     @pytest.mark.asyncio
     async def test_a_violated_expectation_is_recorded_on_the_round(self):
@@ -498,7 +498,7 @@ class TestDoneBeforeActingIsNotDone:
         assert executed, "the second look should have produced an action"
 
     @pytest.mark.asyncio
-    async def test_done_after_work_is_accepted(self):
+    async def test_done_after_partial_work_is_unverified(self):
         executed: list = []
         skill = _skill_with(
             [
@@ -513,7 +513,7 @@ class TestDoneBeforeActingIsNotDone:
             "answer it",
             3,
         )
-        assert result["completed"] is True
+        assert result["completed"] is False and result["landed_total"] == 1
 
 
 class TestTheDecisionPromptStaysAffordable:

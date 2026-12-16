@@ -204,6 +204,16 @@ still needs a prior commitment, a revision based on a new observation within
 the same scope, and assessed stakes. The theory motivates this connection
 as one path to amusement. [Hurley, Dennett, and Adams](https://mitpress.mit.edu/9780262294812/inside-jokes/).
 
+## Browser decisions
+
+Browser pursuit takes moves from the current page through an exact operation
+binding or a native specialist. A named control needs one observed match and
+the same match on a fresh read. The existing interaction authority still
+owns execution. A page without a grounded next action leaves the goal open.
+Measured form answers keep their selected controls through narration. Only
+confirmed selections enter the browser's record of self-reports. Completion
+comes from the checked click, play or viewing outcome in the same pursuit.
+
 ## Self-initiated competency development
 
 Expose the semantic faculty as native operations that Aura can invoke on an

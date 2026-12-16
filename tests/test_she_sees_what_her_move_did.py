@@ -157,7 +157,7 @@ def _skill(monkeypatch, browser: _Toggle, noticed: list[str], judged: list[str])
     async def _understood(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"here": "a result", "to_progress": "read it"}
 
-    async def _decided(*_a: Any, **kw: Any) -> dict[str, Any]:
+    def _decided(*_a: Any, **kw: Any) -> dict[str, Any]:
         noticed.append(str(kw.get("noticed") or ""))
         return {
             "actions": [{"index": 0, "type": "click"}],
@@ -179,7 +179,7 @@ def _skill(monkeypatch, browser: _Toggle, noticed: list[str], judged: list[str])
 
     for name, value in {
         "_understand_page": _understood,
-        "_decide_next_actions": _decided,
+        "_next_observed_pursuit_action": _decided,
         "_handle_interact": _interacted,
         "_asks_about_the_one_answering": lambda *_a: False,
         "_narrate": lambda *_a, **_k: None,

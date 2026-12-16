@@ -10,7 +10,7 @@ import re
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -28,6 +28,7 @@ from core.governance.action_domain import ActionDomain
 from core.governance_context import get_active_governance
 from core.runtime.a_word_in import a_word_in
 from core.runtime.action_executor import ActionExecutor
+from core.runtime.argument_types import ArgumentType, ClauseContent, OperationInput
 from core.runtime.errors import record_degradation
 from core.runtime.skill_contract import ActionExpectation
 from core.runtime.still_getting_somewhere import it_got_somewhere
@@ -111,6 +112,41 @@ class BrowserAction(BaseModel):
         if self.type == "go" and not str(self.value or "").strip():
             raise ValueError("browser action go requires an address or words to look up")
         return self
+
+
+class _ObservedBrowserClick(OperationInput):
+    action: Literal["click", "press"]
+    target: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION]
+
+
+def _bind_requested_click(goal: str) -> str:
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    binding, _ = bind_exact_operation_request(
+        _ObservedBrowserClick, goal, eligible={"click", "press"}, action_selector="action",
+    )
+    if binding is None or not binding.ready:
+        return ""
+    return _ObservedBrowserClick.model_validate(binding.given, strict=True, extra="forbid").target
+
+
+def _requested_control(observation: Mapping[str, Any], name: str) -> str:
+    from .sovereign_browser_going import is_a_challenge
+
+    requested = " ".join(name.casefold().split())
+    matching = [
+        element for element in observation.get("elements") or ()
+        if isinstance(element, Mapping)
+        and " ".join(str(element.get("name") or "").casefold().split()) == requested
+    ]
+    if len(matching) != 1 or len(str(matching[0].get("name") or "")) >= 140:
+        return ""
+    element, = matching
+    selector = str(element.get("selector") or "")
+    if (not selector or selector.startswith("::") or element.get("secret") or element.get("disabled")
+            or is_a_challenge(element)):
+        return ""
+    return selector
 
 
 class BrowserInput(BaseModel):
@@ -1453,6 +1489,11 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
     #: hundred generations at once.
     PURSUE_PARALLEL_ITEMS = 8
 
+    @staticmethod
+    def _next_observed_pursuit_action(goal: str, observation: Mapping[str, Any], *, noticed: str = "") -> dict[str, Any]:
+        return (on_the_page.watched_first(observation, goal) or played_first(observation, goal)
+                or {"error": "browser_next_action_unbound", "why": noticed})
+
     async def _handle_pursue(
         self,
         browser: PhantomBrowser,
@@ -1489,12 +1530,11 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         #: Whether she has yet said what she expects this thing to report.
         forecast_made = False
         last_good_url = str(url or "")
-        understanding: dict[str, Any] | None = None
-        surprised, shape = False, ""
+        shape = ""
         # The heartbeat and the per-pursuit holders first: the mind built next
         # is the one every round of this pursuit reads.
         still_going = _saying_it_moves_for(action_context)
-        mind = await self._assembled_mind()
+        mind = ""
         stalled = 0
         last_signature = ""
         #: Every page state this run has already been in, and the controls whose
@@ -1512,6 +1552,8 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         signed_in_at: set[str] = set()
         observation: dict[str, Any] = {}
         completed = False
+        bound_goal = None
+        requested_click = ""
 
         # What she has already done survives however this ends.
         #
@@ -1552,8 +1594,19 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     )
                     break
 
-                signed = await signs_in_once(observation, signed_in_at, lambda: self._handle_interact(
-                    browser, None, None, action_context=action_context, signs_in=True))
+                if goal != bound_goal:
+                    requested_click = await asyncio.to_thread(_bind_requested_click, goal)
+                    bound_goal = goal
+                if requested_click:
+                    selector = _requested_control(observation, requested_click)
+                    if not selector:
+                        steps.append({"error": "browser_control_unbound"})
+                        break
+
+                signed = None if requested_click else await signs_in_once(
+                    observation, signed_in_at, lambda: self._handle_interact(
+                        browser, None, None, action_context=action_context, signs_in=True),
+                )
                 if signed is not None:
                     steps.append(signed)
                     if signed["ok"]:
@@ -1595,28 +1648,30 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     stalled = 0
                 last_signature = signature
                 current_url = str(observation.get("url") or "")
-                arrived = bool(current_url) and current_url != last_good_url
                 if current_url:
                     last_good_url = current_url
                 if exhausted:
                     continue  # nothing here is untried: look again, do not ask
 
-                # Form the understanding on arrival at each kind of page, and revise
-                # it when the page surprises her — not every round, and not on the
-                # next page of the same form. A person takes in a new place, acts
-                # until something does not match, and looks again.
-                shape_before, shape, understood_before = shape, self._page_shape(observation), understanding
-                surprised, understanding = await _understand_the_page_again(
-                    goal=goal,
-                    mind=mind,
-                    observation=observation,
-                    self=self,
-                    shape=shape,
-                    surprised=surprised or (arrived and shape != shape_before),
-                    understanding=understanding,
-                    acts_from=None if self._asks_about_the_one_answering(observation) else (
-                        lambda: self._acting_context(steps, said_before=said_before, noticed=noticed)),
-                )
+                if requested_click:
+                    fresh = await browser.observe(principal="owner")
+                    if (not fresh or fresh.get("url") != observation.get("url")
+                            or _requested_control(fresh, requested_click) != selector):
+                        steps.append({"error": "browser_control_changed"})
+                        break
+                    action = BrowserAction(type="click", selector=selector)
+                    report = await self._make_each_move(browser, [(action, "")], action_context=action_context)
+                    rows = report.get("action_report") or ()
+                    completed = (report.get("ok") is True and len(rows) == 1
+                                 and isinstance(rows[0], Mapping) and rows[0].get("ok") is True)
+                    steps.append({
+                        "asked": goal, "chose": [requested_click], "kinds": ["click"],
+                        "url": observation.get("url"), "ok": completed, "landed": int(completed),
+                        **({} if completed else {"error": "browser_click_unverified"}),
+                    })
+                    break
+
+                shape = self._page_shape(observation)
 
                 decision = None
                 shaped_like_a_scale = self._asks_about_the_one_answering(observation)
@@ -1642,6 +1697,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     # that answered thirty-two items and reached its results.
                     if not forecast_made:
                         forecast_made = True
+                        mind = await self._assembled_mind()
                         # From where her record puts her on what is in front
                         # of her, measured before anything is said about it.
                         from .sovereign_browser_understanding import measure_the_screen
@@ -1668,17 +1724,10 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                             )
                             await self._hold_for_reading(read_it)
                     decision = await self._answer_each_question(
-                        goal, observation, steps, understanding, on_progress=still_going
+                        goal, observation, steps, None, on_progress=still_going
                     )
                 if decision is None:
-                    decision = (
-                        on_the_page.watched_first(observation, goal) or played_first(observation, goal)
-                        or self._what_her_reading_chose(observation, goal)
-                        or await self._decide_next_actions(
-                            goal, observation, steps, understanding, said_before=said_before,
-                            noticed=noticed, settled=understanding != understood_before,
-                        )
-                    )
+                    decision = self._next_observed_pursuit_action(goal, observation, noticed=noticed)
                 # Completion belongs to the checked effect in this pursuit.
                 # A declaration by a language path cannot finish a goal.
                 if decision.get("done") is True:
@@ -1711,7 +1760,6 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     stalled += 1
                     if stalled >= self.PURSUE_STALL_LIMIT:
                         break
-                    surprised = True
                     continue
                 # The same list she was shown, in the same order. Rendering a ranked subset and resolving against the
                 # raw list would mean index 3 named one control on screen and a different one in the click — the
@@ -1722,9 +1770,6 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 # One move is one action and the words she would say for it. Kept together so the loop can say that
                 # one and then make that one, in order, rather than making every choice and then reading out a list of
                 # what it had done.
-                # A click whose index names another control than her reason does is taken to the one she gave her
-                # reason for (``_the_one_she_means``).
-                decision = self._the_one_she_means(decision, elements)
                 moves = _moves_from_the_decision(decision, elements)
                 # Where the links she clicks to a video lead: the page opens on what she chose (with_what_plays). A link
                 # to a video says how long it is; a link to a channel or a list does not, and the video its page plays
@@ -1745,7 +1790,6 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     stalled += 1
                     if stalled >= self.PURSUE_STALL_LIMIT:
                         break
-                    surprised = True
                     continue
                 if chose_the_drawing(moves) or on_the_page.handed_over(moves):  # played by sight, talked on or watched, on her own page
                     steps.append(await (played_on_the_drawing if chose_the_drawing(moves) else on_the_page.handed_over(moves))(browser, goal, observation))
@@ -1814,6 +1858,14 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     report=report,
                 )
                 steps[-1]["landed"] = landed
+                resolved = decision.get("resolved_actions") or ()
+                if (isinstance(rows, list) and len(rows) == len(planned) == len(resolved)
+                        and not decision.get("actions")):
+                    steps[-1]["measured_positions"] = [
+                        position["parts"] for position, row in zip(resolved, rows, strict=True)
+                        if isinstance(position.get("parts"), Mapping)
+                        and isinstance(row, Mapping) and row.get("ok") is True
+                    ]
                 if not report.get("ok") and not landed:
                     steps[-1]["error"] = str(report.get("error") or "interaction_failed")
                     continue  # one bad round: the control is retired, she looks again, the stall counter ends a dead page
@@ -1829,7 +1881,6 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 steps[-1]["moved"] = moved
                 self._record_expectation_outcome(expected, moved)
                 if expected and not moved:
-                    surprised = True
                     self._learn_from_surprise(shape, expected, observation)
         except Exception as exc:
             record_degradation(
@@ -1852,7 +1903,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         # see checked; `concluded` was read where the account is written and
         # written by nothing.
         concluded = ""
-        if self._landed_anything(steps):
+        if self._landed_anything(steps) and not requested_click:
             concluded = await self._hold_the_outcome_against_what_she_said(
                 goal, said_before, with_what_was_seen_here(final or observation, seen_here), mind
             )

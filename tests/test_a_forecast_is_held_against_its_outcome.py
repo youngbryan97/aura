@@ -42,7 +42,7 @@ def _skill(monkeypatch, asked: list[str], landed: bool = True):
     async def _understood(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"here": "a result", "to_progress": "read it", "done_when": "read"}
 
-    async def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
+    def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
         rounds["n"] += 1
         if rounds["n"] == 1 and landed:
             return {"actions": [{"index": 0, "type": "click"}], "why": "press it", "done": False}
@@ -56,7 +56,7 @@ def _skill(monkeypatch, asked: list[str], landed: bool = True):
         return "I said ENTP and the page says ENTP, which reads true to me."
 
     monkeypatch.setattr(skill, "_understand_page", _understood)
-    monkeypatch.setattr(skill, "_decide_next_actions", _decided)
+    monkeypatch.setattr(skill, "_next_observed_pursuit_action", _decided)
     monkeypatch.setattr(skill, "_handle_interact", _interacted)
     monkeypatch.setattr(skill, "_asks_about_the_one_answering", lambda *_a: False)
     monkeypatch.setattr(skill, "_narrate", lambda *_a, **_k: None)

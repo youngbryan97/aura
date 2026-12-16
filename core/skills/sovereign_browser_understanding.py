@@ -1682,7 +1682,7 @@ class _UnderstandsThePage(_AnswersWhatThePageAsks, _PlacesHerself):
         """
 
         stated = [
-            step for step in steps if step.get("chose") and step.get("ok") is not False
+            position for step in steps for position in step.get("measured_positions", ())
         ]
         if not stated:
             return
@@ -1694,10 +1694,10 @@ class _UnderstandsThePage(_AnswersWhatThePageAsks, _PlacesHerself):
             record_degradation("sovereign_browser.retain_positions", exc, severity="warning")
             return
 
-        for step in stated:
-            asked = str(step.get("asked") or "").strip()
-            chose = ", ".join(step.get("chose") or [])
-            why = str(step.get("why") or "").strip()
+        for position in stated:
+            asked = str(position.get("asks") or "").strip()
+            chose = str(position.get("chose") or "").strip()
+            why = str(position.get("said") or "").strip()
             if not chose:
                 continue
             line = f"On \u201c{asked}\u201d I answered: {chose}."

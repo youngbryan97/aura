@@ -60,7 +60,7 @@ def _skill(monkeypatch, said: list[str], forecast: str = "I expect it to call me
             "done": False,
         }
 
-    async def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
+    def _decided(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"done": True, "actions": [], "why": "finished"}
 
     async def _interacted(_b, _u, actions, **_k: Any) -> dict[str, Any]:
@@ -78,7 +78,7 @@ def _skill(monkeypatch, said: list[str], forecast: str = "I expect it to call me
     monkeypatch.setattr(skill, "_understand_page", _understood)
     monkeypatch.setattr(skill, "_what_she_expects_it_to_say", _expects)
     monkeypatch.setattr(skill, "_answer_each_question", _answered)
-    monkeypatch.setattr(skill, "_decide_next_actions", _decided)
+    monkeypatch.setattr(skill, "_next_observed_pursuit_action", _decided)
     monkeypatch.setattr(skill, "_handle_interact", _interacted)
     monkeypatch.setattr(skill, "_narrate", lambda *_a, **_k: None)
     monkeypatch.setattr(skill, "_narrate_decision", lambda *_a, **_k: "")
