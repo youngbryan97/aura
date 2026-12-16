@@ -215,6 +215,39 @@ def all_records() -> list[GoalRecord]:
     return records
 
 
+def describe_recent_mending() -> str:
+    """Read repair outcomes from their own records, independently of the agenda."""
+    from heapq import nlargest
+
+    recent = []
+    for path in records_dir().glob("mend-*.json"):
+        try:
+            recent.append((path.stat().st_mtime, path.stem))
+        except FileNotFoundError:
+            continue  # A record removed during this read cannot supply evidence.
+    for _mtime, slug in nlargest(6, recent):
+        if (record := load(slug)) is None:
+            continue
+        checked = record.last_check
+        if record.checked_source_landing():
+            return "My most recent repair record shows that the change landed and passed its checks on the target source."
+        if record.status == STALLED and checked.get("passed") is False:
+            if checked.get("why") == "its test did not raise what she raised":
+                return ("I tried to reproduce the fault. The test didn't reproduce the failure I saw, "
+                        "so I stopped before making a change on that evidence.")
+            if checked.get("by_design") is True:
+                return "My most recent repair stopped at an authorization boundary before I could accept a change."
+            return "My most recent repair attempt stopped during checking. Its record shows no verified change from that attempt."
+        if record.status == OFFERED:
+            return "I made a repair draft. Its record shows it is still waiting to clear the checks for that source revision."
+        if record.status == WORKING:
+            if record.observed_progress_since(0):
+                return "The repair has recorded successful checks along the way. It still needs a verified source change."
+            return "I have a work record for the repair. It has yet to record a successful check or a verified source change."
+        return "My most recent repair record does not establish that a checked change landed."
+    return "I couldn't find a recent repair record to report from."
+
+
 async def save(record: GoalRecord) -> None:
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway

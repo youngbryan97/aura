@@ -73,6 +73,7 @@ class SelfQuestion(StrEnum):
     BELIEF_HISTORY = "belief_history"
     CAPABILITY = "capability"
     SELF_PRESENCE = "self_presence"
+    REPAIR_PROGRESS = "repair_progress"
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +269,11 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
         inverted = any(word.i < subject.i and word.dep_ == "aux" for word in root.children)
         if not (addressed or owned) or not (sentence.text.rstrip().endswith("?") or inverted or root.i < subject.i):
             continue
+        if (owned and subject.lemma_ in {"repair", "mend"} and root.lemma_ in {"go", "progress", "be"}
+                and any(word.lemma_ in {"self", "code"} and word.dep_ == "compound" for word in subject.children)
+                and any(word.lemma_ in {"how", "where"} and word.tag_ == "WRB" for word in root.children)):
+            readings.append((SelfQuestion.REPAIR_PROGRESS, sentence.text))
+            continue
         if root.lemma_ == "be":
             nominal = any(word.dep_ == "attr" and word.pos_ in {"NOUN", "PROPN", "PRON"} for word in root.children)
             outside_complement = any(
@@ -363,6 +369,10 @@ def _read_operational_self(objective: str) -> OperationalSelfEvidence:
         from core.runtime.live_mind_snapshot import describe_self_presence
 
         parts.append(describe_self_presence())
+    if SelfQuestion.REPAIR_PROGRESS in questions:
+        from core.agency.her_goal_at_work import describe_recent_mending
+
+        parts.append(describe_recent_mending())
     remaining = [clause for kind, clause in clauses if kind is SelfQuestion.STATE]
     architecture = questions & {SelfQuestion.IDENTITY, SelfQuestion.CAPABILITY}
     if not architecture:

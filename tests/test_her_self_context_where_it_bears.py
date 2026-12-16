@@ -59,6 +59,21 @@ def test_a_self_question_does_not_take_custody_of_a_separate_external_question()
     assert her.operational_self_questions("How would you define yourself as software?") == (her.SelfQuestion.IDENTITY,)
 
 
+def test_code_repair_progress_reports_the_checked_attempt_rather_than_queue_priority(tmp_path, monkeypatch):
+    from core.agency import her_goal_at_work
+
+    monkeypatch.setattr(her_goal_at_work, "records_dir", lambda: tmp_path)
+    record = her_goal_at_work.GoalRecord(
+        goal="Repair the failing check", slug="mend-the-failing-check", status=her_goal_at_work.STALLED,
+        last_check={"passed": False, "why": "its test did not raise what she raised"},
+    )
+    (tmp_path / f"{record.slug}.json").write_text(json.dumps(record.to_dict()))
+    answer, complete = her.read_operational_identity("How is your code repair going?")
+    assert complete and "I tried to reproduce the fault" in answer
+    assert "before making a change" in answer
+    assert her.read_operational_identity("How is your bicycle repair going?") == ("", False)
+
+
 def test_architecture_report_retains_known_capabilities_and_reports_unread_registries(monkeypatch):
     from core.cognition import what_she_can_do as catalogue
 

@@ -14,6 +14,8 @@ include_rules = [
     "+core.conversation",
 
     # What this package reaches for today.
+    # Owner self-reports read receipts for Aura's own repair work.
+    "+core.agency.her_goal_at_work",
     "+core.autonomy",
     "+core.brain",
     "+core.capability_engine",
