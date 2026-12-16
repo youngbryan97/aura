@@ -12689,30 +12689,6 @@
       "scope": "<module>.PlanFailureMemory.__init__"
     },
     {
-      "callee": "plan_path.unlink",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/planning/planner.py",
-      "scope": "<module>.Planner.clear_persisted_plan"
-    },
-    {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/planning/planner.py",
-      "scope": "<module>.Planner.save_to_disk"
-    },
-    {
-      "callee": "plan_path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/planning/planner.py",
-      "scope": "<module>.Planner.save_to_disk"
-    },
-    {
       "callee": "db_path.parent.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17658,6 +17634,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "0a993b72e688b800993acf41f966c6e5942caa89c515cf3d53016f0e443c6901",
+  "inventory_sha256": "c302f75383d0dee25449071f3627b6f5176ae44744ffa4d565cb4797ad54822e",
   "schema_version": 1
 }
