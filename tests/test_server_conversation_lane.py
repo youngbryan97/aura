@@ -18679,6 +18679,10 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
     ("I've got four lengths of cable, each between 2 and 3 metres long. "
      "After removing two lengths, will I have at least 5 metres left? How would you label them for storage?",
      "the total would be 4 to 6 metres"),
+    ("Suppose we have seven spools of cord, each between 4 and 9 feet long. "
+     "If I use three spools, can I be sure at least 18 feet will remain? "
+     "What is a simple way to label the leftover cord so a volunteer can quickly decide whether to bring a spare?",
+     "the total would be 16 to 36 feet"),
     (_supporting_native_problem("python syntax", {"source": "answer = 2 + 3"}),
      "0 explicit call expression(s). This check observed source structure. It recorded no execution"),
     (_supporting_native_problem("python syntax", {"source": "answer = sample(); report(answer)"}),
@@ -19571,3 +19575,19 @@ def test_source_computation_does_not_treat_an_action_or_quote_as_its_reply(follo
     from core.cognition.operation_requests import question_boundary_after_operation
 
     assert question_boundary_after_operation("Fetch https://example.org/capacity and solve it. " + following) is None
+
+
+def test_a_hypothetical_inventory_measures_the_group_in_its_postposed_description():
+    from core.cognition.quantity_remainders import read_inventory_remainder
+
+    question = ("If I use three spools, can I be sure at least 18 feet will remain? "
+                "What is a simple way to label the leftover cord?")
+    model = read_inventory_remainder(
+        "Suppose we have seven spools of cord, each between 4 and 9 feet long. " + question,
+    )
+    assert model is not None
+    assert (model.total, model.removed, model.lower, model.upper, model.threshold) == (7, 3, 4, 9, 18)
+    assert model.hypothetical
+    assert read_inventory_remainder(
+        "Suppose we have seven spools of cord, with three spare cables each between 4 and 9 feet long. " + question
+    ) is None

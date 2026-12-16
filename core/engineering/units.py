@@ -273,6 +273,7 @@ UNITS: dict[str, tuple[float, Dimension, float]] = {
     "inch": (0.0254, LENGTH, 0.0),
     "ft": (0.3048, LENGTH, 0.0),
     "foot": (0.3048, LENGTH, 0.0),
+    "feet": (0.3048, LENGTH, 0.0),
     "yd": (0.9144, LENGTH, 0.0),
     "mile": (1609.344, LENGTH, 0.0),
     "nmi": (1852.0, LENGTH, 0.0),

@@ -134,9 +134,25 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
             if not total or measured is None:
                 continue
             lower, upper, start, unit, dimension, unit_words = measured
-            if not any(token.lemma_ == "each" for token in sentence if noun.i < token.i < start.i):
+            distributives = tuple(token for token in sentence if noun.i < token.i < start.i and token.lemma_ == "each")
+            if len(distributives) != 1:
                 continue
-            if not any(parent in (noun, root) for parent in start.ancestors):
+            each, = distributives
+            if each.head.pos_ == "NOUN" and each.head.i < each.i and each.head != noun:
+                continue
+            if any(token.pos_ == "NOUN" and _count(token) is not None
+                   for token in sentence if noun.i < token.i < each.i):
+                continue
+            ancestors = tuple(start.ancestors)
+            # A postposed descriptive clause can belong to the speech
+            # frame in the dependency parse. Its distributive subject still
+            # attaches the measurement to the counted group it follows.
+            predicate = each.head
+            attached_to_inventory = any(parent in (noun, root) for parent in ancestors)
+            descriptive = (hypothetical and each.dep_ == "nsubj" and predicate in ancestors
+                           and predicate.dep_ == "advcl" and predicate.head == sentence.root
+                           and predicate.pos_ == "ADJ")
+            if not (attached_to_inventory or descriptive):
                 continue
             found.append((index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
     if len(found) != 1:

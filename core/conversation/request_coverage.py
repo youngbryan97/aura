@@ -182,6 +182,13 @@ _MEASURED_POINT = re.compile(
 _MEASURED_INTERVAL = re.compile(
     rf"\[\s*(?P<lower>{_MEASURED_NUMBER})\s*,\s*(?P<upper>{_MEASURED_NUMBER})\s*\]\s*(?P<unit>{_SIMPLE_UNIT})"
 )
+_MEASURED_INTERVAL_FORMS = (
+    _MEASURED_INTERVAL,
+    re.compile(rf"(?<![\w./])(?P<lower>{_MEASURED_NUMBER})\s+(?:to|through)\s+"
+               rf"(?P<upper>{_MEASURED_NUMBER})\s+(?P<unit>{_SIMPLE_UNIT})", re.IGNORECASE),
+    re.compile(rf"\bbetween\s+(?P<lower>{_MEASURED_NUMBER})\s+and\s+"
+               rf"(?P<upper>{_MEASURED_NUMBER})\s+(?P<unit>{_SIMPLE_UNIT})", re.IGNORECASE),
+)
 _MINIMUM_QUANTITY_RE = re.compile(
     rf"\b(?:at\s+least|no\s+fewer\s+than|a\s+minimum\s+of|minimum(?:\s+of)?)\s+"
     rf"(?P<count>{_COUNT_TOKEN})\s+"
@@ -1022,13 +1029,14 @@ def _addresses_measured_minimum(request: re.Match[str], minimum: int, body: str)
         return False
     intervals = set()
     if request.string.rstrip().endswith("?"):
-        for match in _MEASURED_INTERVAL.finditer(body):
-            try:
-                interval = _measured_quantity(match["lower"], match["unit"], match["upper"])
-            except (ValueError, ZeroDivisionError):
-                continue
-            if interval.dimension == target.dimension:
-                intervals.add(interval)
+        for form in _MEASURED_INTERVAL_FORMS:
+            for match in form.finditer(body):
+                try:
+                    interval = _measured_quantity(match["lower"], match["unit"], match["upper"])
+                except (ValueError, ZeroDivisionError):
+                    continue
+                if interval.dimension == target.dimension:
+                    intervals.add(interval)
     declared_minima = {match.start("count") for match in _MINIMUM_QUANTITY_RE.finditer(body)}
     for match in _MEASURED_POINT.finditer(body):
         try:

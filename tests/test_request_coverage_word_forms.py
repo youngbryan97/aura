@@ -92,3 +92,21 @@ def test_without_a_unique_compatible_interval_the_threshold_stays_open(answer):
 
     shape = analyze_prompt_shape("Can we promise at least 6 metres? Give the range.")
     assert "Can we promise at least 6 metres?" in unanswered_question_parts(answer, shape)
+
+
+def test_physical_threshold_reads_irregular_unit_plural_across_a_conditional_question():
+    from core.runtime.structured_input import analyze_prompt_shape
+
+    shape = analyze_prompt_shape(
+        "If I use three spools, can I be sure at least 18 feet will remain? "
+        "What is a simple way to label the leftover cord?"
+    )
+    answer = (
+        "No, the range of cord left is 16 to 36 feet. You cannot guarantee 18 feet. "
+        "Label each spool with its measured length so a volunteer can check the cord without unwinding it."
+    )
+    assert unanswered_question_parts(answer, shape) == []
+    wrong_dimension = answer.replace("feet", "seconds")
+    assert "If I use three spools, can I be sure at least 18 feet will remain?" in unanswered_question_parts(
+        wrong_dimension, shape,
+    )
