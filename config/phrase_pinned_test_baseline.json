@@ -1,6 +1,6 @@
 {
-  "total": 253,
-  "files": 117,
+  "total": 250,
+  "files": 115,
   "by_file": {
     "tests/conversation/test_choice_consistency.py": 2,
     "tests/conversation/test_claimed_write_effects.py": 2,
@@ -65,7 +65,6 @@
     "tests/test_her_state_is_read_once_a_prompt.py": 2,
     "tests/test_her_unfinished_answer_beats_an_apology.py": 1,
     "tests/test_her_world_is_what_she_measures.py": 5,
-    "tests/test_identity_and_trace_integrity.py": 1,
     "tests/test_image_is_any_image.py": 2,
     "tests/test_immune_state_integrity.py": 1,
     "tests/test_integrity_claims_cluster.py": 1,
@@ -99,7 +98,6 @@
     "tests/test_scaffolding_is_not_evidence.py": 1,
     "tests/test_server_conversation_lane.py": 3,
     "tests/test_server_runtime_contract.py": 4,
-    "tests/test_she_answers_in_words_and_the_control_follows.py": 2,
     "tests/test_she_can_actually_find_out_how_something_is_done.py": 1,
     "tests/test_she_can_read_her_own_effort.py": 1,
     "tests/test_she_clears_what_is_in_front_of_her.py": 1,
@@ -184,7 +182,6 @@
     "tests/test_research_cycle_runtime_hardening.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
     "tests/test_routing_consults_what_actually_ran.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
     "tests/test_scaffolding_is_not_evidence.py": "2026-08-22: 127 assertions across roughly fifty test files, all written between 2026-08-13 and 2026-08-22 by work other than this pass. Each one is a test that fails when someone improves a message. Converting them to behavioural assertions is real work on tests I did not write; the count is recorded and pinned here so it cannot rise again unexplained.",
-    "tests/test_she_answers_in_words_and_the_control_follows.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",
     "tests/test_she_can_actually_find_out_how_something_is_done.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",
     "tests/test_she_can_read_her_own_effort.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",
     "tests/test_she_clears_what_is_in_front_of_her.py": "2026-12-09: The classifier now reads removal guards, code cut from a longer line and escaped quotes for what they are: 407 counted, 258 real. The 65 files that rose gained their pins on main between 14 Nov and 9 Dec while this ratchet was red. They are recorded as they stand, not paid down.",

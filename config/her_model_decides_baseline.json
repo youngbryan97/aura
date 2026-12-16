@@ -59,7 +59,6 @@
   "core/orchestrator/mixins/message_handling.py:MessageHandlingMixin._process_user_input_core": 1,
   "core/orchestrator/mixins/message_handling.py:MessageHandlingMixin._process_user_input_core_response": 2,
   "core/perception/sensory_integration.py:VisionSystem.analyze": 1,
-  "core/phases/cognitive_routing_unitary.py:CognitiveRoutingPhase._execute_llm": 1,
   "core/phases/response_generation.py:ResponseGenerationPhase.execute": 1,
   "core/phases/response_generation_unitary.py:UnitaryResponsePhase.execute": 3,
   "core/phases/response_generation_unitary.py:UnitaryResponsePhase.execute._repair_symbolically_rejected_answer": 1,

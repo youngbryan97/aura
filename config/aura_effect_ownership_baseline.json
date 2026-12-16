@@ -7836,14 +7836,6 @@
       "callee": "core.runtime.network_gateway.get_network_gateway().request",
       "canonical_owner": false,
       "category": "network_gateway",
-      "count": 2,
-      "path": "core/brain/react_loop.py",
-      "scope": "<module>.ActionExecutor._execute_web_search._deep_crawl"
-    },
-    {
-      "callee": "core.runtime.network_gateway.get_network_gateway().request",
-      "canonical_owner": false,
-      "category": "network_gateway",
       "count": 1,
       "path": "core/bus/sensory_gate.py",
       "scope": "<module>.SensoryGateActor._handle_search.fetch"
@@ -17634,6 +17626,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "c302f75383d0dee25449071f3627b6f5176ae44744ffa4d565cb4797ad54822e",
+  "inventory_sha256": "7ba739e79abb5d1843ae7377482737f2e764e567895807da2ede0b2ad5505b9c",
   "schema_version": 1
 }
