@@ -3745,6 +3745,15 @@ in 1.89 seconds. Reordering the operations produced a counterexample in
 retained positions and recovered the point at ordinal 2 of 5. Each reply
 replayed from the same delivery, with zero foreground model generations.
 
+The same signed process also answered an ordinary workshop question about
+three equal ribbon rolls, each 5 to 7 metres long. It calculated that one
+roll remains after using two. It explained why six metres cannot be
+guaranteed and gave practical packing and labeling advice. The response
+completed in 206.34 seconds and replayed under the same turn ID. The live
+contract recorded the full mind path, one foreground generation, and
+`unproven_runtime_output`. It did not establish that a native computation
+supplied the number or that all of the surrounding advice was verified.
+
 When a calibration is consistent but incomplete, the Floor now searches for
 a retained source position outside the affine span of the known pairs. Its
 receipt can name a source position and the target coordinates still needed.

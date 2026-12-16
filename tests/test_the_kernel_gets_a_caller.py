@@ -87,8 +87,19 @@ def test_the_diagnostic_shows_families_before_anything_is_wrong():
     assert how_it_has_gone()[0]["persistent"] is False
 
 
-def test_the_kernel_installs_through_its_own_gate():
-    """It had a complete gate and nobody to open it. This is the something."""
+@pytest.fixture
+def another_transfer_observation(monkeypatch):
+    """Score the proposed native program against independently supplied inputs."""
+    holdout = (-7, 0, 13, 29)
+
+    def independently_check(_name, _before, _cases):
+        candidates = the_kernel().operators().values()
+        return any(all(operator.fn(x) == 2 * x for x in holdout) for operator in candidates)
+
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", independently_check)
+
+
+def test_the_kernel_installs_after_a_separate_check(another_transfer_observation):
     kernel = the_kernel()
     kernel._residuals.clear()  # noqa: SLF001
     kernel._operators.clear()  # noqa: SLF001
@@ -114,7 +125,7 @@ def test_unlabelled_probes_do_not_certify_returning_constants():
     assert not the_kernel().operators()
 
 
-def test_installed_terms_return_to_search_and_rollback_removes_them():
+def test_installed_terms_return_to_search_and_rollback_removes_them(another_transfer_observation):
     from core.cognition.what_she_already_knows_how_to_say import (
         what_she_already_knows_how_to_say,
     )
@@ -129,7 +140,7 @@ def test_installed_terms_return_to_search_and_rollback_removes_them():
     assert operator.term not in what_she_already_knows_how_to_say()
 
 
-def test_learned_leaf_changes_matched_depth_search_with_lesion_and_rescue(monkeypatch):
+def test_learned_leaf_changes_matched_depth_search_with_lesion_and_rescue(monkeypatch, another_transfer_observation):
     from core.cognition import what_she_already_knows_how_to_say as library
     from core.cognition.an_operator_she_invents import _a_candidate_for
 
@@ -186,7 +197,7 @@ def test_outer_rejection_restores_operator_semantics_and_lineage(monkeypatch):
     assert the_kernel().report()["considered"] > 0
 
 
-def test_exception_rolls_back_invention_and_keeps_observations():
+def test_exception_rolls_back_invention_and_keeps_observations(another_transfer_observation):
     from core.cognition.what_she_can_take_back import only_if_it_pays
 
     offer_inventing_an_operator()

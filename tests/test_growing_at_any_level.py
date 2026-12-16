@@ -214,6 +214,13 @@ def test_the_answering_path_grows_two_levels_when_the_family_needs_them(
             for index in range(size)
         )
 
+    # A separate length was observed before the requested examples arrived.
+    # It is never shown to the candidate constructor and can reject a rule
+    # that just hard-codes the positions of a five-item sequence.
+    unseen = [(*state, extra) for state, extra in zip(STATES, (7, 2, 5, 4, 3, 9), strict=True)]
+    check = tuple((state, rule(state)) for state in unseen)
+    record.note_an_episode(sequence_induction._what_family_this_is(check), route=None, walked=0, about=check)
+
     asked = (9, 8, 7, 6, 5)
     text = " ".join(
         f"{' '.join(map(str, state))} becomes {' '.join(map(str, rule(state)))}."
