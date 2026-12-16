@@ -14,16 +14,25 @@ the deterministically-tested core and the live wiring is a thin, swappable edge.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from core.capabilities.post_action_verifier import VerificationResult
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
-from core.skills.fluid_executor import Step
+from core.runtime.tool_result_contracts import (
+    tool_effect_can_be_retried,
+    tool_execution_outcome,
+    tool_receipt_is_unconfirmed,
+    undispatched_tool_deferral,
+)
+from core.skills.fluid_executor import Step, StepActionResult
 
 logger = logging.getLogger("Aura.DesktopPlanner")
 
@@ -31,32 +40,53 @@ _DESKTOP = Path(os.path.expanduser("~/Desktop"))
 
 
 class DesktopAdapter:
-    """Clean desktop action surface. Default impl dispatches to the computer_use skill."""
+    """Admit a typed desktop action and carry the outcome back to the plan."""
 
-    async def open_app(self, name: str) -> None:
-        await self._dispatch("open_app", app_name=name)
+    async def open_app(self, name: str) -> StepActionResult:
+        return await self._dispatch("open_app", name)
 
-    async def open_url(self, url: str) -> None:
-        await self._dispatch("open_url", url=url)
+    async def open_url(self, url: str) -> StepActionResult:
+        return await self._dispatch("open_url", url)
 
-    async def type_text(self, text: str) -> None:
-        await self._dispatch("type", text=text)
+    async def type_text(self, text: str) -> StepActionResult:
+        return await self._dispatch("type", text)
 
-    async def make_folder(self, path: str) -> None:
-        await self._dispatch("create_folder", path=path)
+    async def make_folder(self, path: str) -> StepActionResult:
+        return await self._dispatch("create_folder", json.dumps({"path": path}))
 
-    async def set_wallpaper(self, target: str) -> None:
-        await self._dispatch("set_wallpaper", target=target)
+    async def set_wallpaper(self, target: str) -> StepActionResult:
+        return await self._dispatch("system_control", json.dumps({"domain": "wallpaper", "value": target}))
 
-    async def _dispatch(self, action: str, **params: Any) -> None:
+    async def _dispatch(self, action: str, target: str) -> StepActionResult:
         try:
-            skill = get_runtime_service("skill:computer_use", default=None)
-            if skill is None or not hasattr(skill, "safe_execute"):
-                logger.debug("[Desktop] computer_use unavailable; '%s' is a no-op edge.", action)
-                return
-            await skill.safe_execute({"action": action, **params}, {})
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            engine = get_runtime_service("capability_engine", default=None)
+            execute = getattr(engine, "execute", None)
+            if not callable(execute):
+                return StepActionResult(False, "The desktop capability is unavailable.", deferred=True)
+            result = await execute("computer_use", {"action": action, "target": target}, {"origin": "desktop_planner"})
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as exc:
             record_degradation("desktop_planner", exc)
+            return StepActionResult(False, "The desktop action did not return a receipt.",
+                                    manual_reconciliation_required=True)
+        if not isinstance(result, Mapping):
+            return StepActionResult(False, "The desktop action returned an invalid receipt.",
+                                    manual_reconciliation_required=True)
+
+        detail = str(result.get("error") or result.get("verification") or result.get("status") or "")
+        if undispatched_tool_deferral(result):
+            return StepActionResult(False, detail, deferred=True)
+        outcome = tool_execution_outcome(result)
+        if outcome.startswith("denied:"):
+            return StepActionResult(False, detail, blocked=True)
+        if tool_receipt_is_unconfirmed(result):
+            return StepActionResult(False, detail, manual_reconciliation_required=True)
+        if outcome != "ok":
+            return StepActionResult(
+                False, detail, manual_reconciliation_required=not tool_effect_can_be_retried(result),
+                retryable=result.get("retryable") is not False,
+            )
+        assessment = VerificationResult(action, {}, True, detail) if result.get("effect_verified") is True else None
+        return StepActionResult(True, detail, assessment=assessment)
 
 
 _OPEN_APP_RE = re.compile(r"\bopen(?:\s+the)?\s+(?:app\s+)?([A-Z][\w ]+?)(?:\s+app)?\b", re.IGNORECASE)
@@ -99,12 +129,12 @@ class DesktopPlanner:
         g = str(goal or "").strip()
         a = self._adapter
 
-        # open a URL → verify a browser tab is present
+        # The capability checks which resource became active.
         m = _URL_RE.search(g)
         if m and ("open" in g.lower() or "go to" in g.lower() or "chrome" in g.lower() or "browser" in g.lower()):
             url = m.group(0)
             self._emit(goal, "open_url")
-            return [Step("open_url", (lambda u=url: a.open_url(u)), verify="browser_tabs", verify_args={"min_count": 1})]
+            return [Step("open_url", (lambda u=url: a.open_url(u)))]
 
         # create a folder → verify it exists
         m = _FOLDER_RE.search(g)
@@ -126,7 +156,7 @@ class DesktopPlanner:
         if m:
             name = m.group(1).strip().rstrip(".")
             self._emit(goal, "open_app")
-            return [Step("open_app", (lambda n=name: a.open_app(n)), verify="app_frontmost", verify_args={"name": name})]
+            return [Step("open_app", (lambda n=name: a.open_app(n)), verify="app_is_frontmost", verify_args={"name": name})]
 
         # type text
         m = _TYPE_RE.search(g)

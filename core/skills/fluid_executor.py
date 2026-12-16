@@ -54,6 +54,9 @@ class StepActionResult:
     detail: str = ""
     assessment: VerificationResult | None = None
     deferred: bool = False
+    manual_reconciliation_required: bool = False
+    blocked: bool = False
+    retryable: bool = True
 
     def __post_init__(self) -> None:
         if type(self.completed) is not bool:
@@ -62,6 +65,14 @@ class StepActionResult:
             raise TypeError("action assessment must be a VerificationResult")
         if type(self.deferred) is not bool or (self.deferred and (self.completed or self.assessment is not None)):
             raise ValueError("a deferred action cannot carry completion or an assessment")
+
+        if type(self.retryable) is not bool:
+            raise TypeError("retryability must be boolean")
+        dispositions = (self.deferred, self.manual_reconciliation_required, self.blocked)
+        if any(type(value) is not bool for value in dispositions) or (
+            any(dispositions) and (self.completed or self.assessment is not None or sum(dispositions) > 1)
+        ):
+            raise ValueError("an unsettled action cannot report completion or another disposition")
 
 
 class _Waiting:
@@ -128,6 +139,7 @@ class StepResult:
     action_completed: bool = False
     verification_outcome: str = ""
     deferred: bool = False
+    manual_reconciliation_required: bool = False
 
     @property
     def awaiting_verification(self) -> bool:
@@ -151,6 +163,7 @@ class StepResult:
             "verification_outcome": self.verification_outcome,
             "awaiting_verification": self.awaiting_verification,
             "deferred": self.deferred,
+            "manual_reconciliation_required": self.manual_reconciliation_required,
         }
 
 
@@ -381,10 +394,13 @@ class FluidExecutor:
                     action_result = StepActionResult(False, "the act said it did not happen")
                 if isinstance(action_result, StepActionResult) and not action_result.completed:
                     last_detail = action_result.detail or "action did not complete"
-                    if action_result.deferred:
+                    if (action_result.deferred or action_result.manual_reconciliation_required
+                            or action_result.blocked or not action_result.retryable):
                         return StepResult(
                             step.name, ok=False, attempts=attempt, detail=last_detail,
-                            approach=step.approach, deferred=True, seconds=time.monotonic() - began,
+                            approach=step.approach, deferred=action_result.deferred,
+                            manual_reconciliation_required=action_result.manual_reconciliation_required,
+                            blocked=action_result.blocked, seconds=time.monotonic() - began,
                         )
                     await self._sleep(step.backoff_base_s * attempt)
                     continue
@@ -410,6 +426,8 @@ class FluidExecutor:
                     assessment = await self._verify(step.verify, step.verify_args)
                 accepted = assessment.success
             last_detail = assessment.evidence
+            if assessment.outcome == VerificationOutcome.NOT_REQUESTED and isinstance(action_result, StepActionResult):
+                last_detail = action_result.detail or last_detail
             verification_outcome = assessment.outcome.value
             if accepted:
                 return StepResult(
@@ -573,6 +591,9 @@ class FluidExecutor:
                     receipt.verified_progress += int(result.verified)
                     consecutive_no_progress = 0
                     continue
+                if result.manual_reconciliation_required:
+                    receipt.outcome = "awaiting_reconciliation"
+                    break
                 if result.awaiting_verification:
                     receipt.outcome = "awaiting_verification"
                     break
@@ -628,6 +649,10 @@ class FluidExecutor:
                 receipt.verified_progress += int(result.verified)
                 consecutive_no_progress = 0
                 continue
+            if result.manual_reconciliation_required:
+                receipt.outcome = "awaiting_reconciliation"
+                receipt.elapsed_s = time.monotonic() - started
+                return receipt
             if result.awaiting_verification:
                 receipt.outcome = "awaiting_verification"
                 receipt.elapsed_s = time.monotonic() - started

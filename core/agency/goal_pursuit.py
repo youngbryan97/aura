@@ -154,6 +154,10 @@ class GoalPursuitEngine:
                               for item in pending):
                 outcome.reason = "blocked by governance"
                 return outcome
+            if any(item.outcome == "awaiting_reconciliation" for item in pending):
+                outcome.deferred = True
+                outcome.reason = "the previous action needs reconciliation"
+                return outcome
             if any(item.outcome == "awaiting_verification" for item in pending):
                 outcome.deferred = True
                 outcome.reason = "action completed; effect observation unavailable"

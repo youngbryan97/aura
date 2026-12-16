@@ -1425,12 +1425,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
             self.calls = []
 
         async def safe_execute(self, payload, _context):
-            # `safe_execute`, not `execute`. DesktopAdapter._dispatch gates on
-            # `hasattr(skill, "safe_execute")` and calls it; a double that only
-            # offers `execute` sends the adapter down its "computer_use
-            # unavailable" branch, where it logs a no-op and returns. The
-            # assertion below then reads an empty list. The double has to speak
-            # the seam the caller actually uses.
             self.calls.append(payload)
             return {"ok": True}
 
@@ -1496,6 +1490,8 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         "affect_engine": affect,
         "neurochemical_regulator": SimpleNamespace(nudge=lambda *_args, **_kwargs: None),
         "skill:computer_use": skill,
+        "capability_engine": SimpleNamespace(execute=lambda name, payload, context:
+                                            skill.safe_execute(payload, context)),
         "llm_router": Router(),
         "orchestrator": orchestrator,
         "memory_facade": Facade(),
