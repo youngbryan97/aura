@@ -416,6 +416,15 @@ class WorldState:
                 return belief.value
             return None
 
+    def withdraw_belief(self, key: str, *, source: str) -> bool:
+        """Withdraw a claim only from the source that still owns the stored value."""
+        with self._state_lock:
+            belief = self._beliefs.get(key)
+            if belief is None or belief.source != source:
+                return False
+            del self._beliefs[key]
+            return True
+
     def get_belief_full(self, key: str) -> dict[str, Any] | None:
         """Return a belief with its provenance so callers can distinguish
         inference from observation instead of treating the bare value as fact."""

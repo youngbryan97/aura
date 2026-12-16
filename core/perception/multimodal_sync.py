@@ -255,6 +255,18 @@ class FusedPerceptualFrame:
     def belief(self, key: str) -> FusedBelief | None:
         return next((item for item in self.beliefs if item.key == key), None)
 
+    def supports_acquisition(self, modality: Modality, key: str, acquisition_id: str) -> bool:
+        """Check whether this acquisition supports the proposition that survived fusion."""
+        event = self.observations.get(modality)
+        if event is None or modality in self.missing or event.acquisition_id != acquisition_id:
+            return False
+        belief = self.belief(key)
+        return (belief is not None and belief.status != "contested" and belief.confidence > 0.0
+                and event.event_id in belief.supporting_event_ids
+                and any(claim.key == key and claim.confidence > 0.0
+                        and type(claim.value) is type(belief.value) and claim.value == belief.value
+                        for claim in event.claims))
+
     def to_status(self) -> dict[str, object]:
         """Return a bounded diagnostic view with no raw sensory content."""
 

@@ -699,6 +699,7 @@ class PerceptualPump:
         self._sensor_sequences: dict[str, int] = {}
         self._last_sensor_acquisitions: dict[Modality, str] = {}
         self._last_world_event_ids: dict[Modality, str] = {}
+        self._published_fused_beliefs: set[str] = set()
         self._published_voice_activity_at = 0.0
         self._last_device_injection = 0
         self._regular_device_sample_ns = 0
@@ -1461,35 +1462,32 @@ class PerceptualPump:
                 return
             fusion = frame.fusion
 
-            def retained(modality: Modality, acquisition: str) -> bool:
-                if fusion is None:
-                    return True
-                event = fusion.observations.get(modality)
-                return (event is not None and modality not in fusion.missing
-                        and event.acquisition_id == acquisition)
+            def supported(modality: Modality, key: str, acquisition: str) -> bool:
+                return fusion is None or fusion.supports_acquisition(modality, key, acquisition)
 
             screen_acquisition = f"perceptual_pump.screen:{frame.screen.monotonic_ns}"
             audio_acquisition = frame.audio.acquisition_id or f"perceptual_pump.audio:{frame.audio.monotonic_ns}"
-            vision_current = (self._collect_ambient or frame.screen.available) and retained(Modality.VISION, screen_acquisition)
+            vision_available = self._collect_ambient or frame.screen.available
+            app_current = vision_available and supported(Modality.VISION, "screen.active_app", screen_acquisition)
+            title_current = vision_available and supported(Modality.VISION, "screen.window_title", screen_acquisition)
             audio_available = self._collect_ambient or frame.audio.available
-            audio_current = audio_available and retained(Modality.AUDIO, audio_acquisition)
-            speech_current = audio_available and retained(Modality.SPEECH, audio_acquisition)
-            device_current = frame.system.available and retained(
-                Modality.DEVICE, f"perceptual_pump.system:{frame.system.monotonic_ns}",
-            )
+            audio_current = audio_available and supported(Modality.AUDIO, "audio.voice_activity", audio_acquisition)
+            speech_current = audio_available and supported(Modality.SPEECH, "speech.transcript_digest", audio_acquisition)
+            system_acquisition = f"perceptual_pump.system:{frame.system.monotonic_ns}"
 
             # Freshness gates prevent a cached sensor value from being rewritten
             # as if it were a new observation after the source has gone stale.
-            if vision_current and hasattr(ws, "active_foreground_app"):
+            if app_current and hasattr(ws, "active_foreground_app"):
                 ws.active_foreground_app = frame.screen.active_app
-            if vision_current and hasattr(ws, "active_window_title"):
+            if title_current and hasattr(ws, "active_window_title"):
                 ws.active_window_title = frame.screen.window_title
             text_acquisition = (f"perceptual_pump.ocr:{frame.screen.text_observed_at}"
                                 if frame.screen.text_observed_at is not None else screen_acquisition)
-            if (frame.screen.content_hash and retained(Modality.TEXT, text_acquisition)
+            if (frame.screen.content_hash and supported(Modality.TEXT, "screen.text_digest", text_acquisition)
                     and hasattr(ws, "screen_content_hash")):
                 ws.screen_content_hash = frame.screen.content_hash
-            if audio_current and hasattr(ws, "ambient_audio_level"):
+            if (audio_available and supported(Modality.AUDIO, "audio.rms_energy", audio_acquisition)
+                    and hasattr(ws, "ambient_audio_level")):
                 ws.ambient_audio_level = frame.audio.rms_energy
             latest_voice_at = float(getattr(ws, "last_voice_activity_at", 0.0))
             if hasattr(ws, "voice_activity_detected"):
@@ -1528,15 +1526,16 @@ class PerceptualPump:
                         "visual_speech_evidence": False,
                     }
 
-            if device_current:
-                if frame.system.cpu_observed:
+            if frame.system.available:
+                if frame.system.cpu_observed and supported(Modality.DEVICE, "device.cpu_percent", system_acquisition):
                     ws.cpu_percent = frame.system.cpu_percent
-                if frame.system.memory_observed:
+                if frame.system.memory_observed and supported(Modality.DEVICE, "device.memory_percent", system_acquisition):
                     ws.memory_percent = frame.system.memory_percent
-                if frame.system.thermal_observed:
+                if frame.system.thermal_observed and supported(Modality.BODY, "body.thermal_pressure", system_acquisition):
                     ws.thermal_pressure = frame.system.thermal_pressure
-                if frame.system.battery_observed:
+                if frame.system.battery_observed and supported(Modality.DEVICE, "device.battery_percent", system_acquisition):
                     ws.battery_percent = frame.system.battery_percent
+                if frame.system.battery_observed and supported(Modality.DEVICE, "device.battery_charging", system_acquisition):
                     ws.battery_charging = frame.system.battery_charging
 
             if fusion is not None and hasattr(ws, "set_belief"):
@@ -1573,6 +1572,7 @@ class PerceptualPump:
                     source="multimodal_synchronizer",
                     ttl=30.0,
                 )
+                published = set()
                 for belief_key in fusion.directives.memory_candidates:
                     belief = fusion.belief(belief_key)
                     if belief is None or belief.value is None:
@@ -1584,12 +1584,17 @@ class PerceptualPump:
                         source="multimodal_synchronizer",
                         ttl=30.0,
                     )
+                    published.add(belief.key)
+                if hasattr(ws, "withdraw_belief"):
+                    for key in self._published_fused_beliefs - published:
+                        ws.withdraw_belief(f"perception.{key}", source="multimodal_synchronizer")
+                self._published_fused_beliefs = published
 
             # Generate salient events for significant changes
             vision_event = fusion.observations.get(Modality.VISION) if fusion is not None else None
             vision_event_id = vision_event.event_id if vision_event is not None else "legacy"
             if (
-                vision_current
+                app_current
                 and frame.screen.screen_changed
                 and frame.screen.active_app
                 and self._last_world_event_ids.get(Modality.VISION) != vision_event_id

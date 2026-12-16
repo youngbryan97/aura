@@ -360,6 +360,45 @@ def test_reopening_sensor_sidecars_cannot_refresh_recorded_speech_or_ocr(tmp_pat
     assert frame.observations[Modality.TEXT].acquisition_id != frame.observations[Modality.VISION].acquisition_id
 
 
+def test_a_contested_projection_withdraws_its_own_world_belief(monkeypatch):
+    from time import monotonic_ns, time
+
+    from core.perception.multimodal_sync import Calibration, PerceptualClaim, PerceptualEvent
+
+    world = WorldState()
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: world if name == "world_state" else default)
+    pump = PerceptualPump()
+    observed_at, clock = time(), monotonic_ns()
+    screen = ScreenState(active_app="Drawing", available=True, timestamp=observed_at, monotonic_ns=clock)
+    key = "screen.active_app"
+    calibration = Calibration("calibrated test readers", status="valid", reliability=1.0)
+    first = PerceptualEvent(
+        "image", Modality.VISION, "first_reader", 1, observed_at, clock, "window observed", .95,
+        claims=(PerceptualClaim(key, "Drawing", 1.0), PerceptualClaim("screen.domain", "drawing", 1.0)),
+        calibration=calibration, acquisition_id=f"perceptual_pump.screen:{clock}",
+    )
+    assert pump._synchronizer.ingest(first).accepted
+    fusion = pump._synchronizer.fuse("before-disagreement")
+    pump._update_world_state(PerceptualFrame(screen=screen, fusion=fusion))
+    assert world.active_foreground_app == "Drawing"
+    assert world.get_belief(f"perception.{key}") == "Drawing"
+
+    world.active_foreground_app = "Another active reader's result"
+    world.set_belief("perception.screen.domain", "another source's result", source="other verified owner")
+    second = PerceptualEvent(
+        "spatial", Modality.SPATIAL, "second_reader", 1, observed_at, clock, "window observed", .95,
+        claims=(PerceptualClaim(key, "Catalog", 1.0), PerceptualClaim("screen.domain", "collection", 1.0)),
+        calibration=calibration, acquisition_id="independent read",
+    )
+    assert pump._synchronizer.ingest(second).accepted
+    fusion = pump._synchronizer.fuse("after-disagreement")
+    pump._update_world_state(PerceptualFrame(screen=screen, fusion=fusion))
+    assert not fusion.supports_acquisition(Modality.VISION, key, first.acquisition_id)
+    assert world.active_foreground_app == "Another active reader's result"
+    assert world.get_belief(f"perception.{key}") is None
+    assert world.get_belief("perception.screen.domain") == "another source's result"
+
+
 def test_device_prediction_learns_on_later_acquisitions_and_keeps_missing_open():
     from math import isclose
 

@@ -67,6 +67,9 @@ snapshot does not extend its evidence window. In a paired test, keeping the
 same screen projection and text projection under a single acquisition
 preserves a conflict with the audio reading. Giving the projections
 separately observed acquisitions allows their corroboration to resolve it.
+Downstream world updates check that the fused proposition still credits
+the acquisition they are copying. A contested proposition withdraws the
+pump's earlier belief and preserves evidence written by another owner.
 
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |
