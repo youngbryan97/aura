@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,10 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.agi.curiosity_explorer import CuriosityExplorer, ExplorationItem, ExplorationSource
-from core.brain.react_loop import ReActLoop
 from core.capabilities.phantom_browser import PhantomBrowser
-from core.container import ServiceContainer
-from core.memory.episodic_memory import EpisodicMemory
 from core.phases.response_generation_unitary import UnitaryResponsePhase
 from core.search.research_pipeline import (
     ResearchSearchPipeline,
@@ -23,23 +18,6 @@ from core.search.research_pipeline import (
 )
 from core.skills.grounded_search import GroundedSearchSkill, _LocalOnlyRouter
 from core.skills.sovereign_browser import SovereignBrowserSkill
-
-
-@dataclass
-class _ThoughtEnvelope:
-    content: str
-
-
-class _ScriptedBrain:
-    def __init__(self, script: list[str]):
-        self.script = list(script)
-
-    async def think(self, prompt: str, **kwargs):
-        if not self.script:
-            return _ThoughtEnvelope(
-                content='Thought: done.\nAction: FINAL_ANSWER\nActionInput: {"text": "done"}'
-            )
-        return _ThoughtEnvelope(content=self.script.pop(0))
 
 
 @pytest.mark.asyncio
@@ -68,7 +46,7 @@ async def test_grounded_search_delegates_to_local_runtime_search(monkeypatch):
                 "num_results": 3,
             }
         },
-        {"origin": "react_loop", "foreground_request": True},
+        {"origin": "curiosity", "foreground_request": True},
     )
 
     assert result["ok"] is True
@@ -78,7 +56,7 @@ async def test_grounded_search_delegates_to_local_runtime_search(monkeypatch):
     assert kwargs["deep"] is True
     assert kwargs["force_refresh"] is True
     context = captured["context"]
-    assert context["origin"] == "react_loop"
+    assert context["origin"] == "curiosity"
     assert context["foreground_request"] is True
     assert context["allow_cloud_fallback"] is False
     assert context["allow_auto_cloud_recovery"] is False
@@ -115,11 +93,11 @@ async def test_grounded_search_local_router_forces_remote_fallback_off():
     assert "cloud_only" not in router.kwargs
 
 
-def test_grounded_search_and_react_loop_have_no_remote_model_client():
+def test_grounded_search_has_no_remote_model_client():
     root = Path(__file__).resolve().parents[1]
     source = "\n".join(
         (root / path).read_text(encoding="utf-8")
-        for path in ("core/skills/grounded_search.py", "core/brain/react_loop.py")
+        for path in ("core/skills/grounded_search.py",)
     ).lower()
 
     assert "google.genai" not in source
@@ -321,62 +299,6 @@ def test_sovereign_browser_picks_exact_story_result_over_generic_page():
     )
 
     assert selected == "https://example.com/future-ai-story"
-
-
-@pytest.mark.asyncio
-async def test_react_loop_self_heal_uses_grounded_web_search_and_retains_fix(tmp_path: Path):
-    ServiceContainer.clear()
-    mem = EpisodicMemory(db_path=str(tmp_path / "episodic.db"))
-    ServiceContainer.register_instance("episodic_memory", mem)
-
-    class _FakeOrchestrator:
-        def __init__(self):
-            self.calls = []
-
-        async def execute_tool(self, tool_name, params, **kwargs):
-            self.calls.append((tool_name, params, kwargs))
-            return {
-                "ok": True,
-                "answer": "Python's math module uses math.factorial(n), not math.fact(n).",
-                "facts": ["Use math.factorial(n); math.fact does not exist."],
-                "citations": [{"title": "Python math docs", "url": "https://docs.python.org/3/library/math.html"}],
-            }
-
-    orchestrator = _FakeOrchestrator()
-    brain = _ScriptedBrain(
-        [
-            'Thought: Try math.fact first.\nAction: PYTHON_SANDBOX\nActionInput: {"code": "import math\\nprint(math.fact(5))"}',
-            'Thought: That failed. Search for the correct function.\nAction: WEB_SEARCH\nActionInput: {"query": "python math factorial function name"}',
-            'Thought: Retry with the documented function.\nAction: PYTHON_SANDBOX\nActionInput: {"code": "import math\\nprint(math.factorial(5))"}',
-            'Thought: Done.\nAction: FINAL_ANSWER\nActionInput: {"text": "5! = 120 using math.factorial."}',
-        ]
-    )
-
-    loop = ReActLoop(
-        brain=brain,
-        orchestrator=orchestrator,
-        max_steps=6,
-        simple_threshold=0,
-        timeout_seconds=20.0,
-    )
-    trace = await loop.run("Please compute 5 factorial.")
-
-    assert "120" in trace.final_answer
-    assert orchestrator.calls
-    tool_name, params, kwargs = orchestrator.calls[0]
-    assert tool_name == "web_search"
-    assert params["deep"] is True
-    assert params["retain"] is True
-    assert kwargs["origin"] == "react_loop"
-
-    await asyncio.sleep(0.05)
-    episodes = await mem.recall_similar_async("factorial python fix", limit=5)
-    assert episodes
-    lessons_text = " ".join(episodes[0].lessons).lower()
-    assert "factorial" in lessons_text
-    assert "searched for a fix" in lessons_text or "applied a fix" in lessons_text
-
-    ServiceContainer.clear()
 
 
 @pytest.mark.asyncio

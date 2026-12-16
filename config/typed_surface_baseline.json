@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1073,
+ "count": 1071,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -191,7 +191,6 @@
   "core/brain/planner.py",
   "core/brain/prompt_builder.py",
   "core/brain/prompt_registry.py",
-  "core/brain/react_loop.py",
   "core/brain/reasoning_amplifier_v2.py",
   "core/brain/reasoning_queue.py",
   "core/brain/reasoning_strategies.py",

@@ -280,10 +280,6 @@
    "characters": 526,
    "strings": 1
   },
-  "core/brain/react_loop.py": {
-   "characters": 1745,
-   "strings": 1
-  },
   "core/brain/reasoning_amplifier_v2.py": {
    "characters": 169,
    "strings": 1

@@ -20,7 +20,6 @@
   "core/brain/initiative_engine.py:ProactiveInitiativeEngine._trigger_autonomous_conversation": 1,
   "core/brain/narrative_memory.py:_composed": 1,
   "core/brain/planner.py:Planner.score_plan": 1,
-  "core/brain/react_loop.py:ReActLoop._run_generator": 3,
   "core/brain/scratchpad.py:ScratchpadEngine._call": 1,
   "core/brain/semantic_memory.py:SemanticMemory.consolidate_from_history": 1,
   "core/capabilities/self_code_improver.py:_generate": 1,

@@ -100,18 +100,6 @@ def _register_the_engines_of_phase_xxii(container: object) -> None:
             return None
     container.register('continuous_learner', create_continuous_learner, lifetime=SERVICE_LIFETIME_SINGLETON, required=False)
 
-    # ReAct Loop
-    def create_react_loop():
-        try:
-            from core.brain.react_loop import ReActLoop
-            engine = container.get("cognitive_engine")
-            orch = container.get("orchestrator", default=None)
-            return ReActLoop(brain=engine, orchestrator=orch)
-        except _COGNITIVE_PROVIDER_RECOVERABLE_ERRORS:
-            logger.exception("Failed to create react_loop")
-            return None
-    container.register('react_loop', create_react_loop, lifetime=SERVICE_LIFETIME_SINGLETON, required=False)
-
     # Personality Bridge (Systemic Influence)
     def create_personality_bridge():
         try:

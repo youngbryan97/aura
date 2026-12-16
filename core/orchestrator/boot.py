@@ -399,7 +399,6 @@ class OrchestratorBootMixin(
     hallucination_filter: Any | None
     dream_engine: Any | None
     continuous_learner: Any | None
-    react_loop: Any | None
     _autonomous_action_times: deque
 
     def setup(self):
@@ -959,7 +958,6 @@ class OrchestratorBootMixin(
                         self._init_proactive_systems(), "orchestrator.init_proactive_systems"
                     ),
                 ]
-                _spawn_boot_task(self._init_react_loop(), "orchestrator.init_react_loop")
                 # Phase 32: Lazarus Protocol Heartbeat
                 _spawn_boot_task(
                     self._cognitive_heartbeat_task(), "orchestrator.cognitive_heartbeat"

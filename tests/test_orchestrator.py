@@ -1374,7 +1374,6 @@ async def test_foreground_cognition_cancellation_propagates_without_fallback_out
 
     monkeypatch.setattr("core.will.get_will", _approve_all_will_decisions)
     orchestrator._current_thought_task = None
-    orchestrator.react_loop = None
     orchestrator.mycelium.match_hardwired = _CallRecorder(return_value=None)
     orchestrator.kernel_interface = SimpleNamespace(process=blocked_cognition)
     orchestrator.output_gate.emit = _AsyncCallRecorder()
@@ -1406,7 +1405,6 @@ async def test_knowledge_gap_search_cancellation_propagates_without_stale_respon
 
     monkeypatch.setattr("core.will.get_will", _approve_all_will_decisions)
     orchestrator._current_thought_task = None
-    orchestrator.react_loop = None
     orchestrator.agency = object()
     orchestrator.mycelium.match_hardwired = _CallRecorder(return_value=None)
     orchestrator.kernel_interface = SimpleNamespace(process=completed_cognition)

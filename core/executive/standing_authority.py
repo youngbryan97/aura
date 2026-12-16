@@ -130,7 +130,6 @@ AUTONOMOUS_AUTHORITY_ORIGINS = frozenset(
         "overt_action_loop",
         "proactive_presence",
         "proactive_comm",
-        "react_loop",
         "research_cycle",
         "subconscious_loop",
         "temporal",

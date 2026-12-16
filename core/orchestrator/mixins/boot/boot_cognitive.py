@@ -29,7 +29,6 @@ class BootCognitiveMixin:
     ontology_genesis: Any
     motivation: Any
     continuous_learner: Any
-    react_loop: Any
     belief_sync: Any
     meta_learning: Any
     simulator: Any
@@ -182,25 +181,6 @@ class BootCognitiveMixin:
             )
             logger.error("BeliefSync init failed: %s", e)
             ServiceContainer.register_instance("belief_sync", None)
-
-    async def _init_react_loop(self):
-        """Initialize the ReAct reasoning loop."""
-        try:
-            self.react_loop = ServiceContainer.get("react_loop", default=None)
-            if not self.react_loop:
-                from core.brain.react_loop import ReActLoop
-
-                ce = ServiceContainer.get("cognitive_engine", default=None)
-                self.react_loop = ReActLoop(brain=ce, orchestrator=self)
-                ServiceContainer.register_instance("react_loop", self.react_loop)
-            logger.info("✓ ReAct Loop online (Multi-step reasoning)")
-        except (ImportError, AttributeError, RuntimeError) as e:
-            _record_boot_cognitive_degradation(
-                e,
-                action="continued boot without ReAct reasoning loop",
-                severity="error",
-            )
-            logger.error("Failed to init ReAct Loop: %s", e)
 
     async def _init_continuous_learner(self):
         """Initialize the Continuous Learner for weight-level adaptation."""
