@@ -144,13 +144,16 @@ async def run_explicit_native_problem(said: str) -> JSONResponse | None:
     from core.conversation.our_shared_past import current_shared_past_scope
     from interface.routes.chat_inquiry_clarification import _active_owner
 
-    if not said.lstrip().startswith("{") or not _active_owner(said):
+    from core.cognition.plot_integer_function import read_written_plot
+
+    if not _active_owner(said):
         return None
+    notation = said if said.lstrip().startswith("{") else read_written_plot(said)
     scope = current_shared_past_scope()
-    if scope is None:
+    if notation is None or scope is None:
         return None
     result = await _work_observed_native_problem(
-        said, medium="operator", digest=sha256(said.encode()).hexdigest(), budget_s=6.0,
+        notation, medium="operator", digest=sha256(said.encode()).hexdigest(), budget_s=6.0,
     )
     if result is None:
         return None

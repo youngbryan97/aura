@@ -43,6 +43,7 @@ from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFlo
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
+from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form"]
@@ -418,6 +419,12 @@ async def finite_abstraction_transfer(concern: Concern) -> Worked | DeferredWork
             "transports tile-local positions and checks which permutations preserve unit adjacency")
 async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice tiles", LatticeTilesSpec, concern)
+
+
+@_exact_way("integer function plot", IntegerFunctionPlot, "plotting a function on integer inputs",
+            "samples a declared function over an integer interval and renders the settled values")
+async def integer_function_plot(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("integer function plot", IntegerFunctionPlot, concern)
 
 
 @_exact_way("python syntax", _PythonSyntax, "checking Python syntax",

@@ -443,6 +443,27 @@ def _lattice_tiles(given: Mapping[str, Any]) -> _EngineAnswer:
             describe_tile_permutation(result), result)
 
 
+def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.plot_integer_function import IntegerFunctionPlot, sample_integer_function
+
+    spec = IntegerFunctionPlot.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    asked = f"plot {spec.expression} over {spec.variable} in [{spec.lower}, {spec.upper}]"
+    try:
+        description, result = sample_integer_function(spec)
+    except ValueError as error:
+        return asked, "plot unresolved", str(error), {"status": "unresolved"}
+    if result["status"] != "proved":
+        return asked, "plot unresolved", description, result
+    plot = {
+        "title": spec.expression if len(spec.expression) <= 100 else "Function values",
+        "caption": description, "basis": "computed",
+        "axes": [spec.variable, "Value"], "interactive": True,
+        "series": [{"label": "Integer samples", "mode": "points", "points": result["points"]}],
+    }
+    rendered = f"```aura-plot\n{json.dumps(plot, ensure_ascii=False, separators=(',', ':'))}\n```"
+    return asked, f"{len(result['points'])} checked points", f"{description}\n\n{rendered}", result
+
+
 def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:
     import ast
     import hashlib
@@ -845,6 +866,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
+    "integer function plot": _integer_function_plot,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }
 
