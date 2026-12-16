@@ -113,6 +113,7 @@ def test_cold_start_fallback_uses_the_scoped_history_reader_once(monkeypatch):
         "allow_cross_session": True,
     }]
     assert len(router.calls) == 2
+    assert all(call[3]["allow_tools"] is False for call in router.calls)
     assert router.calls[1][3]["messages"][1:-1] == [
         {"role": "user", "content": "I asked for a novel."},
         {"role": "assistant", "content": "Gone Girl."},

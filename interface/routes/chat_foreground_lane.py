@@ -469,6 +469,7 @@ async def _answer_from_fallback_ladder(
                                 prefer_tier="tertiary",
                                 prefer_endpoint=endpoint,
                                 foreground_request=True,
+                                allow_tools=False,
                                 allow_cloud_fallback=False,
                                 _generation_metadata_sink=generation_metadata,
                             ),
