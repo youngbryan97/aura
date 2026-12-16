@@ -13,8 +13,8 @@ class _RecorderAdapter(DesktopAdapter):
     async def open_app(self, name):
         self.calls.append(("open_app", name))
 
-    async def open_url(self, url):
-        self.calls.append(("open_url", url))
+    async def open_url(self, url, *, browser=""):
+        self.calls.append(("open_url", url, browser))
 
     async def type_text(self, text):
         self.calls.append(("type_text", text))
@@ -73,7 +73,7 @@ async def test_open_url_step_defers_to_the_navigation_receipt():
     s = steps[0]
     assert s.name == "open_url" and s.verify == "always_true" and s.verify_args == {}
     await s.action()
-    assert rec.calls == [("open_url", "https://docs.google.com")]
+    assert rec.calls == [("open_url", "https://docs.google.com", "Google Chrome")]
 
 
 @pytest.mark.asyncio
@@ -177,3 +177,20 @@ async def test_navigation_receipt_controls_completion_and_retry(monkeypatch, rep
     assert pursued.receipts[0].outcome == outcome
     execute.assert_awaited_once()
     replan.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("goal", [
+    'I previously told you "open Notes".',
+    "Could I open Notes myself?",
+    "You can open Notes.",
+    "Please do not open Notes.",
+    "Open Notes when I arrive.",
+    'Open Notes and type "two words".',
+    'Could you tell me what happens if you type "hello"?',
+    "I tried to create a folder called Drafts on the desktop.",
+    "Should I set the wallpaper to an eagle?",
+])
+async def test_only_one_owned_desktop_instruction_can_form_a_step(goal):
+    assert not is_desktop_goal(goal)
+    assert await DesktopPlanner().plan(goal) == []

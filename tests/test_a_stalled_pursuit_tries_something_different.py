@@ -31,7 +31,7 @@ def _step(name: str, approach: str) -> Step:
 
 def test_an_approach_that_failed_is_not_chosen_again():
     planner = GoalPlanner()
-    goal = "open Notes and write a line"
+    goal = "open Notes"
     assert planner.classify(goal) == "desktop"
     assert planner.classify(goal, avoid=("desktop",)) == "reasoning"
 

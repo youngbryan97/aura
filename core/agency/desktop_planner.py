@@ -14,6 +14,7 @@ the deterministically-tested core and the live wiring is a thin, swappable edge.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -23,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from core.capabilities.post_action_verifier import VerificationResult
-from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
 from core.runtime.tool_result_contracts import (
@@ -45,8 +45,9 @@ class DesktopAdapter:
     async def open_app(self, name: str) -> StepActionResult:
         return await self._dispatch("open_app", name)
 
-    async def open_url(self, url: str) -> StepActionResult:
-        return await self._dispatch("open_url", url)
+    async def open_url(self, url: str, *, browser: str = "") -> StepActionResult:
+        target = json.dumps({"url": url, "browser": browser}) if browser else url
+        return await self._dispatch("open_url", target)
 
     async def type_text(self, text: str) -> StepActionResult:
         return await self._dispatch("type", text)
@@ -89,28 +90,70 @@ class DesktopAdapter:
         return StepActionResult(True, detail, assessment=assessment)
 
 
-_OPEN_APP_RE = re.compile(r"\bopen(?:\s+the)?\s+(?:app\s+)?([A-Z][\w ]+?)(?:\s+app)?\b", re.IGNORECASE)
-_URL_RE = re.compile(r"https?://\S+")
-_FOLDER_RE = re.compile(r"\b(?:create|make|new)\s+(?:a\s+)?folder\s+(?:(?:called|named|titled)\s+)?[\"']?([\w '\-]+?)[\"']?(?:\s+(?:on|in)\s+(?:the\s+)?desktop)?\s*$", re.IGNORECASE)
-_WALLPAPER_RE = re.compile(r"\b(?:set|change)\s+(?:the\s+)?(?:desktop\s+)?(?:wallpaper|background)\b(?:\s+to\s+(.+))?", re.IGNORECASE)
-_TYPE_RE = re.compile(r"\b(?:type|write|enter)\s+[\"'](.+?)[\"']", re.IGNORECASE)
+_OPEN_APP = re.compile(r"open(?:\s+(?:the\s+)?app(?:lication)?)?\s+([\w .'-]+|[\"“][^\"”]+[\"”])", re.IGNORECASE)
+_OPEN_URL = re.compile(r"(?:open|go to)\s+(\S+?)(?:\s+(?:in|using)\s+([\w ]+))?", re.IGNORECASE)
+_MAKE_FOLDER = re.compile(
+    r"(?:create|make)\s+(?:a\s+)?folder\s+(?:(?:called|named|titled)\s+)?"
+    r"([\w '\"-]+?)(?:\s+(?:on|in)\s+(?:the\s+)?desktop)?", re.IGNORECASE,
+)
+_WALLPAPER = re.compile(r"(?:set|change)\s+(?:the\s+)?(?:desktop\s+)?wallpaper\s+to\s+(.+)", re.IGNORECASE)
+_TYPE = re.compile(r"""(?:type|write|enter)\s+(?:"([^"]+)"|'([^']+)'|“([^”]+)”)""", re.IGNORECASE)
+_BROWSER_NAMES = {"chrome": "Google Chrome", "edge": "Microsoft Edge", "brave": "Brave Browser"}
+
+
+def _one_desktop_instruction(goal: str) -> tuple[str, str, str] | None:
+    """Bind one complete, directed desktop instruction before it can become a step."""
+    from core.cognition.what_each_input_is import (
+        _back,
+        _in_plain_words,
+        _read_as_asked,
+        _written_in,
+    )
+    from core.conversation.request_mood import assess_request_mood
+    from core.language.english_grammar import LARGE, PARSER
+    from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
+
+    said = str(goal or "").strip()
+    if not said or not assess_request_mood(said).asks_for_action:
+        return None
+    literals = _written_in(said)
+    addresses = tuple(value for kind, value, _, _ in literals if kind == "web address")
+    plain, _ = _in_plain_words(said, literals)
+    for grammar in (PARSER, LARGE):
+        doc, ahead = _read_as_asked(plain, grammar=grammar)
+        if doc is None or len(sentences := tuple(doc.sents)) != 1:
+            continue
+        predicates = directed_predicates(doc)
+        if denied_predicates(doc) or len(predicates) > 1:
+            return None
+        if predicates != {sentences[0].root.i}:
+            continue
+        root = sentences[0].root
+        if any(word.dep_ in {"neg", "cc", "advcl", "parataxis"} for word in root.subtree):
+            return None
+        if any(word.dep_ == "ccomp" for word in root.children):
+            continue
+        instruction = said[_back(literals, root.idx - ahead):].strip()
+        if (opened := _OPEN_URL.fullmatch(instruction)) is not None:
+            url, browser = opened.groups()
+            if addresses == (url,):
+                browser = (browser or "").strip().rstrip(".?!")
+                return "open_url", url, _BROWSER_NAMES.get(browser.lower(), browser)
+        instruction = instruction.rstrip("?!").strip()
+        if opened := _OPEN_APP.fullmatch(instruction.rstrip(".")):
+            return "open_app", opened[1].strip(" \"“”"), ""
+        if folder := _MAKE_FOLDER.fullmatch(instruction.rstrip(".")):
+            return "make_folder", str(_DESKTOP / folder[1].strip(" '\"")), ""
+        if wallpaper := _WALLPAPER.fullmatch(instruction):
+            return "set_wallpaper", wallpaper[1].strip(), ""
+        if literal := _TYPE.fullmatch(instruction):
+            return "type_text", next(value for value in literal.groups() if value is not None), ""
+        return None
+    return None
 
 
 def is_desktop_goal(goal: str) -> bool:
-    g = str(goal or "")
-    gl = g.lower()
-    # A URL is a desktop goal only in a browser-open context ("open … in Chrome",
-    # "go to …") — "fetch <url>" / "api" is data retrieval, which is reach, not UI.
-    browser_url = bool(_URL_RE.search(g)) and names_any(
-        gl, ("open ", "go to", "chrome", "browser", "safari", "in the browser")
-    )
-    return bool(
-        browser_url
-        or _FOLDER_RE.search(g)
-        or _WALLPAPER_RE.search(g)
-        or _OPEN_APP_RE.search(g)
-        or _TYPE_RE.search(g)
-    )
+    return _one_desktop_instruction(goal) is not None
 
 
 class DesktopPlanner:
@@ -126,46 +169,24 @@ class DesktopPlanner:
                 record_degradation("desktop_planner", exc)
 
     async def plan(self, goal: str) -> list[Step]:
-        g = str(goal or "").strip()
-        a = self._adapter
-
-        # The capability checks which resource became active.
-        m = _URL_RE.search(g)
-        if m and ("open" in g.lower() or "go to" in g.lower() or "chrome" in g.lower() or "browser" in g.lower()):
-            url = m.group(0)
-            self._emit(goal, "open_url")
-            return [Step("open_url", (lambda u=url: a.open_url(u)))]
-
-        # create a folder → verify it exists
-        m = _FOLDER_RE.search(g)
-        if m:
-            name = m.group(1).strip()
-            path = str(_DESKTOP / name)
-            self._emit(goal, "make_folder")
-            return [Step("make_folder", (lambda p=path: a.make_folder(p)), verify="folder_exists", verify_args={"path": path})]
-
-        # set wallpaper → action only (verification of change is best-effort)
-        m = _WALLPAPER_RE.search(g)
-        if m:
-            target = (m.group(1) or "").strip()
-            self._emit(goal, "set_wallpaper")
-            return [Step("set_wallpaper", (lambda t=target: a.set_wallpaper(t)), verify="always_true")]
-
-        # open an app → verify it is frontmost
-        m = _OPEN_APP_RE.search(g)
-        if m:
-            name = m.group(1).strip().rstrip(".")
-            self._emit(goal, "open_app")
-            return [Step("open_app", (lambda n=name: a.open_app(n)), verify="app_is_frontmost", verify_args={"name": name})]
-
-        # type text
-        m = _TYPE_RE.search(g)
-        if m:
-            text = m.group(1)
-            self._emit(goal, "type_text")
-            return [Step("type", (lambda t=text: a.type_text(t)), verify="always_true")]
-
-        return []
+        instruction = await asyncio.to_thread(_one_desktop_instruction, goal)
+        if instruction is None:
+            return []
+        action, target, browser = instruction
+        adapter = self._adapter
+        self._emit(goal, action)
+        if action == "open_url":
+            async def open_url() -> StepActionResult:
+                return await adapter.open_url(target, browser=browser) if browser else await adapter.open_url(target)
+            return [Step(action, open_url)]
+        if action == "open_app":
+            return [Step(action, lambda: adapter.open_app(target),
+                         verify="app_is_frontmost", verify_args={"name": target})]
+        if action == "make_folder":
+            return [Step(action, lambda: adapter.make_folder(target),
+                         verify="folder_exists", verify_args={"path": target})]
+        perform = adapter.type_text if action == "type_text" else adapter.set_wallpaper
+        return [Step("type" if action == "type_text" else action, lambda: perform(target))]
 
 
 _instance: DesktopPlanner | None = None
