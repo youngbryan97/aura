@@ -450,6 +450,19 @@ def test_worker_never_expands_admitted_cap_for_mode_specific_contracts():
     assert "max_tokens = max(max_tokens, min(exact_token_requirement" not in source
 
 
+@pytest.mark.parametrize(("visible", "total", "admitted", "private"), [
+    (128, 192, 1158, 64),
+    (128, 192, 32, 32),
+    (128, 128, 1158, 0),
+    (180, 128, 1158, 0),
+    (None, 192, 1158, 96),
+])
+def test_private_tokens_leave_room_for_the_visible_contract(visible, total, admitted, private):
+    from core.brain.llm.mlx_worker import _private_stream_allowance
+
+    assert _private_stream_allowance({"semantic_output_token_cap": visible}, total, admitted) == private
+
+
 @pytest.mark.asyncio
 async def test_mlx_surface_receipts_are_task_scoped_and_empty_resets_stale_state():
     from core.brain.llm.mlx_client import MLXLocalClient

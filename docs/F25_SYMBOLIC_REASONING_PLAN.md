@@ -3419,6 +3419,20 @@ receipt. An incomplete trace remains open with its observed gap. A task
 plan that reads the trace from a file can report the gap without passing it
 to a dependent write as a checked result.
 
+On signed revision `ed3fe5f78`, the desktop chat ingress received a trace
+with action inventory and trial observations supplied separately. It returned the
+checked policy in 1.18 seconds with zero model generations. Reusing the
+delivery key returned the same turn and answer in 0.03 seconds.
+
+The same signed revision carried the six-metre problem into the generation
+payload with the verified range and counterexample beside the question.
+After 92.63 seconds the desktop delivered the checked findings and marked
+the remainder open. The stream had a combined budget of 192 tokens and
+reserved only half for the answer, despite the requested output contract
+calling for 128 visible tokens. The worker now budgets the private channel
+after reserving the declared visible capacity within the same combined
+ceiling. The budget change has isolated tests and awaits a signed replay.
+
 Partition refinement now follows incoming actions into each split class and
 revisits the smaller piece of a class after a split. It assigns the same
 classes as full signature refinement in 40 simulated sparse cyclic worlds.

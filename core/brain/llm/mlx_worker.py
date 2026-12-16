@@ -744,6 +744,13 @@ def _the_private_channel_budget(job: dict[str, Any] | None, max_tokens: Any) -> 
     )
 
 
+def _private_stream_allowance(job: dict[str, Any], total: int, admitted: int) -> int:
+    """Reserve the declared visible answer before spending a combined token budget."""
+    visible = max(0, _safe_int(job.get("semantic_output_token_cap"), 0))
+    remainder = max(0, total - visible) if visible else total // 2
+    return min(max(0, admitted), remainder)
+
+
 def _record_budget_that_finished_thinking(budget_tokens: int, model: str = "") -> None:
     """Tell the reserve this budget was in fact enough for the channel."""
 
@@ -6827,6 +6834,16 @@ def _mlx_worker_loop(
                             final_user_surface=bool(job.get("clean_user_surface_contract", False)),
                             answer_is_derived_here=_answer_is_derived_here(job, model=model_path),
                         )
+                        # A tight visible answer contract can consume the whole
+                        # admitted budget. Opening a private channel there leaves
+                        # no tokens to make the answer it was opened for.
+                        semantic_room = _safe_int(job.get("semantic_output_token_cap"), 0)
+                        combined_limit = _safe_int(job.get("hard_output_token_ceiling"), 0)
+                        admitted_surface = _safe_int(job.get("max_tokens"), 0)
+                        if 0 < admitted_surface < combined_limit:
+                            combined_limit = admitted_surface
+                        if native_thinking is True and 0 < combined_limit <= semantic_room:
+                            native_thinking = False
                         # And how hard the channel should work, in the words
                         # the template itself understands. Nothing drove this
                         # before, so every thinking render carried the
@@ -6980,6 +6997,7 @@ def _mlx_worker_loop(
                 )
                 if hard_output_token_ceiling > 0:
                     max_tokens = min(max_tokens, hard_output_token_ceiling)
+                _channel_budget = _private_stream_allowance(job, max_tokens, _channel_budget)
                 schema = job.get("schema")
 
                 # [v11.0 HARDENING] Structured Generation Overrides
@@ -7202,25 +7220,8 @@ def _mlx_worker_loop(
                                     deadline_hit = False
                                     deadline_passed_while_working = False
                                     thinking_overran = False
-                                    # Half the budget to deliberate with, half
-                                    # to answer with. The answer is what was
-                                    # asked for, so it gets room reserved for
-                                    # it rather than whatever deliberation
-                                    # leaves behind.
-                                    #
-                                    # Live 2026-08-28: given 1,024 tokens this
-                                    # model used all 1,024 thinking; given
-                                    # 2,048 it used all 2,048; given 4,025 it
-                                    # wrote 15,404 characters of notes and
-                                    # still never reached an answer. A budget
-                                    # it can spend entirely on thinking is a
-                                    # budget it will spend entirely on
-                                    # thinking, and raising it only buys
-                                    # longer notes.
-                                    thinking_allowance = (
-                                        max(1, _safe_int(kwargs.get("max_tokens"), max_tokens)) // 2
-                                        if native_thinking is True
-                                        else 0
+                                    thinking_allowance = _private_stream_allowance(
+                                        job, _safe_int(kwargs.get("max_tokens"), max_tokens), _channel_budget,
                                     )
                                     # A turn somebody is waiting for is allowed to
                                     # take the time it takes. Background work still
@@ -7754,9 +7755,12 @@ def _mlx_worker_loop(
                                         """
                                         nonlocal thinking_overran, tokens, current_response
                                         nonlocal previous_cache_rollback, continuation_cache_rollback
+                                        remaining = answer_budget - at_token
+                                        if remaining <= 0:
+                                            return
                                         thinking_overran = True
                                         answer_kwargs = dict(decode_kwargs)
-                                        answer_kwargs["max_tokens"] = max(64, answer_budget - at_token)
+                                        answer_kwargs["max_tokens"] = remaining
                                         boundary = "</think>\n"
                                         boundary_tokens = tokenizer.encode(
                                             boundary, add_special_tokens=False
@@ -8020,10 +8024,10 @@ def _mlx_worker_loop(
                                         )
                                         semantic_surface = _channels_now.surface
                                         if (
-                                            thinking_allowance > 0
+                                            native_thinking is True
                                             and not thinking_overran
                                             and not _channels_now.boundary_closed
-                                            and token_count >= thinking_allowance
+                                            and token_count >= max(1, thinking_allowance)
                                         ):
                                             _continue_into_the_answer(
                                                 generation_passes,
