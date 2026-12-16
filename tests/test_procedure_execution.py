@@ -135,7 +135,7 @@ def test_cycle_is_found_without_running_a_backend(monkeypatch):
     procedure = _procedure(registry)
     cyclic = replace(procedure, parts=(procedure.procedure_id,), program=(procedure.procedure_id,),
                      origin=Origin(learner="compose"))
-    monkeypatch.setattr(registry, "procedures", lambda: [cyclic])
+    monkeypatch.setattr(registry, "execution_snapshot", lambda *_args, **_kwargs: {cyclic.procedure_id: cyclic})
     with pytest.raises(ValueError, match="cyclic"):
         execute_procedure(registry, procedure.procedure_id, {}, backends={})
 
@@ -209,7 +209,9 @@ def test_composition_must_agree_with_its_executable_parts(monkeypatch):
     procedure = _procedure(registry)
     chain = compose(registry, (procedure,))
     broken = replace(chain, program=("a different program",))
-    monkeypatch.setattr(registry, "procedures", lambda: [procedure, broken])
+    monkeypatch.setattr(registry, "execution_snapshot", lambda *_args, **_kwargs: {
+        procedure.procedure_id: procedure, broken.procedure_id: broken,
+    })
     with pytest.raises(ValueError, match="differs from its parts"):
         execute_procedure(registry, chain.procedure_id, {}, backends={})
 

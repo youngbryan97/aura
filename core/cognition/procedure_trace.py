@@ -14,7 +14,7 @@ from hashlib import sha256
 from hmac import digest
 import logging
 from secrets import token_bytes
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.cognition.cognitive_event import (
     Epistemic, EventGraph, Phase, ReadDependency, reads,
@@ -22,6 +22,9 @@ from core.cognition.cognitive_event import (
 from core.runtime.evidence_ancestry import UNKNOWN_ROOT, note_evidence
 from core.runtime.errors import record_degradation
 from core.verify.invariants import invariant
+
+if TYPE_CHECKING:
+    from core.cognition.procedure_execution import ProcedureExecution
 
 #: What a trace may survive. A digest that will not hash, a store that will
 #: not take the event, a degradation sink that is down: each is recorded on
@@ -220,6 +223,76 @@ class ProcedureReadEvidence:
     field: str
     guard_reads: int
     backend_reads: int
+
+
+def record_procedure_goal(
+    graph: EventGraph, execution: ProcedureExecution, goal_keys: Collection[str], *, met: bool,
+) -> None:
+    """Retain which completed writes were observed by the structural goal check."""
+    if not (scope := _procedure_scope()):
+        return
+    try:
+        writers = {key: step.event_id for step in execution.steps for key in step.output_keys}
+        steps = tuple(step.event_id for step in execution.steps if step.event_id)
+        anchors = tuple(sorted({writers[key] for key in goal_keys if writers.get(key)}))
+        graph.record(
+            Phase.VERIFY, "procedure_goal", execution.procedure_id, loop="procedure", parents=steps,
+            outcome="requirements_met" if execution.completed and met else "requirements_open",
+            detail={"scope": scope, "steps": steps, "goal_writers": anchors,
+                    "complete_step_trace": execution.trace_complete,
+                    "correctness_measured": False},
+        )
+    except _TRACE_RECOVERABLE as exc:
+        logger.warning("Procedure goal trace unavailable: %s", type(exc).__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ProcedureGoalEvidence:
+    attempts: int
+    met: int
+    cross_backend_reads: int
+    missing_traces: int
+
+
+def retained_procedure_goals(*, graph: EventGraph | None = None) -> ProcedureGoalEvidence | None:
+    """Count checked structural goals whose trace contains a cross-backend read."""
+    from core.cognition.cognitive_event import get_event_graph
+
+    if not (scope := _procedure_scope()):
+        return None
+    timeline = get_event_graph() if graph is None else graph
+    goals = tuple(event for event in timeline.organ_events("procedure_goal") if event.detail.get("scope") == scope)
+    observed = {event.seq: event for event in timeline.organ_events("procedure_execution")
+                if event.detail.get("scope") == scope}
+    met = crossings = incomplete = 0
+    for goal in goals:
+        steps = set(goal.detail["steps"])
+        if (not goal.detail["complete_step_trace"] or steps != set(goal.parents)
+                or not steps <= observed.keys()):
+            incomplete += 1
+            continue
+        if goal.outcome != "requirements_met":
+            continue
+        met += 1
+        pending = list(goal.detail["goal_writers"])
+        visited = set()
+        cross_backend = False
+        while pending:
+            consumer_id = pending.pop()
+            if consumer_id in visited:
+                continue
+            visited.add(consumer_id)
+            consumer = observed[consumer_id]
+            for key, writer, _guard, backend in consumer.detail["value_reads"]:
+                if not backend or writer not in steps or writer not in consumer.parents:
+                    continue
+                producer = observed[writer]
+                if producer.outcome != "executed" or _STATE_PREFIX + key not in producer.produced:
+                    continue
+                cross_backend |= consumer.detail["backend"] != producer.detail["backend"]
+                pending.append(writer)
+        crossings += cross_backend
+    return ProcedureGoalEvidence(len(goals), met, crossings, incomplete)
 
 
 def retained_procedure_reads(

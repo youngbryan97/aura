@@ -13,7 +13,7 @@ from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from itertools import count
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from core.cognition.procedure import (
     Backend,
@@ -36,6 +36,9 @@ from core.cognition.procedure_execution import (
     execute_procedure,
 )
 from core.verify.invariants import invariant
+
+if TYPE_CHECKING:
+    from core.cognition.cognitive_event import EventGraph
 
 
 @dataclass(frozen=True, slots=True)
@@ -558,6 +561,7 @@ def execute_procedure_plan(
     state_sources: Mapping[str, frozenset[str]] | None = None,
     context_sources: Mapping[str, frozenset[str]] | None = None,
     require_owned_inputs: bool = False,
+    event_graph: EventGraph | None = None,
 ) -> ProcedureGoalExecution:
     """Run through the shared executor and check the task's actual final state.
 
@@ -591,6 +595,10 @@ def execute_procedure_plan(
         raise ValueError("planned procedure is no longer available")
     checkpoints = _checkpoints(plan, parts)
     procedure = parts[0] if len(parts) == 1 else compose(registry, parts, intern=True)
+    from core.cognition.cognitive_event import get_event_graph
+    from core.cognition.procedure_trace import record_procedure_goal
+
+    graph = get_event_graph() if event_graph is None else event_graph
     execution = execute_procedure(
         registry, procedure.procedure_id, state, backends=backends, context=context,
         closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
@@ -598,11 +606,11 @@ def execute_procedure_plan(
         require_owned_inputs=require_owned_inputs,
         expected_bindings=tuple(zip(plan.procedure_ids, plan.execution_bindings, strict=True))
         if plan.execution_bindings is not None else (),
+        event_graph=graph,
     )
-    return ProcedureGoalExecution(
-        plan, execution,
-        established(execution.resulting_state, execution.state_sources),
-    )
+    met = established(execution.resulting_state, execution.state_sources)
+    record_procedure_goal(graph, execution, {item.key for item in plan.requirements}, met=met)
+    return ProcedureGoalExecution(plan, execution, met)
 
 
 @invariant(

@@ -602,6 +602,7 @@ def _retention_evidence() -> list[str]:
 
 
 def _capability_record(cards: Mapping[str, Can]) -> list[str]:
+    from core.cognition.procedure_trace import retained_procedure_goals
     from core.cognition.what_she_can_do import METHOD, SKILL, connections, observed_connections
 
     catalogue = tuple(cards.values())
@@ -645,6 +646,12 @@ def _capability_record(cards: Mapping[str, Can]) -> list[str]:
                           f"method connections in use, with {guards} read by input checks and {backends} read by "
                           "executing backends. These observations cover retained executions. Outcome verification "
                           "and the effect of removing an input require separate evidence.")
+    if (goals := retained_procedure_goals()) is not None and goals.attempts:
+        output.append(f"In this conversation, {goals.met} of {goals.attempts} retained procedure attempts met their "
+                      f"typed goal requirements with a complete trace. Of those, {goals.cross_backend_reads} fed a "
+                      f"result from one backend into another on the path to the goal. "
+                      f"{goals.missing_traces} attempts lack a complete trace. "
+                      "These checks measure the recorded goal requirements.")
     return output
 
 

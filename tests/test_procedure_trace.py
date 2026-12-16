@@ -9,6 +9,45 @@ def _step(registry, name, reads=(), writes=(Effect("answer", "integer"),)):
     return registry.register(name, Backend.TOOL, Signature(tuple(reads), tuple(writes)))
 
 
+def test_goal_measurement_reaches_back_to_an_observed_cross_backend_read(monkeypatch):
+    from core.cognition import cognitive_event, procedure
+    from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
+    from core.cognition.procedure_trace import ProcedureGoalEvidence, retained_procedure_goals
+    from core.cognition.what_she_can_do import _methods
+    from core.conversation.her_operational_self import _capability_record
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    registry, graph = ProcedureRegistry(), EventGraph(capacity=9)
+    first = _step(registry, "collect measures", writes=(Effect("length", "integer"),))
+    final = registry.register("compute capacity", Backend.FLOOR, Signature(
+        (Precondition("length", "integer"),), (Effect("answer", "integer"),),
+    ))
+    goals = (Precondition("answer", "integer", 22),)
+    plan = plan_procedure(registry, {}, goals, max_steps=2, max_expansions=16)
+    assert plan.procedure_ids == (first.procedure_id, final.procedure_id)
+    monkeypatch.setattr(procedure, "get_procedure_registry", lambda: registry)
+    monkeypatch.setattr(cognitive_event, "get_event_graph", lambda: graph)
+    with bind_shared_past_scope(SharedPastScope("here", "owner-1", "owner")):
+        # The same typed goal can be satisfied without a backend reading the
+        # earlier value. That run supplies no cross-backend evidence.
+        for reading, compute in [(11, lambda s: 2 * s["length"]), (11, lambda _s: 22),
+                                 (10, lambda s: 2 * s["length"])]:
+            execute_procedure_plan(registry, plan, {}, event_graph=graph, backends={
+                Backend.TOOL: lambda _p, _s, _c: BackendResult({"length": reading}),
+                Backend.FLOOR: lambda _p, s, _c: BackendResult({"answer": compute(s)}),
+            })
+        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(3, 2, 1, 0)
+        description = " ".join(_capability_record({card.key: card for card in _methods()}))
+        assert "2 of 3 retained procedure attempts" in description and "Of those, 1 fed" in description
+
+        graph.record(Phase.RETRIEVE, "knowledge", "unrelated event")
+        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(3, 1, 0, 1)
+
+    assert retained_procedure_goals(graph=graph) is None
+    with bind_shared_past_scope(SharedPastScope("here", "owner-2", "owner")):
+        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(0, 0, 0, 0)
+
+
 def test_data_dependencies_link_actual_reads_and_exclude_unused_state():
     registry, graph = ProcedureRegistry(), EventGraph()
     source = graph.record(Phase.RETRIEVE, "knowledge", "source")

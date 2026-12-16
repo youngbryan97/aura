@@ -49,6 +49,25 @@ runtime data dependency. A verified outcome, and a paired run showing what
 changes when an input is removed, answer stronger questions than a registration
 or a read.
 
+The procedure planner now records a verification event when an execution
+reaches the final typed goal check. Aura can report how many retained
+attempts in the admitted conversation met those requirements, how many
+have a complete trace, and how many successful traces show one backend
+reading another backend's result on the path to the goal. The paired test
+substitutes a backend that returns the same value without reading the
+upstream result. Both executions meet the typed goal, but only the first
+contributes a cross-backend read. An evicted trace loses evidence credit.
+This measures retained procedure paths. It leaves independent semantic
+correctness, other faculties, and persistence across restarts open.
+
+The sensor pump keeps acquisition identity through screen, text, audio,
+and speech projections. Two projections of one reading contribute at most
+the stronger reading to a proposition. Reopening an existing audio or OCR
+snapshot does not extend its evidence window. In a paired test, keeping the
+same screen projection and text projection under a single acquisition
+preserves a conflict with the audio reading. Giving the projections
+separately observed acquisitions allows their corroboration to resolve it.
+
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |
 | Conversation and binding | [Owner ingress](../interface/routes/chat_registered_binding.py) carries exact inputs and typed gaps into registered dispatch. [Indirect meaning](../core/cognition/indirect_meaning.py) represents scoped claims, rival readings, and evidence that could distinguish them. | Ground an indirect goal through the ordinary chat route. Verify the selected evidence source, conversation scope, and behavior when that source is unavailable. |
