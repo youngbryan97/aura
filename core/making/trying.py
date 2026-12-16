@@ -86,6 +86,13 @@ class Trial:
     never_ran: list[str] = field(default_factory=list)
     observed_run: CheckRun | None = None
 
+    def generic_verdict(self) -> bool | None:
+        """Decide whether the measured checks establish that the program holds."""
+        verdicts = {result.verdict for result in self.generic}
+        if False in verdicts:
+            return False
+        return True if verdicts == {True} else None
+
     def failing(self) -> list[Result]:
         return [r for r in [*self.generic, *self.rules] if not r.ok]
 

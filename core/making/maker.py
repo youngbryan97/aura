@@ -1447,6 +1447,8 @@ class _Maker:
         holds is whether every check of any program on its kit holds. What came of each kind of change is kept in ``record``,
         or where none is given in what she keeps of what has worked, which then says which kinds she tries first. Nothing
         where it is not made on a kit."""
+        from threading import Event
+
         from core.making.kits import made_of_function
         from core.making.what_else_it_could_be import KEPT_AS, variants_of
 
@@ -1460,24 +1462,50 @@ class _Maker:
             record = await asyncio.to_thread(Record.as_counted, kept.counted)
         assert record is not None
         shape = kit.shaped() if kit.shaped else kit.shape
-        began = time.monotonic()
-        changes = await asyncio.to_thread(
-            variants_of, shape, design.course, others, most=most,
-            chance=chance or random.Random(_sha(self.asked)), record=record,
-        )
+        deadline = None if within_s is None else time.monotonic() + within_s
+        abandoned = Event()
+
+        def time_left() -> float | None:
+            return None if deadline is None else deadline - time.monotonic()
+
+        def stop_preparing() -> bool:
+            remaining = time_left()
+            return abandoned.is_set() or (remaining is not None and remaining <= 0)
+
+        if within_s is not None:
+            self.work.step("Preparing program variants")
+        try:
+            changes = await asyncio.to_thread(
+                variants_of, shape, design.course, others, most=most,
+                chance=chance or random.Random(_sha(self.asked)), record=record, stop=stop_preparing,
+            )
+        finally:
+            abandoned.set()
         out: list[tuple[Change, Trial]] = []
-        for change in changes:
-            if (stop is not None and stop()) or (out and within_s is not None and time.monotonic() - began >= within_s):
+        for attempt, change in enumerate(changes, start=1):
+            remaining = time_left()
+            if (stop is not None and stop()) or (remaining is not None and remaining <= 0):
                 break
             parts = self.parts.copy()
             parts.functions[name] = kit.written(change.course)[name]
-            trial = await self.tried(parts, f"Trying what else it could be: {change.said()}", quiet=True)
-            held = all(r.ok for r in trial.generic)
-            record.came_of(change.kind, held)
-            if kept is not None:
-                await asyncio.to_thread(kept.tried, KEPT_AS.format(change.kind), kept=held)
+            if within_s is not None:
+                self.work.step(f"Testing program variant {attempt} of {len(changes)}")
+            budget = asyncio.timeout(remaining)
+            try:
+                async with budget:
+                    trial = await self.tried(parts, f"Trying what else it could be: {change.said()}", quiet=True)
+            except TimeoutError:
+                if not budget.expired():
+                    raise
+                self.work.step("Variant trial reached its time limit")
+                break
+            held = trial.generic_verdict()
+            if held is not None:
+                record.came_of(change.kind, held)
+                if kept is not None:
+                    await asyncio.to_thread(kept.tried, KEPT_AS.format(change.kind), kept=held)
             out.append((change, trial))
-        if kept is not None and out:
+        if kept is not None and any(trial.generic_verdict() is not None for _, trial in out):
             await asyncio.to_thread(kept.keep)
         return out
 
@@ -3459,10 +3487,13 @@ async def what_else(folder: Path, *, work: Work, browser: Any, most: int | None,
     others = await asyncio.to_thread(_made_beside_on_its_kit, folder, design)
     tried = await maker.what_else_it_could_be(most=most, others=others, within_s=within_s, stop=stop)
     if tried:
-        rows = [{"said": change.said(), "kind": change.kind, "at": list(change.at), "course": change.course,
-                 "far_from_hers": change.far_from_hers, "far_from_any": change.far_from_any,
-                 "held": all(r.ok for r in trial.generic), "failing": [r.name for r in trial.generic if not r.ok]}
-                for change, trial in tried]
+        rows = []
+        for change, trial in tried:
+            verdict = trial.generic_verdict()
+            rows.append({"said": change.said(), "kind": change.kind, "at": list(change.at), "course": change.course,
+                         "far_from_hers": change.far_from_hers, "far_from_any": change.far_from_any,
+                         "held": verdict is True, "measured": verdict is not None,
+                         "failing": [r.name for r in trial.generic if r.verdict is False]})
         await _settle_variant_record(asyncio.to_thread(
             governed, "write_text", Path(folder) / WHAT_ELSE,
             json.dumps({"at": time.time(), "tried": rows}, indent=1, ensure_ascii=False),
@@ -3493,7 +3524,7 @@ async def taken_up(folder: Path, course: dict[str, Any], *, work: Work, browser:
     trial = await maker.tried(what="Taking up what else it could be")
     if work.stopped or work.state == "held":
         return None
-    if all(r.ok for r in trial.generic):
+    if trial.generic_verdict() is True:
         maker.trial = trial
         await maker.kept()
         await _settle_variant_record(asyncio.to_thread(_marked_taken_up, Path(folder), course))

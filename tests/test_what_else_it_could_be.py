@@ -3,6 +3,8 @@ same kit, one part changed at a time (core/making/what_else_it_could_be.py), and
 from __future__ import annotations
 
 import random
+
+import pytest
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -98,12 +100,14 @@ def test_the_same_seed_gives_the_same_changes():
     assert [c.course for c in one] == [c.course for c in two]
 
 
-def test_maker_prepares_and_records_trials_off_the_event_loop(monkeypatch):
+@pytest.mark.parametrize(("bounded", "measured"), [(False, True), (True, True), (False, False)])
+def test_maker_prepares_and_records_trials_off_the_event_loop(monkeypatch, bounded, measured):
     import asyncio
     import threading
     from types import SimpleNamespace
 
     from core.making import kits, maker, what_else_it_could_be
+    from core.making.trying import Result, Trial
 
     loop_thread = threading.get_ident()
     steps = []
@@ -118,7 +122,9 @@ def test_maker_prepares_and_records_trials_off_the_event_loop(monkeypatch):
 
     def variants(*_args, **_kwargs):
         off_loop("prepare")
-        return [SimpleNamespace(course={"size": 2}, kind="a number moved", said=lambda: "resize")]
+        sizes = [2, 4] if bounded else [2]
+        return [SimpleNamespace(course={"size": size}, kind="a number moved", said=lambda: "resize")
+                for size in sizes]
 
     def record(_kind, *, kept):
         off_loop("record")
@@ -126,22 +132,42 @@ def test_maker_prepares_and_records_trials_off_the_event_loop(monkeypatch):
 
     async def trial(parts, _description, *, quiet):
         assert threading.get_ident() == loop_thread
-        assert quiet and parts.functions == {"course": "2"}
+        assert quiet
+        if parts.functions == {"course": "4"}:
+            try:
+                await asyncio.Future()
+            finally:
+                steps.append("cancelled trial")
+        assert parts.functions == {"course": "2"}
         steps.append("trial")
-        return SimpleNamespace(generic=[SimpleNamespace(ok=True)])
+        return Trial(generic=[Result("fixture check", measured, measured=measured)])
 
     kit = SimpleNamespace(shaped=None, shape=Made, written=lambda course: {"course": str(course["size"])})
     ledger = SimpleNamespace(counted=counted, tried=record, keep=lambda: off_loop("persist"))
+    progress = []
     program = SimpleNamespace(
         asked="change the scale", design=SimpleNamespace(course={"size": 3}, pieces=["kit"]),
         parts=SimpleNamespace(copy=lambda: SimpleNamespace(functions={})), tried=trial,
+        work=SimpleNamespace(step=progress.append),
     )
     monkeypatch.setattr(maker, "kit_named", lambda _name: kit)
     monkeypatch.setattr(kits, "made_of_function", lambda *_args: "course")
     monkeypatch.setattr(maker, "get_kept", lambda: ledger)
     monkeypatch.setattr(what_else_it_could_be, "variants_of", variants)
 
-    results = asyncio.run(maker._Maker.what_else_it_could_be(program, most=1))
+    results = asyncio.run(maker._Maker.what_else_it_could_be(
+        program, most=2 if bounded else 1, within_s=0.5 if bounded else None,
+    ))
 
     assert len(results) == 1
-    assert steps == ["read"] * len(KINDS_OF_CHANGE) + ["prepare", "trial", "record", "persist"]
+    expected = ["prepare", "trial"]
+    if measured:
+        expected.append("record")
+    if bounded:
+        expected.append("cancelled trial")
+    if measured:
+        expected.append("persist")
+    assert steps == ["read"] * len(KINDS_OF_CHANGE) + expected
+    if bounded:
+        assert progress == ["Preparing program variants", "Testing program variant 1 of 2",
+                            "Testing program variant 2 of 2", "Variant trial reached its time limit"]

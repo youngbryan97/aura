@@ -203,8 +203,13 @@ def _leaves(value: Any, at: Path = ()) -> dict[Path, Any]:
 
 def far(one: Any, other: Any) -> int:
     """How many plain values differ between two courses, a list's length counted as one of them."""
-    a, b = _leaves(one), _leaves(other)
-    return sum(1 for k in a.keys() | b.keys() if a.get(k, _NONE) != b.get(k, _NONE))
+    return _leaf_distance(_leaves(one), _leaves(other))
+
+
+def _leaf_distance(left: Mapping[Path, Any], right: Mapping[Path, Any]) -> int:
+    return sum(value != right.get(path, _NONE) for path, value in left.items()) + sum(
+        path not in left for path in right
+    )
 
 
 _NONE = object()
@@ -232,15 +237,21 @@ def _choices(value: Any, slot: _Slot) -> list[Any]:
     return []
 
 
-def _candidates(course: dict[str, Any], shape: type[BaseModel], donors: Sequence[dict[str, Any]]) -> dict[str, list[tuple[Path, Any, Any, int | None]]]:
+def _candidates(
+    course: dict[str, Any], shape: type[BaseModel], donors: Sequence[dict[str, Any]], stop: Callable[[], bool],
+) -> dict[str, list[tuple[Path, Any, Any, int | None]]]:
     top = _Slot(shape)
     found: dict[Path, list[tuple[int, Any]]] = {}
     for d, donor in enumerate(donors):
         for at, value, _slot in _parts(donor, top):
+            if stop():
+                return {}
             if at:
                 found.setdefault(_place(at), []).append((d, value))
     out: dict[str, list[tuple[Path, Any, Any, int | None]]] = {k: [] for k in KINDS_OF_CHANGE}
     for at, value, slot in _parts(course, top):
+        if stop():
+            return {}
         if not at:
             continue
         out["a number moved"] += [(at, value, v, None) for v in _numbers(value, slot)]
@@ -256,22 +267,36 @@ def _candidates(course: dict[str, Any], shape: type[BaseModel], donors: Sequence
 
 
 def variants_of(shape: type[BaseModel], course: dict[str, Any], donors: Sequence[dict[str, Any]] = (), *, most: int | None,
-                chance: random.Random, record: Record | None = None) -> list[Change]:
+                chance: random.Random, record: Record | None = None,
+                stop: Callable[[], bool] | None = None) -> list[Change]:
     """Up to ``most`` courses (every one there is, where None), each changed from ``course`` in one part, each taken whole by
     ``shape``: the kinds of change in the order her record draws them, a change of each kind in turn, each kind's changes in
     a random order."""
     record = record or Record()
     # Each as its shape has it, so that what a shape fills in by itself is not counted as a change.
     course = shape.model_validate(course).model_dump(exclude_none=True)
-    donors = [shape.model_validate(d).model_dump(exclude_none=True) for d in donors]
-    candidates = _candidates(course, shape, donors)
-    for kind in candidates:
-        chance.shuffle(candidates[kind])
+    stop = stop or (lambda: False)
+    normalized_donors = []
+    donor_values = []
+    for donor in donors:
+        if stop():
+            return []
+        normalized = shape.model_validate(donor).model_dump(exclude_none=True)
+        normalized_donors.append(normalized)
+        donor_values.append(_leaves(normalized))
+    candidates = _candidates(course, shape, normalized_donors, stop)
+    if not candidates:
+        return []
+    for choices in candidates.values():
+        chance.shuffle(choices)
     kinds = [k for k in record.drawn(KINDS_OF_CHANGE, chance) if candidates[k]]
+    original_values = _leaves(course)
     out: list[Change] = []
     seen = {repr(course)}
     while kinds and (most is None or len(out) < most):
         for kind in list(kinds):
+            if stop():
+                return out
             if not candidates[kind]:
                 kinds.remove(kind)
                 continue
@@ -285,8 +310,18 @@ def variants_of(shape: type[BaseModel], course: dict[str, Any], donors: Sequence
                 whole = shape.model_validate(changed).model_dump(exclude_none=True)
             except ValidationError:
                 continue
-            out.append(Change(whole, at, kind, was, now, d, far(whole, course),
-                              min((far(whole, other) for other in donors), default=far(whole, course))))
+            values = _leaves(whole)
+            from_original = _leaf_distance(values, original_values)
+            nearest = None
+            for donor in donor_values:
+                if stop():
+                    return out
+                distance = _leaf_distance(values, donor)
+                nearest = distance if nearest is None else min(nearest, distance)
+                if nearest == 0:
+                    break
+            out.append(Change(whole, at, kind, was, now, d, from_original,
+                              nearest if nearest is not None else from_original))
             if most is not None and len(out) >= most:
                 break
     return out

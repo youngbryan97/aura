@@ -544,7 +544,8 @@ def _imagined_before(folder: Path) -> tuple[int, int]:
     # not a failure: where nothing was kept, she has not imagined it yet.
     except (OSError, ValueError):
         return 0, 0
-    return len(rows), sum(1 for row in rows if row.get("held"))
+    measured = [row for row in rows if row.get("measured", True) is True]
+    return len(measured), sum(row.get("held") is True for row in measured)
 
 
 async def _imagined(request: Any) -> CameOf:
@@ -563,7 +564,9 @@ async def _imagined(request: Any) -> CameOf:
     if got is None:
         return CameOf(declined=True, what=f"nothing of {_the_work(request)} could be tried another way")
     tried, held = got
-    return CameOf(got=held / max(1, tried), seconds=time.monotonic() - began,
+    if not tried:
+        return CameOf(declined=True, what=f"no variant of {_the_work(request)} had a complete verdict")
+    return CameOf(got=held / tried, seconds=time.monotonic() - began,
                   what=f"what else {_the_work(request)} could be: {held} of {tried} changes tried held, each kept beside it")
 
 

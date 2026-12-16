@@ -260,7 +260,8 @@ async def what_else_it_could_be(request: Request, *, within_s: float, stop: Call
             folder, work=work, browser=browser, most=None, within_s=within_s,
             stop=lambda: work.stopped or bool(request.user_held) or (stop is not None and stop()),
         )
-    return len(tried), sum(1 for _change, trial in tried if all(r.ok for r in trial.generic))
+    verdicts = [trial.generic_verdict() for _change, trial in tried]
+    return sum(value is not None for value in verdicts), sum(value is True for value in verdicts)
 
 
 async def taken_up(request: Request, course: dict[str, Any]) -> bool | None:
@@ -272,7 +273,7 @@ async def taken_up(request: Request, course: dict[str, Any]) -> bool | None:
             return None
         folder, browser, work = workspace
         trial = await maker.taken_up(folder, course, work=work, browser=browser)
-    return None if trial is None else all(r.ok for r in trial.generic)
+    return None if trial is None else trial.generic_verdict()
 
 
 async def change(request: Request, tell: Tell) -> CameTo:

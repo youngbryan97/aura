@@ -632,7 +632,9 @@ async def test_autonomous_variants_own_the_workspace_through_the_last_write(ledg
 
     async def variants(*_args, **_kwargs):
         change = SimpleNamespace(said=lambda: "Use one field", kind="field", at=(), course={}, far_from_hers=1, far_from_any=1)
-        return [(change, SimpleNamespace(generic=[SimpleNamespace(ok=True)]))]
+        from core.making.trying import Result, Trial
+
+        return [(change, Trial(generic=[Result("fixture check", True)]))]
 
     monkeypatch.setattr(maker._Maker, "what_else_it_could_be", variants)
     writing = asyncio.Event()
