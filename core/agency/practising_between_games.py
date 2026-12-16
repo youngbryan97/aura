@@ -35,6 +35,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from core.runtime.lockdep import checked_lock
+
 if TYPE_CHECKING:
     from core.agency.lessons_in_processes_of_their_own import LessonsApart
 
@@ -48,6 +50,11 @@ _A_BOARD = "-board-of-pieces"
 
 #: How many of her games are being played now: none, and she may practise.
 _PLAYING = 0
+#: How many rounds of practice are going in their threads now. A round goes on to its end when the turn that began it
+#: is cut off, for a thread is not stopped. LIVE 16 December 2026 her own time cut a turn off at 30 minutes while its
+#: round fitted her judgement, and the round went on 15 minutes more: a turn begun then would have fitted it again.
+_ROUNDS_GOING = 0
+_ROUNDS_GOING_LOCK = checked_lock("practising_between_games.rounds_going")
 #: The rehearsal practice carries on, with which record it is of and when that was written.
 _HELD: dict[str, Any] = {}
 #: Why she last did not practise, said once each time it changes.
@@ -369,8 +376,15 @@ def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     A round that gathers for a test still to come is paid what that test comes to. Blocks; run it in a thread."""
     from core.runtime.interpreter_turns import short_turns
 
-    with short_turns():
-        return _one_round_of(name, written)
+    global _ROUNDS_GOING
+    with _ROUNDS_GOING_LOCK:
+        _ROUNDS_GOING += 1
+    try:
+        with short_turns():
+            return _one_round_of(name, written)
+    finally:
+        with _ROUNDS_GOING_LOCK:
+            _ROUNDS_GOING -= 1
 
 
 def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
@@ -1162,10 +1176,13 @@ async def _practise_in_turn(board: tuple[str, tuple[int, int]]) -> Any:
 
 def _why_not_now() -> str:
     """Why a round of practice may not begin now; "" where it may: a game of hers is being played, she is stopping,
-    the machine runs off its battery, or allostasis holds heavy work off (core/autonomic/allostasis.py). LIVE 13
-    December 2026 rounds that followed one another went on while allostasis was protecting her memory."""
+    a round begun before is still going, the machine runs off its battery, or allostasis holds heavy work off
+    (core/autonomic/allostasis.py). LIVE 13 December 2026 rounds that followed one another went on while allostasis
+    was protecting her memory."""
     if _called_away():
         return "a game of hers is being played, or she is stopping"
+    if _ROUNDS_GOING:
+        return "a round of practice begun before is still going"
     if not _on_mains():
         return "the machine is on its battery"
     from core.container import ServiceContainer

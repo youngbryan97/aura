@@ -7,6 +7,10 @@ she chooses on her own time, when nothing of hers is at a board.
 from __future__ import annotations
 
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 import core.agency.practising_between_games as practice
 import core.agency.what_a_kind_is_worth as worth
@@ -207,6 +211,43 @@ def test_not_at_a_board_nor_on_battery(monkeypatch) -> None:
     monkeypatch.setattr(practice, "_on_mains", lambda: False)
     assert not _practise() and practice.practice_she_could_do() == []
     assert ran == []
+
+
+def test_a_round_whose_turn_was_cut_off_keeps_another_from_beginning_until_it_ends(monkeypatch) -> None:
+    """Her own time cuts a turn off at its limit, and the round the turn began goes on in its thread: until it ends no
+    other round begins and no turn is offered, for a second round would do the same work beside the first."""
+    monkeypatch.setattr(practice, "_HELD", {})
+    monkeypatch.setattr(practice, "_PAYS", {})
+    monkeypatch.setattr(practice, "_on_mains", lambda: True)
+    _a_board_she_played("A Practice Board")
+    began, ends, ran = threading.Event(), threading.Event(), []
+
+    def a_long_round(name, written):
+        ran.append(name)
+        began.set()
+        ends.wait(timeout=30)
+        return {"kept": False}
+
+    monkeypatch.setattr(practice, "_one_round_of", a_long_round)
+    monkeypatch.setattr(practice, "_a_practice_game_due", lambda board: None)
+
+    async def cut_off() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(practice.a_turn_of_practice(_the_board()), timeout=5.0)
+
+    loop, threads = asyncio.new_event_loop(), ThreadPoolExecutor(2)
+    loop.set_default_executor(threads)
+    try:
+        loop.run_until_complete(cut_off())
+    finally:
+        loop.close()
+    assert began.wait(timeout=10)
+    assert "still going" in practice._why_not_now()
+    assert practice.practice_she_could_do() == [] and not _practise()
+    ends.set()
+    threads.shutdown(wait=True)
+    assert practice._why_not_now() == "" and practice.practice_she_could_do()
+    assert len(ran) == 1
 
 
 def test_a_round_that_ends_during_a_game_leaves_the_record_to_the_game(monkeypatch) -> None:
