@@ -194,6 +194,43 @@ def _is_within(child: str, parent: str) -> bool:
     return child.startswith(parent.rstrip(os.sep) + os.sep)
 
 
+def _what_was_written(raw: Any) -> Any:
+    """The directives a file holds, in either form it can be in.
+
+    ``add_directive`` writes through the file write gateway, which puts what it
+    is given inside an envelope (``schema_name``, ``schema_version``,
+    ``payload``). Until 16 December 2026 this read only the bare form a person
+    writes by hand, so the first directive ever added made the file unreadable:
+    every act that was not read-only was refused, and the next directive added
+    was written over the first. An envelope of another schema, or of a version
+    newer than this one reads, is not read as directives; the file is then
+    unreadable, and refuses as an unreadable file does.
+    """
+    if not (isinstance(raw, dict) and "schema_version" in raw and "payload" in raw):
+        return raw
+    name = raw.get("schema_name")
+    if name not in (None, SCHEMA_NAME):
+        raise ValueError(f"the file holds {name!r}, not {SCHEMA_NAME}")
+    version = raw.get("schema_version")
+    if not isinstance(version, int) or isinstance(version, bool) or not 1 <= version <= SCHEMA_VERSION:
+        raise ValueError(f"schema version {version!r} is not one this reads (1 to {SCHEMA_VERSION})")
+    return raw["payload"]
+
+
+class StandingDirectivesUnreadableError(RuntimeError):
+    """Raised instead of writing over directives that could not be read."""
+
+
+def _directives_to_keep(store: StandingDirectiveStore) -> list[StandingDirective]:
+    loaded = store.load()
+    if loaded.unreadable:
+        raise StandingDirectivesUnreadableError(
+            f"{directives_path()} holds directives that cannot be read ({loaded.detail}); "
+            "it is left as it is, and nothing is added or removed until it can be read"
+        )
+    return list(loaded.directives)
+
+
 def _iter_strings(value: Any, depth: int = 0) -> list[tuple[str, str]]:
     """Every string in the argument tree, paired with the key that held it."""
     if depth > _MAX_SCAN_DEPTH:
@@ -245,7 +282,7 @@ class StandingDirectiveStore:
             return self._cache
 
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = _what_was_written(json.loads(path.read_text(encoding="utf-8")))
             entries = payload.get("directives") if isinstance(payload, dict) else payload
             if not isinstance(entries, list):
                 raise ValueError("payload has no directive list")
@@ -383,7 +420,7 @@ def add_directive(
     )
 
     store = get_standing_directives()
-    existing = store.list_directives()
+    existing = _directives_to_keep(store)
     payload = {
         "directives": [item.to_dict() for item in existing] + [directive.to_dict()],
     }
@@ -411,7 +448,7 @@ def remove_directive(directive_id: str) -> bool:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     store = get_standing_directives()
-    existing = store.list_directives()
+    existing = _directives_to_keep(store)
     remaining = [item for item in existing if item.directive_id != directive_id]
     if len(remaining) == len(existing):
         return False

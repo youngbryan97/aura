@@ -473,3 +473,76 @@ def test_the_store_does_not_parse_language():
     # behaviour is hard to reason about at a security boundary.
     assert not _re.search(r"^\s*import\s+re\s*$", source, _re.M)
     assert not _re.search(r"^\s*from\s+re\s+import\b", source, _re.M)
+
+
+# ── What add_directive writes is what the store reads (16 December 2026) ──
+#
+# add_directive writes through the file write gateway, which puts the list inside an envelope. Until this date the
+# store read only the bare form, so the first directive added made the file unreadable: every act that was not
+# read-only was refused, whatever the directive named, and the next directive added was written over the first.
+
+
+def _gate(path, effect_scope="state_mutation"):
+    return AuthorityGateway._standing_directive_gate(
+        tool_name="file_operation",
+        args={"action": "write", "path": str(path)},
+        source="autonomous",
+        effect_scope=effect_scope,
+        domain="tool_execution",
+    )
+
+
+def test_a_directive_added_through_the_store_refuses_what_it_names_and_nothing_else(_isolated_store, tmp_path):
+    home = tmp_path / "home"
+    sd.add_directive(kind="path", value=str(home / "Documents"), reason="my thesis lives here")
+    assert "payload" in json.loads(_isolated_store.read_text(encoding="utf-8")), "written as an envelope"
+
+    loaded = sd.get_standing_directives().load()
+    assert not loaded.unreadable and [d.value for d in loaded.directives] == [str(home / "Documents")]
+    refused = _gate(home / "Documents" / "thesis.md")
+    assert refused is not None and refused.reason != "standing_directives_unreadable"
+    assert _gate(home / "Downloads" / "notes.md") is None
+    assert _gate(home / "Documents" / "thesis.md", effect_scope="read_only") is None
+
+
+def test_a_second_directive_keeps_the_first(_isolated_store, tmp_path):
+    home = tmp_path / "home"
+    sd.add_directive(kind="path", value=str(home / "Documents"), reason="thesis")
+    sd.add_directive(kind="tool", value="send_email", reason="never on my behalf")
+    assert sorted(d.kind for d in sd.get_standing_directives().list_directives()) == ["path", "tool"]
+    assert _gate(home / "Documents" / "thesis.md") is not None
+    assert AuthorityGateway._standing_directive_gate(
+        tool_name="send_email", args={}, source="autonomous", effect_scope="external_communication",
+        domain="tool_execution") is not None
+
+
+def test_removing_one_directive_leaves_the_other(_isolated_store, tmp_path):
+    home = tmp_path / "home"
+    first = sd.add_directive(kind="path", value=str(home / "Documents"), reason="thesis")
+    sd.add_directive(kind="path", value=str(home / "Pictures"), reason="photos")
+    assert sd.remove_directive(first.directive_id)
+    assert _gate(home / "Documents" / "thesis.md") is None
+    assert _gate(home / "Pictures" / "a.jpg") is not None
+
+
+def test_an_unreadable_store_is_never_written_over(_isolated_store, tmp_path):
+    _isolated_store.write_text("{ this is not json", encoding="utf-8")
+    with pytest.raises(sd.StandingDirectivesUnreadableError):
+        sd.add_directive(kind="path", value=str(tmp_path / "x"), reason="r")
+    with pytest.raises(sd.StandingDirectivesUnreadableError):
+        sd.remove_directive("d1")
+    assert _isolated_store.read_text(encoding="utf-8") == "{ this is not json"
+    assert _gate(tmp_path / "anything").reason == "standing_directives_unreadable"
+
+
+@pytest.mark.parametrize("envelope", [
+    {"schema_name": "some_other_record", "schema_version": 1, "payload": {"directives": []}},
+    {"schema_name": "standing_directives", "schema_version": 2, "payload": {"directives": []}},
+    {"schema_name": "standing_directives", "schema_version": "1", "payload": {"directives": []}},
+    {"schema_name": "standing_directives", "schema_version": 1, "payload": {"no_list": True}},
+])
+def test_an_envelope_this_cannot_read_refuses_as_an_unreadable_file_does(_isolated_store, tmp_path, envelope):
+    _isolated_store.write_text(json.dumps(envelope), encoding="utf-8")
+    refused = _gate(tmp_path / "anything")
+    assert refused is not None and refused.reason == "standing_directives_unreadable"
+    assert _gate(tmp_path / "anything", effect_scope="read_only") is None
