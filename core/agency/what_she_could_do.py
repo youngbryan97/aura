@@ -988,6 +988,10 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
 
         hers.offers("makes", makes)
         hers.offers("imagined", lambda: asyncio.to_thread(lambda: as_done_now(things_to_imagine())))
+    # Ideas put together from all she holds, by ways that differ in kind (core/agency/what_she_imagines.py, F26).
+    from core.agency.what_she_imagines import ideas_to_take_up
+
+    hers.offers("imagined from what she holds", lambda: asyncio.to_thread(lambda: as_done_now(ideas_to_take_up())))
     from core.agency.her_objectives import objectives_of_hers
 
     doers = doers_of_her_objectives(hers, looks, make)

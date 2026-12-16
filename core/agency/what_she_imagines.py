@@ -1,0 +1,592 @@
+"""Ideas of hers, put together from what she holds by ways that differ in kind (F26).
+
+Each part of her that holds something is read into one form, an Element: the part it came from, the key her code finds
+it by, what kind of thing it is in her code's own kind names, and what it is linked to. No one's words are read. A link
+is a relation her code names and the key of what it relates to. Four ways put an idea together from a spark and what
+she holds:
+
+- remembered: an element that shares links with the spark, drawn the more often the rarer what they share;
+- like it: an element that shares no link with the spark but has the same shape of links, the same relations to things
+  whose own links are alike (one round of Weisfeiler and Lehman's refinement);
+- put together: the same thing as another part of her holds it;
+- otherwise: one link of the spark exchanged for another that goes with the rest of it, and what goes with the new one.
+
+An idea says what the spark could carry that it does not. How far that holds is read off the rest of what she holds:
+of the elements that share links with the spark, outside those the idea was made of, how many carry what the idea says.
+Beside it stands what chance would give: how many of all her elements carry it. Her model has no part in any of this.
+
+An idea reached again, by any way, grows stronger, and every idea fades as she imagines on. Each way is tried with a
+chance drawn from how many of its ideas held beyond chance before, so the ways whose ideas hold are tried more.
+
+What is read is gated as her memory is (core/runtime/what_is_not_to_be_read.py). A part that cannot say what it holds
+is left out and named, never read as holding nothing.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import math
+import random
+import sqlite3
+import time
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from core.runtime.errors import record_degradation
+
+Link = tuple[str, str]
+Name = tuple[str, str]
+
+SCHEMA = "what_she_imagined"
+
+
+@dataclass(frozen=True)
+class Element:
+    """One thing she holds, in the one form every part of her is read into."""
+
+    part: str
+    key: str
+    #: What kind of thing it is, as her code names its kinds.
+    about: str
+    links: frozenset[Link]
+    #: The store it was read from, the record in it, and when that was kept.
+    came_from: tuple[str, str, float]
+
+    @property
+    def name(self) -> Name:
+        return (self.part, self.key)
+
+
+@dataclass(frozen=True)
+class Idea:
+    """What a way put together: what the spark could carry that it does not, and what that was read from."""
+
+    way: str
+    spark: Name
+    made_of: tuple[Name, ...]
+    proposes: frozenset[Link]
+    #: What the spark would no longer carry, where the idea is of it being otherwise.
+    drops: frozenset[Link] = frozenset()
+
+    @property
+    def id(self) -> str:
+        said = [list(self.spark), sorted(map(list, self.proposes)), sorted(map(list, self.drops))]
+        return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
+
+
+class Held:
+    """Everything she holds, indexed by what it is linked to."""
+
+    def __init__(self, elements: Iterable[Element]) -> None:
+        self.elements: dict[Name, Element] = {e.name: e for e in elements if e.links}
+        self.carrying: dict[Link, set[Name]] = defaultdict(set)
+        self.by_key: dict[str, set[Name]] = defaultdict(set)
+        for name, element in self.elements.items():
+            self.by_key[element.key].add(name)
+            for link in element.links:
+                self.carrying[link].add(name)
+        self._shapes: dict[Name, Counter] = {}
+
+    def rarity(self, link: Link) -> float:
+        """How much carrying a link says of what carries it: the log of how many elements there are over how many
+        carry it. A link every element carries says nothing."""
+        return math.log((len(self.elements) + 1) / (len(self.carrying.get(link, ())) + 1))
+
+    def _label(self, key: str) -> str:
+        """What a linked-to thing is: the kinds of the elements that are it, or the thing itself where it is none."""
+        kinds = sorted({self.elements[name].about for name in self.by_key.get(key, ())})
+        return "|".join(kinds) if kinds else key
+
+    def shape(self, name: Name) -> Counter:
+        """Each of an element's relations, with the kind of what it relates to and the relations that has in turn."""
+        if name not in self._shapes:
+            def refined(key: str) -> str:
+                around = sorted((rel, self._label(target)) for n in self.by_key.get(key, ())
+                                for rel, target in self.elements[n].links)
+                return self._label(key) + json.dumps(around)
+            self._shapes[name] = Counter((rel, refined(target)) for rel, target in self.elements[name].links)
+        return self._shapes[name]
+
+    def sharing(self, links: Iterable[Link], *, besides: Iterable[Name] = ()) -> Counter:
+        """Each element that carries any of ``links``, weighed by how rare what it shares is."""
+        out: Counter = Counter()
+        left_out = set(besides)
+        for link in links:
+            weight = self.rarity(link)
+            for name in self.carrying.get(link, ()):
+                if name not in left_out:
+                    out[name] += weight
+        return out
+
+
+def _drawn(weights: Mapping[Any, float], rng: random.Random) -> Any:
+    """One of ``weights``' keys, drawn as often as its weight; None where no weight is above nothing."""
+    keyed = sorted(((k, w) for k, w in weights.items() if w > 0), key=lambda kw: repr(kw[0]))
+    total = sum(w for _, w in keyed)
+    if total <= 0:
+        return None
+    at = rng.random() * total
+    for key, weight in keyed:
+        at -= weight
+        if at < 0:
+            return key
+    return keyed[-1][0]
+
+
+def _as_often_by_chance(n: int, out_of: int, rate: float) -> float:
+    """How likely ``n`` or more of ``out_of`` would carry something that ``rate`` of all carry, by chance alone."""
+    if rate <= 0.0:
+        return 0.0 if n > 0 else 1.0
+    if rate >= 1.0:
+        return 1.0
+    log_p, log_q = math.log(rate), math.log1p(-rate)
+    terms = [math.lgamma(out_of + 1) - math.lgamma(k + 1) - math.lgamma(out_of - k + 1) + k * log_p
+             + (out_of - k) * log_q for k in range(n, out_of + 1)]
+    top = max(terms, default=-math.inf)
+    return 0.0 if top == -math.inf else min(1.0, math.exp(top) * sum(math.exp(t - top) for t in terms))
+
+
+def _cosine(a: Counter, b: Counter) -> float:
+    dot = sum(a[k] * b[k] for k in a.keys() & b.keys())
+    size = math.sqrt(sum(v * v for v in a.values()) * sum(v * v for v in b.values()))
+    return dot / size if size else 0.0
+
+
+# ── the ways ──────────────────────────────────────────────────────────
+
+
+def remembered(spark: Element, held: Held, rng: random.Random) -> Idea | None:
+    """What she holds with the spark: an element sharing its links, drawn the more often the rarer they are."""
+    partner = _drawn(held.sharing(spark.links, besides=[spark.name]), rng)
+    if partner is None:
+        return None
+    proposes = held.elements[partner].links - spark.links
+    return Idea("remembered", spark.name, (spark.name, partner), frozenset(proposes)) if proposes else None
+
+
+def like_it(spark: Element, held: Held, rng: random.Random) -> Idea | None:
+    """An element elsewhere with the spark's shape: no link in common, the same relations to like things."""
+    near = set(held.sharing(spark.links)) | {spark.name}
+    mine = held.shape(spark.name)
+    likeness = {name: _cosine(mine, held.shape(name)) for name in held.elements if name not in near}
+    partner = _drawn(likeness, rng)
+    if partner is None:
+        return None
+    proposes = held.elements[partner].links - spark.links
+    return Idea("like it", spark.name, (spark.name, partner), frozenset(proposes)) if proposes else None
+
+
+def put_together(spark: Element, held: Held, rng: random.Random) -> Idea | None:
+    """The spark joined to the same thing as another part of her holds it."""
+    others = {name: float(len(held.elements[name].links)) for name in held.by_key.get(spark.key, ())
+              if name != spark.name}
+    partner = _drawn(others, rng)
+    if partner is None:
+        return None
+    proposes = held.elements[partner].links - spark.links
+    return Idea("put together", spark.name, (spark.name, partner), frozenset(proposes)) if proposes else None
+
+
+def otherwise(spark: Element, held: Held, rng: random.Random) -> Idea | None:
+    """One link of the spark exchanged for another of the same relation that goes with the rest of it, and what goes
+    with the new link more often than with all she holds."""
+    gone = rng.choice(sorted(spark.links))
+    rest = spark.links - {gone}
+    alike = held.sharing(rest, besides=[spark.name])
+    if not any(weight > 0 for weight in alike.values()):
+        # The rest of it says nothing of what it is like (there is none, or everything carries it): all are alike.
+        alike = Counter({name: 1.0 for name, e in held.elements.items()
+                         if name != spark.name and any(r == gone[0] for r, _ in e.links)})
+    instead: Counter = Counter()
+    for name, weight in alike.items():
+        for link in held.elements[name].links:
+            if link[0] == gone[0] and link not in spark.links:
+                instead[link] += weight
+    chosen = _drawn(instead, rng)
+    if chosen is None:
+        return None
+    with_it = held.carrying[chosen]
+    everyone = len(held.elements)
+    beside = Counter(link for name in with_it for link in held.elements[name].links
+                     if link not in rest and link != gone and link != chosen)
+    # What goes with it is what its carriers carry more often than chance would bring about even once among all the
+    # links looked at: a tail of the binomial below one over how many were looked at.
+    follows = {link for link, n in beside.items()
+               if _as_often_by_chance(n, len(with_it), len(held.carrying[link]) / everyone) * len(beside) < 1.0}
+    return Idea("otherwise", spark.name, (spark.name, *sorted(with_it)), frozenset({chosen} | follows),
+                drops=frozenset({gone}))
+
+
+WAYS: dict[str, Callable[[Element, Held, random.Random], Idea | None]] = {
+    "remembered": remembered, "like it": like_it, "put together": put_together, "otherwise": otherwise,
+}
+
+
+# ── what holds ─────────────────────────────────────────────────────────
+
+
+def holds(idea: Idea, held: Held) -> float:
+    """How far what the idea says is borne out by the rest of what she holds: of the elements that share the spark's
+    links, outside those the idea was made of, the part that carries each link it proposes, weighed by what they share."""
+    spark = held.elements.get(idea.spark)
+    if spark is None or not idea.proposes:
+        return 0.0
+    judges = held.sharing(spark.links - idea.drops, besides=idea.made_of)
+    total = sum(judges.values())
+    if total <= 0:
+        return 0.0
+    return sum(sum(w for name, w in judges.items() if link in held.elements[name].links) / total
+               for link in idea.proposes) / len(idea.proposes)
+
+
+def chance(idea: Idea, held: Held) -> float:
+    """What holds would come to for links drawn with no reason: how many of all her elements carry each."""
+    everyone = len(held.elements)
+    if not idea.proposes or not everyone:
+        return 0.0
+    return sum(len(held.carrying.get(link, ())) / everyone for link in idea.proposes) / len(idea.proposes)
+
+
+# ── the parts of her that are read ─────────────────────────────────────
+
+
+def _times() -> tuple[tuple[float, float], ...]:
+    from core.runtime.what_is_not_to_be_read import times_not_to_be_read
+
+    return times_not_to_be_read()
+
+
+def _readable(times: tuple[tuple[float, float], ...], *stamps: object) -> bool:
+    """The rule her memory reads by: every time a record keeps must be readable, and it must keep one."""
+    from core.conversation.transcript_scope import recorded_time
+    from core.runtime.what_is_not_to_be_read import may_be_read_during
+
+    if not times:
+        return True
+    dates = [at for at in (recorded_time(s) for s in stamps) if at is not None]
+    return bool(dates) and all(may_be_read_during(at, times) for at in dates)
+
+
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+
+def _knowledge_db() -> Path:
+    from core.config import config
+
+    return Path(config.paths.knowledge_graph_db)
+
+
+def _episodes_db() -> Path:
+    from core.config import config
+
+    return Path(config.paths.home_dir) / "episodic.db"
+
+
+def knowledge(times: tuple[tuple[float, float], ...]) -> list[Element]:
+    """Her knowledge graph: each node with the relations it has, both ways."""
+    path = _knowledge_db()
+    if not path.exists():
+        return []
+    nodes: dict[str, tuple[str, float]] = {}
+    links: dict[str, set[Link]] = defaultdict(set)
+    with closing(_read_only(path)) as conn:
+        for node, kind, created, metadata in conn.execute("SELECT id, type, created_at, metadata FROM knowledge"):
+            try:
+                provenance = (json.loads(metadata or "{}") or {}).get("provenance") or {}
+            except (TypeError, ValueError, AttributeError):
+                continue
+            made = provenance.get("when_created") if isinstance(provenance, dict) else None
+            if _readable(times, created, *([made] if made is not None else [])):
+                nodes[str(node)] = (str(kind or ""), float(created or 0.0))
+        for a, rel, b, created in conn.execute("SELECT from_id, relation_type, to_id, created_at FROM relationships"):
+            a, b = str(a), str(b)
+            if a in nodes and b in nodes and _readable(times, created):
+                links[a].add((str(rel), b))
+                links[b].add((f"~{rel}", a))
+    return [Element("knowledge", key, nodes[key][0], frozenset(held), ("knowledge_graph", key, nodes[key][1]))
+            for key, held in links.items()]
+
+
+_WORLDS_READ: dict[Path, tuple[float, Element | None]] = {}
+
+
+def worlds(times: tuple[tuple[float, float], ...]) -> list[Element]:
+    """Each world she has learned: what each of her acts there brought about, and what opened with which act."""
+    # Where her worlds are kept is what_she_learned's to say, and tests move it there.
+    from core.runtime.what_she_learned import _kept_in
+
+    out = []
+    for path in sorted(_kept_in().glob("*.json")):
+        try:
+            at = path.stat().st_mtime
+        except OSError:
+            continue
+        if not _readable(times, at):
+            continue
+        kept = _WORLDS_READ.get(path)
+        if kept is None or kept[0] != at:
+            kept = (at, _a_world(path, at))
+            _WORLDS_READ[path] = kept
+        if kept[1] is not None:
+            out.append(kept[1])
+    return out
+
+
+def _a_world(path: Path, at: float) -> Element | None:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or "world" not in record or "acts" not in record:
+        return None
+    links: set[Link] = set()
+    for act, answers in (record.get("moves") or {}).items():
+        # "tried" is every act's record together, beside each act's own.
+        if act != "tried" and isinstance(answers, dict):
+            links |= {(f"answers {act}", effect) for effect, n in answers.items() if isinstance(n, (int, float)) and n > 0}
+    opens = record.get("opens") or {}
+    if isinstance(opens, dict) and isinstance(opens.get("with_it"), dict):
+        links |= {("opens with", act) for act in opens["with_it"]}
+    return Element("world", path.stem, "world", frozenset(links), ("worlds", path.name, at)) if links else None
+
+
+def memory(times: tuple[tuple[float, float], ...]) -> list[Element]:
+    """What she remembers doing: each tool her episodes used, how those came out and which way they felt."""
+    path = _episodes_db()
+    if not path.exists():
+        return []
+    links: dict[str, set[Link]] = defaultdict(set)
+    last: dict[str, float] = {}
+    with closing(_read_only(path)) as conn:
+        for stamp, used, success, valence in conn.execute(
+                "SELECT timestamp, tools_used, success, emotional_valence FROM episodes"):
+            if not _readable(times, stamp):
+                continue
+            try:
+                tools = [str(t) for t in json.loads(used or "[]")]
+            except (TypeError, ValueError):
+                continue
+            felt = float(valence or 0.0)
+            for tool in tools:
+                links[tool].add(("came out", "as meant" if success else "otherwise"))
+                if felt:
+                    links[tool].add(("felt", "toward" if felt > 0 else "away"))
+                last[tool] = max(last.get(tool, 0.0), float(stamp or 0.0))
+    return [Element("memory", tool, "tool", frozenset(held), ("episodes", tool, last[tool])) for tool, held in links.items()]
+
+
+class TimesNotKeptError(RuntimeError):
+    """A part keeps no time for what it holds, while some time is not to be read."""
+
+
+def feelings(times: tuple[tuple[float, float], ...]) -> list[Element]:
+    """What she has come to feel about each thing. The ledger keeps no time for anything in it, so where any time is
+    not to be read none of it may be, since any of it may be from then."""
+    from core.affect.feelings_about import get_feelings_about
+
+    if times:
+        raise TimesNotKeptError("the feelings ledger keeps no time for what it holds")
+    ledger = get_feelings_about()
+    now = time.time()
+    out = []
+    for name in ledger.status():
+        profile = ledger.profile(name)
+        felt = frozenset(("feels", kind) for kind, value in (profile.feelings if profile else {}).items() if value > 0)
+        if felt:
+            out.append(Element("feelings", name, name.split(":", 1)[0] if ":" in name else "thing", felt,
+                               ("feelings_about", name, now)))
+    return out
+
+
+READERS: dict[str, Callable[[tuple[tuple[float, float], ...]], list[Element]]] = {
+    "knowledge": knowledge, "worlds": worlds, "memory": memory, "feelings": feelings,
+}
+
+
+@dataclass
+class WhatSheHolds:
+    held: Held
+    #: Each part that could not say what it holds, and why.
+    unread: dict[str, str] = field(default_factory=dict)
+
+
+def what_she_holds(readers: Mapping[str, Callable[[tuple[tuple[float, float], ...]], list[Element]]] | None = None,
+                   ) -> WhatSheHolds | None:
+    """Everything her parts can say they hold. None where what is not to be read cannot be told: then nothing is."""
+    from core.runtime.what_is_not_to_be_read import CannotTellError
+
+    try:
+        times = _times()
+    except CannotTellError as why:
+        record_degradation("what_she_imagines", why, severity="warning",
+                           action="nothing of hers was read to imagine from")
+        return None
+    elements: list[Element] = []
+    unread: dict[str, str] = {}
+    for part, read in (READERS if readers is None else readers).items():
+        try:
+            elements.extend(read(times))
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as why:
+            unread[part] = f"{type(why).__name__}: {why}"
+    return WhatSheHolds(Held(elements), unread)
+
+
+# ── what she keeps of it ───────────────────────────────────────────────
+
+
+def _record_path() -> Path:
+    from core.runtime.state_ownership import state_root
+
+    return state_root() / "data" / f"{SCHEMA}.json"
+
+
+@dataclass
+class Imagined:
+    """What came of each way, the ideas that stick, and how many times she has imagined."""
+
+    #: Each way: how many of its ideas held beyond chance, of how many it put together or tried to.
+    ways: dict[str, list[int]] = field(default_factory=dict)
+    ideas: dict[str, dict[str, Any]] = field(default_factory=dict)
+    times: int = 0
+
+    def strength(self, idea_id: str) -> float:
+        """Each time an idea was reached, by any way, counts for less the longer she has imagined since."""
+        return sum(1.0 / (1.0 + self.times - at) for at in self.ideas[idea_id]["reached"])
+
+    def kept(self) -> list[str]:
+        return sorted(self.ideas, key=lambda i: (-self.strength(i), i))
+
+    def fade(self, room: int) -> None:
+        """Only the strongest stay, as many as there is room to offer: the rest fade."""
+        for idea_id in self.kept()[room:]:
+            del self.ideas[idea_id]
+
+
+def load() -> Imagined:
+    try:
+        raw = json.loads(_record_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return Imagined()
+    except (OSError, ValueError) as why:
+        record_degradation("what_she_imagines", why, severity="warning", action="she imagines as if for the first time")
+        return Imagined()
+    raw = raw.get("payload", raw) if isinstance(raw, dict) and raw.get("schema_name") == SCHEMA else raw
+    try:
+        return Imagined(ways={k: [int(v[0]), int(v[1])] for k, v in raw.get("ways", {}).items()},
+                        ideas=dict(raw.get("ideas", {})), times=int(raw.get("times", 0)))
+    except (AttributeError, TypeError, ValueError, IndexError) as why:
+        record_degradation("what_she_imagines", why, severity="warning", action="she imagines as if for the first time")
+        return Imagined()
+
+
+def keep(imagined: Imagined) -> None:
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times}
+    try:
+        get_file_write_gateway().write_json(_record_path(), payload, schema_name=SCHEMA, schema_version=1,
+                                            require_sync=True, source="what_she_imagines")
+    except (OSError, RuntimeError, TypeError, ValueError) as why:
+        record_degradation("what_she_imagines", why, severity="warning", action="what she imagined was not kept")
+
+
+# ── imagining ──────────────────────────────────────────────────────────
+
+
+def a_spark(held: Held, rng: random.Random) -> Element | None:
+    """What she starts from: drawn over what she holds, what was kept last the likeliest."""
+    newest = sorted(held.elements.values(), key=lambda e: (-e.came_from[2], e.name))
+    name = _drawn({e.name: 1.0 / (1.0 + rank) for rank, e in enumerate(newest)}, rng)
+    return None if name is None else held.elements[name]
+
+
+def imagine(held: Held, imagined: Imagined, rng: random.Random, *, spark: Name | None = None,
+            room: int) -> list[tuple[Idea, float, float]]:
+    """One time of imagining: each way tried with the chance drawn from how its ideas came out, from one spark. Each
+    idea comes back with how far it holds and what chance would give."""
+    start = held.elements.get(spark) if spark is not None else a_spark(held, rng)
+    if start is None:
+        return []
+    imagined.times += 1
+    out = []
+    for way, make in WAYS.items():
+        held_n, tried_n = imagined.ways.get(way, [0, 0])
+        if rng.random() >= rng.betavariate(held_n + 1, tried_n - held_n + 1):
+            continue
+        idea = make(start, held, rng)
+        h, c = (holds(idea, held), chance(idea, held)) if idea is not None else (0.0, 0.0)
+        imagined.ways[way] = [held_n + int(h > c), tried_n + 1]
+        if idea is None:
+            continue
+        kept = imagined.ideas.setdefault(idea.id, {
+            "spark": list(idea.spark), "proposes": sorted(map(list, idea.proposes)),
+            "drops": sorted(map(list, idea.drops)), "ways": [], "reached": []})
+        kept["ways"] = sorted(set(kept["ways"]) | {way})
+        kept["reached"].append(imagined.times)
+        kept.update(holds=h, chance=c)
+        out.append((idea, h, c))
+    imagined.fade(room)
+    return out
+
+
+def _room() -> int:
+    from core.agency.what_she_could_do import OF_A_SORT
+
+    return OF_A_SORT * len(WAYS)
+
+
+def imagined_once(spark: Name | None = None) -> Any:
+    """Imagine once from what she holds and keep what sticks. What came of it is how many of the ideas held beyond
+    chance. Blocks; run it in a thread."""
+    from core.agency.what_she_does_next import CameOf
+
+    began = time.monotonic()
+    holding = what_she_holds()
+    if holding is None:
+        return CameOf(got=0.0, what="what is not to be read could not be told", seconds=time.monotonic() - began)
+    imagined = load()
+    ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room())
+    keep(imagined)
+    bore_out = sum(h > c for _, h, c in ideas)
+    unread = f"; not read: {', '.join(sorted(holding.unread))}" if holding.unread else ""
+    return CameOf(got=bore_out / len(ideas) if ideas else 0.0,
+                  what=f"{len(ideas)} ideas, {bore_out} held beyond chance{unread}",
+                  seconds=time.monotonic() - began,
+                  evidence=tuple(f"{idea.way}:{idea.id}" for idea, _, _ in ideas))
+
+
+def ideas_to_take_up() -> list[Any]:
+    """Imagining offered beside everything else she could do: once from wherever she starts, and once more from each
+    idea that has stuck, strongest first. No threshold makes either an act."""
+    from core.agency.what_she_could_do import GOING_ON_S, OF_A_SORT, _asking
+    from core.agency.what_she_does_next import Option
+
+    imagined = load()
+    tried = sum(t for _, t in imagined.ways.values())
+    held = sum(h for h, _ in imagined.ways.values())
+    curiosity = _asking("curiosity")
+
+    async def once(spark: Name | None = None) -> Any:
+        return await asyncio.to_thread(imagined_once, spark)
+
+    out = [Option("imagine:from what she holds", "imagine", "imagine from what she holds",
+                  "she holds things that can be put together in ways that differ in kind",
+                  known={"tried": tried / (tried + 2.0), "held": (held + 1.0) / (tried + 2.0)},
+                  drives={"curiosity": curiosity}, cost_s=GOING_ON_S / OF_A_SORT, does=once)]
+    for idea_id in imagined.kept()[:OF_A_SORT]:
+        kept = imagined.ideas[idea_id]
+        strength = imagined.strength(idea_id)
+        spark = (str(kept["spark"][0]), str(kept["spark"][1]))
+        out.append(Option(f"imagine:{idea_id}", "imagine", f"go on imagining from {spark[1]} in her {spark[0]}",
+                          f"an idea of hers from {spark[0]} that stuck",
+                          known={"holds": float(kept.get("holds", 0.0)), "beyond chance": float(
+                              kept.get("holds", 0.0) > kept.get("chance", 0.0)), "strength": strength / (strength + 1.0)},
+                          drives={"curiosity": curiosity}, cost_s=GOING_ON_S / OF_A_SORT,
+                          does=lambda spark=spark: once(spark)))
+    return out

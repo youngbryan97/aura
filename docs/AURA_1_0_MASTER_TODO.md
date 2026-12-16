@@ -10792,6 +10792,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     making the thing so, and is kept as the program only where it holds again. Her model is asked nothing. Open: her own
     makes are seldom made on a kit, so there is seldom anything to imagine; what is new to her is counted in values that
     differ, and not yet in what came of playing it; it has not run live.
+  - 16 December 2026: her own time is also offered imagining from all she holds (`core/agency/what_she_imagines.py`).
+    Her knowledge graph, her learned worlds and the tools her episodes used are read into one form through
+    what_is_not_to_be_read; the feelings she attaches to things keep no times, so none of them is read while any time is
+    not to be read. Four ways put an idea together: what she holds with the spark, what has its shape, the same thing as
+    another part holds it, and one link exchanged for another that goes with the rest. How far an idea holds is read off
+    the rest of what she holds, beside what chance would give, and each way is tried as often as its ideas held. With
+    one link of each element hidden (`tools/measure_her_imagining.py`), what she holds with the spark found the hidden
+    link in her graph 6 and 10 times in 55 over two draws, where the most common links and a random partner never did;
+    in her worlds it found it 808 times in 1,193 in both, below the 874 and 862 of the most common links. Open: what has
+    its shape and the same thing in another part found nothing; her source is not read; an idea is offered only as more
+    imagining, not yet as an act that takes it up; it has not run live.
 
 ## Live session 2026-09-07: what the runtime showed
 

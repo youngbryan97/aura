@@ -3473,6 +3473,14 @@
       "scope": "<module>.ToolOrchestrator.execute_python"
     },
     {
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_json",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/agency/what_she_imagines.py",
+      "scope": "<module>.keep"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17626,6 +17634,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "7ba739e79abb5d1843ae7377482737f2e764e567895807da2ede0b2ad5505b9c",
+  "inventory_sha256": "b5af619bc3adaf53ad23133156379ed7255c5984d2a55001aabe26f7ff2ead2b",
   "schema_version": 1
 }
