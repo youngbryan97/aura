@@ -747,3 +747,64 @@ async def test_trace_worker_derives_legal_choices_from_a_bounded_action_interfac
     assert not result.complete
     assert receipt["conflicting_action_inventories"]["front"]["also_reported_unavailable"] == ["advance"]
     assert receipt["next_observation"]["kind"] == "reconcile_actions"
+
+
+@pytest.mark.asyncio
+async def test_native_acquisition_gathers_missing_reachable_trials_before_proving_policy():
+    from core.cognition.finite_state_abstraction import recheck_finite_abstraction
+    from core.cognition.native_problem import work_out_native_problem
+
+    world = _model()
+    world["states"]["unreachable"] = {"observation": "never seen", "transitions": {"wait": "unreachable"}}
+
+    async def learn(transition_budget):
+        request = {"schema": "aura.native_problem.v1", "backend": "finite trace acquisition", "inputs": {
+            "world": world, "observation_budget": 5, "transition_budget": transition_budget,
+        }}
+        answer = await work_out_native_problem(json.dumps(request), within_s=8)
+        assert answer is not None
+        result = answer.receipt["worker_evidence"]
+        assert result["receipt_sha256"] == canonical_request_hash(
+            {name: value for name, value in result.items() if name != "receipt_sha256"},
+        )
+        assert result["observation_source"] == "supplied_simulator_snapshot"
+        return answer, result
+
+    stopped, partial = await learn(1)
+    assert not stopped.complete and partial["termination"] == "transition_budget"
+    assert partial["model"]["next_observation"]["action"] == "land"
+    assert len(partial["trace"]["observations"]) == 1
+
+    done, result = await learn(3)
+    assert done.complete and result["transitions_requested"] == 3 and result["visits"] == 3
+    model = result["model"]
+    expected = FiniteObservationWorld.model_validate({
+        "start": world["start"], "states": {key: world["states"][key] for key in ("north", "left", "success")},
+    })
+    assert recheck_finite_abstraction(expected, model["abstraction"])
+    assert model["abstraction"]["optimal_actions"][model["abstraction"]["start_class"]] == ["advance"]
+    assert set(model["world"]["states"]) == set(expected.states)
+
+
+def test_exploration_does_not_follow_a_changed_path_into_a_proved_policy():
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import StateObservation, TransitionObservation
+
+    def visit(steps):
+        if not steps:
+            return TraceVisit("begin", StateObservation(observation="ready", legal_actions=["advance"]))
+        if steps == ("advance",):
+            return TraceVisit("loaded", StateObservation(observation="loaded", legal_actions=["finish"]), (
+                TransitionObservation(before="begin", action="advance", after="loaded"),
+            ))
+        assert steps == ("advance", "finish")
+        return TraceVisit("failed", StateObservation(observation="failed", terminal=-1), (
+            TransitionObservation(before="begin", action="advance", after="changed"),
+            TransitionObservation(before="changed", action="finish", after="failed"),
+        ))
+
+    result = acquire_finite_trace("begin", visit, observation_budget=4, transition_budget=4)
+    assert result["status"] == "unresolved" and result["termination"] == "changed_observed_path"
+    assert result["model"]["conflicts"] == [
+        {"state": "begin", "action": "advance", "successors": ["changed", "loaded"]},
+    ]

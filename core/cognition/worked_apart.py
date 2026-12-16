@@ -699,6 +699,20 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, answer, method, receipt
 
 
+def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec, explore_finite_snapshot
+
+    spec = FiniteTraceAcquisitionSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    result = explore_finite_snapshot(spec)
+    asked = "acquire a policy by exploring the supplied simulated world"
+    if result["status"] == "proved":
+        _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)
+    else:
+        answer = "model unresolved"
+        method = f"Acquisition stopped with {result['termination'].replace('_', ' ')}."
+    return asked, answer, f"Collected {result['visits']} visits. {method}", result
+
+
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import (
         AmbiguousActionCorrespondence, FiniteCompositionCheck, FiniteObservationWorld, discover_finite_action_correspondence,
@@ -826,7 +840,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
-    "finite trace model": _finite_trace_model,
+    "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,

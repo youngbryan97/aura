@@ -36,6 +36,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteCompositionCheck, FiniteObservationWorld
+from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
@@ -399,6 +400,12 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
             "derives legal choices, behavior classes and a policy from observed action trials and a bounded inventory")
 async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite trace model", FiniteTraceSpec, concern)
+
+
+@_exact_way("finite trace acquisition", FiniteTraceAcquisitionSpec, "exploring a bounded simulated world",
+            "chooses and collects missing observations through a simulator, then checks reachable behavior and policy")
+async def finite_trace_acquisition(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite trace acquisition", FiniteTraceAcquisitionSpec, concern)
 
 
 @_exact_way("finite abstraction transfer", _FiniteAbstractionTransfer, "checking a transferred state abstraction",
