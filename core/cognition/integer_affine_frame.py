@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from math import gcd, lcm
+from itertools import product
+from math import gcd, lcm, prod
 from types import MappingProxyType
 
 from core.cognition.integer_possibilities import (
@@ -407,6 +408,44 @@ def _quotient_independent_directions(
     return canonical
 
 
+def _enumerated_affine_image(
+    worlds: IntegerPossibilities, axes: Sequence[str], coordinates: Mapping[str, AffineExpression], work: AffineWork,
+) -> IntegerPossibilities | None:
+    """Retain one source point for each distinct output when the exact scan fits."""
+    volume = prod(choices_size(worlds.unknowns[name]) for name in axes)
+    output_work = sum(1 + len(expression.terms) for expression in coordinates.values())
+    scan_work = volume * (1 + len(axes) + output_work)
+    if scan_work > work.remaining:
+        return None
+    projection = worlds.project(axes, max_work=work.remaining - scan_work)
+    work.charge(projection.work)
+    retained = projection.worlds
+    if retained is None:
+        return None
+    domains = retained.unknowns
+    envelope, terms = retained.retained_worlds_key()
+    check_membership = terms != {(envelope, 1)}
+    if check_membership:
+        scan_work += volume * retained.term_count * (1 + len(axes))
+        if scan_work > work.remaining:
+            return None
+    work.charge(scan_work)
+
+    representatives: dict[tuple[int, ...], tuple[int, ...]] = {}
+    for point in product(*(sorted(values) if isinstance(values, frozenset) else values for values in domains.values())):
+        assignment = dict(zip(domains, point, strict=True))
+        if check_membership and not retained.count(**assignment):
+            continue
+        image = tuple(expression.offset + sum(assignment[name] * coefficient for name, coefficient in expression.terms)
+                      for expression in coordinates.values())
+        representatives.setdefault(image, point)
+    result = retained.retain_points_within(representatives.values(), max_work=work.remaining)
+    work.charge(result.work)
+    if result.worlds is None:
+        raise AffineProofLimit(result.reason)
+    return result.worlds
+
+
 def _preserves_visible_coordinates(
     old: Mapping[str, AffineExpression], axes: Sequence[str], fixed: Mapping[str, int],
     reduced: Sequence[Sequence[Fraction]], pivots: Sequence[int], work: AffineWork,
@@ -474,6 +513,8 @@ class LinearIntegerFrame:
                 if image is not None:
                     return LinearIntegerFrame(*image)
                 canonical = _quotient_independent_directions(worlds, axes, reduced, pivots, work)
+                if canonical is None:
+                    canonical = _enumerated_affine_image(worlds, axes, composed, work)
                 if canonical is not None:
                     return LinearIntegerFrame(canonical, MappingProxyType(composed))
             raise AffineProofLimit("the coupled image has a kernel and its distinct states have not been counted")

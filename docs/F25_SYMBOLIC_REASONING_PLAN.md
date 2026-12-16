@@ -3462,6 +3462,13 @@ from 2.16 s to 3.67 ms for 1,024 states. These timings cover partitioning.
 The native forms now accept up to 1,024 finite states within the existing
 observed input and worker budgets.
 
+A small coupled affine image uses exact source representatives when
+symbolic factoring cannot separate its kernel directions. Tests compare
+the support with explicit images and carry it through a later affine
+change and observation. The scan checks the work and representation
+budgets. A larger coupled image still returns unresolved when the scan
+cannot fit.
+
 A finite trace can request a model limited to states reachable from its
 starting observation. The worker follows every observed successor and still
 requires a consistent trial for every legal choice it reaches. It reports the

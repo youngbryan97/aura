@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from collections.abc import Iterable, Iterator, Mapping, Set
+from collections.abc import Collection, Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from itertools import chain
 from types import MappingProxyType
@@ -500,6 +500,20 @@ class IntegerPossibilities:
             result.worlds._domain = base
             result.worlds.unknowns = MappingProxyType(dict(base))
         return IntegerProjection(result.worlds, cost + result.work, result.reason)
+
+    def retain_points_within(
+        self, points: Collection[tuple[int, ...]], *, max_work: int,
+    ) -> IntegerProjection:
+        """Restrict to distinct complete assignments in the envelope's axis order."""
+        work = len(points) * (1 + len(self.unknowns))
+        if work > max_work:
+            return IntegerProjection(None, 0, "point selection exhausted its work budget")
+        cells = (
+            tuple((name, frozenset((value,))) for name, value in zip(self.unknowns, point, strict=True))
+            for point in dict.fromkeys(points)
+        )
+        result = self._retain_disjoint_products(cells, max_work=max_work - work)
+        return IntegerProjection(result.worlds, result.work + work, result.reason)
 
     def _retain_disjoint_products(self, cells: Iterable[Domain], *, max_work: int) -> IntegerProjection:
         """Intersect with disjoint cells from a verified partition of this state."""

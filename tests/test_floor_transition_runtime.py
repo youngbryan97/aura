@@ -273,7 +273,7 @@ def test_rank_one_groups_share_exact_sum_coordinates_and_carry_later_readings():
     assert conflict["status"] == "refuted" and conflict["conflict_step"] == 2
 
 
-def test_rank_one_reduction_leaves_holes_and_does_not_factor_overlapping_sums():
+def test_rank_one_reduction_leaves_holes_and_an_exact_scan_handles_small_overlapping_sums():
     raw = {"schema": "aura.floor_problem.v1", "problem": {
         "kind": "transition",
         "state_space": {"a": [0, 2, 4], "b": [0, 3, 6]},
@@ -293,7 +293,8 @@ def test_rank_one_reduction_leaves_holes_and_does_not_factor_overlapping_sums():
     problem["changes"]["b"] = {"coefficients": {"b": 1, "c": 1}}
     problem["changes"]["c"] = {"scale": 0, "offset": 0}
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
-    assert result["status"] == "unresolved" and "kernel" in result["reason"]
+    images = {(a + b, b + c) for a in (0, 2, 4) for b in (0, 3, 6) for c in (0, 1, 2)}
+    assert result["status"] == "proved" and result["retained_count"] == str(len(images)), result
 
 
 def test_overlapping_sums_quotient_one_kernel_direction_in_a_large_stepped_box():
@@ -377,18 +378,32 @@ def test_overlapping_sums_quotient_independent_kernel_directions():
     assert result["work"] < 4_000
 
 
-def test_kernel_directions_sharing_input_axes_stay_unresolved():
-    request = FloorProblemRequest.model_validate({"schema": "aura.floor_problem.v1", "problem": {
+def test_shared_kernel_representatives_preserve_observed_small_worlds_and_defer_large_ones():
+    from itertools import product
+
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
         "kind": "transition",
-        "state_space": {axis: {"start": 0, "stop": 10**20} for axis in "abcd"},
+        "state_space": {axis: {"start": 0, "stop": 3} for axis in "abcd"},
         "changes": {
             "a": {"coefficients": {"a": 1, "c": 1, "d": 1}},
             "b": {"coefficients": {"b": 1, "c": 1, "d": -1}},
             "c": {"scale": 0, "offset": 0},
             "d": {"scale": 0, "offset": 0},
         },
-    }})
+        "following": [{"changes": {"a": {"scale": -1, "offset": 5}}, "observations": {"a": 2}}],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
     result = solve_floor_problem(request)
+    images = {(a + c + d, b + c - d) for a, b, c, d in product(range(3), repeat=4)}
+    assert result["status"] == "proved" and floor_receipt_matches(result, request), result
+    assert result["completed_steps"][0]["transition_count"] == str(len(images))
+    assert result["retained_count"] == str(sum(a == 3 for a, _ in images))
+    limited = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "space": 1}))
+    assert limited["status"] == "unresolved" and "representation budget" in limited["reason"]
+
+    for domain in raw["problem"]["state_space"].values():
+        domain["stop"] = 10**20
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert result["status"] == "unresolved" and "kernel" in result["reason"]
 
 
