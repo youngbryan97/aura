@@ -502,9 +502,16 @@ def compute_knowledge(request: ComputationRequest, context: KnowledgeContext) ->
     evaluation = _evaluate_expression(model.expression, values, bindings)
     if evaluation.bounds.dimension != rational_unit_scale(model.output_unit)[1]:
         raise DimensionError("computed consequence lost the model's dimensions")
+    # A derived interval can enclose unattainable values or share an input
+    # with another operand. Only the enclosure survives without its producer.
+    point_result = evaluation.bounds.lower == evaluation.bounds.upper
+    measured_inputs = all(
+        value.lower == value.upper or not premises[bindings[name]].dependencies
+        for name, value in values.items()
+    )
     return ComputedKnowledge(request, context, evaluation.bounds, used,
                              all(item.kind in {"given", "measurement"} for item in premises.values()),
-                             evaluation.attained)
+                             evaluation.attained and (point_result or measured_inputs))
 
 
 def verify_computed_knowledge(knowledge: ComputedKnowledge, *, scope: str, now: float) -> Any:

@@ -8,12 +8,13 @@ import pytest
 from core.learning.procedure_induction import Instruction, Program
 from core.learning.semantic_computation_loop import run_semantic_computation_loop
 from core.learning.semantic_program_portfolio import select_semantic_program_portfolio
-from core.reasoning.computation_sandbox import Formulation
+from core.reasoning.computation_sandbox import Formulation, run_formulation
 from core.reasoning.computational_knowledge import (
     ComputationRequest,
     KnowledgeContext,
     QuantityBounds,
     ScopedPremise,
+    check_quantity_guarantee,
     compute_knowledge,
 )
 from core.reasoning.computational_models import MODEL_CELLS
@@ -337,6 +338,28 @@ def test_real_local_corpus_queries_flow_through_existing_intentional_memory(tmp_
     source = retrieved["hits"][0]["metadata"]["metadata"]
     assert source["provenance"] == "local_corpus" and source["source"] == "reference"
     assert outcome.retrieved[0]["premises_admitted"] is False
+
+
+def test_derived_intervals_cannot_supply_an_unattainable_guarantee_counterexample():
+    scope = "inventory/current"
+    context = KnowledgeContext(scope, 0., (
+        ScopedPremise("existing", scope, QuantityBounds.of(0, 10), "inventory", "count:1"),
+        ScopedPremise("new", scope, QuantityBounds.of(4), "inventory", "count:2"),
+    ))
+    sum_model, difference = MODEL_CELLS["arithmetic_sum.v1"], MODEL_CELLS["arithmetic_difference.v1"]
+    total = ComputationRequest("total", sum_model, (("a", "existing"), ("b", "new")))
+    apparent_increase = ComputationRequest("increase", difference, (("a", "total"), ("b", "existing")))
+    cancellable = ComputationRequest("zero", difference, (("a", "total"), ("b", "total")))
+    graph = Formulation("inventory", "Recover the number of new items.",
+                        (total, apparent_increase, cancellable), ("increase", "zero"))
+
+    outcome = run_formulation(graph, context)
+    _, increase, zero = outcome.completed
+    assert not outcome.gaps and increase.result == QuantityBounds.of(-6, 14)
+    assert increase.hard_constraint and not increase.exact_on_input_box
+    assert check_quantity_guarantee(increase, ">=", QuantityBounds.of(0))["status"] == "unresolved"
+    assert check_quantity_guarantee(increase, ">=", QuantityBounds.of(-6))["status"] == "proved"
+    assert zero.result == QuantityBounds.of(0) and zero.exact_on_input_box
 
 
 def test_formulation_rejects_context_overflow_before_any_cell_runs():
