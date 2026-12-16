@@ -214,8 +214,9 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
 
 async def record_computational_support(request: str) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
+    possibly_bounded = len(request) <= 4096 and "?" in request and "each" in request.casefold()
     if not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")
-            or contains_arithmetic_notation(request)):
+            or contains_arithmetic_notation(request) or possibly_bounded):
         return
     try:
         async with asyncio.timeout(time_for_supporting_read(7.0)):
@@ -232,6 +233,28 @@ async def record_computational_support(request: str) -> None:
                         "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
                         action="continued with the independent problems in the same request",
                     )
+            if possibly_bounded:
+                # A premise inside quoted evidence is not a supplied bound.
+                plain = list(request)
+                for start, end in quoted:
+                    plain[start:end] = " " * (end - start)
+                try:
+                    proof = await run_interactive_cpu(
+                        _inventory_support, "".join(plain), timeout_s=time_for_supporting_read(2.0),
+                    )
+                except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                    record_degradation(
+                        "chat.computational_support", exc, severity="info", enforce_failure_policy=False,
+                        action="left the inventory comparison open and continued with any other computations",
+                    )
+                    proof = None
+                if proof is not None:
+                    source, finding, digest = proof
+                    record_supporting_reply_evidence(
+                        request, producer="quantity bounds", source=source, observed=finding,
+                        scope="The result uses the stated per-item range and assumes all other items stay available.",
+                        evidence_roots=(digest,), completes_clause=True,
+                    )
             if _MARKED_MATH.search(request):
                 marked = await run_interactive_cpu(
                     _marked_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
@@ -246,11 +269,27 @@ async def record_computational_support(request: str) -> None:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
 
 
+def _inventory_support(plain: str) -> tuple[str, str, str] | None:
+    from core.cognition.quantity_remainders import read_inventory_remainder
+    from core.cognition.worked_apart import bound_supplied_quantity
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    model = read_inventory_remainder(plain)
+    if model is None:
+        return None
+    given = model.inputs()
+    _, answer, method, evidence = bound_supplied_quantity(given)
+    finding = f"After using or removing {model.removed} out of {model.total}, the remaining amount is {answer}. {method}."
+    digest = canonical_request_hash({"input": given, "evidence": evidence, "observed": finding})
+    return model.question.rstrip(" .!?"), finding, digest
+
+
 async def _keep_written_subproblems(request: str, subproblems: _WrittenSubproblems) -> None:
     for source, observed in subproblems.arithmetic:
         record_supporting_reply_evidence(
             request, producer="rational_arithmetic", source=source, observed=observed,
             scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
+            evidence_roots=(sha256(f"{source}\n{observed}".encode()).hexdigest(),), completes_clause=True,
         )
     for problem in subproblems.formal:
         try:

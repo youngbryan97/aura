@@ -362,7 +362,8 @@ def _quantity(given: Mapping[str, Any]) -> _EngineAnswer:
     }
 
 
-def _quantity_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
+def bound_supplied_quantity(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    """Evaluate a supplied interval formula and retain the comparison proof."""
     import ast
     from fractions import Fraction
 
@@ -827,7 +828,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite state abstraction": _finite_state_abstraction,
     "finite trace model": _finite_trace_model,
     "finite abstraction transfer": _finite_abstraction_transfer,
-    "quantity bounds": _quantity_bounds, "python syntax": _python_syntax,
+    "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }
 

@@ -2176,6 +2176,7 @@ async def _run_cognitive_engine_chat_turn_discourse_repair_contract(conversation
     return discourse_repair_contract, live_mind_context
 
 def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_contract, capability_inventory_contract, context, memory_state_contract, memory_state_contract_covers_turn, principal_id, require_engine, visible):
+    from core.conversation.supporting_evidence import remaining_composition_budget
     from core.conversation.user_surface_contract import bind_user_surface_prompt
 
     bind_user_surface_prompt(
@@ -2206,6 +2207,11 @@ def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_co
         context["max_tokens"] = live_reply_token_budget
         context["num_predict"] = live_reply_token_budget
         context["user_surface_completion_floor"] = answer_surface_token_floor(visible)
+        remaining_budget = remaining_composition_budget(visible)
+        if remaining_budget is not None:
+            context["private_channel_budget"] = min(
+                int(context.get("private_channel_budget") or live_reply_token_budget), remaining_budget,
+            )
     return exact_principal
 
 async def _run_cognitive_engine_chat_turn_part_5(capability_inventory_contract, context, conversation_only_surface, conversation_recall_context, recent_exchanges, session_id, state_native_output_owner, visible):

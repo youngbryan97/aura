@@ -18,13 +18,14 @@ _DISPOSITION_KIND = "supporting_computation_disposition"
 
 def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
-    evidence_roots: tuple[str, ...] = (), consumes_input: bool = False,
+    evidence_roots: tuple[str, ...] = (), consumes_input: bool = False, completes_clause: bool = False,
 ) -> bool:
     """Bind a native observation and its scope to the request's exact turn."""
     if not scope:
         return False
     return _record_scoped_support(
         _RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots, consumes_input,
+        completes_clause=completes_clause,
     )
 
 
@@ -45,7 +46,7 @@ def record_supporting_computation_disposition(
 
 def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
-    consumes_input: bool, *, gap: str | None = None,
+    consumes_input: bool, *, gap: str | None = None, completes_clause: bool = False,
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -61,6 +62,8 @@ def _record_scoped_support(
     }
     if consumes_input and evidence_roots:
         payload["input_consumed_by_specialist"] = True
+    if completes_clause and evidence_roots:
+        payload["clause_completed_by_specialist"] = True
     if gap and evidence_roots:
         payload["gap"] = gap
     turn.record_receipt(kind, {
@@ -79,6 +82,28 @@ def _supporting_observations(kind: str = _RECEIPT_KIND) -> tuple[dict, ...]:
 def has_supporting_reply_evidence() -> bool:
     """Whether this turn already has checked observations for its narrative reply."""
     return bool(_supporting_observations())
+
+
+def remaining_composition_budget(request: str) -> int | None:
+    """Budget the unresolved work using only checked, request-owned answers to whole clauses."""
+    from core.runtime.structured_input import analyze_prompt_shape, answer_surface_planning_tokens
+
+    request_digest = sha256(request.encode()).hexdigest()
+    covered = {
+        observation["source_sha256"]
+        for observation in _supporting_observations()
+        if observation["request_sha256"] == request_digest
+        and observation.get("clause_completed_by_specialist") is True
+    }
+    if not covered:
+        return None
+    segments = analyze_prompt_shape(request).question_segments
+    remaining = tuple(
+        segment for segment in segments if sha256(segment.rstrip(" .!?").encode()).hexdigest() not in covered
+    )
+    if 0 < len(remaining) < len(segments):
+        return answer_surface_planning_tokens("\n".join(remaining))
+    return None
 
 
 def supporting_reply_evidence(request: str, *, producer: str | None = None) -> str:

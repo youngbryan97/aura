@@ -18676,6 +18676,9 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
                    "elapsed": {"lower": 2, "upper": 3, "unit": "s"}},
         "guarantee": {"relation": ">=", "value": 15, "unit": "count"},
     }), "the result is >= 15 count is refuted because 8 count is attainable"),
+    ("I've got four lengths of cable, each between 2 and 3 metres long. "
+     "After removing two lengths, will I have at least 5 metres left? How would you label them for storage?",
+     "refuted because 4 metre is attainable"),
     (_supporting_native_problem("python syntax", {"source": "answer = 2 + 3"}),
      "0 explicit call expression(s). This check observed source structure. It recorded no execution"),
     (_supporting_native_problem("python syntax", {"source": "answer = sample(); report(answer)"}),
@@ -19061,6 +19064,66 @@ def test_mixed_computations_keep_only_the_directed_arithmetic(message, expected)
     parts = _written_subproblems(message, excluded)
     assert [result for _, result in parts.arithmetic] == expected
     assert all(source in message for source, _ in parts.arithmetic)
+
+
+@pytest.mark.parametrize(("message", "range_text", "counterexample"), (
+    (
+        "I have three ribbon rolls, each between 5 and 7 metres long. "
+        "If I use two rolls, can I guarantee at least six metres left? How should I pack the rolls?",
+        "[5, 7] metre", "5 metre",
+    ),
+    (
+        "There are 4 boards, each from 4 to 6 feet long. "
+        "After removing 1 board, will we have at least 13 feet left? How should we stack them?",
+        "[12, 18] foot", "12 foot",
+    ),
+    (
+        "Three hoses are each 5 to 7 metres long. I removed one hose. Is there at least 11 metres left?",
+        "[10, 14] metre", "10 metre",
+    ),
+))
+@pytest.mark.asyncio
+async def test_chat_retains_a_checked_remainder_from_ordinary_quantity_language(message, range_text, counterexample):
+    from core.conversation.supporting_evidence import remaining_composition_budget, supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="ranged-inventory", turn_id=turn.turn_id):
+        await record_computational_support(message)
+        observed = supporting_reply_evidence(message)
+        assert range_text in observed
+        assert f"refuted because {counterexample} is attainable" in observed
+        findings = [entry["payload"] for entry in turn.receipts() if entry["kind"] == "supporting_reply_evidence"]
+        assert len(findings) == 1 and findings[0]["evidence_roots"]
+        assert not findings[0].get("input_consumed_by_specialist")
+        if message.count("?") > 1:
+            from core.runtime.structured_input import answer_surface_planning_tokens
+
+            assert 0 < remaining_composition_budget(message) < answer_surface_planning_tokens(message)
+            assert remaining_composition_budget("A different request. " + message) is None
+        else:
+            assert remaining_composition_budget(message) is None
+
+
+@pytest.mark.parametrize("message", [
+    'The note says, "I have three rolls, each between 5 and 7 metres long." '
+    "If I use two rolls, can I guarantee at least six metres left?",
+    "I have three rolls, each between 5 and 7 metres long. "
+    "If I use two straps, can I guarantee at least six metres left?",
+    "I have three rolls, each between 5 and 7 metres long. "
+    "If I do not use two rolls, can I guarantee at least six metres left?",
+])
+def test_unbound_inventory_facts_are_not_computed(message):
+    from core.cognition.quantity_remainders import read_inventory_remainder
+    from interface.routes.chat_supporting_evidence import _marked_inputs
+
+    _, quoted = _marked_inputs(message)
+    plain = list(message)
+    for start, end in quoted:
+        plain[start:end] = " " * (end - start)
+    assert read_inventory_remainder("".join(plain)) is None
 
 
 @pytest.mark.asyncio

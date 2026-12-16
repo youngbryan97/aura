@@ -1,0 +1,169 @@
+"""Read inventory conservation from a counted group and a per-item measure."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryRemainder:
+    total: int
+    removed: int
+    lower: Fraction
+    upper: Fraction
+    unit: str
+    relation: str
+    threshold: Fraction
+    threshold_unit: str
+    question: str
+
+    def inputs(self) -> dict[str, Any]:
+        return {
+            "expression": f"({self.total} - {self.removed}) * amount",
+            "inputs": {"amount": {"lower": str(self.lower), "upper": str(self.upper), "unit": self.unit}},
+            "to": self.unit,
+            "guarantee": {"relation": self.relation, "value": str(self.threshold), "unit": self.threshold_unit},
+        }
+
+
+def _number(token: Any) -> Fraction | None:
+    from core.reasoning.mechanisms import evaluate_numeric_term
+    from core.voice.duplex.spoken_form import two_digit_cardinal
+
+    if token.pos_ != "NUM" or len(token.text) > 20:
+        return None
+    try:
+        value = evaluate_numeric_term(token.text)
+        return value if max(value.numerator.bit_length(), value.denominator.bit_length()) <= 256 else None
+    except (ArithmeticError, SyntaxError, ValueError):
+        words = two_digit_cardinal(token.text)
+        return Fraction(words) if words is not None else None
+
+
+def _unit(token: Any) -> tuple[str, Any] | None:
+    from core.engineering.units import DimensionError, rational_unit_scale
+
+    for name in dict.fromkeys((token.text, token.lemma_)):
+        try:
+            _, dimension = rational_unit_scale(name)
+        except (DimensionError, KeyError):
+            continue
+        return name, dimension
+    return None
+
+
+def _count(noun: Any) -> int | None:
+    numerals = tuple(child for child in noun.children if child.dep_ == "nummod")
+    if len(numerals) == 1 and (value := _number(numerals[0])) is not None and value.denominator == 1:
+        return int(value) if value >= 0 else None
+    return None
+
+
+def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any] | None:
+    """Bind the two numbers and the single unit in a complete interval expression."""
+    tokens = tuple(sentence)
+    bounds = []
+    for opening, first, conjunction, last, measure in zip(tokens, tokens[1:], tokens[2:], tokens[3:], tokens[4:]):
+        left, join = opening.lemma_, conjunction.lemma_
+        if (left, join) not in {("between", "and"), ("from", "to")} and join not in {"to", "-", "–", "—"}:
+            continue
+        if (lower := _number(first)) is None or (upper := _number(last)) is None or not 0 <= lower <= upper:
+            continue
+        if (unit := _unit(measure)) is not None:
+            bounds.append((lower, upper, opening if left in {"between", "from"} else first, *unit))
+    return bounds[0] if len(bounds) == 1 else None
+
+
+def _is_negated(token: Any) -> bool:
+    return any(child.dep_ == "neg" for child in token.children)
+
+
+def _removed_count(action: Any, noun: Any) -> int | None:
+    targets = tuple(child for child in action.children if child.dep_ == "dobj")
+    if len(targets) != 1:
+        return None
+    (target,) = targets
+    if target.lemma_ == noun.lemma_:
+        modifiers = {child.lemma_ for child in target.children if child.dep_ == "compound"}
+        if modifiers <= {child.lemma_ for child in noun.children if child.dep_ == "compound"}:
+            return _count(target)
+    if target.pos_ == "NUM" and len(terms := tuple(target.children)) == 1:
+        (partitive,) = terms
+        if partitive.lemma_ == "of" and len(referred := tuple(partitive.children)) == 1:
+            (referent,) = referred
+            if referent.dep_ == "pobj" and referent.text.casefold() == "them":
+                value = _number(target)
+                if value is not None and value.denominator == 1 and value >= 0:
+                    return int(value)
+    return None
+
+
+def read_inventory_remainder(text: str) -> InventoryRemainder | None:
+    """Require a unique per-item range, removal, and compatible remainder question."""
+    from core.language.english_grammar import parse
+
+    if len(text) > 4096 or not (document := parse(text)):
+        return None
+    sentences = tuple(document.sents)
+    found = []
+    for index, sentence in enumerate(sentences):
+        root = sentence.root
+        if (root.lemma_ not in {"be", "have", "get"} or _is_negated(root)
+                or any(child.dep_ in {"conj", "advcl", "parataxis"} and child.pos_ == "VERB" for child in root.children)):
+            continue
+        if any(child.dep_ in {"aux", "auxpass"} and child.tag_ == "MD" for child in root.children):
+            continue
+        for noun in root.children:
+            if noun.dep_ not in {"nsubj", "dobj", "attr"} or noun.pos_ != "NOUN":
+                continue
+            total = _count(noun)
+            measured = _range(sentence)
+            if not total or measured is None:
+                continue
+            lower, upper, start, unit, dimension = measured
+            if not any(token.lemma_ == "each" for token in sentence if noun.i < token.i < start.i):
+                continue
+            if not any(parent in (noun, root) for parent in start.ancestors):
+                continue
+            found.append((index, noun, total, lower, upper, unit, dimension))
+    if len(found) != 1:
+        return None
+    index, noun, total, lower, upper, unit, dimension = found[0]
+    differences = []
+    for sentence in sentences[index + 1:index + 3]:
+        if _is_negated(sentence.root):
+            return None
+        for action in sentence:
+            if action.lemma_ not in {"remove", "use", "consume", "spend", "take"} or action.pos_ != "VERB":
+                if any(child.lemma_ == noun.lemma_ and child.dep_ == "dobj" and _count(child) is not None
+                       for child in action.children):
+                    return None
+                continue
+            if _is_negated(action) or action.dep_ not in {"ROOT", "advcl", "pcomp"}:
+                return None
+            removed = _removed_count(action, noun)
+            if removed is None:
+                return None
+            if any(child.dep_ in {"conj", "advcl", "parataxis"} and child.pos_ == "VERB" for child in action.children):
+                return None
+            differences.append(removed)
+        if not sentence.text.rstrip().endswith("?"):
+            continue
+        limits = []
+        words = tuple(sentence)
+        for at, extreme, numeral, measure in zip(words, words[1:], words[2:], words[3:]):
+            if at.lemma_ != "at" or extreme.lower_ not in {"least", "most"} or numeral.head != measure:
+                continue
+            if not any(child.lemma_ in {"leave", "remain"} for child in measure.children) and (
+                measure.head.lemma_ not in {"leave", "remain"}
+            ):
+                continue
+            threshold, target_unit = _number(numeral), _unit(measure)
+            if threshold is not None and target_unit is not None and target_unit[1] == dimension:
+                limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0]))
+        if len(limits) != 1 or len(differences) != 1 or differences[0] > total:
+            continue
+        return InventoryRemainder(total, differences[0], lower, upper, unit, *limits[0], sentence.text)
+    return None
