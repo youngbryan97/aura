@@ -51,6 +51,19 @@ def test_a_move_her_rules_allow_takes_what_her_rule_takes() -> None:
     assert not a_move_her_rules_allow(DRAUGHTS, position, Move((1, 7), (3, 5), taken_at=(3, 7)))
 
 
+
+def test_an_unread_promotion_cannot_confirm_an_unchanged_piece_or_choose_a_kind() -> None:
+    before = _board({(0, 0): (FIRST, "K"), (6, 1): (FIRST, "P"), (7, 7): (SECOND, "K")})
+    observed = {(0, 0): (FIRST, "K"), (7, 1): (FIRST, None), (7, 7): (SECOND, "K")}
+    assert moves_seen(before, observed, FIRST, CHESS) is None
+    assert not a_move_her_rules_allow(CHESS, before, Move((6, 1), (7, 1)))
+
+    observed[(7, 1)] = (FIRST, "N")
+    promotion = Move((6, 1), (7, 1), becomes="N")
+    assert moves_seen(before, observed, FIRST, CHESS) == [promotion]
+    assert a_move_her_rules_allow(CHESS, before, promotion)
+
+
 def _kings_that_take_over_only_forward() -> Family:
     king = Kind("K", steps=(Step(((1, 1), (1, -1), (-1, 1), (-1, -1)), may="moves"),
                             Step(((2, 2), (2, -2)), may="takes over")))

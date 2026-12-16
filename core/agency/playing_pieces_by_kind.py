@@ -863,10 +863,11 @@ class _Game:
         self.finishes_timed += 1
         self.finish_s += (seconds - self.finish_s) / self.finishes_timed
 
-    def follow(self, move: Move) -> None:
+    def follow(self, move: Move, *, allowed: bool | None = None) -> None:
         """A move seen made: learned from, and the position taken from the board, with what the board cannot show
         (which pieces have not moved, what may be taken in passing) carried from the move."""
-        allowed = a_move_her_rules_allow(self.learned.family(), self.believed, move)
+        if allowed is None:
+            allowed = a_move_her_rules_allow(self.learned.family(), self.believed, move)
         self.learned.watched(self.believed, move, allowed=allowed)
         # A move of hers she could not see shown, seen made after all, was taken: it is not held to be learned as one
         # the game refused. LIVE 7 December 2026 her Bxf6 went unconfirmed, was followed made with its answer on the
@@ -1516,8 +1517,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 seat.settles.too_soon()
             misread, unexplained, more_since = 0, None, None
             for move in seen_moves:
+                allowed = None
                 if game.believed.turn != FIRST:
                     family = game.learned.family()
+                    allowed = a_move_her_rules_allow(family, game.believed, move)
                     foreseeing = game.expected
                     foreseen = _was_expected(game, move)
                     theirs = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers,
@@ -1525,23 +1528,28 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     # What she foresaw goes to what the turn is to her, not into a set line: LIVE 4 December 2026 she
                     # said "as I expected" of 16 of 44 answers and nothing of the rest, and the turns she had not seen
                     # coming moved nothing in her.
-                    tell(f"They played {theirs}.")
-                    game.their_last = {"theirs": theirs, "foreseen": None if foreseeing is None else foreseen,
-                                       "instead": "" if foreseeing is None or foreseen else said_of_a_move(
-                                           family, game.believed, foreseeing[0], game.learned, game.first_is_hers,
-                                           whose="their")}
+                    if allowed:
+                        tell(f"They played {theirs}.")
+                        game.their_last = {"theirs": theirs, "foreseen": None if foreseeing is None else foreseen,
+                                           "instead": "" if foreseeing is None or foreseen else said_of_a_move(
+                                               family, game.believed, foreseeing[0], game.learned, game.first_is_hers,
+                                               whose="their")}
+                    else:
+                        tell(f"The board could fit {theirs}. My current rules leave that move open.")
+                        game.their_last = {}
                     game.theirs += 1
                     game.answers_s.append(monotonic_time() - game.waiting_since)
                     game.longest_answer_s = max(game.longest_answer_s, monotonic_time() - game.waiting_since)
                     game.their_move_seen_at = monotonic_time()
                     game.read_this_wait = False
-                    game.they_answered.they_answered(_a_place(game.believed, game.learned.start, family),
-                                                     _named(move))
-                    game.they_went[(move.start, move.end)] = game.they_went.get((move.start, move.end), 0) + 1
-                    came_at = _what_it_came_at(game, family, move)
-                    if came_at:
-                        game.their_areas.append(came_at)
-                game.follow(move)
+                    if allowed:
+                        game.they_answered.they_answered(_a_place(game.believed, game.learned.start, family),
+                                                         _named(move))
+                        game.they_went[(move.start, move.end)] = game.they_went.get((move.start, move.end), 0) + 1
+                        came_at = _what_it_came_at(game, family, move)
+                        if came_at:
+                            game.their_areas.append(came_at)
+                game.follow(move, allowed=allowed)
                 game.waiting_since = monotonic_time()
                 if game.heard_of_the_end is not None:
                     # Asked whether the game had ended and answered by a move: it went on.

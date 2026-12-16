@@ -1776,12 +1776,12 @@ def _a_chain_seen(before: Position, start: Square, end: Square, lost: list[Squar
 
 
 def a_move_her_rules_allow(family: Family, position: Position, move: Move) -> bool:
-    """Whether her rules have this move: from the same square to the same square, taking the same pieces."""
+    """Whether her rules allow the same movement, captures, partner and resulting kind."""
     from core.agency.pieces_by_their_kind import moves as legal_moves
 
     taken = set(move.taken())
-    return any((m.start, m.end) == (move.start, move.end) and set(m.taken()) == taken
-               for m in legal_moves(family, position))
+    return any((m.start, m.end, m.partner, m.becomes) == (move.start, move.end, move.partner, move.becomes)
+               and set(m.taken()) == taken for m in legal_moves(family, position))
 
 
 def _sort_of(side: int, move: Move) -> str:
@@ -1920,8 +1920,10 @@ def moves_seen(before: Position, after_cells: dict[Square, tuple[int, str | None
     exactly = [move for move in legal_moves(family, Position(cells=before.cells, turn=side, unmoved=before.unmoved,
                                                              passable=before.passable))
                if made_shows(after(family, before, move))]
-    if len(exactly) == 1:
-        return exactly
+    if exactly:
+        # An unread kind can make several legal moves look the same, such as
+        # two promotions that arrive on the same square.
+        return exactly if len(exactly) == 1 else None
     royal = frozenset(letter for letter, kind in family.kinds.items() if kind.royal)
     fitting: list[tuple[tuple[int, int, int], list[Move]]] = []
     one = a_move_seen(before, after_cells, side, (family.rows, family.columns), royal)
@@ -1978,4 +1980,6 @@ def moves_seen(before: Position, after_cells: dict[Square, tuple[int, str | None
                             [mine, answer]))
     if not fitting:
         return None
-    return min(fitting, key=lambda pair: pair[0])[1]
+    best = min(rank for rank, _ in fitting)
+    candidates = {tuple(sequence) for rank, sequence in fitting if rank == best}
+    return list(next(iter(candidates))) if len(candidates) == 1 else None
