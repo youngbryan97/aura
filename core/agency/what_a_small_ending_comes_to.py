@@ -55,6 +55,7 @@ def rules_of_the_ending(family: Any, pieces: tuple[Piece, ...]) -> str:
         grown = bool(more)
     rested = {key: value for key, value in held.items() if key != "kinds"}
     rested["kinds"] = [kind for kind in held.get("kinds", []) if str(kind.get("letter")) in kinds]
+    rested["unmoved_home_rows"] = [row for row in rested["unmoved_home_rows"] if row[1] in kinds]
     return hashlib.sha1(json.dumps(rested, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -221,11 +222,18 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     held = {} if held is None else held
     if (here := _stands(held.get(pieces), family)) is not None:
         return here
-    if (theirs := _stands(held.get(tuple(sorted((1 - s, k) for s, k in pieces))), family)) is not None:
-        held[pieces] = seen_from_the_other_side(theirs)
-        return held[pieces]
+    other_pieces = tuple(sorted((1 - side, kind) for side, kind in pieces))
+    if (theirs := _stands(held.get(other_pieces), family)) is not None:
+        their_home = _single_unmoved_home_row(family, other_pieces)
+        mirrored_home = (None if their_home is None else
+                         ((1 - their_home[0][0], their_home[0][1]), family.rows - 1 - their_home[1]))
+        if mirrored_home == _single_unmoved_home_row(family, pieces):
+            held[pieces] = seen_from_the_other_side(theirs)
+            return held[pieces]
     engine = _compiled()
-    if engine is not None and hasattr(engine, "work_out_ending"):
+    has_implicit_rights = _single_unmoved_home_row(family, pieces) is not None
+    if (engine is not None and hasattr(engine, "work_out_ending")
+            and (not has_implicit_rights or getattr(engine, "ENDGAME_HOME_RIGHTS", False))):
         solved = _worked_out_compiled(engine, family, pieces, seconds, held)
         if solved is not None:
             held[pieces] = solved
@@ -233,6 +241,20 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     solved = _an_ending_worked_out_by_listing(family, pieces, seconds=seconds)
     held[pieces] = solved
     return solved
+
+
+def _single_unmoved_home_row(family: Any, pieces: tuple[Piece, ...]) -> tuple[Piece, int] | None:
+    from core.agency.pieces_by_their_kind import infer_unmoved_home_rows
+
+    ranks = infer_unmoved_home_rows(family)
+    marked = [piece for piece in pieces if piece in ranks]
+    if len(marked) != 1:
+        return None
+    piece, = marked
+    opponents = (family.kind(letter) for owner, letter in pieces if owner != piece[0])
+    if any(kind.becomes or any(step.takes_in_passing for step in kind.steps) for kind in opponents):
+        return None
+    return piece, ranks[piece]
 
 
 def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None) -> Ending:
@@ -255,6 +277,7 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
     every = [(r, c) for r in range(rows) for c in range(columns)]
     groups = [len(list(alike)) for _piece, alike in itertools.groupby(pieces)]
     legal_of: dict[int, list] = {}
+    home = _single_unmoved_home_row(family, pieces)
 
     def starts() -> Iterator[Position]:
         for placed in itertools.permutations(range(squares), len(pieces)):
@@ -270,7 +293,8 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
                     if family.kinds[kind].wins_arriving and row == (rows - 1 if side == FIRST else 0)}) == 2:
                 continue  # both sides have won by arriving: the game was over at the first, and no game reaches it
             for turn in (0, 1):
-                position = Position(cells=cells, turn=turn)
+                unmoved = frozenset(square for square, piece in cells.items() if (piece, square[0]) == home)
+                position = Position(cells=cells, turn=turn, unmoved=unmoved)
                 # A side whose royal piece stands attacked on the other side's turn: no game reaches it.
                 if not in_check(family, with_turn(position, 1 - turn)):
                     yield position
@@ -354,13 +378,21 @@ def endings_worth_working_out(rules: Any) -> list[tuple[Piece, ...]]:
 
 
 def _as_it_was_worked_out(family: Any, position: Any) -> bool:
-    """Whether a situation has the history an ending was worked out with: no piece that may cross with a partner still
-    standing unmoved with one, since an ending is worked out with every piece as having moved, and nothing passable."""
+    """Check that cleared move rights in the table also hold in this position."""
     if position.passable:
+        return False
+    home = _single_unmoved_home_row(family, the_ending_of(position))
+    if home is not None and any((piece, square[0]) == home and square not in position.unmoved
+                                for square, piece in position.cells.items()):
         return False
     for square in position.unmoved:
         held = position.cells.get(square)
-        partner = family.kind(held[1]).crosses_with if held is not None else ""
+        if held is None:
+            continue
+        kind = family.kind(held[1])
+        if (held, square[0]) != home and any(step.only_unmoved for step in kind.steps):
+            return False
+        partner = kind.crosses_with
         if partner and any(position.cells.get(other) == (held[0], partner) for other in position.unmoved):
             return False
     return True

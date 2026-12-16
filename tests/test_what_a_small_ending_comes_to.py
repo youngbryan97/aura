@@ -120,3 +120,47 @@ def test_an_ending_rests_on_what_its_pieces_may_become() -> None:
     along_lines_only = replace(queen.steps[0], offsets=queen.steps[0].offsets[:4])
     weaker = replace(SMALL, kinds={**SMALL.kinds, "Q": replace(queen, steps=(along_lines_only,))})
     assert rules_of_the_ending(weaker, pawn_ending) != rules_of_the_ending(SMALL, pawn_ending)
+
+
+def test_a_table_does_not_erase_an_unmoved_pieces_additional_choices() -> None:
+    from core.agency.what_a_small_ending_comes_to import _as_it_was_worked_out
+
+    position = Position(cells={(0, 0): (FIRST, "K"), (1, 1): (FIRST, "P"), (3, 3): (SECOND, "K")}, turn=FIRST)
+    assert _as_it_was_worked_out(SMALL, position)
+    assert not _as_it_was_worked_out(SMALL, replace(position, unmoved=frozenset({(1, 1)})))
+
+
+def test_numbered_board_retrograde_reports_an_expired_listing() -> None:
+    import pytest
+
+    engine = pytest.importorskip("aura_board_search")
+    if not hasattr(engine, "work_out_ending"):
+        pytest.skip("the compiled search is built without its working-out")
+    from core.agency.searching_by_kind import described
+
+    _, _, passes, complete, _ = engine.work_out_ending(
+        described(SMALL), HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL, seconds=0,
+    )
+    assert not complete
+    assert passes == 0
+
+
+def test_home_row_right_depends_on_rules_instead_of_piece_names() -> None:
+    from core.agency.pieces_by_their_kind import Step, infer_unmoved_home_rows
+    from core.agency.what_a_small_ending_comes_to import _as_it_was_worked_out
+
+    family = replace(SMALL, kinds={
+        "R1": replace(SMALL.kinds["K"], letter="R1", crosses_with=""),
+        "Runner": Kind("Runner", steps=(Step(((1, 0),)), Step(((1, 0),), rides=2, only_unmoved=True)),
+                       cannot_go_back=True),
+    }, start={(1, 1): (FIRST, "Runner")})
+    position = Position(cells={(0, 0): (FIRST, "R1"), (1, 1): (FIRST, "Runner"), (3, 3): (SECOND, "R1")},
+                        turn=FIRST, unmoved=frozenset({(1, 1)}))
+    assert infer_unmoved_home_rows(family) == {(FIRST, "Runner"): 1}
+    assert _as_it_was_worked_out(family, position)
+    assert not _as_it_was_worked_out(family, replace(position, unmoved=frozenset()))
+    if_reversible = replace(family, kinds={**family.kinds, "Runner": replace(
+        family.kinds["Runner"], steps=(*family.kinds["Runner"].steps, Step(((-1, 0),))),
+    )})
+    assert not infer_unmoved_home_rows(if_reversible)
+    assert not _as_it_was_worked_out(if_reversible, position)

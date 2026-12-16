@@ -119,6 +119,23 @@ class Family:
         return Position(cells=dict(self.start), turn=FIRST, unmoved=frozenset(self.start))
 
 
+def infer_unmoved_home_rows(family: Family) -> dict[tuple[int, str], int]:
+    """Identify rows a directional piece can occupy only before its first move."""
+    if any(step.may == "swaps" for kind in family.kinds.values() for step in kind.steps):
+        return {}
+    promoted = {letter for kind in family.kinds.values() for letter in kind.becomes}
+    rows: dict[tuple[int, str], set[int]] = {}
+    for (row, _), piece in family.start.items():
+        rows.setdefault(piece, set()).add(row)
+    return {
+        piece: next(iter(home)) for piece, home in rows.items()
+        if len(home) == 1 and piece[1] not in promoted
+        and (kind := family.kind(piece[1])).cannot_go_back
+        and any(step.only_unmoved for step in kind.steps)
+        and all(offset[0] > 0 for step in kind.steps for offset in step.offsets)
+    }
+
+
 @dataclass(frozen=True)
 class Move:
     start: Square

@@ -207,6 +207,8 @@ def first_weights(family: Family) -> Weights:
 
 def described(family: Family) -> str:
     """The family as the compiled search reads it."""
+    from core.agency.pieces_by_their_kind import infer_unmoved_home_rows
+
     kinds = []
     for letter, kind in family.kinds.items():
         kinds.append({
@@ -221,7 +223,9 @@ def described(family: Family) -> str:
     return json.dumps({"rows": family.rows, "columns": family.columns, "kinds": kinds,
                        "count_to_draw": family.count_to_draw, "repeats_to_draw": family.repeats_to_draw,
                        "no_move_unattacked": family.no_move_unattacked, "takes_first": family.takes_first,
-                       "start_count": len(family.start)})
+                       "start_count": len(family.start),
+                       "unmoved_home_rows": [[side, kind, row] for (side, kind), row
+                                             in sorted(infer_unmoved_home_rows(family).items())]})
 
 
 def _used_so_far() -> dict[str, float]:

@@ -10,7 +10,7 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBytes, PyDict};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
@@ -79,6 +79,8 @@ struct FamilyD {
     /// How many pieces stood at the start: how far the board has emptied is counted against it.
     #[serde(default)]
     start_count: i32,
+    #[serde(default)]
+    unmoved_home_rows: Vec<(usize, String, i32)>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -1050,6 +1052,7 @@ struct Game {
     stride: i32,
     size: usize,
     kinds: Vec<Kind>,
+    unmoved_home_rows: Vec<(usize, usize, i32)>,
     count_to_draw: i32,
     repeats_to_draw: i32,
     no_move_draws: bool,
@@ -1402,6 +1405,9 @@ impl Game {
             border,
             stride,
             size,
+            unmoved_home_rows: f.unmoved_home_rows.iter().filter_map(|(side, letter, row)| {
+                f.kinds.iter().position(|kind| &kind.letter == letter).map(|kind| (*side, kind, *row))
+            }).collect(),
             count_to_draw: f.count_to_draw,
             repeats_to_draw: f.repeats_to_draw,
             no_move_draws: f.no_move_unattacked == "draw",
@@ -3979,7 +3985,7 @@ impl<'a> Searcher<'a> {
     fn known_ending(&self, ply: usize) -> Option<i32> {
         let held = self.g.endings.as_ref()?;
         let g = self.g;
-        if self.b.standing > g.endings_most || self.b.standing > 8 {
+        if self.b.standing > g.endings_most || self.b.standing > 8 || self.b.passable.is_some() {
             return None;
         }
         let mut here = [(0usize, 0usize, 0usize); 8];
@@ -3987,6 +3993,23 @@ impl<'a> Searcher<'a> {
         for &sq in &g.on_board {
             let c = self.b.cells[sq];
             if c != EMPTY {
+                let (row, _) = g.rc(sq);
+                if g.unmoved_home_rows.contains(&(side_of(c), kind_of(c), row)) {
+                    return None;
+                }
+                if self.b.unmoved[sq] {
+                    let kind = &g.kinds[kind_of(c)];
+                    if kind.steps.iter().any(|step| step.only_unmoved)
+                        || kind.crosses_with.is_some_and(|partner| {
+                            g.on_board.iter().any(|&square| {
+                                square != sq && self.b.unmoved[square]
+                                    && self.b.cells[square] == code(partner as usize, side_of(c))
+                            })
+                        })
+                    {
+                        return None;
+                    }
+                }
                 let (r, col) = g.rc(sq);
                 here[n] = (side_of(c), kind_of(c), (r * g.cols + col) as usize);
                 n += 1;
@@ -4015,7 +4038,13 @@ impl<'a> Searcher<'a> {
             if v == 0 {
                 return Some(0);
             }
-            let plies = (v.unsigned_abs() as usize - 1 + ply) as i32;
+            let distance = v.unsigned_abs() as i32 - 1;
+            if distance > 0 && g.count_to_draw > 0
+                && self.b.count.saturating_add(distance - 1) >= g.count_to_draw
+            {
+                return None;
+            }
+            let plies = distance + ply as i32;
             let winner = if v > 0 { 0 } else { 1 };
             return Some(if winner == self.b.turn { MATE - plies } else { -(MATE - plies) });
         }
@@ -6608,6 +6637,22 @@ fn images_of(g: &Game, kinds: &[(usize, usize)]) -> Vec<Image> {
     images
 }
 
+fn single_unmoved_home_row(g: &Game, kinds: &[(usize, usize)]) -> Option<(usize, i32)> {
+    let mut marked = kinds.iter().enumerate().filter_map(|(index, &(side, kind))| {
+        g.unmoved_home_rows.iter().find(|&&(owner, letter, _)| owner == side && letter == kind)
+            .map(|&(_, _, row)| (index, row))
+    });
+    let home = marked.next()?;
+    let owner = kinds[home.0].0;
+    if marked.next().is_some() || kinds.iter().any(|&(side, kind)| {
+        side != owner && (!g.kinds[kind].becomes.is_empty()
+            || g.kinds[kind].steps.iter().any(|step| step.takes_in_passing))
+    }) {
+        return None;
+    }
+    Some(home)
+}
+
 fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     let started = Instant::now();
     let n = kinds.len();
@@ -6657,14 +6702,17 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     // board's edge is never emptied.
     let mut last = [0usize; PIECES_AT_MOST];
     let mut filled = 0usize;
+    let home = single_unmoved_home_row(g, kinds);
     let mut place = |b: &mut Board, at: &[usize; PIECES_AT_MOST], turn: usize| {
         for &sq in &last[..filled] {
             b.set_cell(g, sq, EMPTY);
+            b.unmoved[sq] = false;
         }
         filled = n;
         for (i, &(side, k)) in kinds.iter().enumerate() {
             let sq = g.sq(at[i] as i32 / g.cols, at[i] as i32 % g.cols);
             b.set_cell(g, sq, code(k, side));
+            b.unmoved[sq] = home == Some((i, at[i] as i32 / g.cols));
             last[i] = sq;
         }
         b.turn = turn;
@@ -6678,8 +6726,22 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     let mut at = [0usize; PIECES_AT_MOST];
     let mut listed = 0usize;
     let mut open: Vec<usize> = Vec::new();
+    // A geometry that does not exchange sides keeps the first coordinate
+    // group. If it takes its first square below this one, the first
+    // sorted square of that image is at least as early. Skip the entire
+    // address prefix, including every choice of the remaining pieces.
+    let span = room / squares;
+    let prefixes = (0..squares).filter(|&first| {
+        !images.iter().any(|look| look.sides.is_none() && look.to[first] < first)
+    });
+    let addresses = prefixes.flat_map(|first| first * span..(first + 1) * span);
     // Listing: each placement that a game can reach, and the ends among them.
-    for idx in 0..room {
+    let mut listing_complete = true;
+    for (checked, idx) in addresses.enumerate() {
+        if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
+            listing_complete = false;
+            break;
+        }
         decode(idx / 2, &mut at);
         if !canonical(&at) {
             continue;
@@ -6714,9 +6776,9 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         }
     }
     let mut pass: u16 = 0;
-    let mut complete = true;
+    let mut complete = listing_complete;
     let mut missing = 0usize;
-    loop {
+    while listing_complete {
         if pass >= NEVER_LISTED - 1 || started.elapsed().as_secs_f64() > seconds {
             complete = false;
             break;
@@ -6810,7 +6872,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
 #[pyfunction]
 #[pyo3(signature = (description, pieces, endings="", seconds=3600.0))]
 fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64)
-                   -> PyResult<(Vec<u8>, usize, u32, bool, usize)> {
+                   -> PyResult<(Py<PyBytes>, usize, u32, bool, usize)> {
     let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
     let mut g = Game::new(&f, &WeightsD::default()).map_err(PyValueError::new_err)?;
     if !endings.is_empty() {
@@ -6829,8 +6891,13 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
         return Err(PyValueError::new_err("too many situations to list"));
     }
     let worked = py.allow_threads(|| worked_back(&g, &kinds, seconds));
-    let bytes = worked.values.iter().flat_map(|v| v.to_le_bytes()).collect();
-    Ok((bytes, worked.listed, worked.passes, worked.complete, worked.missing))
+    let bytes = PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
+        for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
+            row.copy_from_slice(&value.to_le_bytes());
+        }
+        Ok(())
+    })?;
+    Ok((bytes.unbind(), worked.listed, worked.passes, worked.complete, worked.missing))
 }
 
 #[pymodule]
@@ -6842,6 +6909,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Judgement>()?;
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
+    m.add("ENDGAME_HOME_RIGHTS", true)?;
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
