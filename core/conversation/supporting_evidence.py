@@ -93,25 +93,32 @@ def has_supporting_reply_evidence() -> bool:
 
 
 def remaining_composition_budget(request: str) -> int | None:
-    """Budget the unresolved work using only checked, request-owned answers to whole clauses."""
+    """Price the work that remains after a checked specialist result."""
+    from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import analyze_prompt_shape, answer_surface_planning_tokens
 
     request_digest = sha256(request.encode()).hexdigest()
-    covered = {
-        observation["source_sha256"]
-        for observation in _supporting_observations()
-        if observation["request_sha256"] == request_digest
-        and observation.get("clause_completed_by_specialist") is True
-    }
-    if not covered:
+    receipts = [item for item in checked_specialist_observations() if item["request_sha256"] == request_digest]
+    if not receipts:
         return None
-    segments = analyze_prompt_shape(request).question_segments
-    remaining = tuple(
-        segment for segment in segments if sha256(segment.rstrip(" .!?").encode()).hexdigest() not in covered
-    )
-    if 0 < len(remaining) < len(segments):
-        return answer_surface_planning_tokens("\n".join(remaining))
-    return None
+    consumed = {item["source_sha256"] for item in receipts if item.get("input_consumed_by_specialist") is True}
+    text = request
+    if consumed:
+        for block in reversed(markdown_fences(request)):
+            if block.closed and sha256(request[block.start:block.end].encode()).hexdigest() in consumed:
+                text = text[:block.start] + "\n" + text[block.end:]
+    covered = {item["source_sha256"] for item in receipts if item.get("clause_completed_by_specialist") is True}
+    if covered:
+        segments = analyze_prompt_shape(text).question_segments
+        remaining = tuple(
+            segment for segment in segments
+            if sha256(segment.rstrip(" .!?").encode()).hexdigest() not in covered
+        )
+        if len(remaining) < len(segments):
+            text = "\n".join(remaining)
+    if not text.strip() or text == request:
+        return None
+    return answer_surface_planning_tokens(text)
 
 
 def complete_supported_reply(request: str) -> str:

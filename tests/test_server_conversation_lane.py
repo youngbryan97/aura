@@ -19097,9 +19097,10 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
 async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
     from core.conversation.request_coverage import markdown_fences
     from core.conversation.supporting_evidence import (
-        fenced_specialist_findings, restore_checked_reply_plots, the_question_after_specialist_inputs,
+        fenced_specialist_findings, remaining_composition_budget, restore_checked_reply_plots, the_question_after_specialist_inputs,
     )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.structured_input import answer_surface_planning_tokens
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes.chat_supporting_evidence import record_computational_support
 
@@ -19114,6 +19115,9 @@ async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
         assert "sampled outputs range from -1 to 0" in evidence and "aura-plot" not in evidence
         compact = the_question_after_specialist_inputs(request, request, evidence)
         assert "aura-problem" not in compact and "minimum mean for the workshop" in compact
+        remaining_asks = "How should I explain this result to a new teammate?\n\nWhat does the minimum mean for the workshop?"
+        assert remaining_composition_budget(request) == answer_surface_planning_tokens(remaining_asks)
+        assert remaining_composition_budget("Another task. " + request) is None
         rendered = restore_checked_reply_plots(request, reply)
         assert rendered.startswith(reply + "\n\n")
         block, = markdown_fences(rendered)
