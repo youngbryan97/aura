@@ -259,7 +259,7 @@ async def recover_runtime_answer(
             support, dispositions, "The rest of the request is still open." if support else "",
         ) if part)
         status = "supporting_evidence_delivered" if support else "supporting_computation_unresolved"
-        confidence = "observed" if support else "unresolved"
+        confidence = "checked_findings" if support else "unresolved"
     # The evidence text is already sealed. Check the shape of those exact
     # bytes without calling a draft repairer or letting a late worker mutate
     # the delivery receipt.
@@ -276,6 +276,7 @@ async def recover_runtime_answer(
     if answer is not None and not output_proven:
         return None
     metadata = {
+        "response_confidence": confidence,
         "answer_provenance": answer_provenance_from_turn(
             text, response_path=status, model_native_inference=False,
         ).to_dict(),

@@ -643,6 +643,13 @@ header {
     cursor: help;
 }
 
+.aura-badge.checked-findings {
+    background: transparent;
+    border: 1px solid var(--teal, #48dcc7);
+    color: var(--teal, #48dcc7);
+    cursor: help;
+}
+
 /* ── Thought Block: Chain-of-Thought Expansion ────────────── */
 .thought-toggle {
     display: inline-flex;

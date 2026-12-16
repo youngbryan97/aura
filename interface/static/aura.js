@@ -1592,6 +1592,7 @@ const REPLY_CONFIDENCE_BADGES = {
     // it is a stronger claim than anything a sample can make.
     computed: ['Computed', 'Worked out exactly, not generated.'],
     observed: ['Runtime reading', 'This reply comes from Aura’s measured state.'],
+    checked_findings: ['Checked findings', 'These findings are verified. Some of the request is still open.', 'checked-findings'],
     // She answered, but something about the answer did not meet her own bar.
     degraded: ['Unverified', 'Served without passing her own checks on it.'],
     bounded: ['Partial', 'Cut short by a limit, not finished on the merits.'],
@@ -1846,6 +1847,9 @@ function renderStatusFlags(flags) {
 function withEntryTimestamp(metadata, entry) {
     const merged = Object.assign({}, metadata || {});
     if (entry && entry.id) merged.historyTurnId = String(entry.id);
+    if (!merged.responseConfidence && typeof merged.response_confidence === 'string') {
+        merged.responseConfidence = merged.response_confidence;
+    }
     if (merged.timestamp === undefined || merged.timestamp === null || merged.timestamp === '') {
         const stamp = entry && (entry.timestamp ?? entry.created_at ?? entry.time);
         if (stamp !== undefined && stamp !== null && stamp !== '') {

@@ -82,6 +82,12 @@ def test_socket_and_restored_remarks_have_one_ui_identity():
     assert.equal(first.metadata.transcript_remark_id, 'one');
     assert.equal(second.metadata.transcript_remark_id, 'two');
     assert.notEqual(first.metadata.historyTurnId, second.metadata.historyTurnId);
+    const [question, answer] = conversationEntriesToMessages([
+        {id: 'e2', user: 'How much remains?', aura: 'Five metres at minimum.',
+         metadata: {response_confidence: 'checked_findings'}},
+    ]);
+    assert.equal(question.metadata.responseConfidence, undefined);
+    assert.equal(answer.metadata.responseConfidence, 'checked_findings');
     const DOM = {messages: {children: [{dataset: {transcriptRemarkId: 'one'}}]}};
     appendMsg('aura', 'Same words.', false, first.metadata).catch(error => {
         process.exitCode = 1;

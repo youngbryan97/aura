@@ -91,6 +91,10 @@ def test_a_degraded_reply_is_marked_rather_than_passing_as_a_good_one():
     assert label == "Unverified"
 
 
+def test_checked_findings_are_visible_when_the_rest_of_the_request_remains_open():
+    assert _badge_for(["checked_findings"]) == ["Checked findings"]
+
+
 def test_an_unmapped_value_still_discloses():
     """Silently ignoring the field is what made this channel invisible.
 
