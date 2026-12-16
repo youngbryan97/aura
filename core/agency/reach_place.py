@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from core.runtime.errors import record_degradation
+from core.runtime.url_policy import http_resource_identity
 from core.runtime.wall_clock import monotonic_time
 from core.runtime.watched_goal import named_url
 
@@ -69,18 +70,6 @@ def host_of(url: str) -> str:
         return ""
 
 
-def _destination(url: str) -> tuple[str, str, int, str, str, str, str] | None:
-    """Retain the resource identity, including its query and fragment."""
-    try:
-        parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
-            return None
-        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
-        return parsed.scheme, parsed.hostname, port, parsed.path or "/", parsed.params, parsed.query, parsed.fragment
-    except (TypeError, ValueError):
-        return None
-
-
 def _usable(rows: Any) -> list[dict[str, str]]:
     """One candidate per resource, with the words that describe it."""
     if not isinstance(rows, list):
@@ -92,7 +81,7 @@ def _usable(rows: Any) -> list[dict[str, str]]:
             continue
         url = str(row.get("url") or "").strip()
         host = host_of(url)
-        destination = _destination(url)
+        destination = http_resource_identity(url)
         if destination is None or destination in seen:
             continue
         seen.add(destination)
@@ -128,7 +117,7 @@ def where_she_went_before(wanted: str, *, purpose: str = "", graph: Any = None) 
         if not isinstance(row, dict) or type(row.get("success")) is not bool:
             continue
         remembered = str(row.get("outcome") or "").strip()
-        resource = _destination(remembered)
+        resource = http_resource_identity(remembered)
         if resource is None or resource in considered:
             continue
         if row["success"]:
@@ -163,7 +152,7 @@ async def _once_it_has_settled(browser: Any, going_to: str) -> dict[str, str]:
 
     Wait for the browser to observe the resource itself with its title.
     """
-    requested = _destination(going_to)
+    requested = http_resource_identity(going_to)
     page: dict[str, str] = {}
     until = monotonic_time() + SETTLING_SECONDS
     while True:
@@ -172,7 +161,7 @@ async def _once_it_has_settled(browser: Any, going_to: str) -> dict[str, str]:
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
             page = {}
         landed = str(page.get("url") or "")
-        arrived_here = requested is not None and _destination(landed) == requested
+        arrived_here = requested is not None and http_resource_identity(landed) == requested
         if arrived_here and str(page.get("title") or "").strip():
             return page
         if monotonic_time() >= until:
@@ -340,8 +329,8 @@ async def reach(
         already = {}
     here = str(already.get("url") or "")
     url = named_url(wanted)
-    asked = _destination(url)
-    if (asked is not None and _destination(here) == asked and str(already.get("title") or "").strip()
+    asked = http_resource_identity(url)
+    if (asked is not None and http_resource_identity(here) == asked and str(already.get("title") or "").strip()
             and not _says_it_is_not_there(str(already.get("title") or ""))):
         outcome.url = here
         outcome.title = str(already.get("title") or "")
@@ -422,8 +411,8 @@ async def reach(
         outcome.title = str(page.get("title") or row.get("title") or "")
         outcome.detail = {"asked_for": going_to, "landed_on": landed}
         wanted_host = host_of(going_to)
-        requested = _destination(going_to)
-        if requested is None or _destination(landed) != requested:
+        requested = http_resource_identity(going_to)
+        if requested is None or http_resource_identity(landed) != requested:
             actual_host = host_of(landed)
             if actual_host == wanted_host:
                 outcome.reason = f"{wanted_host} is showing a different resource"

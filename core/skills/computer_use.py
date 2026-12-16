@@ -3877,9 +3877,9 @@ end tell
                             )
                             if next_url:
                                 active_url, active_title = next_url, next_title
-                            if self._is_resolved_web_editor_url(active_url):
+                            if self._observed_editor_result(target_url, active_url):
                                 break
-                        if self._is_web_editor_create_url(active_url):
+                        if not self._observed_editor_result(target_url, active_url):
                             focus_error = "web_editor_create_not_resolved"
                     editor_pyautogui = pyautogui
                     if not focus_error and editor_pyautogui is None:
@@ -3894,10 +3894,10 @@ end tell
                         doc_focused, focus_snapshot, focus_error = await self._focus_web_editor_surface(
                             editor_pyautogui,
                             browser=expected_browser,
-                            target_url=target_url,
+                            target_url=active_url,
                         )
-                    if requires_editable_focus and not doc_focused:
-                        effect_verified = False
+                if requires_editable_focus and not doc_focused:
+                    effect_verified = False
 
                 verification = (
                     f"Frontmost browser confirmed as {frontmost_app}; active URL verified as {active_url}."

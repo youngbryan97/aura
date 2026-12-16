@@ -136,10 +136,18 @@ end tell
         if pyautogui is None:
             return False, "", "pyautogui_unavailable_for_web_editor_focus"
 
+        scoped = bool(browser and target_url)
+
+        async def at_editor() -> bool:
+            active_url, _ = await asyncio.to_thread(self._active_browser_location, browser)
+            return self._is_resolved_web_editor_url(active_url) and self._url_semantically_matches(
+                target_url, active_url,
+            )
+
         last_snapshot = ""
+        if scoped and not await at_editor():
+            return False, "", "editor_location_changed"
         try:
-            # If navigation left the omnibox active, Escape returns focus to the
-            # page without changing the URL or the document contents.
             await asyncio.to_thread(self._send_hotkey_system_events, ["escape"])
         except (TimeoutError, RuntimeError) as exc:
             logger.debug("Web editor focus escape preflight skipped: %s", exc)
@@ -151,6 +159,8 @@ end tell
             return False, "", f"screen_size_unavailable_for_web_editor_focus: {exc}"
 
         for x_ratio, y_ratio in click_points:
+            if scoped and not await at_editor():
+                return False, last_snapshot, "editor_location_changed"
             try:
                 await asyncio.to_thread(
                     pyautogui.click,
@@ -161,31 +171,14 @@ end tell
                 last_snapshot = await asyncio.to_thread(self._focused_element_snapshot)
             except (RuntimeError, OSError, ValueError, AttributeError) as exc:
                 return False, last_snapshot, f"web_editor_focus_click_failed: {exc}"
+            if scoped and not await at_editor():
+                return False, last_snapshot, "editor_location_changed"
             if self._focused_snapshot_looks_web_editor_surface(last_snapshot):
                 return True, last_snapshot, "editable_focus_verified"
-            if (
-                browser
-                and target_url
-                and (
-                    self._focused_snapshot_looks_web_editor_canvas_candidate(last_snapshot)
-                    or not str(last_snapshot or "").strip()
-                )
-            ):
-                active_url, _active_title = await asyncio.to_thread(
-                    self._active_browser_location,
-                    browser,
-                )
-                if self._is_resolved_web_editor_url(
-                    active_url
-                ) and self._url_semantically_matches(target_url, active_url):
-                    reason = (
-                        "editable_focus_verified_canvas_no_ax_focus"
-                        if not str(last_snapshot or "").strip()
-                        else "editable_focus_verified_canvas_url"
-                    )
-                    return True, last_snapshot, reason
-            if self._focused_snapshot_looks_browser_location_bar(last_snapshot):
-                continue
+            if scoped and not str(last_snapshot or "").strip():
+                return True, last_snapshot, "editable_focus_verified_canvas_no_ax_focus"
+            if scoped and self._focused_snapshot_looks_web_editor_canvas_candidate(last_snapshot):
+                return True, last_snapshot, "editable_focus_verified_canvas_url"
 
         if self._focused_snapshot_looks_browser_location_bar(last_snapshot):
             return False, last_snapshot, "browser_location_bar_still_focused"
@@ -333,61 +326,50 @@ end tell
         return f"https://duckduckgo.com/?q={urllib.parse.quote_plus(text)}"
 
     @staticmethod
-    def _is_web_editor_url(url: str) -> bool:
-        """True for editable Google web-doc surfaces where keystrokes must land in
-        the document canvas, not the browser address bar."""
-        u = str(url or "").lower()
-        return "docs.google.com/" in u and any(
-            seg in u for seg in ("/document/", "/spreadsheets/", "/presentation/")
-        )
+    def _editor_route(url: str) -> tuple[str, str, bool] | None:
+        from core.runtime.url_policy import http_resource_identity
 
-    @staticmethod
-    def _is_web_editor_create_url(url: str) -> bool:
-        from .computer_use import (
-            urllib,
-        )
+        identity = http_resource_identity(url)
+        if identity is None or identity[:3] != ("https", "docs.google.com", 443):
+            return None
+        segments = identity[3].strip("/").split("/")
+        if not segments or segments[0] not in {"document", "spreadsheets", "presentation"}:
+            return None
+        family, *path = segments
+        profile = ""
+        if len(path) >= 3 and path[0] == "u" and path[1].isascii() and path[1].isdigit():
+            profile, path = path[1], path[2:]
+        if path == ["create"]:
+            return family, profile, True
+        if len(path) >= 2 and path[0] == "d" and path[1]:
+            return family, profile, False
+        return None
 
-        try:
-            parsed = urllib.parse.urlparse(str(url or "").lower())
-        except ValueError:
-            return False  # not a failure: unparseable is not the create URL
-        if parsed.netloc != "docs.google.com":
-            return False
-        return parsed.path.rstrip("/").endswith("/create")
+    @classmethod
+    def _is_web_editor_url(cls, url: str) -> bool:
+        return cls._editor_route(url) is not None
+
+    @classmethod
+    def _is_web_editor_create_url(cls, url: str) -> bool:
+        return (route := cls._editor_route(url)) is not None and route[2]
 
     @classmethod
     def _is_resolved_web_editor_url(cls, url: str) -> bool:
-        return cls._is_web_editor_url(url) and not cls._is_web_editor_create_url(url)
+        return (route := cls._editor_route(url)) is not None and not route[2]
 
     @staticmethod
     def _url_semantically_matches(expected: str, observed: str) -> bool:
-        from .computer_use import (
-            urllib,
-        )
+        from core.runtime.url_policy import http_resource_identity
 
-        expected = str(expected or "").strip()
-        observed = str(observed or "").strip()
-        if not expected or not observed:
-            return False
-        if observed.rstrip("/") == expected.rstrip("/") or observed.startswith(expected):
-            return True
-        try:
-            expected_parts = urllib.parse.urlparse(expected)
-            observed_parts = urllib.parse.urlparse(observed)
-        except ValueError:
-            return False  # not a failure: unparseable URLs cannot be shown to match
-        if expected_parts.netloc.lower() != observed_parts.netloc.lower():
-            return False
-        expected_path = expected_parts.path.rstrip("/")
-        observed_path = observed_parts.path.rstrip("/")
-        if expected_path and observed_path.startswith(expected_path):
-            return True
-        # Google document creation URLs redirect to a concrete document URL.
-        if expected_parts.netloc.lower() == "docs.google.com":
-            expected_tokens = {token for token in expected_path.split("/") if token}
-            observed_tokens = {token for token in observed_path.split("/") if token}
-            return bool(expected_tokens & observed_tokens & {"document", "spreadsheets", "presentation"})
-        return False
+        requested = http_resource_identity(expected)
+        return requested is not None and requested == http_resource_identity(observed)
+
+    @classmethod
+    def _observed_editor_result(cls, create_url: str, observed: str) -> bool:
+        """Recognize the concrete document after observing the create page."""
+        source, result = cls._editor_route(create_url), cls._editor_route(observed)
+        return bool(source and source[2] and result and not result[2]
+                    and source[0] == result[0] and (not result[1] or source[1] == result[1]))
 
     @staticmethod
     def _browser_location_script(browser: str) -> str:

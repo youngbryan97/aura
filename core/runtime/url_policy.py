@@ -181,6 +181,14 @@ def _origin(parsed: urllib.parse.ParseResult) -> tuple[str, str, int]:
     return scheme, host, parsed.port or (443 if scheme == "https" else 80)
 
 
+def http_resource_identity(url: str) -> tuple[str, str, int, str, str, str, str] | None:
+    """Read the identity of an HTTP resource without granting access to it."""
+    _, parsed, _ = _url_syntax(url)
+    if parsed is None or parsed.scheme not in {"http", "https"}:
+        return None
+    return (*_origin(parsed), parsed.path or "/", parsed.params, parsed.query, parsed.fragment)
+
+
 def _loopback_origin_permitted(parsed: urllib.parse.ParseResult) -> tuple[bool, str]:
     configured = os.environ.get(LOOPBACK_ORIGINS_FLAG)
     if configured is None:

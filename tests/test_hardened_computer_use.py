@@ -1823,7 +1823,7 @@ async def test_web_editor_focus_accepts_canvas_surface_when_editor_url_still_act
     focused, snapshot, reason = await skill._focus_web_editor_surface(
         PyAutoGUIDouble(),
         browser="Google Chrome",
-        target_url="https://docs.google.com/document/u/0/create",
+        target_url="https://docs.google.com/document/d/abc/edit",
     )
 
     assert focused is True
@@ -1860,7 +1860,7 @@ async def test_web_editor_focus_accepts_no_ax_focus_when_editor_url_still_active
     focused, snapshot, reason = await skill._focus_web_editor_surface(
         PyAutoGUIDouble(),
         browser="Google Chrome",
-        target_url="https://docs.google.com/document/u/0/create",
+        target_url="https://docs.google.com/document/d/abc/edit",
     )
 
     assert focused is True
@@ -1901,12 +1901,12 @@ async def test_web_editor_focus_rejects_canvas_surface_when_editor_url_not_activ
     focused, snapshot, reason = await skill._focus_web_editor_surface(
         PyAutoGUIDouble(),
         browser="Google Chrome",
-        target_url="https://docs.google.com/document/u/0/create",
+        target_url="https://docs.google.com/document/d/abc/edit",
     )
 
     assert focused is False
-    assert snapshot.startswith("AXWebArea")
-    assert reason == "editable_focus_unverified"
+    assert snapshot == ""
+    assert reason == "editor_location_changed"
 
 
 @pytest.mark.asyncio
@@ -1945,7 +1945,7 @@ async def test_open_url_waits_for_google_docs_create_to_resolve_before_focus(
 
     async def focus_surface(pyautogui, *, browser="", target_url=""):
         assert browser == "Google Chrome"
-        assert target_url == "https://docs.google.com/document/u/0/create"
+        assert target_url == "https://docs.google.com/document/d/abc/edit"
         return True, "AXWebArea\t\t\t\t", "editable_focus_verified_canvas_url"
 
     monkeypatch.setattr(skill, "_focus_web_editor_surface", focus_surface)
@@ -2575,6 +2575,20 @@ async def test_wait_for_frontmost_app_actively_raises_expected_app(monkeypatch):
     assert ok is True
     assert last_seen == "Google Chrome"
     assert activations == ["Google Chrome"]
+
+
+@pytest.mark.parametrize(("expected", "observed", "same"), [
+    ("https://example.test", "https://EXAMPLE.test:443/", True),
+    ("https://example.test", "https://example.test.other/", False),
+    ("https://example.test/book", "https://example.test/books", False),
+    ("https://example.test/book?a=1", "https://example.test/book?a=2", False),
+    ("https://example.test/book#a", "https://example.test/book#b", False),
+    ("https://example.test/book", "http://example.test/book", False),
+    ("https://docs.google.com/document/d/1/edit", "https://docs.google.com/document/d/10/edit", False),
+    ("https://docs.google.com/document/u/0/create", "https://docs.google.com/document/d/1/edit", False),
+])
+def test_navigation_compares_the_full_target_identity(expected, observed, same):
+    assert ComputerUseSkill._url_semantically_matches(expected, observed) is same
 
 
 @pytest.mark.asyncio
