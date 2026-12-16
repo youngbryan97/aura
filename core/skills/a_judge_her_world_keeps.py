@@ -396,6 +396,9 @@ class AJudge:
         self._told: tuple[tuple[str, str], ...] = ()
         #: Whether it ended and would not start again.
         self._gone = False
+        #: The game it last answered in, as asked (the position it began at and the moves since), where nothing else
+        #: was asked of it after: a game asked again goes on from what it worked out, as the world's run goes on.
+        self._in_game: tuple[str, tuple[str, ...]] | None = None
 
     @classmethod
     def started(cls, program: Path) -> AJudge | None:
@@ -441,7 +444,7 @@ class AJudge:
         for pipe in (self._process.stdin, self._process.stdout):
             with contextlib.suppress(OSError):
                 pipe.close()
-        self._process, self._words, self._told = again._process, again._words, ()
+        self._process, self._words, self._told, self._in_game = again._process, again._words, (), None
         return True
 
     def _say(self, text: str) -> None:
@@ -457,6 +460,7 @@ class AJudge:
 
     def start_written(self) -> str | None:
         """How the program writes the position it begins from, where it will say."""
+        self._in_game = None
         self._say("position startpos")
         self._say("d")
         self._say("isready")
@@ -473,6 +477,7 @@ class AJudge:
         program's last pace ran past thirty, and her preparation, finding nothing said, weighed nothing."""
         if not self._there():
             return Said()
+        self._in_game = None
         self._say(f"position fen {written}\ngo nodes {int(nodes)}")
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
@@ -501,6 +506,7 @@ class AJudge:
         answer thrown away ended the round. None where it plays none of them or does not answer even when stopped."""
         if not self._there():
             return None
+        self._in_game = None
         self._say(f"position fen {written}\ngo nodes {max(1, int(nodes))} searchmoves " + " ".join(offered))
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
@@ -513,16 +519,23 @@ class AJudge:
 
     def answered_as_told(self, told: AsTheWorldRunsIt, written: str, since: list[str]) -> str | None:
         """The move the program answers in the position written in its notation followed by the moves ``since``
-        (written as it writes moves), run as the world runs it (``told``): its settings as sent, having forgotten
-        every position asked before, as at the start of the world's run, and asked to think as the world asks. None
-        where it does not answer in time."""
+        (written as it writes moves), run as the world runs it (``told``): its settings as sent, and asked to think as
+        the world asks. A game it answered in last, and goes on, it goes on with what it worked out in it, as the world
+        runs it through a game; any other it begins having forgotten every position asked before. None where it does
+        not answer in time.
+
+        Until 15 December 2026 it forgot every position before each move. The world's run had sent it no new game in a
+        game: in two of her games against it, 122 moves were asked and none was sent."""
         if not self._there():
             return None
         if self._told != told.settings:
             for option, value in told.settings:
                 self._say(f"setoption name {option} value {value}")
-            self._told = told.settings
-        self._say("ucinewgame")
+            self._told, self._in_game = told.settings, None
+        before = self._in_game
+        self._in_game = None
+        if before is None or before[0] != written or tuple(since[:len(before[1])]) != before[1]:
+            self._say("ucinewgame")
         self._say("isready")
         if self._until("readyok", ANSWERED_WITHIN_S) is None:
             return None
@@ -534,6 +547,7 @@ class AJudge:
             self._until("bestmove", GREETED_WITHIN_S)
             return None
         words = said[-1].split()
+        self._in_game = (written, tuple(since))
         return words[1] if len(words) > 1 else None
 
     def begun_again(self) -> bool:
@@ -541,6 +555,7 @@ class AJudge:
         what it chooses in a game does not hang on what it was asked before."""
         if not self._there():
             return False
+        self._in_game = None
         self._say("ucinewgame")
         self._say("isready")
         return self._until("readyok", ANSWERED_WITHIN_S) is not None

@@ -38,14 +38,17 @@ def the_strongest_way(ways: list[tuple[Any, int]]) -> Any:
 
 @dataclass(frozen=True)
 class Unseen:
-    """What one game in her head came to: whom it was against, her points (None where it was broken off), how many
-    moves were made, the places it showed her wrong, and how long it took."""
+    """What one game in her head came to: whom it was against, her points (None where it was broken off, or went
+    further than she has seen a game in the world go), how many moves were made, the places it showed her wrong, how
+    long it took, the moves (as her logs name them), and whether it went further than she has seen a game go."""
 
     against: str
     points: float | None
     plies: int
     shown_wrong: tuple[str, ...]
     seconds: float
+    moves: tuple[str, ...] = ()
+    past_what_she_has_seen: bool = False
 
 
 @dataclass
@@ -136,7 +139,15 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
     that moves first, against ``answering`` (from a position, the positions before it and the moves her rules allow,
     the move it answers), named ``against``. Her turns are paced by theirs, as at a board with no clock: as long as
     they take, and never less than a turn of hers is given. None where it was broken off for ``called_away`` or a side
-    played no move her rules allow. Blocks; run it in a thread."""
+    played no move her rules allow. Blocks; run it in a thread.
+
+    Where her rules give no count of moves after which a game is drawn, a game that goes more moves since the last
+    that cannot be undone than any game in the world was seen to go on at has gone where she does not know how the
+    world scores it. It stops there with no points, and what it showed her before is kept. LIVE 15 December 2026 she
+    won a game in her head against the program at its strongest: past fifty moves of an even ending with nothing
+    taken, the program held the game drawn, as the world's rules make it, and gave its rook away; her rules, which
+    had not learned that draw, played on and took it. Rebuilt from her log, the program's move cost it a rook with the
+    count at nought and nothing with the count run out."""
     from core.agency.games_against_another_player import a_game
     from core.agency.pieces_by_their_kind import FIRST, Position
     from core.agency.playing_pieces_by_kind import (
@@ -144,6 +155,7 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
         _a_place,
         _Game,
         _judged,
+        _named,
         _Rehearsing,
         _their_pace,
     )
@@ -159,13 +171,22 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
     rehearsing.faces(game, kept.get("held"), None, False)
     prepared, endings = kept.get("prepared"), kept.get("endings")
     met: list[Position] = []
+    made: list[str] = []
     began = time.monotonic()
-    broken_off = False
+    broken_off = past = False
+    seen_going_on = None if getattr(family, "count_to_draw", 0) else getattr(rules, "went_on_count", None)
+
+    def gone_past(position: Position) -> bool:
+        nonlocal past
+        past = past or (seen_going_on is not None and position.count > int(seen_going_on))
+        return past
 
     def hers(position: Position, earlier: list[Position]) -> Any:
         nonlocal broken_off
         if called_away():
             broken_off = True
+            return None
+        if gone_past(position):
             return None
         game.believed, game.earlier = position, list(earlier)
         found = her_turn_with_nothing_to_see(game, family, rehearsing, thinks=_their_pace(game, THINKS_S),
@@ -176,6 +197,7 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
         if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
             _judged(game, _a_place(position, rules.start, family), found.move, found)
         game.made += 1
+        made.append(_named(found.move))
         return found.move
 
     def theirs(position: Position, legal: list[Any]) -> Any:
@@ -183,16 +205,20 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
         if called_away():
             broken_off = True
             return None
+        if gone_past(position):
+            return None
         asked = time.monotonic()
         move = answering(position, met[:-1], legal)
         game.answers_s.append(time.monotonic() - asked)
         if move is not None:
             game.they_went[(move.start, move.end)] = game.they_went.get((move.start, move.end), 0) + 1
             game.theirs += 1
+            made.append(_named(move))
         return move
 
     points = a_game(family, start, [], hers=FIRST, her_way=hers, their_way=theirs, met=met)
     if broken_off:
         return None
-    return Unseen(against=against, points=points, plies=len(met), seconds=time.monotonic() - began,
-                  shown_wrong=tuple(places_shown_wrong(game.judged)) if points is not None else ())
+    return Unseen(against=against, points=None if past else points, plies=len(met),
+                  seconds=time.monotonic() - began, moves=tuple(made), past_what_she_has_seen=past,
+                  shown_wrong=tuple(places_shown_wrong(game.judged)) if points is not None or past else ())

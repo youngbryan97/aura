@@ -501,9 +501,11 @@ def _plays_a_game_unseen(name: str, written: tuple[int, int]) -> tuple[dict[str,
     games = UnseenGames.from_memory(json.loads(recall_beside(name, _UNSEEN) or b"{}"))
     games.came(came)
     remember_beside(name, _UNSEEN, json.dumps(games.as_memory()).encode())
-    logger.info("a game in her head at %s against %s: %s after %d moves in %.0f s, %d places it showed her wrong",
-                name, against, "no result" if came.points is None else came.points, came.plies, came.seconds,
-                len(came.shown_wrong))
+    logger.info("a game in her head at %s against %s: %s after %d moves in %.0f s, %d places it showed her wrong; "
+                "its moves: %s", name, against,
+                ("no result: it went on past what she has seen a game in the world go on at"
+                 if came.past_what_she_has_seen else "no result" if came.points is None else came.points),
+                came.plies, came.seconds, len(came.shown_wrong), " ".join(came.moves))
     if came.shown_wrong and not _PLAYING:
         if rehearsal.shown_wrong is None:
             rehearsal.shown_wrong = ShownWrong()
