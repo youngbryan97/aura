@@ -115,6 +115,15 @@ def _range_in_next_sentence(sentence: Any) -> tuple[Fraction, Fraction, Any, str
     reading = _range(sentence)
     if reading is None or root not in tuple(reading[2].ancestors):
         return None
+    # The range and copula must account for the whole assertion. A modal or
+    # qualifier such as "usually" cannot supply an unconditional interval.
+    start = reading[2]
+    body = tuple(word for word in sentence if not word.is_punct and not word.is_space)
+    if body[:2] != (subjects[0], root) or len(body) < 3 or body[2] != start:
+        return None
+    expected = 5 if start.lemma_ in {"between", "from"} else 4
+    if sentence.end - start.i - int(sentence[-1].is_punct) != expected:
+        return None
     return reading
 
 

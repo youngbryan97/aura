@@ -19703,6 +19703,8 @@ async def test_practical_question_binds_the_range_from_the_next_sentence():
         assert "package" not in receipt["observation"]
     assert read_inventory_remainder(request.replace("rolls of cord", "rolls of cord and three ropes")) is None
     assert read_inventory_remainder(request.replace("Each is between", "Each isn't between")) is None
+    assert read_inventory_remainder(request.replace("Each is between", "Each is usually between")) is None
+    assert read_inventory_remainder(request.replace("9 metres.", "9 metres on weekdays.")) is None
 
 
 @pytest.mark.asyncio
