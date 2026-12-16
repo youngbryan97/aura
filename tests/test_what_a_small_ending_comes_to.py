@@ -164,3 +164,36 @@ def test_home_row_right_depends_on_rules_instead_of_piece_names() -> None:
     )})
     assert not infer_unmoved_home_rows(if_reversible)
     assert not _as_it_was_worked_out(if_reversible, position)
+
+
+def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> None:
+    import numpy as np
+
+    import core.agency.practising_between_games as practice
+    import core.agency.what_a_small_ending_comes_to as ending_module
+    import core.runtime.what_she_learned as memory
+
+    start = {(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (3, 3): (SECOND, "K")}
+    kept = {"rules": _learned(4, 4, start)}
+    monkeypatch.setattr(practice, "_held", lambda _name, _written: kept)
+    monkeypatch.setattr(practice, "_HELD", {"round_s": 3.0})
+    monkeypatch.setattr(practice, "_PLAYING", False)
+    calls, writes = [], []
+
+    def solve(family, pieces, *, seconds, held):
+        calls.append(seconds)
+        outcome = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.zeros(2 * 16**3, dtype=np.int16),
+                         complete=len(calls) > 1)
+        held[pieces] = outcome
+        return outcome
+
+    monkeypatch.setattr(ending_module, "an_ending_worked_out", solve)
+    monkeypatch.setattr(memory, "remember_beside", lambda *args: writes.append(args))
+    assert practice._work_out_an_ending("Practice", (0, 0)) == 0
+    incomplete, = kept["endings"].values()
+    assert incomplete.value_of(Position(cells=start, turn=FIRST)) is None
+    assert not ending_module.endings_as_bytes(kept["endings"])
+    assert writes == []
+    assert practice._work_out_an_ending("Practice", (0, 0)) == 1
+    assert calls == [3.0, 3.0]
+    assert len(writes) == 1

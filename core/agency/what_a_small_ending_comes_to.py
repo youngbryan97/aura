@@ -21,6 +21,7 @@ import itertools
 import json
 import logging
 import lzma
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -97,7 +98,7 @@ class Ending:
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
-        if the_ending_of(position) != self.pieces:
+        if not self.complete or the_ending_of(position) != self.pieces:
             return None
         flat = _placed(position.cells, self.pieces, self.columns)
         return None if flat is None else int(self.values[_index_of(flat, position.turn, self.rows * self.columns)])
@@ -173,10 +174,23 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     rows, columns = family.rows, family.columns
     if (rows * columns) ** len(pieces) * 2 > 1 << 31:
         return None
+    deadline = None if seconds is None else time.monotonic() + seconds
+
+    def remaining() -> float | None:
+        return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+    def incomplete() -> Ending:
+        return Ending(pieces, rows, columns, rules_of_the_ending(family, pieces),
+                      np.empty(0, dtype=np.int16))
+
     leads_into = what_it_leads_into(family, pieces)
     for into in leads_into:
-        if not an_ending_worked_out(family, into, seconds=seconds, held=held).complete:
-            return None
+        available = remaining()
+        if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held).complete:
+            return incomplete()
+    available = remaining()
+    if available == 0:
+        return incomplete()
     description = described(family)
     into = [held[e] for e in leads_into]
     key = ""
@@ -186,7 +200,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
                                                 e.values.astype("<i2").tobytes()) for e in into])
     values, listed, passes, complete, missing = engine.work_out_ending(
         description, [(int(side), str(kind)) for side, kind in pieces], key,
-        float(seconds) if seconds is not None else 3600.0)
+        available if available is not None else 3600.0)
     solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
                     values=np.frombuffer(bytes(values), dtype="<i2").astype(np.int16),
                     complete=bool(complete) and not missing)
@@ -342,6 +356,8 @@ def endings_as_bytes(endings: dict[tuple, Ending]) -> bytes:
     """Every ending worked out, one after another, each led by its length."""
     out = b""
     for ending in endings.values():
+        if not ending.complete:
+            continue
         held = ending.as_bytes()
         out += len(held).to_bytes(8, "big") + held
     return out

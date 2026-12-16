@@ -774,10 +774,14 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     endings = kept.setdefault("endings", {})
     for pieces in endings_worth_working_out(rules):
         held = endings.get(pieces)
-        if held is not None and held.rules == rules_of_the_ending(family, pieces):
+        if held is not None and held.complete and held.rules == rules_of_the_ending(family, pieces):
             continue
         began = time.monotonic()
-        endings[pieces] = an_ending_worked_out(family, pieces, held=endings)
+        budget = float(_HELD.get("round_s") or 120.0)
+        ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings)
+        if not ending.complete:
+            logger.info("ending %s of %s is still open after %.0f s", pieces, name, time.monotonic() - began)
+            return 0
         if not _PLAYING:
             remember_beside(name, _ENDINGS, endings_as_bytes(endings))
         logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)
