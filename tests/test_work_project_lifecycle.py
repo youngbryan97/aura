@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from core.understanding import project_lifecycle as projects
 from core.understanding.requests_of_her import MET, PARTLY, SET_ASIDE, WORKING, RequestsOfHer
@@ -36,6 +37,35 @@ def _write(root: Path) -> Path:
     page.write_text("<!doctype html>")
     (root / "program.json").write_text("{}")
     return page
+
+
+@pytest.mark.asyncio
+async def test_work_artifact_routes_resolve_the_project_and_hide_removed_artifacts(ledger, tmp_path):
+    project = _project(ledger)
+    page = _write(tmp_path / "project")
+    icon = page.with_name("icon.png")
+    icon.write_bytes(b"picture")
+    page.with_name("program.json").write_text(json.dumps({
+        "design": {"kind": "site"}, "parts": {"functions": {"main": "const example = 1;"}},
+    }), encoding="utf-8")
+    project.made = {"page": str(page)}
+
+    preview = await work.preview(project.id, None)
+    assert preview.body == b"<!doctype html>" and work.OFFLINE_CSP in preview.headers["Content-Security-Policy"]
+    program = await work.program(project.id, None)
+    assert json.loads(program.body) == {"parts": {"main": "const example = 1;"}, "language": "html"}
+    picture = await work.picture(project.id, "icon", None)
+    assert Path(picture.path) == icon
+
+    project.removed_at = time.time()
+    for work_id in (project.id, "absent"):
+        with pytest.raises(HTTPException) as no_preview:
+            await work.preview(work_id, None)
+        assert no_preview.value.status_code == 404
+        with pytest.raises(HTTPException) as no_picture:
+            await work.picture(work_id, "icon", None)
+        assert no_picture.value.status_code == 404
+        assert json.loads((await work.program(work_id, None)).body) == {"parts": {}}
 
 
 @pytest.mark.asyncio

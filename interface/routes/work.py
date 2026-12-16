@@ -119,6 +119,11 @@ def _folder(request: WorkRequest | None) -> Path | None:
     return Path(page).parent if page and Path(page).is_file() else None
 
 
+def _project_folder(work_id: str) -> tuple[WorkRequest | None, Path | None]:
+    project = get_requests_of_her().get(work_id)
+    return project, _folder(project)
+
+
 @router.get("/work")
 async def works(_: None = Depends(_require_internal)) -> JSONResponse:
     """The works, the newest first."""
@@ -229,11 +234,10 @@ def _alike(a: str, b: str) -> int:
 @router.get("/work/{work_id}/preview")
 async def preview(work_id: str, _: None = Depends(_require_internal)) -> HTMLResponse:
     """What a work is making, as it stands, to be shown running: apart from everything of hers."""
-    folder = await asyncio.to_thread(_folder, work_id)
+    project, folder = await asyncio.to_thread(_project_folder, work_id)
     page = folder / "index.html" if folder is not None else None
     if page is None or not await asyncio.to_thread(page.is_file):
         raise HTTPException(status_code=404, detail="nothing to show yet")
-    project = get_requests_of_her().get(work_id)
     headers = {**_APART, "Content-Security-Policy": f"sandbox allow-scripts; {OFFLINE_CSP}"} if project and project.experiment else _APART
     return HTMLResponse(await asyncio.to_thread(page.read_text, "utf-8"), headers=headers)
 
@@ -241,7 +245,7 @@ async def preview(work_id: str, _: None = Depends(_require_internal)) -> HTMLRes
 @router.get("/work/{work_id}/program")
 async def program(work_id: str, _: None = Depends(_require_internal)) -> JSONResponse:
     """What a work is making, as it is written: each of its functions, and its tests."""
-    folder = await asyncio.to_thread(_folder, work_id)
+    _, folder = await asyncio.to_thread(_project_folder, work_id)
     if folder is None:
         return JSONResponse({"parts": {}})
 
@@ -262,7 +266,7 @@ async def program(work_id: str, _: None = Depends(_require_internal)) -> JSONRes
 @router.get("/work/{work_id}/picture/{name}")
 async def picture(work_id: str, name: str, _: None = Depends(_require_internal)) -> FileResponse:
     """A picture she made for a work."""
-    folder = await asyncio.to_thread(_folder, work_id)
+    _, folder = await asyncio.to_thread(_project_folder, work_id)
     safe = re.sub(r"[^\w-]+", "-", name)[:60]
     path = None if folder is None else folder / "icon.png" if safe == "icon" else folder / "pictures" / f"{safe}.png"
     if path is None or not await asyncio.to_thread(path.is_file):
